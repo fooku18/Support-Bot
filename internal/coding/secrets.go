@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -26,22 +27,35 @@ type masked struct {
 	shown map[string]string
 }
 
-func (s *Service) mask(p *place, text string) masked {
+func (one *session) mask(text string) masked {
 	m := masked{shown: map[string]string{}}
+	one.secrets.mu.Lock()
+	known := maps.Clone(one.secrets.known)
+	one.secrets.mu.Unlock()
+	for _, mark := range slices.SortedFunc(maps.Keys(known), func(a, b string) int { return len(known[b]) - len(known[a]) }) {
+		if secret := known[mark]; redact.LooksRandom(secret) && strings.Contains(text, secret) {
+			text, m.shown[mark] = strings.ReplaceAll(text, secret, mark), secret
+		}
+	}
 	m.text = redact.Mask(text, func(secret string) string {
 		secret = m.unmask(secret)
-		mac := hmac.New(sha256.New, []byte(s.Key("secrets")))
+		mac := hmac.New(sha256.New, []byte(one.Key("secrets")))
 		mac.Write([]byte(secret))
 		mark := "[secret-" + hex.EncodeToString(mac.Sum(nil))[:10] + "]"
 		m.shown[mark] = secret
 		return mark
 	})
-	p.secrets.mu.Lock()
-	defer p.secrets.mu.Unlock()
-	if p.secrets.known == nil {
-		p.secrets.known = map[string]string{}
+	return m
+}
+
+func (one *session) maskFile(content []byte) masked {
+	m := one.mask(string(content))
+	one.secrets.mu.Lock()
+	defer one.secrets.mu.Unlock()
+	if one.secrets.known == nil {
+		one.secrets.known = map[string]string{}
 	}
-	maps.Copy(p.secrets.known, m.shown)
+	maps.Copy(one.secrets.known, m.shown)
 	return m
 }
 
@@ -49,6 +63,38 @@ func (m masked) unmask(text string) string {
 	return marker.ReplaceAllStringFunc(text, func(mark string) string {
 		return orElse(m.shown[mark], mark)
 	})
+}
+
+func (m masked) find(text string) (spots []int) {
+	var marks [][]int
+	for _, at := range marker.FindAllStringIndex(m.text, -1) {
+		if m.shown[m.text[at[0]:at[1]]] != "" {
+			marks = append(marks, at)
+		}
+	}
+	for from := 0; ; {
+		at := strings.Index(m.text[from:], text)
+		if at < 0 || text == "" {
+			return spots
+		}
+		at += from
+		end := at + len(text)
+		for len(marks) > 0 && marks[0][1] <= at {
+			marks = marks[1:]
+		}
+		cut := false
+		for _, mark := range marks {
+			if mark[0] >= end {
+				break
+			}
+			cut = cut || mark[0] < at || mark[1] > end
+		}
+		if from = end; cut {
+			from = at + 1
+		} else {
+			spots = append(spots, at)
+		}
+	}
 }
 
 const unknownSecret = "%s stands for a secret that this run has not seen in a file. Read the file that holds it first, or keep that part of the file as it is with edit_file"

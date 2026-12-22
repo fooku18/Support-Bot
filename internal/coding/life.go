@@ -25,6 +25,7 @@ const (
 	forIdling = "it was not used for an hour"
 	forOther  = "another thread needed its place"
 	unstored  = "its changes could not be stored for a day"
+	mostTold  = 4000
 )
 
 func Installation(ctx context.Context, d *db.DB) (id string, err error) {
@@ -114,7 +115,7 @@ func (s *Service) retire(ctx context.Context, conversation, reason string, unuse
 		err = one.save(ctx)
 	}
 	if err != nil {
-		if s.Now().Sub(one.row.SavedAt) < giveUpAfter {
+		if min(s.Now().Sub(one.row.SavedAt), s.Now().Sub(one.row.MadeAt)) < giveUpAfter {
 			s.Log.Warn("sandbox kept because its changes are not stored", "sandbox", one.row.Name, "conversation", conversation, "error", err)
 			return false, nil
 		}
@@ -133,8 +134,8 @@ func (one *session) cacheFor(ctx context.Context, r tool.Request, project string
 	free, err := db.All[struct {
 		Name     string   `db:"name"`
 		Projects []string `db:"projects"`
-	}](ctx, one.DB, `select name, projects from sandbox_caches c where $1 = any(projects)
-		and not exists (select 1 from sandboxes s where s.cache = c.name and s.name <> '') order by used_at desc limit 5`, project)
+	}](ctx, one.DB, `select name, projects from sandbox_caches c where $1 = any(projects) and used_at > $2
+		and not exists (select 1 from sandboxes s where s.cache = c.name and s.name <> '') order by used_at desc limit 5`, project, one.Now().Add(-keepCache))
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +153,14 @@ next:
 	name = "lumi-cache-" + name
 	_, err = one.DB.Exec(ctx, "insert into sandbox_caches (name, projects, used_at) values ($1, array[$2], $3)", name, project, one.Now())
 	return &name, err
+}
+
+func (one *session) leaveCache(ctx context.Context) error {
+	if one.row.Cache == nil {
+		return nil
+	}
+	_, err := one.DB.Exec(ctx, "update sandbox_caches set used_at = 'epoch' where name = $1", *one.row.Cache)
+	return err
 }
 
 func (one *session) remote(c Caller, id, url string) depot.Remote {
@@ -215,13 +224,6 @@ func (one *session) mark(ctx context.Context, project string) error {
 	return err
 }
 
-func (one *session) lost(err error) error {
-	if _, unreachable := errors.AsType[*sandbox.Lost](err); unreachable {
-		one.client = nil
-	}
-	return err
-}
-
 func (one *session) save(ctx context.Context) error {
 	began := one.Now()
 	var failed []error
@@ -258,6 +260,13 @@ const (
 	leftOut   = "Left out when the changes of %s were stored, because of their size or as a repository of their own: %s. They are lost when the sandbox ends."
 )
 
+func short(text string) string {
+	if text = plain(text); len(text) > mostTold {
+		text = strings.ToValidUTF8(text[:mostTold], "") + "…"
+	}
+	return text
+}
+
 func (one *session) saveOne(ctx context.Context, c checkout) (problem string, err error) {
 	work, packed, bundle, err := one.take(ctx, c)
 	refused, bad := errors.AsType[*depot.Refused](err)
@@ -266,12 +275,12 @@ func (one *session) saveOne(ctx context.Context, c checkout) (problem string, er
 	case bad:
 		return fmt.Sprintf(notStored, c.Name, refused.Reason), nil
 	case no && (f.Code == sandbox.TooLarge || f.Code == sandbox.NoSpace):
-		return fmt.Sprintf(notStored, c.Name, f.Message), nil
+		return fmt.Sprintf(notStored, c.Name, short(f.Message)), nil
 	case err != nil:
 		return "", err
 	}
 	if len(packed.LeftOut) > 0 {
-		problem = fmt.Sprintf(leftOut, c.Name, strings.Join(packed.LeftOut, ", "))
+		problem = fmt.Sprintf(leftOut, c.Name, short(strings.Join(packed.LeftOut, ", ")))
 	}
 	if packed.Same {
 		return problem, nil
@@ -361,6 +370,7 @@ func (s *Service) runEnded(ctx context.Context, r run.Run) {
 		return
 	}
 	defer p.unlock()
+	p.admitted = ""
 	_, err := s.DB.Exec(ctx, "update sandboxes set used_at = $2 where conversation_id = $1", r.ConversationID, s.Now())
 	if err == nil {
 		err = s.settle(ctx, r.ConversationID, r.ID)

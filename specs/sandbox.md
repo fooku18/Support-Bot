@@ -7,7 +7,7 @@ thrown away at any time.
 
 ## Tools
 - **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet, gets those that read. Any other run gets none, and a call from it is refused.
-- **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused.
+- **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused. A clone that fails leaves the thread as it was.
 - **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
@@ -15,7 +15,7 @@ thrown away at any time.
 - **SBX-7** `verify` runs a check and records the result with the exact state of the files. A check that passed is not run again on the same files: the model gets the recorded result.
 - **SBX-8** `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
 - **SBX-9** `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
-- **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address.
+- **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address. One that fails, also when a new sandbox needs it again, does not stop the work: the model is told.
 - **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
 - **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of a page for the merge request.
 - **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once.
@@ -36,12 +36,12 @@ thrown away at any time.
 - **SBX-21** When a person cancels the run, its command ends. Processes in the background stay for the next run.
 - **SBX-22** When a sandbox dies during a command, the run goes on: the model reads that the command was cut off.
 - **SBX-23** After a crash, sandboxes nobody knows are removed, and only those of this installation.
-- **SBX-24** Before each run uses a checkout again, the project must still be readable with the access of its channel. If it is not, the thread's sandbox is closed to the run.
+- **SBX-24** Before each run uses a checkout again, and before one that waited for a person goes on, the project must still be readable with the access of its channel. If it is not, the thread's sandbox is closed to the run.
 
 ## Limits
-- **SBX-25** A sandbox that was not used for an hour is stored and deleted. The stored changes are kept for 30 days after the last use.
+- **SBX-25** A sandbox that was not used for an hour is stored and deleted. When storing fails, it is tried again for a day before the sandbox goes. The stored changes are kept for 30 days after the last use.
 - **SBX-26** At most 5 sandboxes exist (`SANDBOX_MAX`). A new one takes the place of the one that is idle for longest; one with a running request is never taken.
-- **SBX-27** A command of `exec` gets 10 minutes, one of `verify` the time the run has left. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
+- **SBX-27** A command of `exec` gets 10 minutes, one of `verify` the time the run has left, and none goes on for longer than its run. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
 - **SBX-28** A run that works on code has 150 steps and 60 minutes.
 - **SBX-29** When the disk of a sandbox is full, the model reads so. The changes made until then are still stored.
 - **SBX-30** Downloaded packages are kept for the next sandbox of the same project. A thread gets them only if its channel may read every project they were used for. One sandbox at a time uses such a cache; it goes after 7 days without use.
@@ -49,7 +49,7 @@ thrown away at any time.
 ## Where it runs
 - **SBX-31** With Docker, a sandbox is a container on a network of its own, without access to the host, with limits for memory and processes.
 - **SBX-32** With Kubernetes, a sandbox is a pod from the operator's template, reached through the API with the service account. A template that would give it host access, a privileged container, a service account token or the default runtime is refused at the start.
-- **SBX-33** A sandbox that does not start within 5 minutes is removed, and the model reads the reason the runtime gives, such as an image that cannot be pulled.
+- **SBX-33** A sandbox that does not start within 5 minutes is removed, and the model reads the reason the runtime gives, such as an image that cannot be pulled. The next one does not get its package cache.
 
 ## Dropped
 - Keeping the disk of an idle sandbox for two days. A later message gets a new sandbox with the same files in about the time the old one took to wake up; packages come from the cache.

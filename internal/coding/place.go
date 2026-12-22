@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"lumi/internal/coding/box"
@@ -15,7 +16,7 @@ import (
 
 type place struct {
 	life     chan struct{}
-	client   *sandbox.Client
+	reached  atomic.Pointer[sandbox.Client]
 	admitted string
 	secrets  secrets
 }
@@ -47,6 +48,7 @@ type checkout struct {
 type session struct {
 	*Service
 	*place
+	client    *sandbox.Client
 	row       sandboxRow
 	checkouts []checkout
 }
@@ -93,8 +95,21 @@ func (s *Service) load(ctx context.Context, conversation string) (*session, erro
 		return nil, err
 	}
 	one := &session{Service: s, place: s.place(conversation), row: row}
+	one.client = one.reached.Load()
 	one.checkouts, err = db.All[checkout](ctx, s.DB, "select "+checkoutColumns+" from checkouts where conversation_id = $1 order by name", conversation)
 	return one, err
+}
+
+func (one *session) reach(c *sandbox.Client) {
+	one.client = c
+	one.reached.Store(c)
+}
+
+func (one *session) lost(err error) error {
+	if _, unreachable := errors.AsType[*sandbox.Lost](err); unreachable {
+		one.reached.CompareAndSwap(one.client, nil)
+	}
+	return err
 }
 
 func (s *Service) open(ctx context.Context, r tool.Request, project string) (*session, error) {
@@ -160,7 +175,7 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 		if found.State == box.Running && found.Address == one.client.Base {
 			return nil
 		}
-		one.client = nil
+		one.reach(nil)
 	}
 	if one.row.Name != "" {
 		reason, err := one.await(ctx)
@@ -181,7 +196,7 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 	if err != nil || reason == "" {
 		return err
 	}
-	if err := one.gone(ctx, reason); err != nil {
+	if err := errors.Join(one.gone(ctx, reason), one.leaveCache(ctx)); err != nil {
 		return err
 	}
 	return fmt.Errorf("the sandbox did not start: %s", reason)
@@ -206,7 +221,7 @@ func (one *session) await(ctx context.Context) (gone string, err error) {
 			client.Base = found.Address
 			health, err := sandbox.Call[sandbox.Health](ctx, client, "health", struct{}{})
 			if err == nil && health.Protocol == sandbox.Protocol {
-				one.client = &sandbox.Client{Base: found.Address, Key: client.Key, HTTP: one.HTTP}
+				one.reach(&sandbox.Client{Base: found.Address, Key: client.Key, HTTP: one.HTTP})
 				return "", nil
 			}
 			reason = "its daemon does not answer"
@@ -232,7 +247,7 @@ func orElse(text, fallback string) string {
 }
 
 func (one *session) gone(ctx context.Context, reason string) error {
-	one.client = nil
+	one.reach(nil)
 	if err := one.Runtime.Delete(ctx, one.row.Name); err != nil {
 		return fmt.Errorf("the old sandbox is not removed: %w", err)
 	}

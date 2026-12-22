@@ -60,7 +60,7 @@ func picture(kind string) bool {
 }
 
 func (one *session) show(in readInput, f sandbox.File, room int) string {
-	m := one.mask(one.place, string(f.Content))
+	m := one.maskFile(f.Content)
 	lines := strings.SplitAfter(m.text, "\n")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -123,7 +123,7 @@ func (one *session) rules(ctx context.Context, r tool.Request, file string) (str
 		fmt.Fprintf(&b, "\n## %s\n%s\n", rule.Path, strings.TrimSpace(rule.Text))
 	}
 	b.WriteString("</repository_rules>")
-	return one.mask(one.place, b.String()).text, nil
+	return one.mask(b.String()).text, nil
 }
 
 type writeInput struct {
@@ -149,7 +149,7 @@ func (s *Service) writeFile(ctx context.Context, r tool.Request, one *session, i
 	now, err := sandbox.Call[sandbox.File](ctx, one.client, "read", sandbox.Path{Path: in.Path})
 	switch {
 	case err == nil:
-		before, put.Sum = one.mask(one.place, string(now.Content)), now.Sum
+		before, put.Sum = one.maskFile(now.Content), now.Sum
 	case sandbox.Is(err, sandbox.NotFound), sandbox.Is(err, sandbox.TooLarge):
 	default:
 		return "", one.lost(err)
@@ -193,17 +193,20 @@ func (s *Service) editFile(ctx context.Context, r tool.Request, one *session, in
 	if !utf8.Valid(f.Content) {
 		return "", errors.New("this file is not UTF-8 text; change it with a command")
 	}
-	m := one.mask(one.place, string(f.Content))
+	m := one.maskFile(f.Content)
 	old, replacement := in.Old, in.New
 	if !strings.Contains(m.text, old) && strings.Contains(m.text, "\r\n") {
 		old, replacement = withReturns(old), withReturns(replacement)
 	}
-	count := strings.Count(m.text, old)
+	found := m.find(old)
+	count := len(found)
 	switch {
 	case old == "":
 		return "", errors.New("old_string is empty; use write_file for a new file")
 	case old == replacement:
 		return "", errors.New("old_string and new_string are the same")
+	case count == 0 && strings.Contains(m.text, old):
+		return "", errors.New("the specified text is only a part of a [secret-…] marker, which stands for a secret in the file. Name the whole marker to replace the secret")
 	case count == 0:
 		return "", errors.New("the specified text was not found. Make sure you use the exact text from the file")
 	case count > 1 && !in.All:
@@ -212,29 +215,24 @@ func (s *Service) editFile(ctx context.Context, r tool.Request, one *session, in
 	if replacement, err = one.restoreSecrets(m, replacement); err != nil {
 		return "", err
 	}
-	most := 1
-	if in.All {
-		most = count
-	}
-	text, spots := m.replace(old, replacement, most)
+	text, spots := m.replace(found, len(old), replacement)
 	things := "occurrences"
-	if most == 1 {
+	if count == 1 {
 		things = "occurrence"
 	}
 	return one.write(ctx, r, sandbox.Write{Call: commandID(r), Path: in.Path, Content: []byte(text), Sum: f.Sum,
-		Answer: fmt.Sprintf("Replaced %d %s in %s (lines %s)", most, things, in.Path, strings.Join(spots, ", "))})
+		Answer: fmt.Sprintf("Replaced %d %s in %s (lines %s)", count, things, in.Path, strings.Join(spots, ", "))})
 }
 
 func withReturns(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
 }
 
-func (m masked) replace(old, replacement string, most int) (text string, spots []string) {
+func (m masked) replace(found []int, length int, replacement string) (text string, spots []string) {
 	var out strings.Builder
-	rest, line := m.text, 1
-	for range most {
-		before, after, _ := strings.Cut(rest, old)
-		before = m.unmask(before)
+	from, line := 0, 1
+	for _, at := range found {
+		before := m.unmask(m.text[from:at])
 		out.WriteString(before)
 		out.WriteString(replacement)
 		line += strings.Count(before, "\n")
@@ -242,9 +240,9 @@ func (m masked) replace(old, replacement string, most int) (text string, spots [
 		if len(spots) < 20 {
 			spots = append(spots, span(line, end))
 		}
-		rest, line = after, end
+		from, line = at+length, end
 	}
-	out.WriteString(m.unmask(rest))
+	out.WriteString(m.unmask(m.text[from:]))
 	return out.String(), spots
 }
 
@@ -399,5 +397,5 @@ func (s *Service) grep(ctx context.Context, _ tool.Request, one *session, in gre
 	if b.Len() == 0 {
 		return head, nil
 	}
-	return head + "\n---\n" + one.mask(one.place, b.String()).text, nil
+	return head + "\n---\n" + one.mask(b.String()).text, nil
 }

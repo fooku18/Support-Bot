@@ -230,7 +230,9 @@ func TestASandboxThatDiesDuringACommand(t *testing.T) {
 	b.again()
 	call := b.begin(t.Context(), b.key(), "exec", object{"command": "touch begun; echo three > a.txt; sleep 60"})
 	b.appears("app/begun")
+	b.Clock.Advance(6 * time.Minute)
 	b.box().Kill()
+	b.svc.Sweep(t.Context())
 	if a := <-call; a.err != nil || !strings.Contains(a.Text, "The command was cut off: the sandbox is gone (its daemon ended)") {
 		t.Fatalf("the model reads %+v", a)
 	}
@@ -268,6 +270,42 @@ func TestAProjectTheChannelLosesClosesTheSandbox(t *testing.T) {
 	b.refused("read_file", object{"path": "app/a.txt"}, "is not known: GitLab does not answer")
 	b.forge.close("group/api", nil)
 	b.contains(b.use("read_file", object{"path": "app/a.txt"}), "one")
+	b.svc.Ended(t.Context(), b.run)
+	b.svc.Wait()
+	b.forge.close("group/app", coding.ErrUnreadable)
+	b.refused("read_file", object{"path": "app/a.txt"}, "is closed: it holds group/app, which this channel can no longer read")
+}
+
+func TestChangesThatCannotBeStoredNowKeepTheirSandbox(t *testing.T) {
+	spec.Covers(t, "SBX-25")
+	b := newBench(t)
+	b.project("group/app", map[string]string{"a.txt": "one\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.end()
+	b.Clock.Advance(2 * time.Hour)
+	b.svc.Sweep(t.Context())
+	b.Clock.Advance(3 * 24 * time.Hour)
+	b.again()
+	b.sh("echo two > a.txt")
+	kept := b.name()
+	b.Must(os.RemoveAll(b.depot.Dir))
+	b.forge.close("group/app", errors.New("GitLab does not answer"))
+	b.end()
+	for range 11 {
+		b.Clock.Advance(2 * time.Hour)
+		b.svc.Sweep(t.Context())
+		if got := b.names(); !slices.Equal(got, []string{kept}) {
+			t.Fatalf("the sandboxes are %q, want %q until its changes are stored", got, kept)
+		}
+	}
+	b.Clock.Advance(3 * time.Hour)
+	b.svc.Sweep(t.Context())
+	if got := b.names(); len(got) > 0 {
+		t.Errorf("after more than a day the sandboxes are %q", got)
+	}
+	b.forge.close("group/app", nil)
+	b.again()
+	b.contains(b.sh("cat a.txt"), "its changes could not be stored for a day", "\none\n")
 }
 
 func TestThePlaceOfTheOldestIdleSandboxIsTaken(t *testing.T) {
@@ -333,7 +371,11 @@ func TestASandboxThatDoesNotStart(t *testing.T) {
 	b.boxes.Broken = errors.New("no space for another container")
 	b.refused("clone_repository", object{"project": "group/app"}, "no space for another container")
 	b.boxes.Broken = nil
+	stuck := b.cache()
 	b.use("clone_repository", object{"project": "group/app"})
+	if b.cache() == stuck {
+		t.Error("the next sandbox gets the cache of the one that did not start")
+	}
 }
 
 func TestTheDiskOfASandboxIsFull(t *testing.T) {

@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -36,18 +37,21 @@ func (s *Service) screenshot(ctx context.Context, r tool.Request, one *session, 
 	if err != nil {
 		return tool.Result{}, one.lost(err)
 	}
-	result := tool.Result{}
-	size := ""
-	if shot.Size <= mostPicture {
-		data, err := one.client.Media(ctx, shot.Name)
-		if err != nil {
-			return tool.Result{}, one.lost(err)
-		}
-		result.Images = []llm.Block{{Kind: llm.Image, Name: shot.Name, MIME: "image/png", Data: data}}
-	} else {
-		size = fmt.Sprintf("; at %d bytes it is too large to show here", shot.Size)
+	data, err := one.client.Media(ctx, shot.Name)
+	if err != nil {
+		return tool.Result{}, one.lost(err)
 	}
-	result.Text = one.mask(one.place, fmt.Sprintf("Screenshot of %s (%s in %s/.media)%s.\n%s", in.URL, shot.Name, sandbox.Root, size, console(shot.Errors))).text
+	result := tool.Result{}
+	note := ""
+	switch {
+	case http.DetectContentType(data) != "image/png":
+		note = "; it is no picture"
+	case len(data) > mostPicture:
+		note = fmt.Sprintf("; at %d bytes it is too large to show here", len(data))
+	default:
+		result.Images = []llm.Block{{Kind: llm.Image, Name: shot.Name, MIME: "image/png", Data: data}}
+	}
+	result.Text = one.mask(fmt.Sprintf("Screenshot of %s (%s in %s/.media)%s.\n%s", in.URL, shot.Name, sandbox.Root, note, console(shot.Errors))).text
 	return result, nil
 }
 
@@ -56,7 +60,7 @@ func (s *Service) recordVideo(ctx context.Context, r tool.Request, one *session,
 	if err != nil {
 		return "", one.lost(err)
 	}
-	return one.mask(one.place, fmt.Sprintf("Recorded %s (%d bytes, %s) of %s; it stays in %s/.media in the sandbox until a merge request can attach it.\n%s",
+	return one.mask(fmt.Sprintf("Recorded %s (%d bytes, %s) of %s; it stays in %s/.media in the sandbox until a merge request can attach it.\n%s",
 		video.Name, video.Size, seconds(video.Length), in.URL, sandbox.Root, console(video.Errors))).text, nil
 }
 
