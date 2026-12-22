@@ -321,6 +321,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   return {
     instructions: options.instructions,
     model: boundModel,
+    ...(options.model.selection.route === 'openai' ? { toolSchemaCompat: false } : {}),
     memory: new Memory({
       storage: options.storage,
       options: {

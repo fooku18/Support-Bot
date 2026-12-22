@@ -1,5 +1,7 @@
 import { InMemoryStore } from '@mastra/core/storage';
+import { createTool } from '@mastra/core/tools';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import type { NativeRuntimeOptions } from '../../src/mastra/runtime/agent.js';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
@@ -178,5 +180,95 @@ describe('OpenAI Responses durable execution', () => {
       await first.mastra.shutdown();
       await second.mastra.shutdown();
     }
+  });
+
+  it('keeps the optional fields of a searched tool optional', async () => {
+    const requests: { tools?: { name?: string; parameters?: { required?: string[] } }[] }[] = [];
+    const search = {
+      type: 'function_call',
+      id: 'fc_search',
+      call_id: 'call_search',
+      name: 'search_tools',
+      arguments: JSON.stringify({ query: 'list merge requests' }),
+    };
+    const message = { type: 'message', id: 'msg_done' };
+    const { agent, mastra } = createNativeRuntime({
+      storage: new InMemoryStore(),
+      model: {
+        selection: {
+          key: 'gpt',
+          route: 'openai',
+          model: 'gpt-5',
+          connection: 'openai',
+          webSearch: false,
+          contextTokens: 64000,
+        },
+        access: { connection: 'openai', apiKey: 'synthetic-openai' },
+        async fetchImpl(_input, init) {
+          requests.push(JSON.parse(String(init?.body)));
+          const created = {
+            type: 'response.created',
+            response: { id: `resp_${requests.length}`, model: 'gpt-5', created_at: 1795000000 },
+          };
+          if (requests.length === 1)
+            return eventStream([
+              created,
+              {
+                type: 'response.output_item.added',
+                output_index: 0,
+                item: { ...search, arguments: '' },
+              },
+              {
+                type: 'response.function_call_arguments.delta',
+                output_index: 0,
+                item_id: search.id,
+                delta: search.arguments,
+              },
+              {
+                type: 'response.output_item.done',
+                output_index: 0,
+                item: { ...search, status: 'completed' },
+              },
+              complete(),
+            ]);
+          return eventStream([
+            created,
+            { type: 'response.output_item.added', output_index: 0, item: message },
+            {
+              type: 'response.output_text.delta',
+              output_index: 0,
+              item_id: message.id,
+              delta: 'Done.',
+            },
+            { type: 'response.output_item.done', output_index: 0, item: message },
+            complete(),
+          ]);
+        },
+      },
+      instructions: 'Use the tools.',
+      tools: {
+        list_merge_requests: createTool({
+          id: 'list_merge_requests',
+          description: 'List merge requests of a project.',
+          inputSchema: z.object({ project: z.string(), draft: z.boolean().optional() }),
+          execute: async () => ({}),
+        }),
+      },
+      beforeDispatch: async () => {},
+      contextTokens: 8_000,
+      outputTokens: 128,
+      maxSteps: 3,
+      timeoutMs: 600000,
+    });
+    await runNativeSegment(
+      await agent.stream('List the merge requests.', {
+        memory: { thread: 'test-thread', resource: 'test-workspace' },
+      }),
+    );
+    await mastra.shutdown();
+    expect(requests).toHaveLength(2);
+    expect(
+      requests[1]!.tools?.find(({ name }) => name === 'list_merge_requests')?.parameters?.required,
+    ).toEqual(['project']);
   });
 });
