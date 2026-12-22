@@ -98,8 +98,8 @@ func (s *Service) publish(ctx context.Context, r tool.Request, one *session, in 
 		return "", err
 	}
 	text, err := s.publishOne(ctx, r, one, c, in)
-	if err != nil && ctx.Err() == nil {
-		err = s.Publisher.Claim(ctx, r.Conversation, c.ProjectID, err)
+	if err != nil {
+		err = s.Publisher.Claim(context.WithoutCancel(ctx), r.Conversation, c.ProjectID, err)
 	}
 	return text, err
 }
