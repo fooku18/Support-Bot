@@ -2,8 +2,10 @@
 
 {{define "body"}}
 {{template "waits" .}}
+{{- $may := .MayChooseTools .Data.Channel}}
 {{- if .Data.Choices}}
 <form method="post" action="/workspaces/{{.Data.TeamID}}/channels/{{.Data.ChannelID}}/tools">
+<fieldset{{if not $may}} disabled{{end}}>
 <section class="card">
 <h2>What the assistant can use</h2>
 <p class="help">What each one may do is set on its connection under <a href="/workspaces/{{.Data.TeamID}}/tools">Connections</a>.</p>
@@ -24,7 +26,12 @@
 {{- end}}
 {{- end}}
 </section>
+</fieldset>
+{{- if $may}}
 <div class="save"><button>Save changes</button></div>
+{{- else}}
+<p class="help">Shared beyond the workspace: only an administrator changes the tools, because people outside read what they find.</p>
+{{- end}}
 </form>
 {{- else}}
 <p class="card empty">There is no connection a channel could use. {{if .Admin}}Add one under <a href="/workspaces/{{.Data.TeamID}}/tools">Connections</a>.{{else}}An administrator adds them under Connections.{{end}}</p>

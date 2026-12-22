@@ -22,6 +22,7 @@ func (b *browser) installLink() string {
 	for _, m := range linkTag.FindAllStringSubmatch(p.Body, -1) {
 		if to := attributes(m[1])["href"]; strings.HasPrefix(to, "https://slack.com/") {
 			has(b.T.(*testing.T), "the page", p.text(), to)
+			has(b.T.(*testing.T), "the page", p.text(), "Send this link to them alone.")
 			return to
 		}
 	}
