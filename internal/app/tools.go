@@ -6,6 +6,8 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/integrations/chart"
+	"lumi/internal/integrations/cloudflare"
+	"lumi/internal/integrations/datadog"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -19,6 +21,8 @@ func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, 
 		Log:      log,
 		Kinds: []tool.Integration{
 			slacktool.Integration(guard),
+			datadog.Integration(httpClient()),
+			cloudflare.Integration(httpClient()),
 		},
 		Own: []tool.Tool{board.Tool(), chart.Tool()},
 	}

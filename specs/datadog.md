@@ -2,7 +2,8 @@
 
 The bot reads logs, metrics, monitors, traces and the rest of what a team sees in
 Datadog, to find out what a system did. It uses the MCP server that Datadog runs
-for each of its sites, and it never changes anything there.
+for each of its sites, and it never changes anything there. Its credential, waits
+and errors follow the rules for every [service](services.md).
 
 ## Connection
 - **DDG-1** An administrator gives the site, such as `datadoghq.eu`, and an access token. The toolsets are all of Datadog's unless some are named, and single tools can be denied. An address of a page, a government site or a wrong name is refused with a message that says what to enter.

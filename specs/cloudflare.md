@@ -2,7 +2,8 @@
 
 The bot reads traffic, cache and firewall analytics of zones, and their settings
 such as DNS records, to find out what happened at the edge. It never changes
-anything there.
+anything there. What holds for every [service](services.md), such as waiting when it
+is asked too often, holds here too.
 
 ## Connection
 - **CFL-1** An administrator gives an API token, and may add an account ID and up to 200 names of zones. What does not fit is refused with a message that says what to enter.
@@ -16,15 +17,14 @@ anything there.
 - **CFL-7** Data of a whole account needs the account ID in the connection, and is limited to that account. Accounts cannot be listed.
 - **CFL-8** The bot only reads. A query with a mutation, a subscription or a second operation is refused before anything is sent. Words in comments and texts do not count as one.
 - **CFL-9** Resources that hold credentials are refused: Logpush jobs with those of their destination, and the tokens of tunnels.
-- **CFL-10** The model reads the data as Cloudflare returns it. If a part of a query failed, it reads the errors next to the data.
+- **CFL-10** The model reads the data as Cloudflare returns it. If a part of a query failed, it reads the errors with the data. Errors and page numbers come first, so that a cut answer still has them.
 
 ## Failures
 - **CFL-11** Cloudflare's reason for a failed call reaches the model, for a query with the place of the mistake, so that it can correct it.
-- **CFL-12** When Cloudflare limits the calls, the bot waits up to 15 seconds and tries again, twice at most. After that the model reads when it may ask again.
 
 ## Limits
-- **CFL-13** A query has at most 16,384 bytes, its variables 8,192, a path 512 characters and 16 parameters, and a page 100 entries. One answer has at most 2 MB; a larger one is refused with the advice to ask for less.
-- **CFL-14** A connection knows the first 1,000 zones of its token by name. The list is read with every check of the connection, so a new zone is there after 5 minutes at most.
+- **CFL-12** A query has at most 16,384 bytes, its variables 8,192, a path 512 characters and 16 parameters, and a page 100 entries. One answer has at most 2 MB; a larger one is refused with the advice to ask for less.
+- **CFL-13** A connection knows the first 1,000 zones of its token by name. The list is read with every check of the connection, so a new zone is there after 5 minutes at most.
 
 ## Dropped
 - The list of admitted hosts in the environment. There was one value to enter.

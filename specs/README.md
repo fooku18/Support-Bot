@@ -53,8 +53,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | REP | [replies](replies.md) | messages without a mention | todo |
 | GLB | [gitlab](gitlab.md) | GitLab reads | todo |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads | todo |
-| DDG | [datadog](datadog.md) | Datadog reads | todo |
-| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | todo |
+| DDG | [datadog](datadog.md) | Datadog reads | done |
+| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | done |
 | OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | todo |
 | OPT | [optimizely](optimizely.md) | Optimizely reads | todo |
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |

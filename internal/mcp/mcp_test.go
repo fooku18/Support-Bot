@@ -13,6 +13,7 @@ import (
 
 	"lumi/e2e/fakehost"
 	"lumi/e2e/fakemcp"
+	"lumi/e2e/patience"
 	"lumi/internal/mcp"
 	"lumi/internal/spec"
 )
@@ -52,11 +53,13 @@ func TestToolsAndAnswersInBothForms(t *testing.T) {
 				return answer
 			}
 			server := client(fakehost.New(t, fake))
-			tools, err := server.Tools(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), patience.For(5*time.Second))
+			defer cancel()
+			tools, err := server.Tools(ctx)
 			if err != nil || len(tools) != 3 || tools[2].Name != "c" || tools[0].Annotations.ReadOnlyHint != nil || !*tools[2].Annotations.ReadOnlyHint {
 				t.Fatalf("got %+v, %v", tools, err)
 			}
-			result, err := server.Call(t.Context(), "a", json.RawMessage(`{"query":"x"}`))
+			result, err := server.Call(ctx, "a", json.RawMessage(`{"query":"x"}`))
 			if want := "first, line\nsecond\nthird\n[non-text content omitted: image]"; err != nil || result.Text != want || result.Error {
 				t.Errorf("got %+v, %v", result, err)
 			}
@@ -66,7 +69,7 @@ func TestToolsAndAnswersInBothForms(t *testing.T) {
 			fake.Answer = func(fakemcp.Call) fakemcp.Answer {
 				return fakemcp.Answer{Result: map[string]any{"structuredContent": map[string]any{"count": 0}, "isError": true}}
 			}
-			result, err = server.Call(t.Context(), "a", nil)
+			result, err = server.Call(ctx, "a", nil)
 			if err != nil || result.Text != `{"count":0}` || !result.Error {
 				t.Errorf("structured content alone: %+v, %v", result, err)
 			}
@@ -130,6 +133,10 @@ func TestTheTokenStaysAtTheServer(t *testing.T) {
 	var seen []string
 	web := fakehost.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Host+r.RequestURI+" "+r.Header.Get("Authorization"))
+		if len(seen) > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Location", "https://mcp.example.com/other")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
