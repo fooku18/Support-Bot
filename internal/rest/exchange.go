@@ -9,11 +9,11 @@ import (
 
 func Failure(service string, res *http.Response) *Error {
 	answer, _ := io.ReadAll(io.LimitReader(res.Body, most))
-	return (&Client{Service: service}).failure(res, answer)
+	return &Error{Service: service, Status: res.StatusCode, Says: saying(answer), Wait: pause(res.Header)}
 }
 
 func Lost(ctx context.Context, service string, err error) error {
-	return (&Client{Service: service}).lost(ctx, ctx, err)
+	return (&Client{Service: service}).lost(ctx, ctx, "could not be reached", err)
 }
 
 func Again(ctx context.Context, err error, attempt int) bool {

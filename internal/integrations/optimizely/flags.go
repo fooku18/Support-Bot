@@ -76,7 +76,7 @@ func (d desk) search(ctx context.Context, _ tool.Request, in struct {
 }) (tool.Result, error) {
 	text := strings.TrimSpace(in.Query)
 	if text == "" {
-		projects, err := d.known(ctx)
+		projects, err := d.own(ctx)
 		if err != nil {
 			return tool.Result{}, err
 		}

@@ -15,6 +15,7 @@ import (
 type Spec struct {
 	Name        string
 	Description string
+	Short       string
 	Input       schema.Schema
 	Writes      bool
 	Public      bool
@@ -29,12 +30,15 @@ type Request struct {
 	Call         string
 	Input        json.RawMessage
 	Answer       *Answer
+	Script       bool
+	dispatcher   *Dispatcher
 }
 
 type Result struct {
-	Text  string    `json:"text"`
-	Error bool      `json:"error,omitempty"`
-	Ask   *Question `json:"-"`
+	Text    string    `json:"text"`
+	Error   bool      `json:"error,omitempty"`
+	Refused bool      `json:"-"`
+	Ask     *Question `json:"-"`
 }
 
 func JSON(v any) (Result, error) {

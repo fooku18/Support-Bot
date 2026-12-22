@@ -15,6 +15,14 @@ To renew a credential, create the new one, enter it, wait for the check, then
 revoke the old one. A field that stays empty keeps its credential. Note the date
 on which a credential expires: the bot cannot see it coming.
 
+### GitLab
+
+Enter the host and an access token with the scope `read_api`. The bot reads every
+project the token reaches. A personal token dies with the account of its owner; the
+token of a group or a project does not.
+
+The server needs HTTPS to the host, on port 443.
+
 ### Jira and Confluence
 
 Create the tokens as the account the bot should read with, at

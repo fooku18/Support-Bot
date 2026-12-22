@@ -39,7 +39,9 @@ not change it; port from it or drop it.
 | Path | Holds |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | packages, their layers, and how a request runs |
+| [docs/decisions.md](docs/decisions.md) | why it is built this way |
 | [docs/operations.md](docs/operations.md) | what an operator does outside the bot: credentials, scopes, network |
+| the rest of `docs/`, `apps/`, `tests/`, `scripts/` | the TypeScript version; a file goes when its capabilities are done |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
@@ -56,16 +58,20 @@ applies the edit to a copy and insists that the requirement's test fails.
 outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
-needs more than a minute to read or two to write. Return data with `tool.JSON`,
+needs more than a minute to read or two to write; `Short` when the list of tools
+should not show the start of a long description. Return data with `tool.JSON`,
 or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
 much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
 write certainly did not happen. A tool of a service belongs to the `Tools` of its
-integration, one of the bot itself to `Own` in `internal/app/tools.go`.
+integration, one of the bot itself to `Own` in `internal/app/tools.go`. Scripts of
+Code Mode can call every read of a connection that is not `Public`;
+`Request.Script` tells a tool about it.
 
 **Ask a person.** Build the tool with `tool.Asking`: its first function returns
 the question or nil, its second one runs with the answer in `Request.Answer`,
 hours or a restart later. For a button or a form of its own see [Messages and
-clicks](docs/architecture.md#messages-and-clicks).
+clicks](docs/architecture.md#messages-and-clicks). A script cannot wait for a
+person, so there a call with a question is refused.
 
 **Add a command.** One file in `internal/bot` with a function that calls
 `Bot.OnCommand`, and its call in `addCommands` in `commands.go`. `threads.go` is the
@@ -92,13 +98,16 @@ returns its tools. `Probe` asks the service whether it accepts the credential an
 returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
 of the connection still works. Talk to the service with `rest.Client`: it keeps
 the credential in the API of the service, waits when it is asked to and explains
-errors. Return its `Lacks` when an answer has no place for what was asked for, so
-that it does not look like "nothing found". A service that speaks MCP is reached
-with `mcp.Server`. What an integration remembers between calls, such as a list it
-reads now and then, belongs into `tool.Kept`: it starts empty when the settings or
-the credential change. Test against a fake server, with answers in the shape of
-the real service: `fakehost.New` gives a client that reaches it under the real
-host name, and `e2e/fakemcp` stands in for a server that speaks MCP.
+errors; its `Open` reads an answer of any size as a stream. Return its `Lacks`
+when an answer has no place for what was asked for, so that it does not look like
+"nothing found". A service that speaks MCP is reached with `mcp.Server`. What an
+integration remembers between calls, such as a list it reads now and then,
+belongs into `tool.Kept`: it starts empty when the settings or the credential
+change. Test with `rig.Use`, which calls the tools as a run does, against a fake
+server with answers in the shape of the real service: `fakehost.New` gives a
+client that reaches it under the real host name, and `e2e/fakemcp` stands in for a
+server that speaks MCP. What an operator has to prepare goes into
+[docs/operations.md](docs/operations.md).
 
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
 `Choices` or `Channel`, and its check in `internal/settings`. A change goes through

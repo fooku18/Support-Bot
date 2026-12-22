@@ -50,11 +50,13 @@ func Discover(all []Tool, history []llm.Message) Offered {
 	}
 	list := []string{whatIsThere}
 	for _, t := range hidden {
-		list = append(list, fmt.Sprintf("- `%s`: %s", t.Name, start(t.Description)))
+		list = append(list, fmt.Sprintf("- `%s`: %s", t.Name, start(t.short())))
 	}
 	out.System = []string{howToSearch, strings.Join(list, "\n")}
 	return out
 }
+
+func (t Tool) short() string { return cmp.Or(t.Short, t.Description) }
 
 func start(description string) string {
 	text := []rune(strings.Join(strings.Fields(description), " "))
@@ -138,7 +140,7 @@ func wordsOf(t Tool) []string {
 	if split := hump.ReplaceAllString(t.Name, "$1 $2"); split != t.Name {
 		text += " " + split
 	}
-	return words(text + " " + t.Description)
+	return words(text + " " + t.short())
 }
 
 func best(tools []Tool, query string) []match {
@@ -154,7 +156,7 @@ func best(tools []Tool, query string) []match {
 	})
 	matches := []match{}
 	for i, t := range tools {
-		m := match{Name: t.Name, Description: t.Description, named: slices.Contains(named, t.Name)}
+		m := match{Name: t.Name, Description: t.short(), named: slices.Contains(named, t.Name)}
 		for _, w := range asked {
 			m.score += relevance(texts, i, w, average)
 			if name := strings.ToLower(t.Name); name != w && strings.Contains(name, w) {

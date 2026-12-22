@@ -50,7 +50,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
 | SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | data done; accounts, UI and API todo |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
-| REP | [replies](replies.md) | messages without a mention, trusted bots | spec |
+| REP | [replies](replies.md) | messages without a mention, trusted bots | done |
 | GLB | [gitlab](gitlab.md) | GitLab reads | done |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
 | DDG | [datadog](datadog.md) | Datadog reads | done |
@@ -60,10 +60,10 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
-| JSM | [code-mode](code-mode.md) | scripts over read tools | todo |
+| JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
-| FBK | [feedback](feedback.md) | votes and answering again | spec |
+| FBK | [feedback](feedback.md) | votes and answering again | done |
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread | todo |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
 | SCH | [schedules](schedules.md) | posts at fixed times | todo |

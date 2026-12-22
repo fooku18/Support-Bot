@@ -2,6 +2,7 @@ package rest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,9 +54,28 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values, into an
 }
 
 func (c *Client) Do(ctx context.Context, r Request, into any) (http.Header, error) {
-	if r.Method == "" {
-		r.Method = http.MethodGet
+	res, err := c.ask(ctx, r, "application/json")
+	if err != nil {
+		return nil, err
 	}
+	defer res.Body.Close()
+	bound := cmp.Or(r.Most, most)
+	answer, err := io.ReadAll(io.LimitReader(res.Body, int64(bound)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(answer) > bound {
+		return nil, fmt.Errorf("the answer of %s is larger than %d MB; ask for less", c.Service, bound/1_000_000)
+	}
+	return res.Header, c.read(answer, into)
+}
+
+func (c *Client) Open(ctx context.Context, r Request) (*http.Response, error) {
+	return c.ask(ctx, r, "*/*")
+}
+
+func (c *Client) ask(ctx context.Context, r Request, accept string) (*http.Response, error) {
+	r.Method = cmp.Or(r.Method, http.MethodGet)
 	target, err := c.target(r)
 	if err != nil {
 		return nil, err
@@ -67,14 +87,10 @@ func (c *Client) Do(ctx context.Context, r Request, into any) (http.Header, erro
 		}
 	}
 	for attempt := 1; ; attempt++ {
-		header, answer, err := c.once(ctx, r, target, body)
-		if limited, ok := errors.AsType[*Error](err); ok && limited.Status == http.StatusTooManyRequests && attempt < attempts && wait(ctx, limited.Wait) {
-			continue
+		res, err := c.once(ctx, r, target, body, accept)
+		if !Again(ctx, err, attempt) {
+			return res, err
 		}
-		if err != nil {
-			return nil, err
-		}
-		return header, c.read(answer, into)
 	}
 }
 
@@ -93,18 +109,18 @@ func (c *Client) target(r Request) (*url.URL, error) {
 func (c *Client) within(target *url.URL) bool {
 	base, err := url.Parse(c.Base)
 	return err == nil && base.Scheme == "https" && base.Host != "" &&
-		target.Scheme == base.Scheme && target.Host == base.Host && target.User == nil &&
+		target.Scheme == base.Scheme && strings.EqualFold(target.Host, base.Host) && target.User == nil &&
 		strings.HasPrefix(target.Path, base.Path+"/") && path.Clean(target.Path) == strings.TrimSuffix(target.Path, "/")
 }
 
-func (c *Client) once(ctx context.Context, r Request, target *url.URL, body []byte) (http.Header, []byte, error) {
+func (c *Client) once(ctx context.Context, r Request, target *url.URL, body []byte, accept string) (*http.Response, error) {
 	limited, cancel := context.WithTimeout(ctx, longest)
-	defer cancel()
 	req, err := http.NewRequestWithContext(limited, r.Method, target.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, nil, err
+		cancel()
+		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -118,24 +134,41 @@ func (c *Client) once(ctx context.Context, r Request, target *url.URL, body []by
 	}
 	res, err := web.Do(req)
 	if err != nil {
-		return nil, nil, c.lost(ctx, limited, err)
+		defer cancel()
+		return nil, c.lost(ctx, limited, "could not be reached", err)
 	}
-	defer res.Body.Close()
-	bound := r.Most
-	if bound == 0 {
-		bound = most
+	res.Body = &answer{res.Body, cancel, func(err error) error {
+		return c.lost(ctx, limited, "closed the connection before its answer was complete", err)
+	}}
+	switch {
+	case res.StatusCode < 200 || res.StatusCode > 299:
+		err = Failure(c.Service, res)
+	case r.Method == http.MethodGet && res.StatusCode != http.StatusOK:
+		err = c.Lacks("content")
+	default:
+		return res, nil
 	}
-	answer, err := io.ReadAll(io.LimitReader(res.Body, int64(bound)+1))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, nil, c.failure(res, answer)
+	res.Body.Close()
+	return nil, err
+}
+
+type answer struct {
+	io.ReadCloser
+	done context.CancelFunc
+	lost func(error) error
+}
+
+func (a *answer) Read(p []byte) (int, error) {
+	n, err := a.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		err = a.lost(err)
 	}
-	if err != nil {
-		return nil, nil, c.lost(ctx, limited, err)
-	}
-	if len(answer) > bound {
-		return nil, nil, fmt.Errorf("the answer of %s is larger than %d MB; ask for less", c.Service, bound/1_000_000)
-	}
-	return res.Header, answer, nil
+	return n, err
+}
+
+func (a *answer) Close() error {
+	defer a.done()
+	return a.ReadCloser.Close()
 }
 
 func (c *Client) read(answer []byte, into any) error {
@@ -147,7 +180,7 @@ func (c *Client) read(answer []byte, into any) error {
 		return nil
 	}
 	if err := json.Unmarshal(answer, into); err != nil {
-		return fmt.Errorf("%s gave an answer that cannot be read: %w", c.Service, err)
+		return &Unclear{fmt.Sprintf("%s gave an answer that cannot be read: %v", c.Service, err)}
 	}
 	if string(bytes.TrimSpace(answer)) == "null" {
 		return c.Lacks("content")
@@ -156,10 +189,10 @@ func (c *Client) read(answer []byte, into any) error {
 }
 
 func (c *Client) Lacks(what string) error {
-	return fmt.Errorf("%s gave an answer without %s, so nothing is known", c.Service, what)
+	return &Unclear{fmt.Sprintf("%s gave an answer without %s, so nothing is known", c.Service, what)}
 }
 
-func (c *Client) lost(ctx, limited context.Context, err error) error {
+func (c *Client) lost(ctx, limited context.Context, what string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -169,7 +202,7 @@ func (c *Client) lost(ctx, limited context.Context, err error) error {
 	if wrapped, ok := errors.AsType[*url.Error](err); ok {
 		err = wrapped.Err
 	}
-	return fmt.Errorf("%s could not be reached: %w", c.Service, err)
+	return fmt.Errorf("%s %s: %w", c.Service, what, err)
 }
 
 func wait(ctx context.Context, d time.Duration) bool {

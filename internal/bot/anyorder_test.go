@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +142,18 @@ func anyOrder(t *testing.T, seed uint64) {
 		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from runs where state not in ('done', 'waiting')").Scan(&open))
 		return open == 0
 	})
+	b.Slack.SetFault(nil)
+	var asked atomic.Bool
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+		if asked.CompareAndSwap(false, true) {
+			return fakemodel.Tool("ask_user", map[string]any{"question": "Which?", "options": []map[string]string{{"label": "one"}, {"label": "two"}}})
+		}
+		return fakemodel.Text("final")
+	})
+	last := b.mention(people[0], root, "go")
+	b.until(last, "waiting")
+	b.say(people[0], root, "one")
+	b.until(last, "done")
 	answers := map[string]int{}
 	for _, m := range b.Own(root) {
 		var payload struct {

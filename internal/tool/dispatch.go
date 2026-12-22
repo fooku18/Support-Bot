@@ -18,6 +18,7 @@ import (
 
 const (
 	maxText      = 48_000
+	maxInScript  = 512 << 10
 	longestRead  = 60 * time.Second
 	longestWrite = 2 * time.Minute
 )
@@ -33,6 +34,7 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	if _, err := d.Guard.DuringRun(ctx, r.Subject); err != nil {
 		return Result{}, err
 	}
+	r.dispatcher = d
 	i := slices.IndexFunc(offered, func(t Tool) bool { return t.Name == name })
 	if i < 0 || offered[i].Writes {
 		if past, begun, err := d.Past(ctx, r.Run, r.Call); err != nil || begun {
@@ -40,7 +42,7 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 		}
 	}
 	if i < 0 {
-		return clean(failure("There is no tool named %q here now. Use another one, or go on without it.", name)), nil
+		return refusal("There is no tool named %q here now. Use another one, or go on without it.", name), nil
 	}
 	return d.call(ctx, offered[i], r)
 }
@@ -56,7 +58,7 @@ func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result,
 
 func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error) {
 	if err := t.Input.Check(r.Input); err != nil {
-		return clean(failure("The call was not made: %v.", err)), nil
+		return refusal("The call was not made: %v.", err), nil
 	}
 	if !t.Public {
 		if err := d.Latch(ctx, r.Conversation); err != nil {
@@ -82,7 +84,7 @@ func (d *Dispatcher) ended(ctx context.Context, t Tool, r Request, result Result
 	if err != nil {
 		return d.failed(t, r, err), nil
 	}
-	return clean(result), nil
+	return r.clean(result), nil
 }
 
 func (d *Dispatcher) failed(t Tool, r Request, err error) Result {
@@ -92,7 +94,7 @@ func (d *Dispatcher) failed(t Tool, r Request, err error) Result {
 	} else {
 		log.Warn("tool failed", "error", err)
 	}
-	return clean(failure("%v", err))
+	return r.clean(failure("%v", err))
 }
 
 func (t Tool) within(ctx context.Context, limit time.Duration, do function, r Request) (Result, error) {
@@ -149,6 +151,25 @@ func NotDone(format string, args ...any) error {
 
 func failure(format string, args ...any) Result {
 	return Result{Text: fmt.Sprintf(format, args...), Error: true}
+}
+
+func refusal(format string, args ...any) Result {
+	r := clean(failure(format, args...))
+	r.Refused = true
+	return r
+}
+
+func (r Request) clean(result Result) Result {
+	if !r.Script {
+		return clean(result)
+	}
+	if result.Ask != nil {
+		return refusal("This tool has to ask a person first, which a script cannot wait for. Call it directly.")
+	}
+	if result.Text = harmless(result.Text); len(result.Text) > maxInScript {
+		return refusal("a read result may hold at most %d bytes; read less", maxInScript)
+	}
+	return result
 }
 
 func clean(r Result) Result {
