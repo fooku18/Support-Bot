@@ -56,9 +56,10 @@ outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
 needs more than a minute to read or two to write. Return data with `tool.JSON`,
-and `tool.NotDone` when a write certainly did not happen. A tool of a service
-belongs to the `Tools` of its integration, one of the bot itself to `Own` in
-`internal/app/tools.go`.
+or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
+much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
+write certainly did not happen. A tool of a service belongs to the `Tools` of its
+integration, one of the bot itself to `Own` in `internal/app/tools.go`.
 
 **Ask a person.** Build the tool with `tool.Asking`: its first function returns
 the question or nil, its second one runs with the answer in `Request.Answer`,
@@ -70,8 +71,8 @@ clicks](docs/architecture.md#messages-and-clicks).
 describes the fields an administrator fills in, which is all that checking,
 storing and showing them needs. `Tools` gets a connection with its credential and
 returns its tools. `Probe` asks the service whether it accepts the credential and
-returns `tool.Refused` only when it does not. Talk to the service with
-`rest.Client`: it keeps the credential in the API of the service, waits when it is
+returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
+of the connection still works. Talk to the service with `rest.Client`: it keeps the credential in the API of the service, waits when it is
 asked to and explains errors. Test against a fake server, with answers in the
 shape of the real service; `fakehost.New` gives a client that reaches it under
 the real host name.
