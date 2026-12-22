@@ -1913,46 +1913,75 @@ describe('native startup command routing at the Socket Mode call site', () => {
       expect(of(calls, '/agents/reanswer-offer')).toEqual([]);
     });
 
-    it.each<[string, Parameters<typeof press>[3]]>([
-      ['no container', {}],
-      ['an empty container', { container: { type: 'message', is_ephemeral: true } }],
-      ['a message timestamp only', { container: { message_ts: '1792940000.000009' } }],
-      ['a thread timestamp only', { container: { thread_ts: ROOT } }],
-      ['both timestamps', { container: { message_ts: '1792940000.000009', thread_ts: ROOT } }],
+    it.each<[string, Parameters<typeof press>[3], string]>([
+      ['no container', {}, 'container_fields=none message=no'],
+      [
+        'an empty container',
+        { container: { type: 'message', is_ephemeral: true } },
+        'container_fields=is_ephemeral,type message=no',
+      ],
+      [
+        'a message timestamp only',
+        { container: { message_ts: '1792940000.000009' } },
+        'container_fields=message_ts message=no',
+      ],
+      [
+        'a thread timestamp only',
+        { container: { thread_ts: ROOT } },
+        'container_fields=thread_ts message=no',
+      ],
+      [
+        'both timestamps',
+        { container: { thread_ts: ROOT, message_ts: '1792940000.000009' } },
+        'container_fields=message_ts,thread_ts message=no',
+      ],
       [
         'a message',
         { container: { message_ts: '1792940000.000009' }, message: { thread_ts: ROOT } },
+        'container_fields=message_ts message=yes',
       ],
-    ])('starts the run on a press with %s and presents it as the requester', async (_w, where) => {
-      const { interact, calls, responses, update, postMessage, postEphemeral } = await setup();
-      responses.set('/agents/reanswer', () =>
-        Response.json({ runId: 'synthetic-run', owner: 'o', actor: 'U1' }),
-      );
-      const ack = vi.fn();
-      await interact(press('upgrade', 'UOTHER', value, where), ack);
-      expect(ack).toHaveBeenCalledOnce();
-      expect(of(calls, '/agents/reanswer')).toMatchObject([
-        {
-          body: {
-            answerRunId: run,
-            option: 'upgrade',
-            reason: 'incomplete',
-            note: 'Check the logs.',
-            channelId: 'C1',
-            rootTs: ROOT,
-            userId: 'UOTHER',
-            messageTs: '1792940000.000010',
+    ])(
+      'starts the run on a press with %s, presents it as the requester and logs the fields',
+      async (_w, where, fields) => {
+        const { interact, calls, responses, update, postMessage, postEphemeral } = await setup();
+        responses.set('/agents/reanswer', () =>
+          Response.json({ runId: 'synthetic-run', owner: 'o', actor: 'U1' }),
+        );
+        const ack = vi.fn();
+        const lines: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) =>
+          lines.push(args.map(String).join(' ')),
+        );
+        await interact(press('upgrade', 'UOTHER', value, where), ack);
+        const pressed = lines.filter((line) => line.includes('reanswer pressed'));
+        expect(pressed).toEqual([
+          expect.stringMatching(new RegExp(`reanswer pressed answer_run_id=${run} ${fields}$`)),
+        ]);
+        expect(pressed[0]).not.toMatch(/UOTHER|C1|1792940000/);
+        expect(ack).toHaveBeenCalledOnce();
+        expect(of(calls, '/agents/reanswer')).toMatchObject([
+          {
+            body: {
+              answerRunId: run,
+              option: 'upgrade',
+              reason: 'incomplete',
+              note: 'Check the logs.',
+              channelId: 'C1',
+              rootTs: ROOT,
+              userId: 'UOTHER',
+              messageTs: '1792940000.000010',
+            },
           },
-        },
-      ]);
-      expect(of(calls, '/agents/present')).toMatchObject([
-        { body: { runId: 'synthetic-run', actor: 'U1' } },
-      ]);
-      // The new answer is the only public result.
-      expect(update).not.toHaveBeenCalled();
-      expect(postMessage).not.toHaveBeenCalled();
-      expect(postEphemeral).not.toHaveBeenCalled();
-    });
+        ]);
+        expect(of(calls, '/agents/present')).toMatchObject([
+          { body: { runId: 'synthetic-run', actor: 'U1' } },
+        ]);
+        // The new answer is the only public result.
+        expect(update).not.toHaveBeenCalled();
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(postEphemeral).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([
       ['no thread', { t: undefined }],

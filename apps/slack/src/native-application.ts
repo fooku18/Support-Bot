@@ -1975,6 +1975,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     );
     if (!click) return click === null;
     const { runId: answerRunId, event, user, request, action } = click;
+    // Slack doesn't document what a click in an ephemeral message carries: names only.
+    const body = envelope.body as { container?: object; message?: unknown };
+    log.info(
+      `reanswer pressed answer_run_id=${answerRunId} container_fields=${
+        Object.keys(body.container ?? {})
+          .sort()
+          .join(',') || 'none'
+      } message=${body.message ? 'yes' : 'no'}`,
+    );
     const option = action.action_id!.slice(REANSWER_ACTION.length + 1);
     const { reason, note } = reanswerValue(action.value)!;
     const key = `${REANSWER_ACTION}:${answerRunId}:${user}`;
