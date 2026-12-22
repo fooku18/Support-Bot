@@ -168,6 +168,9 @@ func (a access) unfit(ctx context.Context, p gitlabapi.Project) (reason string, 
 		return "", err
 	}
 	member, err := gitlabapi.One[gitlabapi.Member](ctx, a.api, nil, "projects", strconv.FormatInt(p.ID, 10), "members", "all", strconv.FormatInt(user.ID, 10))
+	if no, ok := errors.AsType[*gitlabapi.Error](err); ok && no.Status == http.StatusNotFound && no.Reason != gitlabapi.NoProject && !user.IsAdmin {
+		return fmt.Sprintf("the bot's GitLab user is no member of %s, and a merge request needs at least the role Developer", p.PathWithNamespace), nil
+	}
 	if err != nil || member.AccessLevel >= gitlabapi.Developer {
 		return "", err
 	}

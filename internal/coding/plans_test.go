@@ -257,6 +257,44 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 	}
 }
 
+func TestNothingSlipsPastAPlanThatWaits(t *testing.T) {
+	spec.Covers(t, "PLN-2", "PLN-6", "PLN-11")
+	f := newFlow(t, planner(written))
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	first := f.posted(root, "**Goal:**")
+	f.waits(root)
+	f.press(rig.Requester, first, "Confirm plan")
+	f.posted(root, "changed")
+	f.quiet(root)
+	f.says(func(q asked) move {
+		switch q.step {
+		case 0:
+			return move{tool: "propose_plan", in: proposal(nil), also: []move{
+				{tool: "write_file", in: object{"path": "app/price.go", "content": "sneaked in"}},
+				{tool: "exec", in: object{"command": "echo sneaked in > price.go"}},
+				{tool: "publish", in: change(nil)},
+			}}
+		case 1:
+			return move{tool: "read_file", in: object{"path": "app/price.go"}}
+		}
+		return says("it holds: " + q.last)
+	})
+	f.mention(rig.Requester, root, "once more")
+	f.waits(root)
+	f.press(rig.Requester, first, "Confirm plan")
+	f.told(rig.Requester, "")
+	if f.count("plans_in_force") != 0 {
+		t.Error("the button of the old plan confirmed the new one")
+	}
+	f.reply(rig.Requester, root, "no, round up")
+	if holds := f.posted(root, "it holds: ").Plain(); !strings.Contains(holds, "changed at step") {
+		t.Errorf("a call beside the plan changed something: %s", holds)
+	}
+	if f.count("plans_in_force") != 0 {
+		t.Error("a refused plan holds")
+	}
+}
+
 func TestANewPlanTakesThePlaceOfTheOldOne(t *testing.T) {
 	spec.Covers(t, "PLN-4", "PLN-11")
 	f := newFlow(t, planner(written))

@@ -27,7 +27,7 @@ the run.
 - **PLN-12** Every file, caller and check of the plan lies in a cloned project. Each change names the symbols it touches, or says why there are none, and each symbol that exists has a search text. If something is missing, the plan is not posted, and the model reads everything that is wrong at once.
 - **PLN-13** Each search runs over all cloned projects, on the files as they were cloned. Every file it finds must be named as a caller, and a caller that needs a change must be a change of the plan. Lockfiles, minified files and source maps do not count. Gaps go back to the model three times in a run; after that the plan is posted and says how many there are.
 - **PLN-14** A search that finds more than 25 files is too broad to list. The plan is posted and names it with the number of files.
-- **PLN-15** A plan with a merge request is not posted when it is known that the bot cannot publish it: the access token lacks the scope `api`, its role in the project is below Developer, or the project is archived. The model reads the reason before any work is done.
+- **PLN-15** A plan with a merge request is not posted when it is known that the bot cannot publish it: the access token lacks the scope `api`, its role in the project is below Developer or it is no member, or the project is archived. The model reads the reason before any work is done.
 
 ## Models
 - **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers. The effort is the same for all three.

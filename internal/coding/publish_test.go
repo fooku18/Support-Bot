@@ -980,6 +980,8 @@ func TestMissingRightsAreNamed(t *testing.T) {
 	s.hub.SetToken("synthetic-git-password", "api")
 	s.hub.SetRole(20)
 	s.stopped(nil, "has the role Reporter in group/app, and a merge request needs at least Developer")
+	s.hub.SetRole(0)
+	s.stopped(nil, "the bot's GitLab user is no member of group/app, and a merge request needs at least the role Developer")
 	s.hub.SetRole(30)
 	s.app.Data["archived"] = true
 	s.stopped(nil, "group/app is archived, so nothing in it can be changed")
@@ -1025,5 +1027,26 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 		f.waits(root)
 		f.reply(rig.Requester, root, "Confirm plan")
 		f.posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
+	})
+	t.Run("stopped", func(t *testing.T) {
+		f, app := begin(t)
+		root := f.mention(rig.Requester, "", "Please round the prices.")
+		stop := sync.OnceFunc(func() {
+			f.reply(rig.Colleague, root, "stop")
+			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
+		})
+		f.forge.git.SetLost(func(done bool) bool {
+			if done {
+				stop()
+			}
+			return false
+		})
+		f.waits(root)
+		f.reply(rig.Requester, root, "Confirm plan")
+		f.posted(root, "Stopped by", "support-agent/")
+		f.quiet(root)
+		if n := len(f.hub.Requests(app)); n != 0 {
+			t.Errorf("a stopped run opened %d merge requests", n)
+		}
 	})
 }

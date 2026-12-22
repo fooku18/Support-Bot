@@ -39,6 +39,7 @@ type move struct {
 	tool string
 	in   object
 	text string
+	also []move
 }
 
 func says(text string) move { return move{text: text} }
@@ -68,11 +69,18 @@ func (f *flow) Send(_ context.Context, m llm.Model, r llm.Request) (llm.Reply, e
 	if do.tool == "" {
 		return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: do.text}}, Stop: llm.StopEnd}, nil
 	}
-	raw, err := json.Marshal(do.in)
-	if do.in == nil {
-		raw = []byte("{}")
+	var calls []llm.Block
+	for _, one := range append([]move{do}, do.also...) {
+		raw, err := json.Marshal(one.in)
+		if err != nil {
+			return llm.Reply{}, err
+		}
+		if one.in == nil {
+			raw = []byte("{}")
+		}
+		calls = append(calls, llm.Block{Kind: llm.Call, ID: "toolu", Name: one.tool, Input: raw})
 	}
-	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Call, ID: "toolu", Name: do.tool, Input: raw}}, Stop: llm.StopCalls}, err
+	return llm.Reply{Blocks: calls, Stop: llm.StopCalls}, nil
 }
 
 func newFlow(t *testing.T, script func(q asked) move) *flow {
