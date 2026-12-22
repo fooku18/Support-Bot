@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -20,6 +21,34 @@ const (
 	namesAtOnce   = 8
 	unknownReason = "no answer"
 )
+
+type names map[string]string
+
+func (n names) of(id string) string { return cmp.Or(n[id], id) }
+
+func (u *UI) names(v *visit, team string) (names, error) {
+	channels, err := u.Settings.Channels(v.Context(), team)
+	if err != nil {
+		return nil, err
+	}
+	connections, err := u.Settings.Connections(v.Context(), team)
+	if err != nil {
+		return nil, err
+	}
+	out := names{}
+	for _, c := range connections {
+		out[c.ID] = c.Label
+	}
+	for _, c := range channels {
+		if c.Name != "" {
+			out[c.ChannelID] = "#" + c.Name
+		}
+	}
+	for _, c := range u.directory.known(team).Channels {
+		out[c.ID] = "#" + c.Name
+	}
+	return out, nil
+}
 
 type directory struct {
 	guard *access.Guard

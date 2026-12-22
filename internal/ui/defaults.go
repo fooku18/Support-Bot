@@ -104,38 +104,18 @@ func (u *UI) defaults(v *visit) error {
 		ids = append(ids, b.BotID)
 	}
 	named := u.directory.botNames(v.Context(), v.Workspace.TeamID, ids)
-	channels, err := u.channelNames(v, v.Workspace.TeamID)
+	known, err := u.names(v, v.Workspace.TeamID)
 	if err != nil {
 		return err
 	}
 	for _, b := range bots {
 		where := make([]string, 0, len(b.Channels))
 		for _, id := range b.Channels {
-			where = append(where, channels(id))
+			where = append(where, known.of(id))
 		}
 		data.Bots = append(data.Bots, trustedBot{b.BotID, named[b.BotID], cmp.Or(strings.Join(where, ", "), "all channels")})
 	}
 	return v.show("defaults", page{Title: "Defaults", Sub: "What every channel of this workspace starts from.", Data: data})
-}
-
-func (u *UI) channelNames(v *visit, team string) (func(id string) string, error) {
-	stored, err := u.Settings.Channels(v.Context(), team)
-	if err != nil {
-		return nil, err
-	}
-	names := map[string]string{}
-	for _, c := range stored {
-		names[c.ChannelID] = c.Name
-	}
-	for _, c := range u.directory.known(team).Channels {
-		names[c.ID] = c.Name
-	}
-	return func(id string) string {
-		if names[id] == "" {
-			return id
-		}
-		return "#" + names[id]
-	}, nil
 }
 
 func (u *UI) saveDefaults(v *visit) error {

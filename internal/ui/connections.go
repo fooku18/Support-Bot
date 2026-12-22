@@ -186,7 +186,7 @@ func (u *UI) connection(v *visit) error {
 	if err := c.Read(&stored); err != nil {
 		return err
 	}
-	names, err := u.channelNames(v, c.TeamID)
+	names, err := u.names(v, c.TeamID)
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func (u *UI) connection(v *visit) error {
 	c.Label, c.Note = v.Typed("label", c.Label), v.Typed("note", c.Note)
 	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), Checked: c.CheckedAt}
 	for _, id := range c.Channels {
-		data.Used = append(data.Used, link{Title: names(id), Path: v.base() + "/channels/" + id + "/tools"})
+		data.Used = append(data.Used, link{Title: names.of(id), Path: v.base() + "/channels/" + id + "/tools"})
 	}
 	if now.Detail != "" {
 		data.Trouble = &now

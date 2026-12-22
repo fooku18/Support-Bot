@@ -42,12 +42,12 @@ func (u *UI) changes(v *visit, most int) ([]change, error) {
 	if err != nil {
 		return nil, err
 	}
-	workspace, channel := map[string]string{}, map[string]func(string) string{}
+	known := map[string]names{}
 	for _, w := range spaces {
-		workspace[w.TeamID] = shown(w)
-		if channel[w.TeamID], err = u.channelNames(v, w.TeamID); err != nil {
+		if known[w.TeamID], err = u.names(v, w.TeamID); err != nil {
 			return nil, err
 		}
+		known[w.TeamID][w.TeamID] = shown(w)
 	}
 	out := make([]change, 0, len(list))
 	for _, c := range list {
@@ -57,33 +57,43 @@ func (u *UI) changes(v *visit, most int) ([]change, error) {
 		}
 		one := change{Change: c, Subject: c.Target}
 		team, id, inside := strings.Cut(c.Target, "/")
-		if name := workspace[team]; name != "" && inside {
-			one.Subject = channel[team](id) + " in " + name
-		} else if name != "" {
-			one.Subject = name
+		here := known[team]
+		if here != nil && inside {
+			one.Subject = here.of(id) + " in " + here.of(team)
+		} else if here != nil {
+			one.Subject = here.of(team)
 		} else if label, ok := detail["label"].(string); ok {
 			one.Subject = label
 		}
-		for _, name := range slices.Sorted(maps.Keys(detail)) {
-			one.Facts = append(one.Facts, factOf(name, detail[name]))
-		}
+		one.Facts = here.facts(c.Action, detail)
 		out = append(out, one)
 	}
 	return out, nil
 }
 
-func factOf(name string, value any) fact {
-	if pair, ok := value.(map[string]any); ok && len(pair) == 2 {
-		was, before := pair["from"]
-		now, after := pair["to"]
-		if before && after {
-			return fact{name, words(was), words(now)}
+func (n names) facts(action string, detail map[string]any) []fact {
+	if was, now, ok := pair(detail); ok {
+		return []fact{{action[strings.LastIndex(action, ".")+1:], n.words(was), n.words(now)}}
+	}
+	var out []fact
+	for _, name := range slices.Sorted(maps.Keys(detail)) {
+		if was, now, ok := pair(detail[name]); ok {
+			out = append(out, fact{name, n.words(was), n.words(now)})
+		} else {
+			out = append(out, fact{name, "", n.words(detail[name])})
 		}
 	}
-	return fact{name, "", words(value)}
+	return out
 }
 
-func words(value any) string {
+func pair(value any) (was, now any, ok bool) {
+	both, _ := value.(map[string]any)
+	was, before := both["from"]
+	now, after := both["to"]
+	return was, now, before && after && len(both) == 2
+}
+
+func (n names) words(value any) string {
 	switch v := value.(type) {
 	case nil:
 		return "nothing"
@@ -91,7 +101,7 @@ func words(value any) string {
 		if v == "" {
 			return "nothing"
 		}
-		return v
+		return n.of(v)
 	case bool:
 		return map[bool]string{true: "yes", false: "no"}[v]
 	case []any:
@@ -100,13 +110,13 @@ func words(value any) string {
 		}
 		all := make([]string, 0, len(v))
 		for _, one := range v {
-			all = append(all, words(one))
+			all = append(all, n.words(one))
 		}
-		return strings.Join(all, ", ")
+		return strings.Join(all, "; ")
 	case map[string]any:
 		all := make([]string, 0, len(v))
 		for _, name := range slices.Sorted(maps.Keys(v)) {
-			all = append(all, name+": "+words(v[name]))
+			all = append(all, name+": "+n.words(v[name]))
 		}
 		return strings.Join(all, ", ")
 	}

@@ -243,14 +243,31 @@ func (p *Process) Kill() { p.end(syscall.SIGKILL) }
 
 func (p *Process) Log() string { return p.out.String() }
 
-func (p *Process) Get(path string) (int, error) {
-	port := ""
+func (p *Process) Address() string {
+	address := ""
 	for line := range strings.Lines(p.out.String()) {
 		if _, rest, ok := strings.Cut(line, `"address":"`); ok {
-			port, _, _ = strings.Cut(rest, `"`)
+			address, _, _ = strings.Cut(rest, `"`)
 		}
 	}
-	res, err := http.Get("http://" + port + path)
+	return "http://" + address
+}
+
+func (w *World) Command(args ...string) string {
+	w.T.Helper()
+	cmd := exec.Command(w.bin, args...)
+	for k, v := range w.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		w.T.Fatalf("lumi %s: %v", args[0], err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (p *Process) Get(path string) (int, error) {
+	res, err := http.Get(p.Address() + path)
 	if err != nil {
 		return 0, err
 	}

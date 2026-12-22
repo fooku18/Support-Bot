@@ -27,7 +27,7 @@
 
 {{define "button"}}<form method="post" action="{{index . 0}}"><button class="{{index . 2}}">{{index . 1}}</button></form>{{end}}
 
-{{define "confirm"}}<details class="confirm"><summary>{{index . 1}}</summary>
+{{define "confirm"}}<details class="confirm"><summary><span class="ask">{{index . 1}}</span><span class="cancel">Cancel</span></summary>
 <form method="post" action="{{index . 0}}"><p>{{index . 2}}</p><button class="danger">{{index . 1}}</button></form></details>{{end}}
 
 {{define "choose-models"}}

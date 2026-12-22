@@ -61,7 +61,8 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 fieldset:disabled :is(input, select, textarea) { background: var(--soft); color: var(--quiet); }
 .field { display: block; margin-top: 14px; font-size: 14px; font-weight: 500; }
 .field .help { display: block; margin-top: 4px; }
-.field + button, .field + p, .choice + button { margin-top: 14px; }
+:is(form, fieldset) > .field:first-of-type:not(h2 ~ *, h3 ~ *) { margin-top: 0; }
+.field + button, .field + p, .choice + button, fieldset + *, .button + p { margin-top: 14px; }
 .choice { display: flex; gap: 10px; margin-top: 14px; }
 .choice .help { display: block; }
 .save { position: sticky; bottom: 0; padding: 12px 0; margin-bottom: 16px; background: var(--bg); border-top: 1px solid var(--line); }
@@ -89,6 +90,7 @@ fieldset:disabled :is(input, select, textarea) { background: var(--soft); color:
 .avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--quiet); font-size: 11px; font-weight: 600; text-transform: uppercase; }
 .avatar.round { border-radius: 50%; }
 .avatar.bad, .trouble { color: var(--bad); }
+.trouble.warn { color: var(--warn); }
 .trouble { display: block; font-size: 13px; }
 .state { --tone: var(--idle); display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
@@ -113,9 +115,10 @@ summary { cursor: pointer; }
 }
 .confirm > summary::-webkit-details-marker { display: none; }
 .confirm > summary:hover { background: var(--hover); }
-.confirm[open] { flex: 1 0 100%; }
-.confirm[open] > summary { display: none; }
-.confirm > form { padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px; }
+.confirm[open] { flex: 1 0 100%; text-align: right; }
+.confirm .cancel, .confirm[open] .ask { display: none; }
+.confirm[open] .cancel { display: inline; }
+.confirm > form { margin-top: 8px; text-align: left; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px; }
 .confirm > form p { margin-bottom: 12px; }
 
 .sidebar { display: none; }

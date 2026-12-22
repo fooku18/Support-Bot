@@ -370,11 +370,13 @@ func (u *UI) apiSavePrompt(c *call) (any, error) {
 	return viewPrompt(now.Instructions, nil), err
 }
 
-func (u *UI) saveChoicesOf(c *call, fingerprint string, edit func(*settings.Choices)) (any, error) {
+func (u *UI) apiChannel(c *call) (any, error) { return u.viewChannelSettings(c) }
+
+func (u *UI) saveChoicesOf(c *call, fingerprint string, edit func(*settings.Choices)) (channelSettingsView, error) {
 	if _, err := u.Settings.SaveChoices(c.Context(), c.Actor, c.Workspace.TeamID, c.PathValue("channel"), fingerprint, edit); err != nil {
-		return nil, err
+		return channelSettingsView{}, err
 	}
-	return u.apiChannel(c)
+	return u.viewChannelSettings(c)
 }
 
 func (u *UI) apiSaveChannelModel(c *call) (any, error) {
@@ -390,7 +392,9 @@ func (u *UI) apiSaveChannelPrompt(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return u.saveChoicesOf(c, in.Fingerprint, func(now *settings.Choices) { in.into(&now.Defaults) })
+	now, err := u.saveChoicesOf(c, in.Fingerprint, func(now *settings.Choices) { in.into(&now.Defaults) })
+	now.Prompt.Fingerprint = now.Fingerprint
+	return now.Prompt, err
 }
 
 func (u *UI) apiSaveReplies(c *call) (any, error) {

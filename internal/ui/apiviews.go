@@ -135,13 +135,14 @@ func (u *UI) viewModel(w settings.Defaults, c *settings.Defaults) modelView {
 }
 
 type promptView struct {
-	Channel   *string `json:"channel"`
-	Workspace *string `json:"workspace"`
-	MaxChars  int     `json:"maxChars"`
+	Fingerprint string  `json:"fingerprint,omitempty"`
+	Channel     *string `json:"channel"`
+	Workspace   *string `json:"workspace"`
+	MaxChars    int     `json:"maxChars"`
 }
 
 func viewPrompt(workspace string, channel *string) promptView {
-	return promptView{channel, orNull(workspace), settings.LongestText}
+	return promptView{Channel: channel, Workspace: orNull(workspace), MaxChars: settings.LongestText}
 }
 
 type assignedView struct {
@@ -163,15 +164,15 @@ type channelSettingsView struct {
 	Tools       []assignedView `json:"tools"`
 }
 
-func (u *UI) apiChannel(c *call) (any, error) {
+func (u *UI) viewChannelSettings(c *call) (channelSettingsView, error) {
 	team, channel := c.Workspace.TeamID, c.PathValue("channel")
 	now, err := u.Settings.Choices(c.Context(), team, channel)
 	if err != nil {
-		return nil, err
+		return channelSettingsView{}, err
 	}
 	used, err := u.Settings.Assigned(c.Context(), team, channel)
 	if err != nil {
-		return nil, err
+		return channelSettingsView{}, err
 	}
 	out := channelSettingsView{
 		TeamID: team, ChannelID: channel, Fingerprint: now.Fingerprint(), Model: u.viewModel(c.Workspace.Defaults, &now.Defaults),

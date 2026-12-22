@@ -289,7 +289,7 @@ func fields(form string) url.Values {
 		}
 	}
 	for _, m := range areaTag.FindAllStringSubmatch(form, -1) {
-		out.Set(attributes(m[1])["name"], strings.ReplaceAll(html.UnescapeString(m[2]), "\n", "\r\n"))
+		out.Set(attributes(m[1])["name"], strings.ReplaceAll(strings.ReplaceAll(html.UnescapeString(m[2]), "\r\n", "\n"), "\n", "\r\n"))
 	}
 	for _, m := range selectTag.FindAllStringSubmatch(form, -1) {
 		name := attributes(m[1])["name"]
