@@ -2890,7 +2890,7 @@ async function client() {
       assert.match(resultOf('MPLAN', 1).text, /Answer it first/);
       assert.match(
         resultOf('MPLAN', 2).text,
-        /confirmed the plan[\s\S]*The sandbox can't run these\. Don't run them there[^`]*`composer test`/,
+        /confirmed the plan[\s\S]*The sandbox can't run these\. Don't run them: leave them to CI[^`]*`composer test`/,
       );
       await service.present(planned.runId, 'UOWNER', plan.owner, async () => ({
         ts: `${baseTs}.750002`,
@@ -3327,7 +3327,10 @@ async function client() {
     assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
     assert(prompt.includes('HANDOFF_ACCEPT_t3'), 'the coding run gets the acceptance criteria');
     assert(prompt.includes(`| ${SLUG2}/README.md | no |`), 'and the callers');
-    assert.match(prompt, /The sandbox can't run these\. Don't run them there[^`]*`composer test`/);
+    assert.match(
+      prompt,
+      /The sandbox can't run these\. Don't run them: leave them to CI[^`]*`composer test`/,
+    );
     assert(!prompt.includes('HANDOFF_REPLY_t3'), 'the reply is no part of the plan');
     assert(prompt.includes('SANDBOX_T3_HPLAN hand it off'), 'and the request');
     assert(!prompt.includes('Caller check 1 of 3'), "the planner's conversation stays behind");
