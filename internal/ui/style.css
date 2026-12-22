@@ -46,8 +46,8 @@ button, .button {
   font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.2; text-decoration: none; cursor: pointer;
 }
 button:hover, .button:hover { background: var(--accent-hover); }
-button.quiet { background: var(--surface); border-color: var(--edge); color: var(--text); }
-button.quiet:hover { background: var(--hover); }
+:is(button, .button).quiet { background: var(--surface); border-color: var(--edge); color: var(--text); }
+:is(button, .button).quiet:hover { background: var(--hover); }
 button.danger, button.danger:hover { background: var(--danger); }
 
 input, select, textarea {
@@ -73,6 +73,8 @@ fieldset:disabled :is(input, select, textarea) { background: var(--soft); color:
 .row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .rows > .row:first-child { padding-top: 0; border-top: 0; }
 .rows > .row:last-child { padding-bottom: 0; }
+.rows + :is(h3, p) { margin-top: 14px; }
+h3 + .rows { margin-top: 6px; }
 .row p { margin: 0; }
 .row h2 { display: inline; }
 .grow { flex: 1 1 200px; min-width: 0; }
