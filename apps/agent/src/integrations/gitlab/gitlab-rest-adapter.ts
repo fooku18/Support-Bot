@@ -20,6 +20,7 @@
  */
 
 import {
+  COMMIT_SHA,
   GITLAB_LOCKED_WRITES,
   hasDescriptionQuickAction,
   isDraftMergeRequest,
@@ -30,10 +31,14 @@ import {
   neutralizeMentions,
   withoutDraftPrefix,
   type GitlabTransportOperationName,
+  type DiffRefs,
+  type LinePosition,
+  type ReviewLine,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
 import {
   createPrivateKeyScanner,
+  isSensitiveGitlabPath,
   redactGitlabTokens,
   withholdKeyRanges,
 } from './gitlab-redaction.js';
@@ -152,7 +157,11 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 export function buildGitlabRequest(
   validated: ValidatedGitlabArgs,
   current?:
-    MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange | MergeRequestForReply,
+    | MergeRequestForUpdate
+    | MergeRequestStateCheck
+    | MergeRequestReadyChange
+    | MergeRequestForReply
+    | MergeRequestForComment,
 ): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
@@ -332,6 +341,34 @@ export function buildGitlabRequest(
         },
         `merge_request !${validated.merge_request_iid} reply${at}`,
       );
+    case 'create_merge_request_comment': {
+      if (current === undefined || !('commentUrl' in current))
+        throw new Error('create_merge_request_comment: the merge request was not checked');
+      const { position } = validated;
+      return write(
+        'POST',
+        `${base}/merge_requests/${validated.merge_request_iid}/${position ? 'discussions' : 'notes'}`,
+        {
+          kind: 'json',
+          value: {
+            // The write boundary: no `@` of a comment names anyone.
+            body: neutralizeMentions(validated.body),
+            ...(position
+              ? {
+                  position: {
+                    position_type: 'text',
+                    base_sha: validated.base_sha,
+                    start_sha: validated.start_sha,
+                    head_sha: validated.head_sha,
+                    ...position,
+                  },
+                }
+              : {}),
+          },
+        },
+        `merge_request !${validated.merge_request_iid} comment${at}`,
+      );
+    }
     case 'get_merge_request_pipelines':
       return get(
         `${base}/merge_requests/${validated.merge_request_iid}/pipelines${query({ page: validated.page, per_page: validated.per_page })}`,
@@ -770,6 +807,225 @@ export async function readMergeRequestForReply(
   if (typeof mr.source_branch !== 'string' || !TASK_BRANCH.test(mr.source_branch))
     return refusal('the merge request is not a task merge request', named(mr.source_branch));
   return { reply: true };
+}
+
+/** The merge request a review comments on: open, not a fork's, with its diff refs. */
+async function readMergeRequestForReview(
+  project: string,
+  iid: number,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<{ projectId: number; url: string; sha: unknown; refs: DiffRefs } | Refusal> {
+  const read = await readWholeMergeRequest(project, iid, host, token, options);
+  if ('refused' in read) return read;
+  const { mr } = read;
+  if (mr.state !== 'opened') return { refused: `the merge request is ${stateOf(mr)}` };
+  const { base_sha, start_sha, head_sha } = (mr.diff_refs ?? {}) as Record<string, unknown>;
+  const isSha = (value: unknown): value is string =>
+    typeof value === 'string' && COMMIT_SHA.test(value);
+  if (!isSha(base_sha) || !isSha(start_sha) || !isSha(head_sha))
+    return { refused: 'GitLab has no complete diff for the merge request yet' };
+  if (!positiveId(mr.project_id) || typeof mr.web_url !== 'string')
+    return { refused: 'the merge request could not be read whole' };
+  return {
+    projectId: mr.project_id as number,
+    url: mr.web_url,
+    sha: mr.sha,
+    refs: { base_sha, start_sha, head_sha },
+  };
+}
+
+/** The runtime's check right before a review comment: still the version the lines were located in. */
+export interface MergeRequestForComment {
+  commentUrl: string;
+}
+
+export async function readMergeRequestForComment(
+  validated: Extract<ValidatedGitlabArgs, { kind: 'create_merge_request_comment' }>,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<MergeRequestForComment | Refusal> {
+  const read = await readMergeRequestForReview(
+    validated.project,
+    validated.merge_request_iid,
+    host,
+    token,
+    options,
+  );
+  if ('refused' in read) return read;
+  if (
+    read.sha !== validated.head_sha ||
+    read.refs.head_sha !== validated.head_sha ||
+    read.refs.base_sha !== validated.base_sha ||
+    read.refs.start_sha !== validated.start_sha
+  )
+    return { refused: 'the merge request changed since the review' };
+  return { commentUrl: read.url };
+}
+
+/** How far from the named line its text may stand. */
+const LINE_REACH = 20;
+const DIFFS_PER_PAGE = 30;
+
+/**
+ * The position of `line` in one file's diff, or why there is none. Hunks are
+ * walked by their own counts, so a hunk that ends early is a cut-off diff.
+ * Among the lines with the same text (trailing spaces aside) within
+ * `LINE_REACH` lines, the nearest one is taken. A text without a letter or a
+ * digit (`}`, an empty line) says too little: only the named line itself counts.
+ */
+export function locateDiffLine(
+  file: Record<string, unknown>,
+  line: ReviewLine,
+): LinePosition | { reason: string } {
+  const { old_path, new_path, diff } = file;
+  if (typeof old_path !== 'string' || typeof new_path !== 'string')
+    return { reason: 'GitLab answered an unusable diff for this file' };
+  if (isSensitiveGitlabPath(old_path) || isSensitiveGitlabPath(new_path))
+    return { reason: 'the diff of a sensitive file is not used' };
+  if (file.collapsed === true || file.too_large === true || typeof diff !== 'string' || !diff)
+    return { reason: 'GitLab does not show the diff of this file' };
+  const wanted = line.text.trimEnd();
+  const reach = /[\p{L}\p{N}]/u.test(wanted) ? LINE_REACH : 0;
+  const found: Array<{ distance: number; lines: Pick<LinePosition, 'old_line' | 'new_line'> }> = [];
+  let oldLine = 0;
+  let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const row of diff.split('\n')) {
+    if (oldLeft === 0 && newLeft === 0) {
+      const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+      if (hunk === null) continue;
+      oldLine = Number(hunk[1]);
+      oldLeft = Number(hunk[2] ?? 1);
+      newLine = Number(hunk[3]);
+      newLeft = Number(hunk[4] ?? 1);
+      continue;
+    }
+    const mark = row[0];
+    if (mark === '\\') continue;
+    const inOld = mark !== '+';
+    const inNew = mark !== '-';
+    if (
+      (mark !== '+' && mark !== '-' && mark !== ' ') ||
+      (inOld && oldLeft === 0) ||
+      (inNew && newLeft === 0)
+    )
+      break;
+    const at = line.side === 'new' ? (inNew ? newLine : null) : inOld ? oldLine : null;
+    if (at !== null && row.slice(1).trimEnd() === wanted) {
+      const distance = Math.abs(at - line.line);
+      if (distance <= reach)
+        found.push({
+          distance,
+          lines: {
+            ...(inOld ? { old_line: oldLine } : {}),
+            ...(inNew ? { new_line: newLine } : {}),
+          },
+        });
+    }
+    if (inOld) {
+      oldLine += 1;
+      oldLeft -= 1;
+    }
+    if (inNew) {
+      newLine += 1;
+      newLeft -= 1;
+    }
+  }
+  if (oldLeft > 0 || newLeft > 0) return { reason: 'the diff of this file is cut off' };
+  const [nearest, next] = found.sort((a, b) => a.distance - b.distance);
+  if (nearest === undefined)
+    return {
+      reason: reach
+        ? `no line with this text within ${reach} lines in the diff`
+        : 'the named line does not have this text in the diff, and a text without a letter or a digit is not looked for elsewhere',
+    };
+  if (next?.distance === nearest.distance)
+    return { reason: 'two lines with this text are equally near' };
+  return { old_path, new_path, ...nearest.lines };
+}
+
+/** What `locate_merge_request_lines` answers; `lines` in the order asked for. */
+export interface LocatedMergeRequest extends DiffRefs {
+  project_id: number;
+  web_url: string;
+  lines: Array<{ position: LinePosition } | { reason: string }>;
+}
+
+/**
+ * The merge request a review read, and where its lines are in GitLab's diff.
+ * Refused unless `head_sha` is still its head commit.
+ */
+export async function locateMergeRequestLines(
+  validated: Extract<ValidatedGitlabArgs, { kind: 'locate_merge_request_lines' }>,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<LocatedMergeRequest | Refusal> {
+  const { project, merge_request_iid, head_sha, lines } = validated;
+  const read = await readMergeRequestForReview(project, merge_request_iid, host, token, options);
+  if ('refused' in read) return read;
+  if (read.sha !== head_sha || read.refs.head_sha !== head_sha)
+    return { refused: 'the merge request has another head commit than the reviewed one' };
+  const files = new Map<ReviewLine, Record<string, unknown>>();
+  let missing = 'the file is not in the diff on this side';
+  for (let page = 1; files.size < lines.length; page += 1) {
+    const answer = await sendGitlabRequest(
+      buildGitlabRequest({
+        kind: 'get_merge_request_diffs',
+        project: String(read.projectId),
+        merge_request_iid,
+        page,
+        per_page: DIFFS_PER_PAGE,
+      }),
+      host,
+      token,
+      { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
+    );
+    let rows: unknown;
+    try {
+      rows = answer.status === 'completed' && !answer.truncated ? JSON.parse(answer.output) : null;
+    } catch {
+      rows = null;
+    }
+    if (!Array.isArray(rows)) {
+      missing = 'the diff could not be read whole';
+      break;
+    }
+    for (const line of lines) {
+      if (files.has(line)) continue;
+      const file = (rows as Array<Record<string, unknown> | null>).find(
+        (row) => row?.[line.side === 'new' ? 'new_path' : 'old_path'] === line.path,
+      );
+      if (file) files.set(line, file);
+    }
+    if (rows.length < DIFFS_PER_PAGE) break;
+  }
+  return {
+    project_id: read.projectId,
+    web_url: read.url,
+    ...read.refs,
+    lines: lines.map((line) => {
+      const file = files.get(line);
+      const located = file ? locateDiffLine(file, line) : { reason: missing };
+      return 'reason' in located ? located : { position: located };
+    }),
+  };
+}
+
+/** A created comment's answer with only its note ID and link; empty for anything else. */
+export function commentAnswer(output: string, mergeRequestUrl: string): string {
+  try {
+    const answer = JSON.parse(output) as { id?: unknown; notes?: Array<{ id?: unknown }> };
+    const id = Array.isArray(answer.notes) ? answer.notes[0]?.id : answer.id;
+    if (positiveId(id)) return JSON.stringify({ id, web_url: `${mergeRequestUrl}#note_${id}` });
+  } catch {
+    // Not JSON: no confirmed comment.
+  }
+  return '';
 }
 
 async function reviewerId(
@@ -2131,6 +2387,8 @@ function boundEntry(
       return pick(bounded, ['id', 'username', 'access_level', 'state', 'membership_state']);
     case 'reply_to_merge_request_discussion':
       return pick(bounded, ['id', 'noteable_iid', 'created_at']);
+    case 'create_merge_request_comment':
+      return pick(bounded, ['id', 'web_url']);
     case 'list_pipelines':
     case 'get_merge_request_pipelines':
       return pick(bounded, ['id', 'sha', 'ref', 'status', 'web_url', 'created_at', 'updated_at']);

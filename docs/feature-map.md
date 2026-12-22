@@ -259,6 +259,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** One reply in the comment's discussion with the pushed commit's link, the To-Do done, and the Slack status message edited; no Slack message of its own.
 - **Boundaries.** No stub or gateway scenario exists yet; live acceptance is BLOCKED until a gateway scenario on the test instance covers it. Only comments (not the description) and only To-Dos of the token's user are read, at most once a minute; no webhook.
 
+### Get a review as comments on the merge request
+
+- **Ask.** "Review this merge request: <link>", for one or several merge requests. Why did the bot not comment? Where are the points?
+- **Variants.** One or several merge requests on one card; **Start review**, a typed reply, another person's click, no answer; a comment on an added, removed or unchanged line, in a renamed file, or without a line; more than 10 points; a second request, **Try again** or a new push; a closed or merged merge request, one from a fork, one that changed during the review; a failed or unconfirmed comment; no time left; GitLab taken from the channel or the setting turned off while the card waits; a run that is stopped, killed or ends at a limit after its first comment.
+- **Entry point.** Mention the assistant in a channel with GitLab and ask for a review with the merge request's link. The model calls `confirm_review`, which shows a card with **Start review**.
+- **Source of truth.** [Review comments](gitlab.md#review-comments).
+- **Prerequisites.** `GITLAB_REVIEW_COMMENTS=on` and `CODING_PUBLISH=on` on the agent, `CODING_PUBLISH=on` on the tool runtime, a GitLab instance assigned to the channel whose token may comment.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/integrations/gitlab-review-comments.test.ts test/application/review-comments.test.ts test/application/presentation.test.ts test/application/deploy-continuation.test.ts test/application/coding-config.test.ts` covers the place of a line in a diff, both operations and their refusals in the runtime, the merge request URL, the card and its size, every outcome of a click and of a comment, one review per version, no comment sent twice in a run, the time limit, the notices and the setting. T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` covers another person's click. T3 `application` (`review-*`) runs it on PostgreSQL with a scripted model: who gets the tools, a review in a planning and in a coding thread, 25 points in three calls, a repeated point, a typed reply, a cold restart before the click, a run killed after its first comment and **Try again**, a run that continues after an update, a stop and an output limit. T3 `tools` (`gitlab-review-comment-*`) sends both kinds of comment through the built runtime image and the egress proxy, and checks every refusal.
+
+  **Live acceptance.** No stub or gateway scenario covers it: the harness sender is a bot and never gets the tools. Live acceptance is BLOCKED until the manual check under the [live test rules](live-test-rules.md) passes: a review with comments on an added, a removed and an unchanged line and in a renamed file, and questions about a merge request, which must show no card.
+
+- **Observable success.** Every point is a comment on the merge request, and Slack has a short summary with the link; the agent logs one `review_comment outcome=posted` line per comment.
+- **Boundaries.** Whether the model asks for the card only when someone wants a review, and which points it finds, needs a live check. The bot never resolves threads, approves or merges. [Rules](gitlab.md#review-comments)
+
 ### Get new comments on a task merge request in Slack
 
 - **Ask.** The requester wants to see new GitLab comments on a task MR in its thread without opening GitLab.

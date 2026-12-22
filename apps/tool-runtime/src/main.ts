@@ -51,7 +51,10 @@ import {
 import {
   buildGitlabRequest,
   cleanTraceText,
+  commentAnswer,
   decodeRepositoryFileOutput,
+  locateMergeRequestLines,
+  readMergeRequestForComment,
   readMergeRequestForReady,
   readMergeRequestForReply,
   readMergeRequestForStateChange,
@@ -59,6 +62,7 @@ import {
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
+  type MergeRequestForComment,
   type MergeRequestForReply,
   type MergeRequestForUpdate,
   type MergeRequestReadyChange,
@@ -1023,6 +1027,7 @@ export async function handleGitlab(
       | MergeRequestStateCheck
       | MergeRequestReadyChange
       | MergeRequestForReply
+      | MergeRequestForComment
       | undefined;
     const deadline = AbortSignal.timeout(timeoutMs);
     const shared = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -1064,6 +1069,35 @@ export async function handleGitlab(
         };
       current = read;
     }
+    if (validated.kind === 'locate_merge_request_lines') {
+      const located = await locateMergeRequestLines(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
+      if ('refused' in located) return refuse(located.refused);
+      return {
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(gitlabAnswerValue(validated, located)),
+        truncated: false,
+      };
+    }
+    if (validated.kind === 'create_merge_request_comment') {
+      // Without the joiners that keep an `@` from naming anyone, so they hide no credential.
+      const text = validated.body.replaceAll('\u2060', '');
+      if (redactHeldCredentials(text) !== text)
+        return refuse('merge request comment not sent: it holds a credential');
+      const read = await readMergeRequestForComment(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
+      if ('refused' in read) return refuse(`merge request comment not sent: ${read.refused}`);
+      current = read;
+    }
     if (
       validated.kind === 'mark_merge_request_ready' ||
       validated.kind === 'mark_merge_request_draft'
@@ -1101,6 +1135,8 @@ export async function handleGitlab(
         fetchImpl: gitlab.fetchImpl,
       },
     );
+    if (current && 'commentUrl' in current && outcome.status === 'completed')
+      outcome.output = commentAnswer(outcome.output, current.commentUrl);
   } catch {
     return refuse('GitLab request refused: outside the pinned API surface');
   }

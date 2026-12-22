@@ -74,6 +74,11 @@ export type CodingConfiguration =
        * comments on a task merge request, posted in the thread.
        */
       mrDigests: boolean;
+      /**
+       * `GITLAB_REVIEW_COMMENTS=on`: a review a person confirmed in Slack posts
+       * its points as comments on the merge request.
+       */
+      reviewComments: boolean;
     };
 
 export interface AgentConfiguration {
@@ -137,6 +142,9 @@ export function codingConfiguration(
   const mrDigests = choice(env, 'CODING_MR_DIGESTS', ['off', 'on'] as const, 'off');
   if (mrDigests === 'on' && mrStatus !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on');
+  const reviewComments = choice(env, 'GITLAB_REVIEW_COMMENTS', ['off', 'on'] as const, 'off');
+  if (reviewComments === 'on' && publish !== 'on')
+    throw new RuntimeConfigurationError('GITLAB_REVIEW_COMMENTS=on requires CODING_PUBLISH=on');
   const mrReviewers = reviewers(env);
   if (mrReviewers.length > 0 && mrDraft !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
@@ -166,6 +174,7 @@ export function codingConfiguration(
     mrStatus: mrStatus === 'on',
     mrMentions: mrMentions === 'on',
     mrDigests: mrDigests === 'on',
+    reviewComments: reviewComments === 'on',
   };
 }
 

@@ -222,20 +222,25 @@ unreleased.
 
 The model's tools are these reads only. It cannot comment, open or change
 issues or merge requests, merge, retry jobs, start pipelines, or change
-branches, tags, CI variables or project settings. The one exception is in
-sandbox mode with publication: the model may close and reopen the thread's
-own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
+branches, tags, CI variables or project settings. There are two exceptions,
+both in sandbox mode with publication: the model may close and reopen the
+thread's own task merge requests
+([below](#closing-and-reopening-a-task-merge-request)), and it may comment on
+the merge requests of a review that the requester started
+([below](#review-comments)).
 
 ### Publication writes
 
-The typed contract between the agent and the tool runtime is version 13. Deploy both from the same revision; the agent refuses a tool runtime with another
-version. Besides the reads, it has eight writes. Only the agent's publication
-step, its close and reopen tools, the pipeline watch and the
-[mention pass](#gitlab-mentions) call them. None is a
+The typed contract between the agent and the tool runtime is version 14. Deploy both from the same revision; the agent refuses a tool runtime with another
+version. Besides the reads, it has nine writes. Only the agent's publication
+step, its close and reopen tools, the pipeline watch, the
+[mention pass](#gitlab-mentions) and the
+[review comments](#review-comments) call them. None is a
 model tool or in the read catalog above, so no answer, Code Mode script or
 exploration can reach them; the model reaches `set_merge_request_state` only
 through `close_merge_request` and `reopen_merge_request`, whose targets come
-from the thread's publication records.
+from the thread's publication records, and `create_merge_request_comment` only
+through `comment_on_merge_request`, whose targets the requester confirmed.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
 publication supports, a chosen floor) and of 19.7, which adds the version
 check of an update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
@@ -255,6 +260,7 @@ passes and all publication items clear, or after a person accepts every proven t
 | `mark_merge_request_draft`          | `PUT /projects/:id/merge_requests/:iid` with the draft title and any `lock_version`                                                                                                     | The CLI runtime checks the task, numeric project, expected head and target branch. The publisher reads back the draft state before continuing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `mark_merge_request_ready`          | `PUT /projects/:id/merge_requests/:iid` with whichever of `title`, `reviewer_ids` and `description` change, and `lock_version` when GitLab answers one; no request when nothing changes | One merge request of a numeric project, for a task, the target branch it must still have, the expected head (`expected_sha`) and up to 5 reviewer usernames. An accepted target failure uses `accepted_failed_pipeline_id` for the description. A restoration after a refused push uses `restore: true`, the old head and no reviewers.                                                                                                                                                                                                                                                                                                                                              |
 | `reply_to_merge_request_discussion` | `POST /projects/:id/merge_requests/:iid/discussions/:discussion_id/notes` with only `body`                                                                                              | A numeric project, an IID and a discussion ID, with either a run's text (up to 8 000 characters, no control characters, no line that starts with `/`, so no quick action; a word joiner follows every `@` and every HTML entity of it, since GitLab decodes entities before it reads a name, so no one is notified) or one of the fixed refusals by name (`scope`, `access`, `authority`, `unavailable`), whose text is the runtime's own. The runtime first reads the merge request, as for an update, and sends a run's text only to an open task merge request from a `support-agent/` branch of the project itself. A fixed refusal goes to any merge request the token reaches. |
+| `create_merge_request_comment`      | `POST /projects/:id/merge_requests/:iid/discussions` with `body` and `position` for a code line, or `POST /projects/:id/merge_requests/:iid/notes` with only `body`                     | A numeric project, an IID, the three `diff_refs` commits of the reviewed version, a text under the rules of a mention reply but with at most 2 000 characters, and for a code line its paths and line numbers. The runtime first reads the merge request and refuses one that is not open, comes from a fork, or has another head commit or other `diff_refs` than the reviewed version, and a text that holds the instance's credential.                                                                                                                                                                                                                                            |
 | `mark_todo_done`                    | `POST /todos/:id/mark_as_done`                                                                                                                                                          | One To-Do of the token's own user, by its ID.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `upload_project_file`               | `POST /projects/:id/uploads` (one `file` form part)                                                                                                                                     | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -399,6 +405,67 @@ keeps that user; re-creating the token makes a new bot user with another
 username and none of the old one's To-Dos, so mentions of the old username
 are no longer read.
 
+#### Review comments
+
+With `GITLAB_REVIEW_COMMENTS=on` on the agent (off by default; needs
+`CODING_PUBLISH=on` on the agent and the tool runtime) a person can ask in
+Slack for a review of a merge request, and the points appear as comments in
+GitLab:
+
+1. The assistant shows a card with the merge requests and one button,
+   **Start review** (`confirm_review`). Only the requester's own click starts
+   the review. A typed reply or another person's click starts nothing. To
+   review something else, or nothing, answer in the thread.
+2. It reviews, then posts every verified point (`comment_on_merge_request`,
+   up to 10 comments per call, any number of calls), on the code line where one
+   fits, otherwise as a general note.
+3. Slack gets a short summary with the number of comments and a link. A point
+   that was not posted is in that answer, with the reason. So is a point whose
+   comment GitLab did not confirm, marked that it may already be on the merge
+   request. When GitLab comments do not work at all, all points are there.
+
+A comment on a code line opens a thread, which can block the merge until
+someone resolves it. The card says so.
+
+**Which runs have the tools.** A person's own request in a channel with a ready
+GitLab instance, also in a thread that has planned or coded. Bots, webhooks,
+schedules, follow-ups, read-only runs, Studio and Code Mode scripts never have
+them, and neither does a run that starts from a **Create MR** click, a
+confirmed plan's handoff or the early route to the planning model. A run whose
+card waits keeps the card's tool when the setting is turned off; the click then
+says that comments are off, and the points go to Slack.
+
+**What limits a comment.** Only merge requests on the card of the same run get
+comments, whatever the text of a merge request says. The tool finds each line
+in the diff by its text, at most 20 lines from the number the model gave
+(`locate_merge_request_lines`, a controller read, never a model tool). A text
+without a letter or a digit, such as `}` or an empty line, counts only at
+exactly that number. The tool checks all comments of a call first and posts
+none if one is refused, for example because its line is not in the diff or
+GitLab shows no diff for the file.
+
+**One review per version.** The first run that starts to comment on a merge
+request's head commit is the only one that can, even if its comments failed; a
+second request, **Try again** or a continuation posts nothing to the same
+commit. Two reviews that start in the same moment can both post: each looks for
+an earlier one before either has recorded its own. After a new push a new
+review can comment. A run never sends the same comment (the same text at the
+same place) to a version twice: right before each write it records the comment,
+and a repeated one is not written and comes back as `repeated`. A comment that
+GitLab did not confirm is reported as uncertain. If the run can't be checked
+between two comments, the rest is reported as not posted. No comment starts
+when less than 15 seconds are left before the time the run keeps for its
+answer.
+
+**After a stop.** A run that was stopped, interrupted or ended at a limit after
+its first comment says in its Slack notice that comments may already be on the
+merge request, by project and number (`group/project!7`; at most five, then
+`and N more`). The message of a run that continues after an agent update says
+so too.
+
+The agent logs one line per comment, without its text:
+`review_comment outcome=<posted|failed|uncertain> run_id=… project_id=… iid=… kind=<line|note>`.
+
 #### Closing and reopening a task merge request
 
 A state change goes only to the task's own merge request. Right before the
@@ -453,7 +520,7 @@ ID, username, access level and state only).
 The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
 `off`; any other value stops it at startup and fails
 `admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
-runtime refuses all eight writes before it contacts GitLab, and reads work
+runtime refuses all nine writes before it contacts GitLab, and reads work
 as before. Set the same value on the agent and on the tool runtime. The
 agent offers the `publish`, `close_merge_request` and `reopen_merge_request`
 tools only in `CODING_MODE=sandbox` with `CODING_PUBLISH=on`.

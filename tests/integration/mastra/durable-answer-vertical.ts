@@ -1,5 +1,6 @@
 import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
 import { mcpFixture, mcpPeer, mcpReply, mcpScenario } from './native-mcp-scenario.js';
+import { reviewPeer, reviewReply, reviewScenario } from './native-review-scenario.js';
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
 import { pdfWithPages } from '../../../apps/agent/test/pdf-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
@@ -219,7 +220,7 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSenders: phase.startsWith('mcp')
+        trustedBotSenders: /^(mcp|review)/.test(phase)
           ? [{ botId: 'BALERTS', channelIds: ['CDURABLE'] }]
           : [],
       },
@@ -252,6 +253,7 @@ function configuration() {
     ...(phase.startsWith('mcp')
       ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
       : {}),
+    ...(phase.startsWith('review') ? { crossPostWorkspaces: ['TDURABLE'] } : {}),
     ...(phase === 'skills' ? { skills: channelSkills, channelSkills: channelSkillLinks } : {}),
     toolInstances: [
       ...(phase.startsWith('mcp')
@@ -483,6 +485,12 @@ const peer = http.createServer(async (req, res) => {
   }
   if (req.url === '/gitlab') {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
+    if (phase.startsWith('review')) {
+      const reply = await reviewPeer(bytes);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(reply));
+      return;
+    }
     serviceCalls.push(JSON.parse(bytes));
     if (revokeOnRead) channelEnabled = false;
     res.setHeader('content-type', 'application/json');
@@ -587,6 +595,8 @@ const peer = http.createServer(async (req, res) => {
           : { project: 'synthetic/fixture' };
     content = [{ type: 'tool_use', id: 'length-step-' + gatewayCalls, name: tool, input }];
     reason = next === 'length' ? 'max_tokens' : 'tool_use';
+  } else if (phase.startsWith('review')) {
+    ({ content, reason } = reviewReply(body));
   } else if (phase.startsWith('mcp')) {
     content = await mcpReply(body);
     reason = content.some((part: any) => part.type === 'tool_use') ? 'tool_use' : 'end_turn';
@@ -1077,6 +1087,37 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         send: async () => ({ ts: `${baseTs}.190009` }),
       }
     : {}),
+  ...(phase.startsWith('review')
+    ? {
+        reviewComments: { url: `http://127.0.0.1:${port}`, token: 'synthetic-runtime' },
+        requestText: async () => 'Review this',
+        // The coding tools, only for the checks of planning and coding threads.
+        coding: {
+          version: 'review-fixture',
+          publish: false,
+          storageDir: `${root}/coding-store`,
+          prepare: async (args: { authorize(): Promise<void> }) =>
+            phaseAssignments ? codingContext(args) : undefined,
+          sandbox: new SandboxRuntime({
+            provider: () => {
+              throw new Error('test without provider');
+            },
+            log: stopLog,
+            commandTimeoutMs: 1000,
+          }),
+        },
+        ...(phase === 'review-cold' ? { send: nativeAgentSender(slack) } : {}),
+        crossPosts: {
+          prepare: async ({ text }) => ({
+            outcome: 'prepared' as const,
+            body: text,
+            footer: 'Shared from a thread.',
+            permalink: 'https://example.com/thread',
+          }),
+          send: async () => ({ outcome: 'uncertain' as const }),
+        },
+      }
+    : {}),
   ...(phase === 'boundary-busy' || phase === 'boundary-policy'
     ? {
         requestText: async (identity) =>
@@ -1345,7 +1386,9 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
       },
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
-    : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
+    : phase.startsWith('review')
+      ? { outputTokens: 256, maxSteps: 8, timeoutMs: 180000 }
+      : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
 };
 /**
  * Slack thread reads for the skills phase's web access checks, by thread
@@ -1537,6 +1580,26 @@ try {
       adapter,
       slackBytes,
       send: nativeAgentSender(slack),
+    });
+  } else if (phase.startsWith('review')) {
+    await reviewScenario({
+      root,
+      phase,
+      check,
+      service,
+      pool,
+      makeInput,
+      startAndWait,
+      slackBytes,
+      infos,
+      options: serviceOptions,
+      send: nativeAgentSender(slack),
+      assignGitlab: (value: boolean) => {
+        discoveryState.assigned = value;
+      },
+      assignPhases: (value: boolean) => {
+        phaseAssignments = value;
+      },
     });
   } else if (phase.startsWith('discovery')) {
     await discoveryScenario({

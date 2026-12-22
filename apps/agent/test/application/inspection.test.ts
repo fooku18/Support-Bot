@@ -186,7 +186,12 @@ describe('inert durable inspection', () => {
       'channel_schedules',
       'slack_cross_post',
       'mcp_call',
+      'confirm_review',
     ]);
+    step.suspendPayload.toolName = 'confirm_review';
+    expect((await readNativeRun(storage, runId)).suspended).toMatchObject({
+      tool: 'confirm_review',
+    });
     // Any other suspended tool is not a question.
     step.suspendPayload.toolName = 'exec';
     expect((await readNativeRun(storage, runId)).suspended).toBeUndefined();

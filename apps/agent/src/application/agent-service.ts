@@ -17,6 +17,8 @@ import { answerSteps } from '../mastra/agents/shared.js';
 import {
   CANCEL_NOTICE,
   noAnswerNotice,
+  REVIEW_COMMENTS,
+  reviewCommentsNotice,
   RETRY_HINT,
   transitionReply,
   STOPPED_NO_ANSWER,
@@ -162,6 +164,7 @@ import {
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
+import { commentOnMergeRequestTool, confirmReviewTool } from '../mastra/tools/review-comments.js';
 import { slackCrossPostTool } from '../mastra/tools/slack-cross-post.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
 import { startChannelRunPoller, stayingSilent } from './channel-runs.js';
@@ -1231,16 +1234,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     // Independent of the coding tools: a read-only run has none of them, and
     // the click it can offer starts another run.
-    const requesterTurn =
+    const ownTurn =
       !mention &&
       !stop &&
-      !r.accepted.phase &&
       !r.accepted.changeOf &&
       // Only the requester can press the button: a bot can't.
       !r.accepted.authorBotId &&
       !foreignPress(r.accepted) &&
       !followupId(r.accepted.eventId) &&
       !fixRunSlug(r.accepted.eventId);
+    const requesterTurn = ownTurn && !r.accepted.phase;
     const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
     const channelRuns = requesterTurn ? options.channelRuns : undefined;
     // A click is the requester's own; a `continue` reply can be anyone's.
@@ -1262,10 +1265,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // `mcp_call` where an expensive call can be approved: a person's own
     // request. Every other run keeps the plain refusal. It suspends, so it is a
     // direct tool; the searchable one gives way to it.
-    const approvableMcp =
-      requesterTurn && /^[UW][A-Z0-9]+$/.test(r.accepted.userId) && (binding || 'answer' in input)
-        ? options.mcp
-        : undefined;
+    const person = requesterTurn && /^[UW][A-Z0-9]+$/.test(r.accepted.userId);
+    const approvableMcp = person && (binding || 'answer' in input) ? options.mcp : undefined;
     const searchable = reads(false);
     if (approvableMcp) delete (searchable as Record<string, unknown>).mcp_call;
     const channelChange = (
@@ -1317,6 +1318,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? await readNativeRun(options.storage, r.run_id).then(({ suspended }) =>
             suspended?.toolCallId === input.toolCallId ? suspended : undefined,
           )
+        : undefined;
+    // The review tools: a person's own request in a channel with a ready GitLab,
+    // `GITLAB_REVIEW_COMMENTS=on`; also in a planning or coding thread, but not
+    // in a run the assistant handed the thread to by itself. A run whose card
+    // waits keeps `confirm_review`.
+    const assigned = binding?.catalog.gitlab && current.tools.find((t) => t.kind === 'gitlab');
+    const gitlab = assigned && assigned.host && { ...assigned, host: assigned.host.toLowerCase() };
+    const reviewOptions = {
+      runId: r.run_id,
+      requester: r.accepted.userId,
+      teamId: r.accepted.teamId,
+      db: options.pool,
+      guard,
+      deadlineAt: () => retryDeadline,
+      signal: signal.signal,
+      ...clicked,
+      log: (line: string) => options.log.info(line),
+      ...(options.reviewComments ? { runtime: options.reviewComments } : {}),
+      ...(gitlab ? { gitlab } : {}),
+    };
+    const reviews =
+      ownTurn &&
+      isRequesterId(r.accepted.userId, null) &&
+      !r.accepted.readOnly &&
+      options.reviewComments &&
+      gitlab &&
+      !(await handedOver(r))
+        ? { ...reviewOptions, runtime: options.reviewComments, gitlab }
         : undefined;
     const runtime = createNativeRuntime({
       canRetryLength: () =>
@@ -1451,6 +1480,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               }),
             }
           : {}),
+        ...(reviews || question?.tool === 'confirm_review'
+          ? { confirm_review: confirmReviewTool(reviewOptions) }
+          : {}),
+        ...(reviews ? { comment_on_merge_request: commentOnMergeRequestTool(reviews) } : {}),
         ...approvableMcp?.approvable(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard, {
           resuming: question?.tool === 'mcp_call',
           runId: r.run_id,
@@ -1873,6 +1906,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         : stopped
           ? noAnswerNotice({
               reason: result.cause === 'length' ? 'length' : ending.forced,
+              comments: reviewCommentsNotice(
+                (
+                  await options.pool.query<{ action: string }>(
+                    'SELECT action FROM native_agents.actions WHERE run_id=$1',
+                    [r.run_id],
+                  )
+                ).rows,
+              ),
               ...(result.cause === 'length'
                 ? {
                     publications: confirmedStopPublications(
@@ -4691,8 +4732,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ),
     );
   }
+  /** A plan's handoff or an early route started the run, or the run it continues after an update. */
+  async function handedOver(r: IdentityRow): Promise<boolean> {
+    let { eventId } = r.accepted;
+    for (let cut = continuedRun(eventId); cut !== null; cut = continuedRun(eventId)) {
+      const { rows } = await options.pool.query<{ event_id: string }>(
+        'SELECT event_id FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
+        [cut, r.task_key],
+      );
+      if (!rows[0]) return true;
+      eventId = rows[0].event_id;
+    }
+    return isHandoffEvent(eventId) || routedFrom(eventId) !== null;
+  }
   let recoveryPasses = 0;
-  async function continueRun(cut: IdentityRow, send: NativeAgentSender) {
+  async function continueRun(
+    cut: IdentityRow & { review_actions: string[] },
+    send: NativeAgentSender,
+  ) {
     const a = cut.accepted;
     const refuse = async (code: string) => {
       options.log.warn(`native continuation refused run_id=${cut.run_id} reason=${code}`);
@@ -4760,7 +4817,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       channel: a.channelId,
       rootTs: a.rootTs,
       requesterUserId: a.userId,
-      text: CONTINUATION_NOTICE,
+      text: [
+        CONTINUATION_NOTICE,
+        reviewCommentsNotice(cut.review_actions.map((action) => ({ action }))),
+      ]
+        .filter(Boolean)
+        .join(' '),
     }).catch((error: unknown) =>
       options.log.warn(
         `native continuation notice unconfirmed run_id=${cut.run_id} reason=${reason(error)}`,
@@ -4778,8 +4840,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
     recoveryPasses++;
-    const cut = await options.pool.query<IdentityRow>(
-      `SELECT r.* FROM native_agents.requests r
+    const cut = await options.pool.query<IdentityRow & { review_actions: string[] }>(
+      `SELECT r.*, ARRAY(SELECT a.action FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND a.action LIKE '${REVIEW_COMMENTS}%') AS review_actions
+         FROM native_agents.requests r
          JOIN native_agents.tasks t ON t.task_key=r.task_key AND t.owner=r.owner
          JOIN native_agents.actions p ON p.run_id=r.run_id AND p.action='${PREEMPTED}'
         WHERE p.created_at > now() - interval '6 hours'

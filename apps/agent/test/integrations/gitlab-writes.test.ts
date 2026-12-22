@@ -1095,7 +1095,7 @@ describe('the agent → tool runtime transport of a write', () => {
   });
 });
 
-describe('the operations of GitLab mentions (contract v13)', () => {
+describe('the operations of GitLab mentions (contract v14)', () => {
   const DISCUSSION = 'a1'.repeat(20);
   const reply = (fields: Record<string, unknown>) =>
     validateGitlabOperation('reply_to_merge_request_discussion', {

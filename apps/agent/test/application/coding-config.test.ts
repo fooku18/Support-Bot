@@ -232,6 +232,26 @@ const cases: Case[] = [
     refused: 'CODING_MR_DIGESTS must be one of off, on',
   },
   {
+    name: 'review comments with publish',
+    env: { ...sandbox, CODING_PUBLISH: 'on', GITLAB_REVIEW_COMMENTS: 'on' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'review comments without publish',
+    env: { ...sandbox, GITLAB_REVIEW_COMMENTS: 'on' },
+    refused: 'GITLAB_REVIEW_COMMENTS=on requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'review comments without coding',
+    env: { GITLAB_REVIEW_COMMENTS: 'on' },
+    refused: 'GITLAB_REVIEW_COMMENTS=on requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'an unknown review comments value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', GITLAB_REVIEW_COMMENTS: 'yes' },
+    refused: 'GITLAB_REVIEW_COMMENTS must be one of off, on',
+  },
+  {
     name: 'draft merge requests without publish',
     env: { ...sandbox, CODING_MR_DRAFT: 'on' },
     refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
@@ -552,6 +572,14 @@ describe('the coding switches', () => {
     expect(
       codingConfiguration({ ...status, CODING_MR_DIGESTS: 'on' }, { cli: true }),
     ).toMatchObject({ mrDigests: true });
+  });
+
+  it('reports the review comments: off by default, on when set', () => {
+    const publish = { ...service, ...sandbox, CODING_PUBLISH: 'on' };
+    expect(codingConfiguration(publish, { cli: true })).toMatchObject({ reviewComments: false });
+    expect(
+      codingConfiguration({ ...publish, GITLAB_REVIEW_COMMENTS: 'on' }, { cli: true }),
+    ).toMatchObject({ reviewComments: true });
   });
 
   it('reports the review: off by default, on under advise', () => {

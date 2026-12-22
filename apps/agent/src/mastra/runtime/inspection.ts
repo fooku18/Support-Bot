@@ -17,10 +17,11 @@ export const SUSPENDING_TOOLS: readonly string[] = [
   'channel_schedules',
   'slack_cross_post',
   'mcp_call',
+  'confirm_review',
 ];
 
 /** The suspended tools whose question names them (see `nativeSuspension`). */
-const NAMED_QUESTIONS = ['propose_plan', 'slack_cross_post', 'mcp_call'] as const;
+const NAMED_QUESTIONS = ['propose_plan', 'slack_cross_post', 'mcp_call', 'confirm_review'] as const;
 type NamedQuestion = (typeof NAMED_QUESTIONS)[number];
 
 /** Inert persisted inspection, including from a cold process. No Agent/runtime,
@@ -160,8 +161,8 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
       ...(options.length ? { options } : {}),
       ...(payload.toolCallSuspended.selectionMode === 'multi_select' ? { multiSelect: true } : {}),
       // Only a plan question (the adapter's explicit-mention confirmation
-      // answers nothing else) and the approval cards of a cross-post and an MCP
-      // call (delivered whole, never as a preview) name their tool, so an
+      // answers nothing else) and the approval cards of a cross-post, an MCP
+      // call and a review (delivered whole, never as a preview) name their tool, so an
       // `ask_user` projection is unchanged.
       ...((NAMED_QUESTIONS as readonly string[]).includes(payload.toolName)
         ? { tool: payload.toolName as NamedQuestion }

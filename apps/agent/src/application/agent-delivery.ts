@@ -1,4 +1,4 @@
-import { CANCEL_NOTICE, RETRY_HINT } from '../domain/delivery/replies.js';
+import { CANCEL_NOTICE, RETRY_HINT, reviewCommentsNotice } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
 import { digest, fail, notSent, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
@@ -107,6 +107,7 @@ function interruptionNotice(
   run: IdentityRow,
   receipts: Inspection['publications'],
   opening: string,
+  actions: Inspection['actions'],
   retry = false,
 ) {
   // A mention run's notice is its GitLab reply: it names each publication of
@@ -118,7 +119,7 @@ function interruptionNotice(
     );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
-  let notice = opening;
+  let notice = [opening, reviewCommentsNotice(actions)].filter(Boolean).join(' ');
   if (receipts?.some((receipt) => receipt.outcome === 'uncertain'))
     notice +=
       ' I can’t tell whether a merge request from this thread was published, so check GitLab before asking again. An admin has to clear this before I can publish in this thread again.';
@@ -136,12 +137,12 @@ function interruptionNotice(
 }
 
 /** The cards that show exactly what the requester approves with a button. */
-const APPROVAL_CARDS: readonly unknown[] = ['slack_cross_post', 'mcp_call'];
+const APPROVAL_CARDS: readonly unknown[] = ['slack_cross_post', 'mcp_call', 'confirm_review'];
 
 /**
  * A question's notice. An approval card is posted whole, never as a cut
  * preview: the tools keep theirs below Slack's limit (a cross-post message has
- * at most 2,000 characters, an MCP call's card 8,000).
+ * at most 2,000 characters, an MCP call's and a review's card 8,000).
  */
 function questionText(
   question: NonNullable<Inspection['suspended']>,
@@ -415,7 +416,15 @@ export function createNativeAgentDelivery(
             ? {
                 delivery: null,
                 suspended: undefined,
-                actions: [{ action: 'cancel' }],
+                actions: [
+                  { action: 'cancel' },
+                  ...(
+                    await options.pool.query<{ action: string }>(
+                      'SELECT action FROM native_agents.actions WHERE run_id=$1',
+                      [runId],
+                    )
+                  ).rows,
+                ],
                 active: false,
               }
             : await inspect(runId, actor, owner);
@@ -460,7 +469,7 @@ export function createNativeAgentDelivery(
                 ),
               )
             : cancelled
-              ? CANCEL_NOTICE
+              ? [CANCEL_NOTICE, reviewCommentsNotice(inspected.actions)].filter(Boolean).join(' ')
               : question
                 ? questionText(question, choices)
                 : interruptionNotice(
@@ -468,6 +477,7 @@ export function createNativeAgentDelivery(
                     r,
                     inspected.publications,
                     opening,
+                    inspected.actions,
                   );
           const action = mention
             ? MENTION_CANCEL_NOTICE
@@ -485,6 +495,7 @@ export function createNativeAgentDelivery(
                       r,
                       inspected.publications,
                       opening,
+                      inspected.actions,
                       retry,
                     ),
                   )

@@ -2044,54 +2044,69 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
-  it("resumes a cross-post card only on the requester's own Post click, never another person's", async () => {
-    const { interact, calls, responses, update, postEphemeral } = await setup();
-    // The agent's thread lookup refuses anyone but the requester.
-    const clicker = () =>
-      (calls.findLast((c) => c.path === '/agents/thread')?.body as { userId?: string }).userId;
-    responses.set('/agents/thread', () =>
-      clicker() === 'U1'
-        ? Response.json({
-            runId: QUESTION_RUN,
-            owner: 'owner',
-            autoReplies: false,
-            requester: true,
-            requesterId: 'U1',
-            question: 'call-1',
-          })
-        : Response.json({ error: 'thread_owner_required' }, { status: 409 }),
-    );
-    responses.set('/agents/resume', () => Response.json({ ok: true }));
-    const click = (user: string) =>
-      interact({
-        type: 'block_actions',
-        team: { id: 'T1' },
-        user: { id: user },
-        channel: { id: 'C1' },
-        container: { message_ts: '1792940000.000002', thread_ts: '1792940000.000001' },
-        message: {
-          thread_ts: '1792940000.000001',
-          text: 'Post this summary to #incidents?',
-          blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
-        },
-        actions: [
-          { action_id: `${QUESTION_ACTION}:0`, block_id: 'call-1', value: `${QUESTION_RUN}:Post` },
-        ],
-      });
-    await click('U2');
-    expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
-    expect(update).not.toHaveBeenCalled();
-    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        user: 'U2',
-        text: 'Only the person who asked can answer this question.',
-      }),
-    );
-    await click('U1');
-    expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
-      expect.objectContaining({ actor: 'U1', toolCallId: 'call-1', answer: 'Post', via: 'button' }),
-    ]);
-  });
+  it.each([
+    ['cross-post', 'Post', 'Post this summary to #incidents?'],
+    ['review', 'Start review', 'Start the review?'],
+  ])(
+    "resumes a %s card only on the requester's own %s click, never another person's",
+    async (_card, label, text) => {
+      const { interact, calls, responses, update, postEphemeral } = await setup();
+      // The agent's thread lookup refuses anyone but the requester.
+      const clicker = () =>
+        (calls.findLast((c) => c.path === '/agents/thread')?.body as { userId?: string }).userId;
+      responses.set('/agents/thread', () =>
+        clicker() === 'U1'
+          ? Response.json({
+              runId: QUESTION_RUN,
+              owner: 'owner',
+              autoReplies: false,
+              requester: true,
+              requesterId: 'U1',
+              question: 'call-1',
+            })
+          : Response.json({ error: 'thread_owner_required' }, { status: 409 }),
+      );
+      responses.set('/agents/resume', () => Response.json({ ok: true }));
+      const click = (user: string) =>
+        interact({
+          type: 'block_actions',
+          team: { id: 'T1' },
+          user: { id: user },
+          channel: { id: 'C1' },
+          container: { message_ts: '1792940000.000002', thread_ts: '1792940000.000001' },
+          message: {
+            thread_ts: '1792940000.000001',
+            text,
+            blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
+          },
+          actions: [
+            {
+              action_id: `${QUESTION_ACTION}:0`,
+              block_id: 'call-1',
+              value: `${QUESTION_RUN}:${label}`,
+            },
+          ],
+        });
+      await click('U2');
+      expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+      expect(update).not.toHaveBeenCalled();
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          user: 'U2',
+          text: 'Only the person who asked can answer this question.',
+        }),
+      );
+      await click('U1');
+      expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
+        expect.objectContaining({
+          actor: 'U1',
+          toolCallId: 'call-1',
+          answer: label,
+          via: 'button',
+        }),
+      ]);
+    },
+  );
 
   it('keeps the buttons until an answer is accepted, and takes one click at a time', async () => {
     const { interact, calls, responses, update, postEphemeral } = await setup();

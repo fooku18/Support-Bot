@@ -507,6 +507,10 @@ describe('native deployment conversion', () => {
       '${NATIVE_TEST_CODING_MR_STATUS:-off}',
     );
     expect(c.services['native-cli-runtime'].environment.CODING_MR_STATUS).toBeUndefined();
+    expect(c.services['native-answer'].environment.GITLAB_REVIEW_COMMENTS).toBe(
+      '${GITLAB_REVIEW_COMMENTS:-off}',
+    );
+    expect(c.services['native-cli-runtime'].environment.GITLAB_REVIEW_COMMENTS).toBeUndefined();
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);

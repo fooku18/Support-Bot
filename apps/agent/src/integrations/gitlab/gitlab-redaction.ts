@@ -605,6 +605,8 @@ const isIdentityKey = (key: string, operation: string) =>
   key.endsWith('_sha') ||
   // A branch answer names its branch in `name`.
   (key === 'name' && operation === 'list_branches') ||
+  // A review comment is placed with the exact paths of the diff.
+  ((key === 'old_path' || key === 'new_path') && operation === 'locate_merge_request_lines') ||
   // An upload answer's `url` and `markdown` carry its file name; the
   // normalizer accepts only `/uploads/<hex>/<file name>` and its link.
   ((key === 'url' || key === 'markdown') && operation === 'upload_project_file');

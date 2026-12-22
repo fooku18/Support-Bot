@@ -24,6 +24,29 @@ export function buildAnswerFooter(
   return stopped ? `⚠️ Stopped · *${model}*` : `✅ Done · *${model}*`;
 }
 
+/** Prefix of the action a run records before its first review comment on a merge request version. */
+export const REVIEW_COMMENTS = 'review-comments:';
+
+/** A notice names at most this many merge requests. */
+const NOTICE_MERGE_REQUESTS = 5;
+
+/** What a run's notice adds when the run may have left review comments in GitLab. */
+export function reviewCommentsNotice(actions: readonly { action: string }[]): string {
+  const merges = [
+    ...new Set(
+      // `review-comments:<GitLab instance>:<project path>!<IID>:<head SHA>`
+      actions.flatMap(({ action }) =>
+        action.startsWith(REVIEW_COMMENTS)
+          ? (/^[^:]+:(.+!\d+):[0-9a-f]+$/.exec(action.slice(REVIEW_COMMENTS.length))?.[1] ?? [])
+          : [],
+      ),
+    ),
+  ];
+  if (!merges.length) return '';
+  const more = merges.length - NOTICE_MERGE_REQUESTS;
+  return `Comments may already be on ${merges.slice(0, NOTICE_MERGE_REQUESTS).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+}
+
 /** The action that marks a run whose answer is the no-answer notice (stopped footer). */
 export const STOPPED_NO_ANSWER = 'stopped:no-answer';
 
@@ -42,12 +65,15 @@ export function noAnswerNotice({
   reason,
   maxSteps,
   publications,
+  comments,
 }: {
   reason: 'none' | 'step_limit' | 'deadline' | 'length';
   publications?: string[];
+  /** That the run may have left review comments in GitLab. */
+  comments?: string;
   maxSteps: number;
 }): string {
-  const notice =
+  const ended =
     reason === 'step_limit'
       ? `I used all ${maxSteps} steps before I could finish.`
       : reason === 'deadline'
@@ -55,6 +81,7 @@ export function noAnswerNotice({
         : reason === 'length'
           ? 'My answer hit the model’s output limit before I could finish.'
           : 'I stopped before writing an answer.';
+  const notice = [ended, comments].filter(Boolean).join(' ');
   return publications?.length
     ? [notice, 'Confirmed publications:', ...publications].join('\n')
     : notice;
