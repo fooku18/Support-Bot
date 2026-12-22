@@ -18,6 +18,7 @@ type Kind struct {
 	Changes    bool
 	Ends       bool
 	Unattended bool
+	Quiet      bool
 }
 
 var kinds = map[string]Kind{
@@ -25,6 +26,7 @@ var kinds = map[string]Kind{
 	Reply:    {Retry: true, Asks: true, Correct: true},
 	FollowUp: {Correct: true, Unattended: true},
 	Schedule: {Unattended: true},
+	Webhook:  {Unattended: true, Quiet: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }

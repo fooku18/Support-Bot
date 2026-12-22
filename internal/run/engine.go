@@ -315,6 +315,12 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
+	if j.kind().Quiet {
+		e.Log.Error("run ended without an answer; nothing is posted", "run", j.ID, "trigger", j.Origin, "why", notice)
+		r := j.Run
+		r.Outcome, j.State = outcome, stateDone
+		return e.close(ctx, r)
+	}
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
 	}

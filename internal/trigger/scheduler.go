@@ -24,6 +24,7 @@ type Scheduler struct {
 	DB       *db.DB
 	Guard    *access.Guard
 	Settings *settings.Store
+	Address  string
 	Start    func(conversation string)
 	Log      *slog.Logger
 	Now      func() time.Time
@@ -59,7 +60,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 func (s *Scheduler) Pass(ctx context.Context) (wait time.Duration, err error) {
 	later, err := s.followups(ctx)
-	if err := errors.Join(err, s.schedules(ctx)); err != nil {
+	if err := errors.Join(err, s.schedules(ctx), s.webhooks(ctx)); err != nil {
 		return 0, err
 	}
 	if later {

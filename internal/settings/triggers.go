@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"regexp"
@@ -43,9 +44,24 @@ type Trigger struct {
 	Zone         string     `db:"zone"`
 	NextRun      *time.Time `db:"next_run"`
 	CreatedAt    time.Time  `db:"created_at"`
+	Secret       string     `db:"-"`
 }
 
-const selectTriggers = "select id, team_id, channel_id, kind, name, instructions, creator, enabled, cron, zone, next_run, created_at from triggers"
+const selectTriggers = "select t.id, t.team_id, t.channel_id, t.kind, t.name, t.instructions, t.creator, t.enabled, t.cron, t.zone, t.next_run, t.created_at from triggers t"
+
+const HookPath = "/hooks/channel/"
+
+func (t Trigger) Path() string { return HookPath + t.ID + "." + t.Secret }
+
+func hash(secret string) []byte {
+	sum := sha256.Sum256([]byte(secret))
+	return sum[:]
+}
+
+func Hook(ctx context.Context, q db.Querier, id, secret string) (Trigger, error) {
+	return db.One[Trigger](ctx, q, selectTriggers+` join channels c on c.team_id = t.team_id and c.channel_id = t.channel_id
+		where t.id = $1 and t.secret = $2 and t.enabled and c.enabled for update of t`, id, hash(secret))
+}
 
 type Editor struct {
 	Actor  string
@@ -152,17 +168,22 @@ func (s *Store) AddTrigger(ctx context.Context, by Editor, team, channel, kind s
 	if err != nil {
 		return t, err
 	}
+	var secret []byte
+	if kind == Webhook {
+		t.Secret = random(32)
+		secret = hash(t.Secret)
+	}
 	err = s.changeTriggers(ctx, team, channel, func(tx pgx.Tx) error {
-		var there int
-		if err := tx.QueryRow(ctx, "select count(*) from triggers where team_id = $1 and channel_id = $2 and kind = $3", team, channel, kind).Scan(&there); err != nil {
+		var schedules int
+		if err := tx.QueryRow(ctx, "select count(*) from triggers where team_id = $1 and channel_id = $2 and kind = 'schedule'", team, channel).Scan(&schedules); err != nil {
 			return err
 		}
-		if there >= mostSchedules {
+		if kind == Schedule && schedules >= mostSchedules {
 			return conflict("A channel can have at most %d schedules.", mostSchedules)
 		}
-		if err := tx.QueryRow(ctx, `insert into triggers (id, team_id, channel_id, kind, name, instructions, creator, cron, zone, next_run)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning created_at`,
-			t.ID, team, channel, kind, t.Name, t.Instructions, t.Creator, t.Cron, t.Zone, t.NextRun).Scan(&t.CreatedAt); err != nil {
+		if err := tx.QueryRow(ctx, `insert into triggers (id, team_id, channel_id, kind, name, instructions, creator, cron, zone, next_run, secret)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning created_at`,
+			t.ID, team, channel, kind, t.Name, t.Instructions, t.Creator, t.Cron, t.Zone, t.NextRun, secret).Scan(&t.CreatedAt); err != nil {
 			return err
 		}
 		return Record(ctx, tx, by.Actor, kind+".create", target(team, channel), t.record())
@@ -199,7 +220,7 @@ func (s *Store) SwitchTrigger(ctx context.Context, by Editor, team, channel, id 
 		action := ".disable"
 		if on {
 			action = ".enable"
-			if t.NextRun == nil || t.NextRun.Before(s.Now()) {
+			if t.Kind == Schedule && (t.NextRun == nil || t.NextRun.Before(s.Now())) {
 				if err := t.plan(s.Now()); err != nil {
 					return err
 				}
@@ -229,7 +250,7 @@ func (s *Store) DeleteTrigger(ctx context.Context, by Editor, team, channel, id 
 func (s *Store) RunNow(ctx context.Context, by Editor, team, channel, id string) (Trigger, error) {
 	return s.changeTrigger(ctx, team, channel, id, func(tx pgx.Tx, t *Trigger) error {
 		now := s.Now()
-		tag, err := tx.Exec(ctx, "update triggers t set next_run = $2 from channels c where t.id = $1 and t.enabled and c.team_id = t.team_id and c.channel_id = t.channel_id and c.enabled", id, now)
+		tag, err := tx.Exec(ctx, "update triggers t set next_run = $2 from channels c where t.id = $1 and t.kind = 'schedule' and t.enabled and c.team_id = t.team_id and c.channel_id = t.channel_id and c.enabled", id, now)
 		if err != nil {
 			return err
 		}

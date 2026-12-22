@@ -224,8 +224,8 @@ func TestAChangeThatIsNotPossibleIsNotAsked(t *testing.T) {
 		return map[string]any{"action": "add", "name": name, "instructions": instructions, "cron": cron, "timezone": zone}
 	}
 	for want, input := range map[string]map[string]any{
-		"add needs a name, instructions, cron and timezone.":                    add("Alerts", " ", "0 9 * * *", "UTC"),
-		"edit needs a new name, instructions, cron or timezone.":                {"action": "edit", "id": one.ID},
+		"The schedule instructions must not be empty.":                          add("Alerts", " ", "0 9 * * *", "UTC"),
+		"This would change nothing.":                                            {"action": "edit", "id": one.ID},
 		"switch needs enabled.":                                                 {"action": "switch", "id": one.ID},
 		"No schedule with ID other in this channel.":                            {"action": "delete", "id": "other"},
 		"Runs must be at least one hour apart.":                                 add("Alerts", "x", "*/10 * * * *", "UTC"),

@@ -53,7 +53,7 @@ func offer(box *tool.Toolbox, timer *trigger.Scheduler) run.Offer {
 			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == progress.Checklist })
 		}
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
-		offered.Tools = append(offered.Tools, timer.FollowUp(), timer.Schedules())
+		offered.Tools = append(offered.Tools, timer.Tools()...)
 		return offered, err
 	}
 }

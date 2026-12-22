@@ -44,7 +44,7 @@ func New(t testing.TB) *House {
 		if r.Unattended() {
 			return nil
 		}
-		return []tool.Tool{h.Timer.FollowUp(), h.Timer.Schedules()}
+		return h.Timer.Tools()
 	}
 	h.Start()
 	return h
@@ -76,7 +76,8 @@ func (h *House) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(h.DB)
 	h.People = slackapi.NewPeople(h.Clock.Now)
-	h.Timer = trigger.New(trigger.Scheduler{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Log: h.Log, Now: h.Clock.Now})
+	h.Timer = trigger.New(trigger.Scheduler{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Address: "https://lumi.example.com", Log: h.Log, Now: h.Clock.Now})
+	h.Settings.Timed = h.Timer.Poke
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
 		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h,

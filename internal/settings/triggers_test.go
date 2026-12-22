@@ -245,3 +245,79 @@ func TestWhatIsNoSchedule(t *testing.T) {
 	b.must(err)
 	b.equal("after what was refused", again, all)
 }
+
+func TestAWebhookKeepsItsAddress(t *testing.T) {
+	spec.Covers(t, "HOK-6", "HOK-8", "HOK-14", "HOK-17")
+	b, _, _ := timed(t)
+	words := func(name, instructions string) settings.TriggerEdit {
+		return settings.TriggerEdit{Name: &name, Instructions: &instructions}
+	}
+	add := func(e settings.TriggerEdit) (settings.Trigger, error) {
+		return b.AddTrigger(t.Context(), settings.SlackMember(team, other), team, channel, settings.Webhook, e)
+	}
+	for want, e := range map[string]settings.TriggerEdit{
+		"The webhook name must not be empty.":                        words("", "x"),
+		"The webhook name must be 80 characters or fewer.":           words(strings.Repeat("ä", 81), "x"),
+		"The webhook name must be one line.":                         words("a\nb", "x"),
+		"The webhook instructions must not be empty.":                words("x", " "),
+		"The webhook instructions must be 4000 characters or fewer.": words("x", strings.Repeat("ä", 4001)),
+	} {
+		_, err := add(e)
+		b.refused(err, want)
+	}
+	one, err := add(words("Builds", "Name the job."))
+	b.must(err)
+	for range 11 {
+		_, err := add(words("Others", "x"))
+		b.must(err)
+	}
+	answers := func(want bool) {
+		t.Helper()
+		_, err := settings.Hook(t.Context(), b.db, one.ID, one.Secret)
+		if (err == nil) != want {
+			t.Errorf("the address answers: %v", err)
+		}
+	}
+	answers(true)
+	moved, err := b.EditTrigger(t.Context(), page, team, channel, one.ID, settings.TriggerEdit{Name: new("Failed builds")})
+	b.must(err)
+	b.equal("the creator after a new name", moved.Creator, other)
+	moved, err = b.EditTrigger(t.Context(), settings.SlackMember(team, member), team, channel, one.ID, settings.TriggerEdit{Instructions: new("Name them.")})
+	b.must(err)
+	b.equal("the creator after new instructions", moved.Creator, member)
+	answers(true)
+	_, err = b.EditTrigger(t.Context(), page, team, channel, one.ID, settings.TriggerEdit{Name: new(" ")})
+	b.refused(err, "The webhook name must not be empty.")
+	_, err = b.RunNow(t.Context(), page, team, channel, one.ID)
+	b.refused(err, "Turn the schedule")
+	_, err = b.SwitchTrigger(t.Context(), page, team, channel, one.ID, false)
+	b.must(err)
+	answers(false)
+	_, err = b.SwitchTrigger(t.Context(), page, team, channel, one.ID, true)
+	b.must(err)
+	answers(true)
+	_, err = b.DeleteTrigger(t.Context(), page, team, channel, one.ID)
+	b.must(err)
+	answers(false)
+	b.must(b.ResetChannel(t.Context(), admin, team, channel))
+	all, err := b.Changes(t.Context(), 7)
+	b.must(err)
+	var actions []string
+	for _, c := range all {
+		actions = append(actions, c.Action)
+		if strings.Contains(string(c.Detail), one.Secret) || strings.Contains(string(c.Detail), "cron") {
+			t.Errorf("%s records %s", c.Action, c.Detail)
+		}
+	}
+	b.equal("actions", actions, []string{"channel.delete", "webhook.delete", "webhook.enable", "webhook.disable", "webhook.update", "webhook.update", "webhook.create"})
+	var update struct {
+		Creator, Instructions string
+		Previous              struct{ Creator, Instructions string }
+	}
+	b.must(json.Unmarshal(all[4].Detail, &update))
+	b.equal("the update", []string{update.Creator, update.Instructions, update.Previous.Creator, update.Previous.Instructions}, []string{member, "Name them.", other, "Name the job."})
+	var gone struct{ Webhooks []map[string]string }
+	b.must(json.Unmarshal(all[0].Detail, &gone))
+	b.equal("what the channel had", len(gone.Webhooks), 11)
+	b.equal("one of them", gone.Webhooks[0]["name"]+" "+gone.Webhooks[0]["instructions"]+" "+gone.Webhooks[0]["creator"], "Others x "+other)
+}

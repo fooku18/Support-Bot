@@ -212,6 +212,12 @@ conversation is named by its event key, it keeps the name and the instructions t
 trigger had when it started, and its answer is a new message in the channel. At
 most four of them work at a time, besides the limit for all runs.
 
+`Scheduler.Hooks` is the HTTP handler for everything under `/hooks/`. It stores a
+delivery as a queued run and answers; `Pass` wakes what is queued, so a delivery
+may also reach a process that waits for its turn to work. Only `AddTrigger` returns
+the secret of a webhook (`Trigger.Path`), the database has its hash, and `redact`
+knows the shape of the address.
+
 A tool that changes something only after a click compares `Answer.Pressed`: a
 typed answer has the same text, but the model could have been told to expect it.
 

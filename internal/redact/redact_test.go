@@ -105,6 +105,7 @@ func TestSecretsAreHidden(t *testing.T) {
 		{`token = os.getenv("API_TOKEN", "fake0fallback0value")`, "token = [redacted]"},
 		{"clone https://0123456789abcdef0123@example.com/g/p.git", "clone https://[redacted]@example.com/g/p.git"},
 		{"post to https://hooks.slack.com/services/T0123456789/B0123456789/fake", "post to https://hooks.slack.com/services/[redacted]"},
+		{"post to https://lumi.example.com/hooks/channel/0123456789ab." + strings.Repeat("x", 43), "post to https://lumi.example.com/hooks/channel/0123456789ab.[redacted]"},
 		{"user=x password=letters, host=y", "user=x password=[redacted], host=y"},
 		{"db.password=only.letters", "db.password=[redacted]"},
 		{`password: str = "fake0value"`, `password: str = "[redacted]"`},

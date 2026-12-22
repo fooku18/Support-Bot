@@ -115,3 +115,21 @@ only those projects is the safest. The names and descriptions of the projects in
 Optimizely are what the model chooses by.
 
 The server needs HTTPS to `api.optimizely.com`.
+
+## Webhooks
+
+A webhook lets another system wake the bot in a channel. Set `ADMIN_PUBLIC_URL` to
+the public address of the server, such as `https://lumi.example.com`, without a
+path. Without it there are no webhooks.
+
+- The server speaks HTTP on `LISTEN`, so a proxy with a certificate stands in front
+  of it. It must pass `/hooks/` on and set `X-Forwarded-Proto: https` itself, never
+  the one of the sender: deliveries without it get a 403.
+- The address of a webhook holds its secret. Keep the path out of the access log of
+  the proxy. Whoever has the address can wake the bot; a new webhook replaces one
+  that has leaked.
+- 202 means that the delivery is stored and will run. A sender should repeat it after
+  a 429 or 503, with the same `Idempotency-Key`, `Webhook-Id` or
+  `X-GitHub-Delivery`, so that it never runs twice.
+- When a run fails, the channel reads nothing. Look for `nothing is posted` in the log;
+  the line has the ID of the webhook.

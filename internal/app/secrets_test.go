@@ -45,6 +45,7 @@ func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
 		}
 	}
 	env["DATABASE_URL"] = "postgres://lumi:looks-harmless@db.example.com/lumi"
+	env["ADMIN_PUBLIC_URL"] = "https://lumi.example.com"
 	c, err := ReadConfig(func(name string) string { return env[name] }, nil)
 	if err != nil {
 		t.Fatal(err)

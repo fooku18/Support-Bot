@@ -80,20 +80,20 @@
   "SCH-14": {
     "break": "the requester is asked to apply a change that is not possible",
     "file": "internal/trigger/manage.go",
-    "old": "if c.Action == \"add\" || c.Action == \"edit\" {",
-    "new": "if c.Action == \"\" {"
+    "old": "after, err := now.Edited(by, c.edit(), m.settings.Now())\n\t\tif err != nil {",
+    "new": "after, err := now.Edited(by, c.edit(), m.settings.Now())\n\t\tif err != nil && c.Action == \"\" {"
   },
   "SCH-15": {
     "break": "an eleventh schedule is taken",
     "file": "internal/settings/triggers.go",
-    "old": "there >= mostSchedules",
-    "new": "there > mostSchedules"
+    "old": "schedules >= mostSchedules",
+    "new": "schedules > mostSchedules"
   },
   "SCH-16": {
     "break": "the thread takes instructions that its question cannot show whole",
     "file": "internal/trigger/manage.go",
-    "old": "mostInAsk       = 2500",
-    "new": "mostInAsk       = 4000"
+    "old": "mostInAsk    = 2500",
+    "new": "mostInAsk    = 4000"
   },
   "SCH-17": {
     "break": "runs of schedules take the places of people's requests",
