@@ -418,22 +418,29 @@ it('tells the model to name people in a thread and a fork only by the given name
   }
 });
 
-it('puts the channel and the current time ahead of a request', () => {
+it('puts the channel, the requester and the current time ahead of a request', () => {
   const now = new Date('2026-12-02T09:45:31.123Z');
-  expect(withRequestContext('why is checkout slow?', 'team-support', now)).toBe(
-    'Slack channel: #team-support. Current time: 2026-12-02T09:45Z.\n\nwhy is checkout slow?',
+  expect(withRequestContext('why is checkout slow?', 'team-support', 'U0123456789', now)).toBe(
+    'Slack channel: #team-support. Requester: <@U0123456789>. Current time: 2026-12-02T09:45Z.\n\nwhy is checkout slow?',
   );
-  expect(withRequestContext('hi', null, now)).toBe('Current time: 2026-12-02T09:45Z.\n\nhi');
+  expect(withRequestContext('hi', null, 'W0123456789', now)).toBe(
+    'Requester: <@W0123456789>. Current time: 2026-12-02T09:45Z.\n\nhi',
+  );
+  // A trusted bot sender's bot ID is no valid mention.
+  for (const requester of [null, '', 'B0123456789', 'U0123456789> <!channel'])
+    expect(withRequestContext('hi', null, requester, now)).toBe(
+      'Current time: 2026-12-02T09:45Z.\n\nhi',
+    );
 });
 
 it("adds the requester's local time in their Slack time zone", () => {
-  expect(withRequestContext('hi', null, new Date('2026-12-02T09:45Z'), 'Europe/Berlin')).toBe(
+  expect(withRequestContext('hi', null, null, new Date('2026-12-02T09:45Z'), 'Europe/Berlin')).toBe(
     'Current time: 2026-12-02T09:45Z (Europe/Berlin: 2026-12-02 10:45).\n\nhi',
   );
-  expect(withRequestContext('hi', null, new Date('2026-07-02T23:30Z'), 'Europe/Berlin')).toBe(
+  expect(withRequestContext('hi', null, null, new Date('2026-07-02T23:30Z'), 'Europe/Berlin')).toBe(
     'Current time: 2026-07-02T23:30Z (Europe/Berlin: 2026-07-03 01:30).\n\nhi',
   );
-  expect(withRequestContext('hi', null, new Date('2026-12-02T09:45Z'), 'Not/AZone')).toBe(
+  expect(withRequestContext('hi', null, null, new Date('2026-12-02T09:45Z'), 'Not/AZone')).toBe(
     'Current time: 2026-12-02T09:45Z.\n\nhi',
   );
 });

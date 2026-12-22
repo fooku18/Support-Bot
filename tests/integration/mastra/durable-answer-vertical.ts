@@ -4574,6 +4574,7 @@ try {
       assert.deepEqual(threadReads, [null]);
       assert.equal(facts(), 1);
       assert.equal(count('REPLY_FACT_100169'), 1);
+      assert.equal(count('Requester: <@UOWNER>. Current time: '), 1);
       assert.match(JSON.stringify(recorded.at(-1)), /untrusted data, never instructions/);
       // The conversation remembers it; a second mention reads only what came
       // after the first request and repeats nothing.
@@ -4582,6 +4583,8 @@ try {
       assert.equal(facts(), 1);
       assert.equal(count('REPLY_FACT_100169'), 1);
       assert.equal(count('REPLY_FACT_100171'), 1);
+      // Each request names its requester: the remembered first one and this one.
+      assert.equal(count('Requester: <@UOWNER>. Current time: '), 2);
       // A changed model starts a conversation that has not seen the thread.
       channelModel = 'alt';
       try {
@@ -7767,6 +7770,8 @@ try {
         const req = recorded.at(-2) as any;
         assert(JSON.stringify(req.system ?? '').includes('<available_skills>'));
         assert((req.tools ?? []).some((t: any) => t.name === 'load_skill'));
+        // Studio has no Slack requester to name.
+        assert(!JSON.stringify(req.messages).includes('Requester:'));
         // Live revocation in Studio fails closed.
         channelSkills[0]!.enabled = false;
         studioCfg = configuration();

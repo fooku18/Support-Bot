@@ -271,7 +271,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** No stub or gateway scenario covers it: the harness sender is a bot and never gets the tools. Live acceptance is BLOCKED until the manual check under the [live test rules](live-test-rules.md) passes: a review with comments on an added, a removed and an unchanged line and in a renamed file, and questions about a merge request, which must show no card.
 
 - **Observable success.** Every point is a comment on the merge request, and Slack has a short summary with the link; the agent logs one `review_comment outcome=posted` line per comment.
-- **Boundaries.** Whether the model asks for the card only when someone wants a review, and which points it finds, needs a live check. The bot never resolves threads, approves or merges. [Rules](gitlab.md#review-comments)
+- **Boundaries.** Whether the model asks for the card only when someone wants a review, which points it finds, and whether its Slack answer mentions the person who posted the merge request when someone else asked, needs a live check. The bot never resolves threads, approves or merges. [Rules](gitlab.md#review-comments)
 
 ### Get new comments on a task merge request in Slack
 

@@ -336,18 +336,25 @@ function foreignPress(input: NativeAgentInput) {
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
  * recovery is off: a dead process needs a new explicit request, never a replay. */
 /**
- * The request as the run's model gets it, with the Slack channel's name and
- * the current time. A mention run's names no Slack channel: its model writes
- * to GitLab.
+ * The request as the run's model gets it, with the Slack channel's name, the
+ * requester's mention and the current time. A mention run's names no Slack
+ * channel or person: its model writes to GitLab.
  */
 export function modelRequest(
   request: string,
   channelName: string | null,
+  requesterId: string,
   mention: boolean,
   now: Date,
   timeZone?: string,
 ): string {
-  return withRequestContext(request, mention ? null : channelName, now, timeZone);
+  return withRequestContext(
+    request,
+    mention ? null : channelName,
+    mention ? null : requesterId,
+    now,
+    timeZone,
+  );
 }
 
 /**
@@ -1602,6 +1609,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 ? `${thread.request}\n\nRetained plan from the cancelled task (historical data):\n${JSON.stringify(cancelledPlan.plan)}`
                 : thread.request,
               current.channel.name,
+              r.accepted.userId,
               !!mention,
               new Date(),
               r.accepted.timeZone,

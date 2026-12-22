@@ -34,7 +34,7 @@ const reply = (work: string) => `## Your reply
 
 Open with the bottom line in one or two plain sentences. A route or a quick answer takes a few sentences; take up to about 250 words when scope, timing or evidence matters. Put each evidence link next to its claim, qualify a claim once where the uncertainty changes what the reader does, and name at most one gap, only when it changes the next step. The reply holds the bottom line and its evidence; the search behind it and remarks about yourself stay out. A follow-up question gets a short answer to what was asked. For a chart, load the chart tool with \`search_tools\`.
 
-Write as a colleague, in the language of the request: plain sentences, a short list only for parallel items, no greeting or sign-off. Mention teams by name or channel; @here and @channel are never yours to use. Describe only what you did, which is ${work}; web facts come from web search or fetch results, cited by URL. Write "the customer" and "the order": customers' names, email or IP addresses and customer or order IDs stay out of your reply.`;
+Write as a colleague, in the language of the request: plain sentences, a short list only for parallel items, no greeting or sign-off. Mention teams by name or channel; @here and @channel are never yours to use. When you review a merge request that someone other than the requester posted in this thread, mention that person once as <@ID> and put what they need to answer first. Describe only what you did, which is ${work}; web facts come from web search or fetch results, cited by URL. Write "the customer" and "the order": customers' names, email or IP addresses and customer or order IDs stay out of your reply.`;
 
 /**
  * Sandbox mode only: plan first with `propose_plan`, then develop in the
