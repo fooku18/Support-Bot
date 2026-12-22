@@ -82,7 +82,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	} else {
 		log.Warn("ADMIN_PUBLIC_URL is not set; webhooks are off")
 	}
-	web := &http.Server{Handler: routes, ReadHeaderTimeout: 10 * time.Second}
+	web := &http.Server{Handler: routes, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go web.Serve(listener)
 	defer web.Close()
 	log.Info("listening", "address", listener.Addr().String())

@@ -25,7 +25,7 @@ instructions of the webhook say with it.
 - **HOK-14** A change that is not possible is refused with the reason, and nothing changes.
 
 ## Limits
-- **HOK-15** A delivery has at most 64 KiB; a larger one is answered with 413.
+- **HOK-15** A delivery has at most 64 KiB; a larger one is answered with 413. It has 30 seconds to arrive, and so has every other request under `/hooks/`, so that nobody holds connections open.
 - **HOK-16** A webhook takes 30 deliveries in an hour, and at most 20 of its deliveries wait at the same time, 100 of all webhooks. More are answered with 429.
 - **HOK-17** Name and instructions have the limits of SCH-16.
 

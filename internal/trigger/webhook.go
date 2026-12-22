@@ -57,6 +57,7 @@ var (
 func (s *Scheduler) Hooks() http.Handler { return http.HandlerFunc(s.answer) }
 
 func (s *Scheduler) answer(w http.ResponseWriter, r *http.Request) {
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTime))
 	err := s.receive(w, r)
 	why, refused := errors.AsType[*refusal](err)
 	if err != nil && !refused {
@@ -84,7 +85,6 @@ func (s *Scheduler) receive(w http.ResponseWriter, r *http.Request) error {
 	if _, err := hook(r.Context(), s.DB, address); err != nil {
 		return err
 	}
-	http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTime))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mostBody))
 	if _, over := errors.AsType[*http.MaxBytesError](err); over {
 		return tooLarge

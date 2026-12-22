@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"lumi/e2e/fakemodel"
@@ -274,6 +276,34 @@ func TestTheLimitsOfDeliveries(t *testing.T) {
 	}
 	busy.what = "the 101st of all"
 	busy.of(deliver(h, "POST", hooked(h, "Last", "x").Path(), "x"))
+}
+
+type timed struct {
+	*httptest.ResponseRecorder
+	until time.Time
+}
+
+func (c *timed) SetReadDeadline(until time.Time) error {
+	c.until = until
+	return nil
+}
+
+func TestASenderThatNeverFinishes(t *testing.T) {
+	spec.Covers(t, "HOK-15")
+	h := house.New(t)
+	one := hooked(h, "Builds", "x")
+	for what, c := range map[string][2]string{"a webhook": {one.Path(), "https"}, "an unknown address": {"/hooks/other", "https"}, "over HTTP": {one.Path(), "http"}} {
+		r := httptest.NewRequest("POST", "http://lumi.example.com"+c[0], iotest.ErrReader(os.ErrDeadlineExceeded))
+		r.Header.Set("X-Forwarded-Proto", c[1])
+		w := &timed{ResponseRecorder: httptest.NewRecorder()}
+		h.Timer.Hooks().ServeHTTP(w, r)
+		if left := time.Until(w.until); w.Code < 400 || left <= 0 || left > 30*time.Second {
+			t.Errorf("%s: %d with %s left", what, w.Code, left)
+		}
+	}
+	if n := delivered(h); n != 0 {
+		t.Errorf("%d runs", n)
+	}
 }
 
 func TestAWebhookFromAThread(t *testing.T) {
