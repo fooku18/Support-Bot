@@ -81,5 +81,5 @@ func (u *UI) installed(v *visit) error {
 	if v.Session.Key != nil {
 		return v.done(workspaces, text)
 	}
-	return v.show("message", page{Title: "Installed", Data: text + " An administrator chooses the channels now."})
+	return v.show("message", page{Title: "Installed", Data: text + " Invite it to a channel with /invite, and it answers there."})
 }

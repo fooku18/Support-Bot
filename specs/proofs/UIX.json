@@ -244,5 +244,11 @@
     "file": "internal/ui/directory.go",
     "old": "keepList      = 10 * time.Minute",
     "new": "keepList      = time.Minute"
+  },
+  "UIX-42": {
+    "break": "a member gives a shared channel a tool by sending the form without the page",
+    "file": "internal/ui/channel.go",
+    "old": "if !v.MayChooseTools(channel) {",
+    "new": "if !v.MayChooseTools(channel) && len(v.PostForm) == 0 {"
   }
 }

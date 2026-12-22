@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -144,6 +145,8 @@ type toolChoice struct {
 	Problem          string
 }
 
+func (v *visit) MayChooseTools(c settings.Channel) bool { return v.Session.Admin || !c.Shared }
+
 func (u *UI) channelTools(v *visit) error {
 	return u.showChannel(v, "tools", func(p *channelPage) error {
 		all, err := u.Settings.Connections(v.Context(), v.Workspace.TeamID)
@@ -184,6 +187,13 @@ func (u *UI) toolChoices(v *visit, all []settings.Connection, channel string) []
 }
 
 func (u *UI) saveChannelTools(v *visit) error {
+	channel, err := u.Settings.Channel(v.Context(), v.Workspace.TeamID, v.PathValue("channel"))
+	if err != nil {
+		return err
+	}
+	if !v.MayChooseTools(channel) {
+		return &refusal{http.StatusForbidden, "This channel is shared beyond the workspace. Only an administrator changes its tools."}
+	}
 	changed := map[string]string{}
 	for field := range v.PostForm {
 		kind, shown := strings.CutPrefix(field, "was_")

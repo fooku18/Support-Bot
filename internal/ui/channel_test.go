@@ -187,6 +187,28 @@ func TestAChannelSharedWithOthersWaits(t *testing.T) {
 	lacks(t, "the page", p.text(), "Waits for an administrator")
 }
 
+func TestOnlyAnAdministratorChoosesToolsWhereOthersRead(t *testing.T) {
+	spec.Covers(t, "UIX-42")
+	s := open(t)
+	one := s.forge("One")
+	s.Slack.SetShared(rig.Channel, true)
+	b, chief := s.signedIn(worker), s.signedIn(boss)
+	chief.send(http.MethodPost, alerts, url.Values{"enabled": {"false"}})
+	chief.send(http.MethodPost, alerts, url.Values{"enabled": {"true"}})
+	page := b.open(alerts + "/tools")
+	has(t, "the page of a member", page.text(), "only an administrator changes the tools")
+	if _, _, err := page.form("Save changes"); err == nil {
+		t.Error("the page offers a member to save")
+	}
+	if p := b.send(http.MethodPost, alerts+"/tools", url.Values{"was_forge": {""}, "kind_forge": {one.ID}}); p.Status != http.StatusForbidden || len(s.assigned()) != 0 {
+		t.Errorf("a member gives people outside a tool: %d %v", p.Status, s.assigned())
+	}
+	chief.submit(chief.open(alerts+"/tools"), "Save changes", "kind_forge", one.ID)
+	if got := s.assigned(); got["forge"] != "One" {
+		t.Errorf("an administrator chose %v", got)
+	}
+}
+
 func TestMarkingAndResettingAChannel(t *testing.T) {
 	spec.Covers(t, "UIX-35", "UIX-9")
 	s := open(t)

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,6 +32,8 @@ type Pages struct {
 	SlackSecret   string
 }
 
+var domain = regexp.MustCompile(`^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+$`)
+
 func origin(address string) bool {
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme == "https" && u.Host != "" && address == "https://"+u.Host
@@ -49,6 +52,9 @@ func (p *Pages) problems() []error {
 	}
 	if p.Issuer != "" && !strings.HasPrefix(p.Issuer, "https://") {
 		wrong("ADMIN_OIDC_ISSUER must be an https address")
+	}
+	if all := p.domains(); p.Domains != "" && (len(all) == 0 || slices.ContainsFunc(all, func(d string) bool { return !domain.MatchString(d) })) {
+		wrong("ADMIN_OIDC_EMAIL_DOMAINS must be domains such as example.com, separated by commas")
 	}
 	switch {
 	case p.PasswordLogin != "true" && p.PasswordLogin != "false":

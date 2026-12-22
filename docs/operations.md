@@ -59,7 +59,8 @@ expire, so give each script its own and delete it when the script goes.
    only one of the connections of an app.
 3. Set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`, open **Workspaces** and choose
    **Add to Slack**. The link works for ten minutes and once, so somebody else who
-   may install apps can use it.
+   may install apps can use it. Send it to nobody else: it can add any workspace, and
+   everybody there can then use the bot at your cost.
 4. Invite the bot to a channel, which turns the channel on.
 
 Install the app again the same way after its scopes changed; that stores the new

@@ -420,7 +420,7 @@ func (u *UI) apiSaveReplies(c *call) (any, error) {
 
 func (u *UI) apiAssign(c *call) (any, error) {
 	in, err := body[struct{ InstanceID string }](c)
-	if err == nil && in.InstanceID == "" {
+	if err == nil && !pathValue.MatchString(in.InstanceID) {
 		err = bad("Set instanceId to the ID of a connection.")
 	}
 	if err != nil {
