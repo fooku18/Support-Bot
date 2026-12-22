@@ -75,8 +75,8 @@ export async function assertJoinedWorkspaceChannel(slack: SlackDeps, channelId: 
 
 /**
  * Whether the bot is a current member of the channel, for a public post
- * outside a request's checked delivery (a command confirmation, a re-answer
- * offer, a welcome). A failed read is no membership: the post is skipped.
+ * outside a request's checked delivery (a command confirmation, a welcome).
+ * A failed read is no membership: the post is skipped.
  */
 export async function botInChannel(slack: SlackDeps, channelId: string): Promise<boolean> {
   try {

@@ -102,7 +102,6 @@ function setup(
     edited?: boolean;
     admitted?: object;
     switched?: string;
-    claimed?: boolean;
     /** The answer is a fork's first: its stored prompt, raw as Slack sent it. */
     fork?: string;
     /** The task lock's advisory lock answer: false while a run holds it. */
@@ -135,7 +134,7 @@ function setup(
   const s = setupSandboxService(
     {},
     {
-      query: (sql, values) =>
+      query: (sql) =>
         sql.startsWith('SELECT * FROM native_agents.forks WHERE task_key=$1 AND root_ts=$2') &&
         state.fork !== undefined
           ? {
@@ -156,12 +155,7 @@ function setup(
               : none
             : sql.startsWith("SELECT accepted->>'userId' AS actor")
               ? { rows: [{ actor: 'U1' }], rowCount: 1 }
-              : sql.startsWith('INSERT INTO native_agents.actions') &&
-                  values[1] === 'reanswer-offer'
-                ? state.claimed
-                  ? none
-                  : { rows: [{ run_id: RUN }], rowCount: 1 }
-                : answers(sql),
+              : answers(sql),
       clientQuery: (sql) => answers(sql),
       ...(state.held === undefined ? {} : { held: state.held }),
       storage: { getStore: async () => undefined },
@@ -293,12 +287,14 @@ describe('a press', () => {
   it.each([
     ['an unknown option', 'louder', 'other', ''],
     ['an unknown reason', 'retry', 'angry', ''],
+    ['a reason that wants no answer', 'retry', 'unneeded', ''],
     ['a long note', 'retry', 'other', 'x'.repeat(501)],
   ])('refuses %s', async (_what, option, reason, note) => {
     const s = setup();
     await expect(s.service.reanswer(PRESS, RUN, option, reason, note)).rejects.toMatchObject({
       code: 'invalid_input',
     });
+    expect(s.inserted('requests')).toEqual([]);
   });
 
   it('answers a second press with the first run', async () => {
@@ -324,22 +320,19 @@ it('keeps a later request in the thread on the model a re-answer switched to', a
 });
 
 describe('the offer', () => {
-  it('lists the options with labels, once per answer', async () => {
+  it('lists the options with labels for every voter while the answer is current', async () => {
     const s = setup();
-    expect(await s.service.reanswerOffer(PRESS, RUN)).toEqual({
-      options: [
-        { option: 'retry', label: 'Try again' },
-        { option: 'effort', label: 'Think harder' },
-        { option: 'upgrade', label: 'Upgrade to coder' },
-      ],
-    });
+    const options = [
+      { option: 'retry', label: 'Try again' },
+      { option: 'effort', label: 'Think harder' },
+      { option: 'upgrade', label: 'Upgrade to coder' },
+    ];
+    expect(await s.service.reanswerOffer(PRESS, RUN)).toEqual({ options });
+    expect(await s.service.reanswerOffer({ ...PRESS, userId: 'U3' }, RUN)).toEqual({ options });
   });
 
-  it.each([
-    ['after the first offer', { claimed: true }],
-    ['for an answer the thread moved past', { owner: 'aaaaaaaa-0000-4000-8000-000000000000' }],
-  ])('offers nothing %s', async (_when, state) => {
-    const s = setup(state);
+  it('offers nothing for an answer the thread moved past', async () => {
+    const s = setup({ owner: 'aaaaaaaa-0000-4000-8000-000000000000' });
     expect(await s.service.reanswerOffer(PRESS, RUN)).toEqual({ options: [] });
   });
 });

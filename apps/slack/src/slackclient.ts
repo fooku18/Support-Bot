@@ -250,7 +250,7 @@ export function feedbackReasonModal(metadata: string) {
         block_id: 'note',
         optional: true,
         label: plain('Details'),
-        hint: plain('Shown in the thread.'),
+        hint: plain('Not posted in the thread. Used if you ask me to try again.'),
         element: {
           type: 'plain_text_input',
           action_id: 'value',
@@ -265,7 +265,8 @@ export function feedbackReasonModal(metadata: string) {
 export const mrkdwnEscape = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export async function postReanswerOffer(
+/** The voter's private thanks with the buttons to answer again. */
+export function postReanswerOffer(
   deps: SlackDeps,
   args: {
     channel: string;
@@ -277,58 +278,34 @@ export async function postReanswerOffer(
     options: Array<{ option: string; label: string }>;
   },
 ): Promise<void> {
-  const quoted = args.note ? ` “${mrkdwnEscape(args.note)}”` : '';
-  const text = `<@${args.voter}> marked this answer as not helpful: *${FEEDBACK_REASONS[args.reason]}*.${quoted}`;
-  const value = JSON.stringify({ r: args.runId, k: args.reason, n: args.note });
-  try {
-    await deps.webClient.chat.postMessage({
-      channel: args.channel,
-      thread_ts: args.threadTs,
-      text,
-      blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text } },
-        {
-          type: 'actions',
-          block_id: REANSWER_ACTION,
-          elements: args.options.map(({ option, label }) => ({
-            type: 'button',
-            action_id: `${REANSWER_ACTION}:${option}`,
-            text: { type: 'plain_text', text: label.slice(0, 75) },
-            value,
-          })),
-        },
-      ] as never,
-    });
-  } catch (err) {
-    throw asSlackPostError(err);
-  }
-}
-
-export async function markReanswerChosen(
-  deps: SlackDeps,
-  args: {
-    channel: string;
-    ts: string;
-    message: { text?: string; blocks?: unknown[] };
-    choice: string;
-  },
-): Promise<void> {
-  const kept = (args.message.blocks ?? []).filter(
-    (block) => (block as { type?: unknown } | null)?.type !== 'actions',
-  );
-  try {
-    await deps.webClient.chat.update({
-      channel: args.channel,
-      ts: args.ts,
-      text: args.message.text ?? args.choice,
-      blocks: [
-        ...kept,
-        { type: 'context', elements: [{ type: 'mrkdwn', text: `✓ ${args.choice}` }] },
-      ] as never,
-    });
-  } catch (err) {
-    throw asSlackPostError(err);
-  }
+  const text =
+    'Thanks, your feedback was saved. Want me to try again? The new answer appears in the thread.';
+  // Slack sends no message, and perhaps no thread, with a click in an ephemeral message.
+  const value = JSON.stringify({
+    r: args.runId,
+    t: args.threadTs,
+    k: args.reason,
+    n: args.note,
+  });
+  return postEphemeral(deps, {
+    channel: args.channel,
+    user: args.voter,
+    thread_ts: args.threadTs,
+    text,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text } },
+      {
+        type: 'actions',
+        block_id: REANSWER_ACTION,
+        elements: args.options.map(({ option, label }) => ({
+          type: 'button',
+          action_id: `${REANSWER_ACTION}:${option}`,
+          text: { type: 'plain_text', text: label.slice(0, 75) },
+          value,
+        })),
+      },
+    ],
+  });
 }
 
 /** An answer's buttons in one row: its vote and, when it offers a change, Create MR. */

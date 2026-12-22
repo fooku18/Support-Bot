@@ -4,6 +4,7 @@ export const FEEDBACK_REASONS = {
   incomplete: 'Incomplete or too shallow',
   missed: "Didn't answer the question",
   unclear: 'Too long or hard to follow',
+  unneeded: 'No answer needed',
   other: 'Other',
 } as const;
 export type FeedbackReason = keyof typeof FEEDBACK_REASONS;

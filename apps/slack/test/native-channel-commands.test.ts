@@ -1737,28 +1737,32 @@ describe('native startup command routing at the Socket Mode call site', () => {
       { option: 'retry', label: 'Try again' },
       { option: 'upgrade', label: 'Upgrade to Claude Opus 5.5' },
     ];
-    const value = JSON.stringify({ r: run, k: 'incomplete', n: 'Check the logs.' });
-    const press = (option: string, label: string, user = 'UOTHER', v = value) => ({
+    const ROOT = '1792940000.000001';
+    const retry = { r: run, t: ROOT, k: 'incomplete', n: 'Check the logs.' };
+    const value = JSON.stringify(retry);
+    /** A click in an ephemeral message: Slack sends no `message`, and maybe no timestamps. */
+    const press = (
+      option: string,
+      user = 'UOTHER',
+      v: string | undefined = value,
+      where: { container?: Record<string, unknown>; message?: Record<string, unknown> } = {
+        container: { type: 'message', is_ephemeral: true },
+      },
+      action = `${REANSWER_ACTION}:${option}`,
+    ) => ({
       type: 'block_actions',
       team: { id: 'T1' },
       user: { id: user },
       channel: { id: 'C1' },
-      container: {
-        type: 'message',
-        message_ts: '1792940000.000009',
-        thread_ts: '1792940000.000001',
-      },
-      message: { text: 'offer', blocks: [{ type: 'section' }, { type: 'actions' }] },
-      actions: [
-        {
-          type: 'button',
-          action_id: `${REANSWER_ACTION}:${option}`,
-          value: v,
-          action_ts: '1792940000.000010',
-          text: { type: 'plain_text', text: label },
-        },
-      ],
+      ...where,
+      actions: [{ type: 'button', action_id: action, value: v, action_ts: '1792940000.000010' }],
     });
+    const thanks = {
+      channel: 'C1',
+      user: 'U2',
+      thread_ts: ROOT,
+      text: 'Thanks, your feedback was saved.',
+    };
 
     it('opens the form before it saves the vote, and thanks privately only without one', async () => {
       const { interact, calls, open, postEphemeral } = await setup();
@@ -1789,7 +1793,18 @@ describe('native startup command routing at the Socket Mode call site', () => {
       );
     });
 
-    it('saves the reason and posts the public offer with the note', async () => {
+    it('says in the form that the details are not posted, and offers No answer needed', async () => {
+      const { interact, open } = await setup();
+      await interact(vote('down'));
+      const [reasons, note] = open.mock.calls[0]![0].view.blocks;
+      expect(note.hint.text).toBe('Not posted in the thread. Used if you ask me to try again.');
+      expect(reasons.element.options).toContainEqual({
+        text: { type: 'plain_text', text: 'No answer needed', emoji: false },
+        value: 'unneeded',
+      });
+    });
+
+    it('saves the reason and offers the retry to the voter alone, without name or note', async () => {
       const { interact, calls, responses, postMessage, postEphemeral } = await setup();
       responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
       const ack = vi.fn();
@@ -1799,48 +1814,86 @@ describe('native startup command routing at the Socket Mode call site', () => {
         expect.objectContaining({ runId: run, userId: 'U2', vote: 'down', reason: 'incomplete' }),
       ]);
       expect(of(calls, '/agents/reanswer-offer')).toMatchObject([
-        { body: { answerRunId: run, userId: 'U2', rootTs: '1792940000.000001' } },
+        { body: { answerRunId: run, userId: 'U2', rootTs: ROOT } },
       ]);
-      const posted = postMessage.mock.calls[0]![0];
-      expect(posted).toMatchObject({
+      const text =
+        'Thanks, your feedback was saved. Want me to try again? The new answer appears in the thread.';
+      const button = (option: string, label: string) => ({
+        type: 'button',
+        action_id: `${REANSWER_ACTION}:${option}`,
+        text: { type: 'plain_text', text: label },
+        value: JSON.stringify({ r: run, t: ROOT, k: 'incomplete', n: 'Check the <logs>.' }),
+      });
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith({
         channel: 'C1',
-        thread_ts: '1792940000.000001',
-        text: '<@U2> marked this answer as not helpful: *Incomplete or too shallow*. “Check the &lt;logs&gt;.”',
+        user: 'U2',
+        thread_ts: ROOT,
+        text,
+        blocks: [
+          { type: 'section', text: { type: 'mrkdwn', text } },
+          {
+            type: 'actions',
+            block_id: REANSWER_ACTION,
+            elements: [
+              button('retry', 'Try again'),
+              button('upgrade', 'Upgrade to Claude Opus 5.5'),
+            ],
+          },
+        ],
       });
-      const buttons = posted.blocks[1].elements;
-      expect(buttons.map((b: { action_id: string }) => b.action_id)).toEqual([
-        `${REANSWER_ACTION}:retry`,
-        `${REANSWER_ACTION}:upgrade`,
-      ]);
-      expect(JSON.parse(buttons[0].value)).toEqual({
-        r: run,
-        k: 'incomplete',
-        n: 'Check the <logs>.',
-      });
-      expect(postEphemeral).not.toHaveBeenCalled();
-    });
-
-    it('offers nothing publicly in a channel the bot was removed from (KAU-391)', async () => {
-      const { interact, responses, postMessage, postEphemeral, botMember } = await setup();
-      responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
-      botMember.value = false;
-      await interact(submit('incomplete'), vi.fn());
       expect(postMessage).not.toHaveBeenCalled();
-      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ user: 'U2', text: 'Thanks, your feedback was saved.' }),
-      );
     });
 
-    it('thanks privately when the answer offers nothing (again)', async () => {
+    it('offers the buttons to a second voter too, and a posted one starts the run', async () => {
+      const { interact, calls, responses, postMessage, postEphemeral } = await setup();
+      responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
+      await interact(submit('incomplete'));
+      await interact(submit('wrong', null, 'UOTHER'));
+      expect(postEphemeral.mock.calls.map(([m]) => [m.user, m.blocks?.length])).toEqual([
+        ['U2', 2],
+        ['UOTHER', 2],
+      ]);
+      const posted = postEphemeral.mock.calls[1]![0].blocks[1].elements[0];
+      await interact(press('retry', 'UOTHER', posted.value));
+      expect(of(calls, '/agents/reanswer')).toMatchObject([
+        { body: { answerRunId: run, rootTs: ROOT, reason: 'wrong', userId: 'UOTHER' } },
+      ]);
+      expect(postMessage).not.toHaveBeenCalled();
+    });
+
+    it('thanks the voter when the offer can’t be posted', async () => {
       const { interact, responses, postMessage, postEphemeral } = await setup();
-      responses.set('/agents/reanswer-offer', () => Response.json({ options: [] }));
+      responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
+      postEphemeral.mockRejectedValueOnce(new Error('invalid_blocks'));
+      await interact(submit('incomplete'));
+      expect(postEphemeral).toHaveBeenCalledTimes(2);
+      expect(postEphemeral).toHaveBeenLastCalledWith(thanks);
+      expect(postMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['nothing', () => Response.json({ options: [] })],
+      ['a refusal', () => Response.json({ error: 'authorization_revoked' }, { status: 409 })],
+    ])('thanks privately when the agent answers the offer with %s', async (_what, respond) => {
+      const { interact, responses, postMessage, postEphemeral } = await setup();
+      responses.set('/agents/reanswer-offer', respond);
       const ack = vi.fn();
       await interact(submit('other'), ack);
       expect(ack).toHaveBeenCalledExactlyOnceWith();
       expect(postMessage).not.toHaveBeenCalled();
-      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ user: 'U2', text: 'Thanks, your feedback was saved.' }),
-      );
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(thanks);
+    });
+
+    it('saves No answer needed and thanks privately without asking for a retry', async () => {
+      const { interact, calls, responses, postMessage, postEphemeral } = await setup();
+      responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
+      await interact(submit('unneeded', 'We were talking to each other.'));
+      expect(of(calls, '/internal/channel-commands/feedback')).toMatchObject([
+        { body: { runId: run, vote: 'down', reason: 'unneeded' } },
+      ]);
+      expect(calls.some((c) => c.path.startsWith('/agents/'))).toBe(false);
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(thanks);
+      expect(postMessage).not.toHaveBeenCalled();
     });
 
     it('keeps the form open on a long note and drops invalid or foreign submissions', async () => {
@@ -1860,12 +1913,24 @@ describe('native startup command routing at the Socket Mode call site', () => {
       expect(of(calls, '/agents/reanswer-offer')).toEqual([]);
     });
 
-    it('starts the run on a press, presents it as the requester and updates the offer publicly', async () => {
-      const { interact, calls, responses, update, postEphemeral } = await setup();
+    it.each<[string, Parameters<typeof press>[3]]>([
+      ['no container', {}],
+      ['an empty container', { container: { type: 'message', is_ephemeral: true } }],
+      ['a message timestamp only', { container: { message_ts: '1792940000.000009' } }],
+      ['a thread timestamp only', { container: { thread_ts: ROOT } }],
+      ['both timestamps', { container: { message_ts: '1792940000.000009', thread_ts: ROOT } }],
+      [
+        'a message',
+        { container: { message_ts: '1792940000.000009' }, message: { thread_ts: ROOT } },
+      ],
+    ])('starts the run on a press with %s and presents it as the requester', async (_w, where) => {
+      const { interact, calls, responses, update, postMessage, postEphemeral } = await setup();
       responses.set('/agents/reanswer', () =>
         Response.json({ runId: 'synthetic-run', owner: 'o', actor: 'U1' }),
       );
-      await interact(press('upgrade', 'Upgrade to Claude Opus 5.5'));
+      const ack = vi.fn();
+      await interact(press('upgrade', 'UOTHER', value, where), ack);
+      expect(ack).toHaveBeenCalledOnce();
       expect(of(calls, '/agents/reanswer')).toMatchObject([
         {
           body: {
@@ -1873,6 +1938,8 @@ describe('native startup command routing at the Socket Mode call site', () => {
             option: 'upgrade',
             reason: 'incomplete',
             note: 'Check the logs.',
+            channelId: 'C1',
+            rootTs: ROOT,
             userId: 'UOTHER',
             messageTs: '1792940000.000010',
           },
@@ -1881,33 +1948,50 @@ describe('native startup command routing at the Socket Mode call site', () => {
       expect(of(calls, '/agents/present')).toMatchObject([
         { body: { runId: 'synthetic-run', actor: 'U1' } },
       ]);
-      expect(update).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          ts: '1792940000.000009',
-          blocks: [
-            { type: 'section' },
-            {
-              type: 'context',
-              elements: [{ type: 'mrkdwn', text: '✓ <@UOTHER> chose Upgrade to Claude Opus 5.5' }],
-            },
-          ],
-        }),
-      );
+      // The new answer is the only public result.
+      expect(update).not.toHaveBeenCalled();
+      expect(postMessage).not.toHaveBeenCalled();
       expect(postEphemeral).not.toHaveBeenCalled();
-      await interact(press('retry', 'Try again', 'UOTHER', '{"r":"not-a-run"}'));
-      expect(of(calls, '/agents/reanswer')).toHaveLength(1);
+    });
+
+    it.each([
+      ['no thread', { t: undefined }],
+      ['an invalid thread', { t: 'C1' }],
+      ['a numeric thread', { t: 1792940000.000001 }],
+      ['no run', { r: 'not-a-run' }],
+    ])('acknowledges and ignores a press whose value has %s', async (_what, changes) => {
+      const { interact, calls, postEphemeral } = await setup();
+      const ack = vi.fn();
+      const container = { message_ts: '1792940000.000009', thread_ts: ROOT };
+      await interact(
+        press('retry', 'UOTHER', JSON.stringify({ ...retry, ...changes }), { container }),
+        ack,
+      );
+      expect(ack).toHaveBeenCalledOnce();
+      expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+      expect(postEphemeral).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Create MR', CREATE_CHANGE_ACTION],
+      ['Try again after a stop', RESUME_STOP_ACTION],
+    ])('still ignores a %s click without a message or thread timestamp', async (_what, action) => {
+      const { interact, calls } = await setup();
+      for (const container of [undefined, { message_ts: '1792940000.000009' }, { thread_ts: ROOT }])
+        await interact(press('', 'U1', run, { container }, action));
+      expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
     });
 
     it('tells a later presser privately that the answer was already answered again', async () => {
-      const { interact, responses, update, postEphemeral } = await setup();
+      const { interact, responses, postEphemeral } = await setup();
       responses.set('/agents/reanswer', () =>
         Response.json({ runId: 'synthetic-run', owner: 'o', actor: 'U1', duplicate: true }),
       );
-      await interact(press('retry', 'Try again'));
-      expect(update).not.toHaveBeenCalled();
+      await interact(press('retry'));
       expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           user: 'UOTHER',
+          thread_ts: ROOT,
           text: expect.stringMatching(/already answered again/),
         }),
       );
@@ -1922,13 +2006,12 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['channel_budget_exhausted', /^This channel has used its monthly budget/],
       ['something_else', /could not be started again/],
     ])('explains %s privately', async (code, notice) => {
-      const { interact, calls, responses, update, postEphemeral } = await setup();
+      const { interact, calls, responses, postEphemeral } = await setup();
       responses.set('/agents/reanswer', () => Response.json({ error: code }, { status: 409 }));
-      await interact(press('retry', 'Try again'));
+      await interact(press('retry'));
       expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ user: 'UOTHER', text: expect.stringMatching(notice) }),
       );
-      expect(update).not.toHaveBeenCalled();
       expect(of(calls, '/agents/present')).toEqual([]);
     });
   });

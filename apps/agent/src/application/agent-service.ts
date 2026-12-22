@@ -316,7 +316,6 @@ function staleResume(messageTs: string, stop: { accepted: NativeAgentInput; stop
   );
 }
 
-const REANSWER_OFFER = 'reanswer-offer';
 const REANSWER_MODEL = 'reanswer-model:';
 interface Reanswer {
   answerRunId: string;
@@ -3308,8 +3307,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return model ? [{ option, label: reanswerLabel(option as ReanswerOption, model) }] : [];
     });
     if (!offered.length) return { options: [] };
-    if (!(await claimAction(options.pool, answerRunId, REANSWER_OFFER, identity.userId)))
-      return { options: [] };
     options.log.info(
       `reanswer offered run_id=${answerRunId} model=${eligible.model.key} options=${offered.map((o) => o.option).join(',')}`,
     );
@@ -5027,6 +5024,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         accepted.files?.length ||
         !isReanswerOption(option) ||
         !isFeedbackReason(reason) ||
+        reason === 'unneeded' ||
         text.length > FEEDBACK_NOTE_MAX
       )
         fail('invalid_input');
