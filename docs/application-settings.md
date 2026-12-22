@@ -34,7 +34,7 @@ single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
 In their own Slack channels they also add and remove the MCP servers an administrator
-opened with **Channel members can add this server**.
+opened with **Channel members can add this server**, unless they are Slack guests.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
 tool connections, MCP servers, the assignment of all other MCP servers to channels, the
 daily call limits of MCP tools, the workspace skill library, the workspace defaults, trusted bot senders,

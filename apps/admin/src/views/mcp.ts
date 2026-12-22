@@ -250,7 +250,8 @@ function channelMembersField(on: boolean) {
     >
     <p class="muted small">
       Members of a Slack channel who signed in with single sign-on add or remove this server on
-      their channel's Tools tab. In a channel shared beyond the workspace only admins do.
+      their channel's Tools tab, but Slack guests cannot. In a channel shared beyond the workspace
+      only admins do.
     </p>`;
 }
 // The kind that is not chosen hides its fields, and a browser does not send a form with an

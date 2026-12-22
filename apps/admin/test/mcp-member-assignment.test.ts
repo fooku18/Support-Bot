@@ -1,6 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { newApiToken, Sessions, tokenHash } from '../src/auth.js';
 import type { AdminConfig } from '../src/config.js';
@@ -28,6 +28,8 @@ describe('MCP servers that channel members can add', () => {
   let servers: http.Server[];
   let members: Set<string>;
   let calls: string[];
+  /** `users.info` of the member, or the error Slack answers. */
+  let user: Record<string, unknown> | string;
   /** `conversations.info` of the channel, or the error Slack answers. */
   let info: Record<string, unknown> | string;
   /** Runs while Slack is asked, so between the first look at the Save and its transaction. */
@@ -39,6 +41,7 @@ describe('MCP servers that channel members can add', () => {
     servers = [];
     members = new Set([MEMBER]);
     calls = [];
+    user = { id: MEMBER, team_id: TEAM };
     whileAsked = async () => undefined;
     info = {
       id: CHANNEL,
@@ -65,6 +68,8 @@ describe('MCP servers that channel members can add', () => {
             ? { ok: true, user: { id: MEMBER } }
             : { ok: false, error: 'users_not_found' },
         );
+      if (method === 'users.info')
+        return reply(typeof user === 'string' ? { ok: false, error: user } : { ok: true, user });
       if (method === 'conversations.members')
         return reply({
           ok: true,
@@ -248,7 +253,12 @@ describe('MCP servers that channel members can add', () => {
     await refuses(cookie, { ...fields, ...tick(open) }, 409, 'Someone changed this channel');
     expect(calls).toEqual([]);
     await form(TOOLS, { ...(await hidden(cookie)), ...tick(open) }, cookie);
-    expect(calls).toEqual(['users.lookupByEmail', 'conversations.members', 'conversations.info']);
+    expect(calls).toEqual([
+      'users.lookupByEmail',
+      'conversations.members',
+      'users.info',
+      'conversations.info',
+    ]);
   });
 
   it('reads the switch and the assignment when it saves, not from the page or before the check', async () => {
@@ -270,6 +280,26 @@ describe('MCP servers that channel members can add', () => {
     await setOpen(closed, true);
     expect((await form(TOOLS, fields, cookie)).status).toBe(409);
     expect(await assigned()).toEqual([closed]);
+  });
+
+  it('shows the boxes and the fingerprint of one moment', async () => {
+    const cookie = await member('jane@example.com');
+    await assign(open);
+    // An admin switches the server off right after the page read the fingerprint.
+    let read = () => {};
+    const switched = new Promise<void>((resolve) => (read = resolve)).then(() =>
+      setOpen(open, false),
+    );
+    const selection = store.mcp.memberSelection.bind(store.mcp);
+    vi.spyOn(store.mcp, 'memberSelection').mockImplementationOnce(async (...args) => {
+      const result = await selection(...args);
+      read();
+      await Promise.race([switched, new Promise((resolve) => setTimeout(resolve, 100))]);
+      return result;
+    });
+    const html = await (await get(TOOLS, cookie)).text();
+    await switched;
+    expect(html).toMatch(new RegExp(`name="mcp_${open}"\\s+value="on"\\s+checked\\s*/>`));
   });
 
   it('refuses a guest, who sees every server read-only', async () => {
@@ -308,6 +338,31 @@ describe('MCP servers that channel members can add', () => {
       { ...(await hidden(bob)), ...tick(open) },
       403,
       'No Slack account in this workspace has your email address.',
+    );
+  });
+
+  it.each([
+    ['a restricted account', { is_restricted: true }],
+    ['an ultra-restricted account', { is_restricted: true, is_ultra_restricted: true }],
+  ])('refuses a Slack guest in the channel: %s', async (_, flags) => {
+    const cookie = await member('jane@example.com');
+    user = { ...(user as object), ...flags };
+    await refuses(
+      cookie,
+      { ...(await hidden(cookie)), ...tick(open) },
+      403,
+      'Only full members of the Slack workspace can add or remove MCP servers, not Slack guests.',
+    );
+  });
+
+  it('refuses the change when Slack does not answer who the member is', async () => {
+    const cookie = await member('jane@example.com');
+    user = 'internal_error';
+    await refuses(
+      cookie,
+      { ...(await hidden(cookie)), ...tick(open) },
+      502,
+      'Slack check failed: internal_error.',
     );
   });
 

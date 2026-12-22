@@ -17,10 +17,11 @@ Later additions are marked **new** in both permission modes, including tools tha
 
 By default only administrators add a server to a channel or remove it. Tick **Channel members can add this server** when you add the server, or later on its page under **Used by**, and members do it themselves on their channel's **Tools** tab. Anyone who
 
-- is signed in with single sign-on, and
+- is signed in with single sign-on,
+- is a full member of the Slack workspace, not a Slack guest, and
 - is a member of that Slack channel
 
-can then add and remove this server there. The audit log names them. Guests cannot, and in a channel shared beyond the workspace only administrators can. If Slack cannot confirm the membership, nothing of the Save is kept and the page shows the reason.
+can then add and remove this server there. The audit log names them. People who use the settings without signing in cannot, and in a channel shared beyond the workspace only administrators can. If Slack cannot confirm all of this, nothing of the Save is kept and the page shows the reason.
 
 The switch is off for every server until an administrator turns it on. Turning it off again keeps the channels that have the server. Permissions and [daily call limits](#daily-call-limits) stay with administrators.
 

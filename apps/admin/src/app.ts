@@ -1163,11 +1163,17 @@ export function createApp(deps: AppDeps): AdminApp {
     return userId;
   };
 
-  /** Refuses anyone but a member of the channel, and everyone if it is shared beyond the workspace. */
+  /** Refuses Slack guests, anyone outside the channel, and everyone if it is shared beyond the workspace. */
   const requireMcpMember = async (session: Session, teamId: string, channelId: string) => {
     try {
-      await channelMember(session, teamId, channelId, 'MCP servers');
-      const channel = await slack.channel((await store.botToken(teamId))!, channelId);
+      const userId = await channelMember(session, teamId, channelId, 'MCP servers');
+      const token = (await store.botToken(teamId))!;
+      if (userId !== null && !(await slack.isFullMember(token, teamId, userId)))
+        throw new HttpError(
+          403,
+          'Only full members of the Slack workspace can add or remove MCP servers, not Slack guests.',
+        );
+      const channel = await slack.channel(token, channelId);
       if (channel === null)
         throw new HttpError(403, 'Slack does not show this channel to the app.');
       if (channel.shared)
@@ -1693,22 +1699,19 @@ export function createApp(deps: AppDeps): AdminApp {
 
   // -- UI ------------------------------------------------------------------------
 
-  const channelMcpView = async (
-    session: Session,
-    teamId: string,
-    channelId: string,
-    tab: string,
-  ) => {
-    // Read before the servers: a switch changed in between makes the Save stale, never wrong.
-    const { serverIds, fingerprint } =
-      session.admin === null
-        ? await store.mcp.memberSelection(teamId, channelId, [])
-        : await store.mcp.assignmentView(teamId, channelId);
-    const limits = new Map<string, McpLimitView>();
-    if (tab === 'tools')
-      for (const id of serverIds) limits.set(id, await store.mcpLimits.view(teamId, id, channelId));
-    return { serverIds, fingerprint, servers: await store.mcp.listDetails(teamId), limits };
-  };
+  /** One transaction, so the boxes a member may tick match the fingerprint the Save is checked with. */
+  const channelMcpView = (session: Session, teamId: string, channelId: string, tab: string) =>
+    store.transaction(async () => {
+      const { serverIds, fingerprint } =
+        session.admin === null
+          ? await store.mcp.memberSelection(teamId, channelId, [])
+          : await store.mcp.assignmentView(teamId, channelId);
+      const limits = new Map<string, McpLimitView>();
+      if (tab === 'tools')
+        for (const id of serverIds)
+          limits.set(id, await store.mcpLimits.view(teamId, id, channelId));
+      return { serverIds, fingerprint, servers: await store.mcp.listDetails(teamId), limits };
+    });
 
   /** The Overview: the last 7 days of the ledger and what needs attention. */
   const overview = async (): Promise<OverviewView> => {
