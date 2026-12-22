@@ -101,6 +101,11 @@ import {
   withoutAttribution,
 } from '../../agent/src/contracts/slack-message-content.js';
 import { MAX_RESUME_ANSWER_CHARS } from '../../agent/src/contracts/protocol.js';
+import {
+  isMessageAuthor,
+  sourceAuthor,
+  type MessageAuthor,
+} from '../../agent/src/contracts/message-author.js';
 import { SLACK_READ_TS } from '../../agent/src/contracts/slack-messages.js';
 
 const UNAVAILABLE_NOTICES: Record<string, string> = {
@@ -126,10 +131,14 @@ function budgetRefusal(error: unknown) {
     : undefined;
 }
 
+/** The channel or its policy takes no request from the person who pressed. */
+const START_REFUSALS: Record<string, string> = {
+  origin_revoked: 'You can’t start requests in this channel.',
+  authorization_revoked: 'You can’t start requests in this channel.',
+};
+
 /** Why a Create MR click started nothing. */
 const CREATE_CHANGE_REFUSALS: Record<string, string> = {
-  change_requester_required:
-    'Only the person who asked can create a merge request from this answer.',
   change_offer_unavailable: 'This answer no longer offers a merge request.',
   change_unavailable: 'I can’t create merge requests in this channel at the moment.',
   change_already_started:
@@ -139,6 +148,7 @@ const CREATE_CHANGE_REFUSALS: Record<string, string> = {
   thread_requires_explicit_control:
     'A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again.',
   task_busy: 'I’m still working in this thread. Press Create MR again when that is done.',
+  ...START_REFUSALS,
   ...BUDGET_REFUSALS,
 };
 const CREATE_CHANGE_FAILED =
@@ -152,8 +162,7 @@ const REANSWER_REFUSALS: Record<string, string> = {
     'This answer can’t be answered again any more. Mention me here to ask again.',
   retry_source_unavailable:
     'The original message was edited or deleted, so I can’t answer it again. Mention me here with the request.',
-  origin_revoked: 'You can’t start requests in this channel.',
-  authorization_revoked: 'You can’t start requests in this channel.',
+  ...START_REFUSALS,
   task_busy: 'I’m still working in this thread. Press the button again when that is done.',
   ...BUDGET_REFUSALS,
 };
@@ -708,15 +717,24 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     stepMembers.set(key, now + STEP_MEMBERSHIP_MS);
     return now + STEP_MEMBERSHIP_MS;
   }
+  type AuthorityIdentity = TaskIdentity & {
+    userId: string;
+    messageTs?: string;
+    authorBotId?: string | null;
+    messageAuthor?: MessageAuthor;
+  };
+  /** Who must have written the source message: the requester, or the one a Create MR press names. */
+  function expectedAuthor(identity: AuthorityIdentity) {
+    if (identity.messageAuthor !== undefined && !isMessageAuthor(identity.messageAuthor))
+      throw new Error('message author refused');
+    return sourceAuthor(identity);
+  }
   /**
    * `strict` (a mention run's check): a tombstone is a deleted request, and a
    * verified revocation or deletion is `AuthorityDenied`.
    */
-  async function authority(
-    identity: TaskIdentity & { userId: string; messageTs?: string; authorBotId?: string | null },
-    reuseMembership = false,
-    strict = false,
-  ) {
+  async function authority(identity: AuthorityIdentity, reuseMembership = false, strict = false) {
+    const author = expectedAuthor(identity);
     const installation = resolve(identity);
     await assertJoinedWorkspaceChannel(installation.slack, identity.channelId);
     const member = reuseMembership
@@ -755,18 +773,18 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         }
         if (message.ts === identity.messageTs) {
           if (tombstone) deleted = true;
-          // A fork's root: this app posted it for the requester, as its
-          // app-written metadata says. It stands for the requester's message.
+          // A fork's root: this app posted it for the fork's requester, as
+          // its app-written metadata says. It stands for that person's message.
           const forkRoot =
             !tombstone &&
             message.bot_id === installation.identity.botId &&
             identity.messageTs === identity.rootTs &&
             message.fork !== undefined &&
-            message.fork.requester === identity.userId &&
+            message.fork.requester === author &&
             message.fork.authorBotId === (identity.authorBotId ?? null);
           if (
             !forkRoot &&
-            (requesterOf(message) !== identity.userId ||
+            (requesterOf(message) !== author ||
               (message.bot_id ?? null) !== (identity.authorBotId ?? null))
           ) {
             // Slack writes a tombstone as its own; it is no other author.
@@ -796,9 +814,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     };
   }
   const stepAuthorities = new Map<string, { until: number; installation: Installation }>();
-  async function stepAuthority(
-    identity: TaskIdentity & { userId: string; messageTs?: string; authorBotId?: string | null },
-  ) {
+  async function stepAuthority(identity: AuthorityIdentity) {
     const key = JSON.stringify([
       identity.teamId,
       identity.installationId,
@@ -807,6 +823,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       identity.messageTs ?? null,
       identity.userId,
       identity.authorBotId ?? null,
+      expectedAuthor(identity),
     ]);
     const now = Date.now();
     const confirmed = stepAuthorities.get(key);
@@ -1113,6 +1130,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               userId: body.requesterUserId,
               messageTs: body.messageTs,
               authorBotId: body.authorBotId,
+              messageAuthor: body.messageAuthor,
             });
             return installation.slack;
           },
@@ -1158,6 +1176,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           userId: body.requesterUserId,
           messageTs: body.messageTs,
           authorBotId: body.authorBotId,
+          messageAuthor: body.messageAuthor,
         });
         result = await showMergeRequestStatus(
           installation.slack,
@@ -1763,9 +1782,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   }
 
   /**
-   * The requester's Create MR click starts the run that plans the answer's
-   * change. The agent decides who may press it and whether the thread can
-   * still take it, and admits one run per answer.
+   * A Create MR click starts the run that plans the answer's change, with the
+   * person who pressed as its requester. The agent decides whether that person
+   * may start it and the thread can still take it, and admits one run per
+   * answer: a later press presents that run to its own requester.
    */
   async function createChangeClick(envelope: EnvelopeArgs, installation: Installation) {
     const click = await runButtonClick(envelope, installation, CREATE_CHANGE_ACTION, 'Create MR');
@@ -1779,13 +1799,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       const handle = (await transport('/agents/create-change', { ...request, answerRunId })) as {
         runId: string;
         owner: string;
+        actor: string;
         duplicate?: boolean;
       };
       log.info(
         `create change ${handle.duplicate ? 'duplicate' : 'started'} answer_run_id=${answerRunId} run_id=${handle.runId}`,
       );
       // Also for a duplicate: an adapter restart can have lost its presentation.
-      void present(handle, user, { event, installation }, { react: false });
+      void present(handle, handle.actor, { event, installation }, { react: false });
       if (handle.duplicate) await click.refuse(CREATE_CHANGE_USED);
     } catch (error) {
       const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';

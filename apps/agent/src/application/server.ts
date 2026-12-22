@@ -86,7 +86,10 @@ export function startNativeAgentServer(options: {
       }
       let b;
       try {
-        b = JSON.parse(Buffer.concat(chunks).toString());
+        // Only this service says who wrote a request's message (`MessageAuthor`).
+        b = JSON.parse(Buffer.concat(chunks).toString(), (key, value: unknown) =>
+          key === 'messageAuthor' ? undefined : value,
+        );
       } catch {
         throw new CoordinatorError(400, 'invalid_body');
       }

@@ -7,6 +7,7 @@ import type { Pool } from 'pg';
 import type { MastraCompositeStore } from '@mastra/core/storage';
 import type { createReadServiceTools } from '../mastra/tools/read-services.js';
 import type { IntakeRequest } from '../contracts/dto.js';
+import type { MessageAuthor } from '../contracts/message-author.js';
 import type { NativeInputClient } from '../integrations/slack/input-client.js';
 import type { VideoReader } from '../mastra/runtime/native-inputs.js';
 import type {
@@ -42,6 +43,7 @@ export interface NativeAgentOptions {
     messageTs: string;
     requesterUserId: string;
     authorBotId: string | null;
+    messageAuthor?: MessageAuthor;
     runId: string;
     text: string;
     checklist?: RunChecklist;
@@ -60,6 +62,7 @@ export interface NativeAgentOptions {
     /** The thread's current request, checked as for a run status line. */
     messageTs: string;
     authorBotId: string | null;
+    messageAuthor?: MessageAuthor;
     mergeRequest: string;
     text: string;
     /** The saved message: the adapter edits it only when it is this merge request's own. */
@@ -158,6 +161,8 @@ export type NativeAgentInput = IntakeRequest & {
   contextThrough?: string;
   /** The answer run whose offered change this run carries out (a Create MR click). */
   changeOf?: string;
+  /** Another person wrote the source message of this Create MR run. Set only by `start`. */
+  messageAuthor?: MessageAuthor;
   reanswerOf?: string;
   reanswerBy?: string;
   boost?: { key: string; effort?: import('../contracts/model-catalog.js').ModelEffort };

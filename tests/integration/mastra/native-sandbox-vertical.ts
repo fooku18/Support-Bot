@@ -64,6 +64,7 @@ import { recordMergeRequest } from '../../../apps/agent/src/infrastructure/stora
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
+import { sourceAuthor } from '../../../apps/agent/src/contracts/message-author.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { digest } from '../../../apps/agent/src/application/agent-support.js';
 import { LATE_CORRECTION } from '../../../apps/agent/src/mastra/runtime/corrections.js';
@@ -2073,6 +2074,8 @@ async function client() {
   /** The publishing service; the restart below creates a second one like it. */
   /** Slack's verified answer that the thread's requester left the channel. */
   let ownerDenied = false;
+  /** Who wrote a Create MR thread's messages, by their timestamp. */
+  const messageAuthors = new Map<string, string>();
   /** The Slack thread reads of the service, by run. */
   const threadReads: string[] = [];
   const publishingService = (
@@ -2105,6 +2108,9 @@ async function client() {
         sandboxSweepMs: 1000,
         authority: async (identity) => {
           if (ownerDenied && identity.userId === 'UOWNER') throw new AuthorityDenied();
+          // The adapter's author check, for the messages of the Create MR threads.
+          const author = messageAuthors.get(identity.messageTs);
+          if (author && author !== sourceAuthor(identity)) throw new Error('source author changed');
           if (identity.userId === 'UPARTICIPANT') {
             participantChecks.push(identity.messageTs);
             if (!participantAllowed) throw new Error('participant revoked');
@@ -3838,8 +3844,9 @@ async function client() {
     const rootTs = `${baseTs}.${micros}`;
     let next = micros;
     const message = (text: string, changes: object = {}) => {
-      const request = { ...input(text, String(next++)), rootTs };
-      return { ...request, ...changes };
+      const request = { ...input(text, String(next++)), rootTs, ...changes };
+      messageAuthors.set(request.messageTs, request.userId);
+      return request;
     };
     /** A press of the button: Slack's time of it, whoever pressed. */
     const click = (answerRunId: string, changes: object = {}) =>
@@ -3851,9 +3858,9 @@ async function client() {
         },
         answerRunId,
       );
-    const present = async (run: { runId: string; owner: string }) => {
+    const present = async (run: { runId: string; owner: string }, actor = 'UOWNER') => {
       const sent: any[] = [];
-      await service.present(run.runId, 'UOWNER', run.owner, async (value) => {
+      await service.present(run.runId, actor, run.owner, async (value) => {
         sent.push(value);
         return { ts: ((Date.now() + 5) / 1000).toFixed(6) };
       });
@@ -3900,10 +3907,7 @@ async function client() {
           [],
         );
       }
-      // Who may press it, at the press.
-      await assert.rejects(t.click(offering.runId, { userId: 'UOTHER' }), {
-        code: 'change_requester_required',
-      });
+      // Slack's authority check decides at the press.
       ownerDenied = true;
       try {
         await assert.rejects(t.click(offering.runId));
@@ -3911,10 +3915,14 @@ async function client() {
         ownerDenied = false;
       }
       assert.deepEqual(await t.started(), []);
-      // Presses at once start one run; a later one names it.
+      // A teammate's presses at once start one run; a later one, also the
+      // asker's, names it and its requester.
+      const teammate = { userId: 'UOTHER' };
       before = recorded.length;
       const sandboxCalls = providerCalls.length;
-      const presses = await Promise.allSettled([1, 2, 3].map(() => t.click(offering.runId)));
+      const presses = await Promise.allSettled(
+        [1, 2, 3].map(() => t.click(offering.runId, teammate)),
+      );
       const runs = await t.started();
       assert.equal(runs.length, 1, 'one run per answer');
       const [change] = runs;
@@ -3922,16 +3930,33 @@ async function client() {
         if (press.status === 'fulfilled') assert.equal(press.value.runId, change.run_id);
         else assert.equal(press.reason.code, 'task_busy');
       assert(presses.some((press) => press.status === 'fulfilled'));
-      assert.deepEqual(await t.click(offering.runId), {
-        runId: change.run_id,
-        owner: change.owner,
-        duplicate: true,
-      });
+      for (const later of [teammate, {}])
+        assert.deepEqual(await t.click(offering.runId, later), {
+          runId: change.run_id,
+          owner: change.owner,
+          duplicate: true,
+          actor: 'UOTHER',
+        });
+      const messageAuthor = {
+        messageTs: offerRow.rows[0].accepted.messageTs,
+        userId: 'UOWNER',
+        pressedBy: 'UOTHER',
+      };
+      assert.equal(change.accepted.userId, 'UOTHER');
+      assert.equal(change.accepted.messageTs, messageAuthor.messageTs);
+      assert.deepEqual(change.accepted.messageAuthor, messageAuthor);
       assert.equal(change.accepted.phase, 'planning');
       assert.equal(change.accepted.changeOf, offering.runId);
       assert.equal(change.accepted.readOnly, undefined);
-      const waiting: any = await service.result(change.run_id, 'UOWNER', change.owner);
+      const waiting: any = await service.result(change.run_id, 'UOTHER', change.owner);
       assert(waiting.suspended?.toolCallId, JSON.stringify(waiting));
+      const plan = await t.present({ runId: change.run_id, owner: waiting.owner }, 'UOTHER');
+      assert(
+        plan.text.startsWith(
+          '<@UOTHER> pressed Create MR and can confirm or change this plan.\n\n',
+        ),
+        plan.text,
+      );
       const planning = recorded.slice(before);
       assert(planning.length > 0 && planning.every((b) => b.model === 'synthetic-architect'));
       assert(planning.every((b) => toolsOf(b).includes('propose_plan')));
@@ -3944,16 +3969,19 @@ async function client() {
         [],
         'the press starts no sandbox',
       );
-      // Only the confirmation does.
-      await service.resume(
-        change.run_id,
-        'UOWNER',
-        waiting.owner,
-        waiting.suspended.toolCallId,
-        'Confirm plan',
-        'button',
-      );
-      const confirmed: any = await service.result(change.run_id, 'UOWNER', waiting.owner);
+      // Only the presser's confirmation does, not the asker's.
+      const confirm = (actor: string) =>
+        service.resume(
+          change.run_id,
+          actor,
+          waiting.owner,
+          waiting.suspended.toolCallId,
+          'Confirm plan',
+          'button',
+        );
+      await assert.rejects(confirm('UOWNER'), { code: 'stale_or_wrong_owner' });
+      await confirm('UOTHER');
+      const confirmed: any = await service.result(change.run_id, 'UOTHER', waiting.owner);
       assert.equal(confirmed.text, coderHandoff, JSON.stringify(confirmed));
       await until("the change's coding run", () =>
         posted
@@ -3965,6 +3993,8 @@ async function client() {
         [`plan-handoff:${change.run_id}`],
       );
       assert.equal(coder.rows[0].accepted.changeOf, offering.runId);
+      assert.equal(coder.rows[0].accepted.userId, 'UOTHER');
+      assert.deepEqual(coder.rows[0].accepted.messageAuthor, messageAuthor);
       // The click is the change's request: the read-only run recorded none.
       const paths = workspacePaths(storageDir, digest(buildTaskKey(change.accepted)));
       const confirmation = JSON.parse(fs.readFileSync(path.join(paths.root, 'plan.json'), 'utf8'));
@@ -4014,16 +4044,20 @@ async function client() {
     );
     // The change itself stops at the limit; Resume carries on with the same change.
     truncated = 'CHANGE';
-    const stopped = await t.click(first.run.runId);
-    const notice = await t.present(stopped);
+    // It is a teammate's, whom the asker can't resume it for.
+    const stopped = await t.click(first.run.runId, { userId: 'UOTHER' });
+    const notice = await t.present(stopped, 'UOTHER');
     truncated = undefined;
     assert.equal(notice.resumeStopRunId, stopped.runId);
     const before = recorded.length;
-    const resumed = await service.resumeStop(
-      { ...t.message('continue'), messageTs: ((Date.now() + 10) / 1000).toFixed(6) },
-      stopped.runId,
-    );
-    const waiting: any = await service.result(resumed.runId, 'UOWNER', resumed.owner);
+    const resume = (userId: string) =>
+      service.resumeStop(
+        { ...t.message('continue', { userId }), messageTs: ((Date.now() + 10) / 1000).toFixed(6) },
+        stopped.runId,
+      );
+    await assert.rejects(resume('UOWNER'), { code: 'stop_requester_required' });
+    const resumed = await resume('UOTHER');
+    const waiting: any = await service.result(resumed.runId, 'UOTHER', resumed.owner);
     assert(waiting.suspended?.toolCallId, JSON.stringify(waiting));
     const accepted = (
       await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
@@ -4032,16 +4066,33 @@ async function client() {
     ).rows[0].accepted;
     assert.equal(accepted.changeOf, first.run.runId);
     assert.equal(accepted.readOnly, undefined);
+    assert.equal(accepted.retryMessageTs, undefined);
+    assert.deepEqual(accepted.messageAuthor, {
+      messageTs: accepted.messageTs,
+      userId: 'UOWNER',
+      pressedBy: 'UOTHER',
+    });
     for (const body of recorded.slice(before)) {
       assert.equal(body.model, 'synthetic');
       assert(toolsOf(body).includes('propose_plan') && !toolsOf(body).includes('offer_change'));
     }
     // Another answer's button waits for the open plan, and works once it is cancelled.
     await assert.rejects(t.click(second.run.runId), { code: 'thread_requires_explicit_control' });
-    await service.cancel(resumed.runId, 'UOWNER', waiting.owner);
-    const other = await t.click(second.run.runId);
-    await t.present(other);
-    assert.equal((await t.started()).length, 2);
+    await service.cancel(resumed.runId, 'UOTHER', waiting.owner);
+    // Two people press at once: one run, for the person it names.
+    const race = await Promise.allSettled(
+      ['UOWNER', 'UOTHER'].map((userId) => t.click(second.run.runId, { userId })),
+    );
+    const runs = await t.started();
+    assert.equal(runs.length, 2);
+    const other = runs.find((run: any) => run.accepted.changeOf === second.run.runId);
+    for (const press of race)
+      if (press.status === 'fulfilled') {
+        assert.equal(press.value.runId, other.run_id);
+        assert.equal(press.value.actor, other.accepted.userId);
+      } else assert.equal(press.reason.code, 'task_busy');
+    assert(race.some((press) => press.status === 'fulfilled'));
+    await t.present({ runId: other.run_id, owner: other.owner }, other.accepted.userId);
     return { stoppedRun: stopped.runId, resumedRun: resumed.runId };
   });
 

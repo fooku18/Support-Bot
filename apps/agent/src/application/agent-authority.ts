@@ -181,7 +181,9 @@ export function createNativeAgentAuthority(
       throw error;
     }
   }
-  function inputIdentity(i: IntakeRequest): NativeInputIdentity {
+  function inputIdentity(
+    i: IntakeRequest & Pick<NativeAgentInput, 'messageAuthor'>,
+  ): NativeInputIdentity {
     return {
       installationId: i.installationId,
       teamId: i.teamId,
@@ -190,6 +192,7 @@ export function createNativeAgentAuthority(
       messageTs: i.messageTs,
       userId: i.userId,
       authorBotId: i.authorBotId ?? null,
+      ...(i.messageAuthor ? { messageAuthor: i.messageAuthor } : {}),
     };
   }
   async function authorizeInputSource(r: IdentityRow, identity: NativeInputIdentity) {

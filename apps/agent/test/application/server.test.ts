@@ -263,6 +263,62 @@ it('takes a Create MR click only with the answer run it names', async () => {
   expect(clicked).toEqual([[{ userId: 'U1', answerRunId }, answerRunId]]);
 });
 
+it('drops who wrote a message from every body, at any depth', async () => {
+  // Only the agent says it (`MessageAuthor`): a caller could otherwise start
+  // or control a run on another person's message.
+  const seen: Record<string, unknown> = {};
+  const record =
+    (name: string, result: unknown = {}) =>
+    async (...args: unknown[]) => {
+      seen[name] = args;
+      return result;
+    };
+  const app = startNativeAgentServer({
+    agents: {
+      digestCommand: record('digestCommand', null),
+      start: record('start'),
+      stopThread: record('stopThread'),
+      thread: record('thread'),
+      acceptItem: record('acceptItem'),
+      createChange: record('createChange'),
+      resumeStop: record('resumeStop'),
+      fork: record('fork'),
+      preempt: async () => undefined,
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const messageAuthor = { messageTs: '1794740012.100003', userId: 'U1', pressedBy: 'U2' };
+  const forged = { userId: 'U2', messageTs: '1794740012.100003', messageAuthor };
+  const run = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+  for (const [route, body] of [
+    ['start', forged],
+    ['stop', forged],
+    ['thread', { ...forged, anyParticipant: true, control: 'task.read' }],
+    ['accept', { ...forged, accept: '!7' }],
+    ['create-change', { ...forged, answerRunId: run }],
+    ['resume-stop', { ...forged, stoppedRunId: run }],
+    ['fork', { op: 'record', identity: { ...forged, files: [{ deep: forged }] }, messageAuthor }],
+  ] as const) {
+    const response = await fetch(`http://127.0.0.1:${app.port}/agents/${route}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect([route, response.status]).toEqual([route, 200]);
+  }
+  expect(Object.keys(seen)).toHaveLength(8);
+  expect(JSON.stringify(seen)).not.toContain('messageAuthor');
+  expect(JSON.stringify(seen)).not.toContain('pressedBy');
+  expect((seen.stopThread as unknown[])[0]).toMatchObject({ userId: 'U2' });
+});
+
 it('takes a thread command only for mute, unmute or restart', async () => {
   const commands: unknown[][] = [];
   const app = startNativeAgentServer({

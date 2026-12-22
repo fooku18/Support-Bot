@@ -5,13 +5,14 @@
  * requester.
  */
 import { testModel } from '../model-fixture.js';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
 import { testConfig } from '../config-fixture.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import type { NativeAgentInput } from '../../src/application/agent-options.js';
+import { sourceAuthor } from '../../src/contracts/message-author.js';
 
 const request: NativeAgentInput = {
   installationId: 'UBOT',
@@ -26,13 +27,16 @@ const request: NativeAgentInput = {
   authorBotId: 'BSENDER',
 };
 
-function setup(pending?: { toolName: 'ask_user' | 'propose_plan' }) {
+function setup(
+  pending?: { toolName: 'ask_user' | 'propose_plan' },
+  accepted: NativeAgentInput = request,
+) {
   const taskKey = buildTaskKey(request);
   const row = {
     run_id: 'run-1',
     task_key: taskKey,
     owner: 'owner-1',
-    accepted: request,
+    accepted,
     execution_policy_hash: 'hash',
   };
   const query = vi.fn(async (sql: string) => {
@@ -130,6 +134,58 @@ it('refuses a participant control without its message', async () => {
     service.thread({ ...control, messageTs: undefined } as never, true, 'task.read'),
   ).rejects.toMatchObject({ code: 'control_message_required' });
   expect(authority).toHaveBeenCalledOnce();
+});
+
+describe("on the run of a teammate's Create MR press", () => {
+  // U1 wrote the message, U2 pressed; the adapter compares the message's
+  // author with `sourceAuthor` of the identity it gets.
+  const pressed: NativeAgentInput = {
+    ...request,
+    userId: 'U2',
+    authorBotId: null,
+    messageAuthor: { messageTs: request.messageTs, userId: 'U1', pressedBy: 'U2' },
+  };
+  const authors: Record<string, string> = {
+    [request.messageTs]: 'U1',
+    '1794740099.100009': 'U3',
+  };
+  const checked = () => {
+    const t = setup(undefined, pressed);
+    t.authority.mockImplementation(async (identity: NativeAgentInput) => {
+      if (authors[identity.messageTs] !== sourceAuthor(identity))
+        throw new Error('source author changed');
+    });
+    return t;
+  };
+
+  it.each(['task.read', 'task.cancel', 'task.steer'] as const)(
+    "authorizes a third person's %s from their own message only",
+    async (action) => {
+      const third = { ...control, userId: 'U3' };
+      expect(await checked().service.thread(third, true, action)).toMatchObject({
+        requester: false,
+        requesterId: 'U2',
+      });
+      await expect(
+        checked().service.thread({ ...third, messageTs: request.messageTs }, true, action),
+      ).rejects.toThrow('source author changed');
+    },
+  );
+
+  it("refuses a third person's stop that names the original message", async () => {
+    // A reply's request, so its message can be a control message at all.
+    const rootTs = '1794740000.000001';
+    const t = setup(undefined, { ...pressed, rootTs });
+    t.authority.mockImplementation(async (identity: NativeAgentInput) => {
+      if (authors[identity.messageTs] !== sourceAuthor(identity))
+        throw new Error('source author changed');
+    });
+    await expect(
+      t.service.stopThread({ ...control, rootTs, userId: 'U3', messageTs: request.messageTs }),
+    ).rejects.toThrow('source author changed');
+    // The run's own identity passed; only the third person's was refused.
+    expect(t.authority.mock.calls.map(([i]) => i.userId)).toEqual(['U2', 'U3']);
+  });
 });
 
 it('names the tool of a pending plan question only, for the explicit-mention confirmation', async () => {

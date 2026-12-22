@@ -140,6 +140,18 @@ describe('adapter client', () => {
     await expect(malformed.thread(identity, null, signal())).rejects.toThrow();
   });
 
+  it('sends who wrote the source message only when a teammate pressed Create MR', async () => {
+    const context = { messages: [], omitted: 0, truncated: false };
+    const { client, seen } = await adapter(() => ({ body: JSON.stringify(context) }));
+    const messageAuthor = { messageTs: identity.messageTs, userId: 'U9', pressedBy: 'U1' };
+    await client.thread({ ...identity, messageAuthor }, null, signal());
+    await client.thread({ ...identity, messageAuthor: undefined }, null, signal());
+    expect(seen.map(({ body }) => (body as { identity: object }).identity)).toEqual([
+      { ...identity, messageAuthor },
+      identity,
+    ]);
+  });
+
   it('lists the own channel with only the request identity and the checked input', async () => {
     const listing = {
       threads: [

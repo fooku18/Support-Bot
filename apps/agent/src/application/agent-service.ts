@@ -48,6 +48,7 @@ import {
   type InputSkip,
 } from '../domain/files/thread-inputs.js';
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
+import type { MessageAuthor } from '../contracts/message-author.js';
 import {
   knownTimeZone,
   withForkContext,
@@ -306,6 +307,11 @@ function requesterPosition(input: NativeAgentInput) {
   return (input.retryMessageTs || input.changeOf || input.reanswerOf) && input.contextThrough
     ? input.contextThrough
     : input.messageTs;
+}
+
+/** The field as an identity or a derived run carries it: absent unless set. */
+function messageAuthorOf({ messageAuthor }: Pick<NativeAgentInput, 'messageAuthor'>) {
+  return messageAuthor ? { messageAuthor } : {};
 }
 
 /** A typed `continue` must be newer than both the stop and the requester's latest message. */
@@ -1187,6 +1193,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                             messageTs: r.accepted.messageTs,
                             userId: r.accepted.userId,
                             authorBotId: r.accepted.authorBotId ?? null,
+                            ...messageAuthorOf(r.accepted),
                           },
                           fixRun: fixRunSlug(r.accepted.eventId) === slug,
                           pushedAtMs,
@@ -1793,6 +1800,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             messageTs: r.accepted.messageTs,
             requesterUserId: r.accepted.userId,
             authorBotId: r.accepted.authorBotId ?? null,
+            ...messageAuthorOf(r.accepted),
             runId: r.run_id,
             text: snapshot.text,
             ...(snapshot.checklist === undefined ? {} : { checklist: snapshot.checklist }),
@@ -2408,6 +2416,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         mention?: GitlabMention;
         /** The planning run's `changeOf`, kept by the coding run it hands over to. */
         changeOf?: string;
+        /** Of the stored run whose `messageTs` this one keeps; never read from `accepted`. */
+        messageAuthor?: MessageAuthor;
         continues?: Pick<
           NativeAgentInput,
           'phase' | 'reanswerOf' | 'reanswerBy' | 'handoffOf' | 'continuation'
@@ -2461,6 +2471,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(fix && fix.contextThrough ? { contextThrough: fix.contextThrough } : {}),
       ...(fix && fix.mention ? { mention: fix.mention } : {}),
       ...(fix && fix.changeOf ? { changeOf: fix.changeOf } : {}),
+      ...(fix ? messageAuthorOf(fix) : {}),
       ...(fix ? fix.continues : undefined),
     };
     if (safe.mention && safe.eventId !== mentionEventId(safe.mention.host, safe.mention.noteId))
@@ -2530,16 +2541,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.authorBotId = source.accepted.authorBotId ?? null;
         safe.reanswerOf = reanswer.answerRunId;
         safe.reanswerBy = presser;
+      } else if (createChange) {
+        // Any person may press. An answer to a bot's message has no button.
+        if (safe.authorBotId || source.accepted.authorBotId) fail(gone);
       } else if (
         source.accepted.userId !== safe.userId ||
         (source.accepted.authorBotId ?? null) !== safe.authorBotId
       )
-        fail(createChange ? 'change_requester_required' : 'stop_requester_required');
+        fail('stop_requester_required');
       const sourceTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
       if (!SLACK_READ_TS.test(accepted.messageTs) || accepted.messageTs <= sourceTs) fail(gone);
       safe.contextThrough = accepted.messageTs;
       safe.messageTs = sourceTs;
-      if (createChange) safe.changeOf = createChange;
+      Object.assign(safe, messageAuthorOf(source.accepted));
+      if (createChange) {
+        safe.changeOf = createChange;
+        if (source.accepted.userId !== presser)
+          safe.messageAuthor = {
+            messageTs: sourceTs,
+            userId: source.accepted.userId,
+            pressedBy: presser,
+          };
+      }
     }
     const admissionConfig = await forkGate(() => authorize(r, 'task.start', undefined, true));
     if (reanswer && foreignPress(safe))
@@ -2584,7 +2607,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
       ).rows[0];
     const duplicate = (old: IdentityRow) => {
-      if (old.accepted.userId !== safe.userId) fail('wrong_actor');
+      // A later press of Create MR gets the run the first one started.
+      if (!createChange && old.accepted.userId !== safe.userId) fail('wrong_actor');
       return { runId: old.run_id, owner: old.owner, duplicate: true };
     };
     const old = await previous();
@@ -2857,7 +2881,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.changeOf = stop.accepted.changeOf;
         safe.reanswerOf = stop.accepted.reanswerOf;
         safe.boost = stop.accepted.boost;
-        safe.retryMessageTs = messageTs;
+        // A Create MR run reads its change, never its source message again.
+        if (!stop.accepted.changeOf) safe.retryMessageTs = messageTs;
         prompt = `Retry the stopped request as a fresh run. Use the thread and confirmed receipts for context.\n\n${original}`;
       } else if (automatic || (stop?.open && !fix)) {
         safe.readOnly = true;
@@ -3014,6 +3039,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (!handedOff) await unlock(tx, r.task_key);
     }
   }
+  /** Whose run a button's handle names: the run's requester presents it, whoever pressed. */
+  async function admittedRequester(runId: string) {
+    const { rows } = await options.pool.query<{ actor: string }>(
+      "SELECT accepted->>'userId' AS actor FROM native_agents.requests WHERE run_id=$1",
+      [runId],
+    );
+    return rows[0]!.actor;
+  }
   async function handOff(r: IdentityRow, plan: string) {
     const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.\n\n${plan}`;
     await admitCodingRun(r, 'plan', handoffEventId(r.run_id), prompt, false);
@@ -3109,6 +3142,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         retryMessageTs: r.accepted.retryMessageTs,
         contextThrough: r.accepted.contextThrough,
         changeOf: r.accepted.changeOf,
+        messageAuthor: r.accepted.messageAuthor,
       };
       let started;
       for (let attempt = 1; ; attempt++) {
@@ -3218,6 +3252,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ...(retry
               ? { predecessorEvent: fixEventId(slug, pipelineId, retry === 2 ? 1 : 0) }
               : {}),
+            messageAuthor: watch.thread.messageAuthor,
             assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
           },
         }),
@@ -3546,6 +3581,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               current: () => true,
               assigned: async () => true,
               followup: { id: f.id, occurrence: f.occurrences, dueAt: f.due_at },
+              messageAuthor: f.accepted.messageAuthor,
             },
           }),
         );
@@ -4348,6 +4384,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       requesterUserId: r.accepted.userId,
       messageTs: r.accepted.messageTs,
       authorBotId: r.accepted.authorBotId ?? null,
+      ...messageAuthorOf(r.accepted),
       mergeRequest: row.mrUrl,
       text,
       ...(row.statusTs ? { ts: row.statusTs } : {}),
@@ -4400,6 +4437,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             assigned: () =>
               holds(accepted.teamId, accepted.channelId, mention.assignmentId, mention.host),
             mention,
+            messageAuthor: opened.accepted.messageAuthor,
           },
         }),
       );
@@ -4787,6 +4825,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               retryMessageTs: a.retryMessageTs,
               contextThrough: a.contextThrough,
               changeOf: a.changeOf,
+              messageAuthor: a.messageAuthor,
               continues: {
                 phase: a.phase,
                 reanswerOf: a.reanswerOf,
@@ -5015,12 +5054,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (accepted.files?.length) fail('invalid_input');
       return accept(() => start(accepted, { resumeStop: stoppedRunId ?? true }));
     },
-    /** The requester's Create MR click under `answerRunId`'s answer: one run per answer. */
-    createChange(accepted: NativeAgentInput, answerRunId: string) {
+    /**
+     * A channel member's Create MR click under `answerRunId`'s answer: one run
+     * per answer, for the person who pressed first (`actor`).
+     */
+    async createChange(accepted: NativeAgentInput, answerRunId: string) {
       if (accepted.files?.length) fail('invalid_input');
-      return accept(() =>
+      const handle = await accept(() =>
         start({ ...accepted, eventId: changeEventId(answerRunId) }, { createChange: answerRunId }),
       );
+      return { ...handle, actor: await admittedRequester(handle.runId) };
     },
     reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
       return accept(() => reanswerOffer(identity, answerRunId));
@@ -5047,14 +5090,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           { reanswer: { answerRunId, option, reason, note: text } },
         ),
       );
-      const { rows } = await options.pool.query<{ actor: string }>(
-        "SELECT accepted->>'userId' AS actor FROM native_agents.requests WHERE run_id=$1",
-        [handle.runId],
-      );
+      const actor = await admittedRequester(handle.runId);
       options.log.info(
         `reanswer ${'duplicate' in handle && handle.duplicate ? 'duplicate' : 'started'} answer_run_id=${answerRunId} run_id=${handle.runId} option=${option}`,
       );
-      return { ...handle, actor: rows[0]!.actor };
+      return { ...handle, actor };
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

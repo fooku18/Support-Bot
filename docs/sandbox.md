@@ -767,18 +767,31 @@ in a thread with an open stop, a confirmed plan or any publication. An answer
 that stopped or routed gets no button, nor does a long answer whose file could
 not be attached. Delivery checks the thread and channel again.
 
-Only the requester of that answer can press the button. The press is an
+Every member of the channel can press the button. The person who presses
+becomes the requester of the new run: they confirm its plan, steer it and use
+Try again, and the person who asked the question can't. The press is an
 explicit request, like a mention: it starts a run that is not read-only, also
-when the answer came from a read-only run. The agent authorizes the requester
-again and admits the run with event ID `create-change:<answer run>`, so a
-double click or a redelivery starts nothing more. The prompt carries the
-answer as fenced, untrusted data, and the run records it as the requester's
-request, which later CI fix runs read. Another planning model plans the change, as
+when the answer came from a read-only run. The agent authorizes the presser
+and admits the run with event ID `create-change:<answer run>`, so a double
+click, a redelivery or a second person's press starts nothing more; the second
+person gets a private notice. The prompt carries the answer as fenced,
+untrusted data, and the run records it as the requester's request, which later
+CI fix runs read.
+
+The run keeps the answered request as its Slack source. When another person
+wrote that message, the run stores `messageAuthor` (the message, its author
+and the presser), and the Slack adapter then expects that author. It counts
+only for that message and that presser; a control message or another person is
+checked as themselves. Runs that keep the source message (plan handoff,
+continuation after an update, Try again, CI fix, GitLab mention, scheduled
+follow-up) keep the field. Only the agent sets it: its ingress drops the key
+from every request body. The plan of such a run starts with a line that names
+the presser. Another planning model plans the change, as
 after an early route, without the "selected model changed" notice. The press
 confirms no plan and acquires no sandbox: the run proposes a plan and waits
 for "Confirm plan". A press is refused with a private notice, and stays
 possible later, while a run is active, a question or plan waits, a stop is
-open, or the channel can't publish. A thread with a confirmed plan (also one
+open, or the channel can't publish or takes no requests from the presser. A thread with a confirmed plan (also one
 whose work was cancelled) or a publication takes the change as a mention
 instead. Resume of a stopped Create MR run keeps the same change. An answer
 starts one run: after a cancelled plan, ask for the change with a mention.

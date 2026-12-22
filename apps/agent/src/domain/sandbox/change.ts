@@ -1,9 +1,9 @@
 /**
  * The Create MR button under an answer: the answer run offered a code change
- * (`offer_change`, recorded as `CHANGE_OFFER`), and its requester's click
- * starts one run that plans it. The change is the delivered answer itself, so
- * the requester starts what they read. The plan confirmation stays the only
- * grant of sandbox execution.
+ * (`offer_change`, recorded as `CHANGE_OFFER`), and the click of a channel
+ * member starts one run that plans it, with that person as its requester. The
+ * change is the delivered answer itself, so they start what they read. The
+ * plan confirmation stays the only grant of sandbox execution.
  */
 
 /** The answer run's action that it offered a change. */

@@ -1,11 +1,12 @@
 import type { IntakeRequest, SlackFileDescriptorDto } from '../../contracts/dto.js';
+import type { MessageAuthor } from '../../contracts/message-author.js';
 import { FILE_INVENTORY_LIMIT } from './file-inputs.js';
 
 /** Native answer input contract. No URL, credential, output or sandbox handle. */
 export type NativeInputIdentity = Pick<
   IntakeRequest,
   'installationId' | 'teamId' | 'channelId' | 'rootTs' | 'messageTs' | 'userId' | 'authorBotId'
->;
+> & { messageAuthor?: MessageAuthor };
 export interface NativeInputReceipt {
   identity: NativeInputIdentity;
   file: SlackFileDescriptorDto;

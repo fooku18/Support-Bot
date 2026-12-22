@@ -2756,6 +2756,23 @@ describe('the watch record', () => {
     expect(watchNow()!.thread).toEqual(THREAD);
     expect(p.watched(WS)).toBe(true);
   });
+
+  it("keeps who wrote the source message of a teammate's Create MR press, and refuses a malformed author", () => {
+    const p = poller();
+    publish(p, A);
+    const messageAuthor = {
+      messageTs: THREAD.messageTs,
+      userId: 'UASKER',
+      pressedBy: THREAD.userId,
+    };
+    writeWatch(storageDir, WS, { ...watchNow()!, thread: { ...THREAD, messageAuthor } });
+    expect(watchNow()!.thread).toEqual({ ...THREAD, messageAuthor });
+    writeWatch(storageDir, WS, {
+      ...watchNow()!,
+      thread: { ...THREAD, messageAuthor: { ...messageAuthor, userId: '' } },
+    });
+    expect(watchNow()).toBeNull();
+  });
 });
 
 describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
