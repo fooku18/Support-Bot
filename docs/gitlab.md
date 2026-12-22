@@ -419,10 +419,13 @@ GitLab:
 2. It reviews, then posts every verified point (`comment_on_merge_request`,
    up to 10 comments per call, any number of calls), on the code line where one
    fits, otherwise as a general note.
-3. Slack gets a short summary with the number of comments and a link. A point
-   that was not posted is in that answer, with the reason. So is a point whose
-   comment GitLab did not confirm, marked that it may already be on the merge
-   request. When GitLab comments do not work at all, all points are there.
+3. Slack gets a short summary with the number of comments and a link. If someone
+   other than the requester posted the merge request in the thread, the summary
+   starts with a mention of that person and what they need to answer first; the
+   comments in GitLab name nobody from the thread. A point that was not posted
+   is in that answer, with the reason. So is a point whose comment GitLab did
+   not confirm, marked that it may already be on the merge request. When GitLab
+   comments do not work at all, all points are there.
 
 A comment on a code line opens a thread, which can block the merge until
 someone resolves it. The card says so.

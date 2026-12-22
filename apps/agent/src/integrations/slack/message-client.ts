@@ -345,12 +345,20 @@ function localTime(now: Date, timeZone: string): string {
   }).format(now);
 }
 
-/** The request with the channel it was asked in and the current time ahead of it. */
+/**
+ * The request with the channel it was asked in, who asked and the current time
+ * ahead of it. A bot sender known only by its bot ID is not named: that ID is
+ * no valid mention.
+ */
 export function withRequestContext(
   request: string,
   channelName: string | null,
+  requesterId: string | null,
   now: Date,
   timeZone?: string,
 ): string {
-  return `${channelName ? `Slack channel: #${channelName}. ` : ''}${currentTime(now, timeZone)}\n\n${request}`;
+  const channel = channelName ? `Slack channel: #${channelName}. ` : '';
+  const requester =
+    requesterId && /^[UW][A-Z0-9]+$/.test(requesterId) ? `Requester: <@${requesterId}>. ` : '';
+  return `${channel}${requester}${currentTime(now, timeZone)}\n\n${request}`;
 }
