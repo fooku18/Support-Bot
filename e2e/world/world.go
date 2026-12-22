@@ -141,7 +141,7 @@ func New(t testing.TB) *World {
 	if err := rig.Pair(t.Context(), w.Settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Integration(nil).Kind, "Slack", nil, nil); err != nil {
+	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Kind, "Slack", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.finish)

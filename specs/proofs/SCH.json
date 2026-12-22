@@ -68,8 +68,8 @@
   "SCH-12": {
     "break": "an unconfirmed post is looked for in a thread that does not exist and is sent again",
     "file": "internal/run/deliver.go",
-    "old": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), lookedThrough)",
-    "new": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(surelyAbsent)), lookedThrough)"
+    "old": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), \"\", lookedThrough)",
+    "new": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(surelyAbsent)), \"\", lookedThrough)"
   },
   "SCH-13": {
     "break": "a failed run of a schedule offers to try it again",

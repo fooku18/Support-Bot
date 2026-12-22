@@ -43,6 +43,8 @@ type User struct {
 	IsBot    bool   `json:"is_bot"`
 	Guest    bool   `json:"is_restricted"`
 	Limited  bool   `json:"is_ultra_restricted"`
+	Admin    bool   `json:"is_admin"`
+	Owner    bool   `json:"is_owner"`
 	TZ       string `json:"tz"`
 	Grid     struct {
 		Teams []string `json:"teams"`
@@ -50,6 +52,7 @@ type User struct {
 	Profile struct {
 		DisplayName string `json:"display_name"`
 		RealName    string `json:"real_name"`
+		Title       string `json:"title"`
 		Email       string `json:"email"`
 	} `json:"profile"`
 }
@@ -59,6 +62,7 @@ type Message struct {
 	Subtype     string                `json:"subtype"`
 	TS          string                `json:"ts"`
 	ThreadTS    string                `json:"thread_ts"`
+	ReplyCount  int                   `json:"reply_count"`
 	User        string                `json:"user"`
 	BotID       string                `json:"bot_id"`
 	AppID       string                `json:"app_id"`
@@ -72,6 +76,8 @@ type Message struct {
 }
 
 func (m Message) Deleted() bool { return m.Subtype == "tombstone" }
+
+const AnswerEvent = "lumi_answer"
 
 type Metadata struct {
 	EventType    string          `json:"event_type"`
@@ -141,6 +147,12 @@ func (c *Client) User(ctx context.Context, id string) (User, error) {
 	return out.User, err
 }
 
+func (c *Client) UserByEmail(ctx context.Context, email string) (User, error) {
+	var out struct{ User User }
+	err := c.read(ctx, "users.lookupByEmail", slacktransport.Params{"email": email}, &out)
+	return out.User, err
+}
+
 func (u User) FullMember(team string) bool {
 	return (u.TeamID == team || slices.Contains(u.Grid.Teams, team)) && !u.Deleted && !u.IsBot && !u.Guest && !u.Limited
 }
@@ -203,8 +215,8 @@ func (c *Client) Replies(ctx context.Context, channel, root, oldest, latest stri
 	return c.messages(ctx, "conversations.replies", slacktransport.Params{"channel": channel, "ts": root, "oldest": oldest, "latest": latest}, pages)
 }
 
-func (c *Client) History(ctx context.Context, channel, oldest string, pages int) (all []Message, complete bool, err error) {
-	return c.messages(ctx, "conversations.history", slacktransport.Params{"channel": channel, "oldest": oldest}, pages)
+func (c *Client) History(ctx context.Context, channel, oldest, latest string, pages int) (all []Message, complete bool, err error) {
+	return c.messages(ctx, "conversations.history", slacktransport.Params{"channel": channel, "oldest": oldest, "latest": latest}, pages)
 }
 
 func (c *Client) messages(ctx context.Context, method string, params slacktransport.Params, pages int) (all []Message, complete bool, err error) {

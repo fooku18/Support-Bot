@@ -33,6 +33,7 @@ type Request struct {
 	Answer       *Answer
 	Frozen       json.RawMessage
 	Script       bool
+	InReach      []string
 	dispatcher   *Dispatcher
 }
 

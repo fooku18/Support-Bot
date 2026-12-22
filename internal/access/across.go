@@ -3,7 +3,6 @@ package access
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"lumi/internal/slackapi"
 	"lumi/internal/slackapi/write"
@@ -24,6 +23,8 @@ const (
 const writePublic = "chat:write.public"
 
 type place map[string]bool
+
+func (p place) known() bool { return len(p) > 0 }
 
 func (p place) not(flags ...string) bool {
 	return !slices.ContainsFunc(flags, func(name string) bool {
@@ -88,7 +89,6 @@ func (g *Guard) across(ctx context.Context, s Subject, target string) (*write.Wr
 	if err != nil {
 		return nil, err
 	}
-	scopes := strings.Split(workspace.Scopes, ",")
 	switch {
 	case !there.public() || there["is_read_only"]:
 		return nil, &Denied{ChannelUnavailable}
@@ -96,7 +96,7 @@ func (g *Guard) across(ctx context.Context, s Subject, target string) (*write.Wr
 		return nil, &Denied{ChannelShared}
 	case !there.not("is_general"):
 		return nil, &Denied{ChannelGeneral}
-	case !there["is_member"] && workspace.Scopes != "" && !slices.Contains(scopes, writePublic):
+	case !there["is_member"] && !workspace.Allows(writePublic):
 		return nil, &Denied{MissingScope}
 	}
 	return write.New(g.transport, token), nil

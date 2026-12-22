@@ -44,7 +44,7 @@ func TestTheModelAnswersWithAScript(t *testing.T) {
 		interface Profile { name: string; isBot: boolean }
 		const ids: string[] = ['U0E2EP0001', 'U0E2EP0002'];
 		const people = await Promise.all(ids.map((user) => external_slack_get_user({ user })));
-		return people.map(({ data }: { data: Profile }) => data.name).reverse();
+		return people.map(({ data }: { data: { user: Profile } }) => data.user.name).reverse();
 	`)
 	channel, user := w.Channel("alerts")
 	w.Channel("elsewhere")
@@ -89,7 +89,7 @@ func TestAScriptRunsAgainAfterARestart(t *testing.T) {
 		const { data } = await external_slack_get_user({ user: 'U0E2EP0002' });
 		const end = Date.now() + 5000;
 		while (Date.now() < end) {}
-		return data.name;
+		return data.user.name;
 	`)
 	channel, user := w.Channel("alerts")
 	w.Channel("elsewhere")

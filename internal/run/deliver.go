@@ -37,7 +37,6 @@ const (
 )
 
 const (
-	answerEvent   = "lumi_answer"
 	noticeEvent   = "lumi_notice"
 	questionEvent = "lumi_question"
 	surelyAbsent  = time.Minute
@@ -109,7 +108,7 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	}
 	if r.InChannel() {
 		line := render.Triggered(r.Kind, r.OriginName, r.UserID)
-		return e.post(ctx, r, post{key: "answer:" + r.ID, event: answerEvent, origin: origin{Run: r.ID}, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
+		return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID}, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
 	}
 	text, long := render.Beginning(r.Answer)
 	file := ""
@@ -135,7 +134,7 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if e.Buttons != nil {
 		below = append(below, e.Buttons(r)...)
 	}
-	return e.post(ctx, r, post{key: "answer:" + r.ID, event: answerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
+	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }
 
 func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
@@ -233,7 +232,7 @@ func (e *Engine) look(ctx context.Context, r Run, last time.Time, match func(m s
 	var messages []slackapi.Message
 	complete := true
 	if r.InChannel() {
-		messages, complete, err = slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), lookedThrough)
+		messages, complete, err = slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), "", lookedThrough)
 	} else {
 		messages, err = slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
 	}

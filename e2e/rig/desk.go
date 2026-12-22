@@ -35,6 +35,12 @@ func (r *Rig) Use(kind tool.Integration, given map[string]any, credential settin
 	}
 }
 
+func (d *Desk) By(s access.Subject) *Desk {
+	other := *d
+	other.subject = s
+	return &other
+}
+
 func (d *Desk) Tools() []tool.Tool {
 	d.T.Helper()
 	tools, err := d.kind.Tools(d.T.Context(), d.Connection, d.credential)
@@ -45,7 +51,10 @@ func (d *Desk) Tools() []tool.Tool {
 func (d *Desk) Call(name, input string) tool.Result {
 	d.T.Helper()
 	d.calls++
-	result, err := d.dispatch.Call(d.T.Context(), d.Tools(), name, tool.Request{Subject: d.subject, Run: "run", Conversation: "conversation", Call: strconv.Itoa(d.calls), Input: json.RawMessage(input)})
+	tools := d.Tools()
+	result, err := d.dispatch.Call(d.T.Context(), tools, name, tool.Request{
+		Subject: d.subject, Run: "run", Conversation: "conversation", Call: strconv.Itoa(d.calls), Input: json.RawMessage(input), InReach: tool.Discover(tools, nil).InReach,
+	})
 	d.Must(err)
 	return result
 }

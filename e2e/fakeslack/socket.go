@@ -312,7 +312,7 @@ func (h *socketHub) message(c *Channel, m *Message, subtype string) {
 		}
 		delete(mention, "subtype")
 		delete(mention, "channel_type")
-		mention["type"] = "app_mention"
+		mention["type"], mention["action_token"] = "app_mention", h.slack.action(m.User)
 		h.event(c.ID, mention)
 	}
 }

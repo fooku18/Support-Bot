@@ -18,6 +18,7 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/integrations/crosspost"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -107,16 +108,18 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := toolbox(store, guard, board, log)
+	people := slackapi.NewPeople(time.Now)
+	searches := slacktool.NewActions(time.Now)
+	tools := toolbox(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}, board)
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    composer(c, d, guard, store, models, log).Compose,
-		Offer:      offer(tools, timer, crosspost.Tool(guard, log)),
+		Compose:    composer(c, d, guard, store, models, people, log).Compose,
+		Offer:      offer(tools, searches, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
 	})
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), MaySearch: searches.Keep, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

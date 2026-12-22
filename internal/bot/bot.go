@@ -1,11 +1,13 @@
 package bot
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ type Config struct {
 	Models    *llm.Catalog
 	Kinds     []settings.Kind
 	PublicURL string
+	MaySearch func(by access.Subject, token string)
 	Log       *slog.Logger
 	Now       func() time.Time
 }
@@ -88,7 +91,37 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 			return err
 		}
 	}
+	payload, err = b.withoutToken(d, payload)
+	if err != nil {
+		return err
+	}
 	return b.store(ctx, strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), lane, payload)
+}
+
+const actionToken = "action_token"
+
+var tokenShape = regexp.MustCompile(`^[\x21-\x7e]+$`)
+
+func (b *Bot) withoutToken(d delivery, payload []byte) ([]byte, error) {
+	if !bytes.Contains(payload, []byte(actionToken)) {
+		return payload, nil
+	}
+	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
+		b.MaySearch(d.subject(), d.Event.ActionToken)
+	}
+	var all, event map[string]json.RawMessage
+	err := json.Unmarshal(payload, &all)
+	if err == nil {
+		err = json.Unmarshal(all["event"], &event)
+	}
+	if err != nil {
+		return nil, err
+	}
+	delete(event, actionToken)
+	if all["event"], err = json.Marshal(event); err != nil {
+		return nil, err
+	}
+	return json.Marshal(all)
 }
 
 func (b *Bot) takesPart(ctx context.Context, s access.Subject, lane string) (known bool, err error) {

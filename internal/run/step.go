@@ -199,7 +199,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	}
 	e.observer(j.Run).Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen,
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, InReach: offered.InReach,
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)

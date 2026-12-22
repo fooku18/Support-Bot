@@ -25,7 +25,9 @@ const (
 
 type User struct {
 	ID, Name, RealName, Email string
+	Title                     string
 	Guest, Bot, Deleted       bool
+	Admin                     bool
 	Team                      string
 	Grid                      []string
 }
@@ -119,6 +121,7 @@ type Slack struct {
 	fault      func(method string, params url.Values) *Fault
 	elsewhere  []string
 	lacking    []string
+	actions    map[string]string
 	lastTS     int64
 	sequence   int
 	sockets    socketHub
@@ -132,6 +135,7 @@ func New() *Slack {
 		files:    map[string]*File{},
 		uploads:  map[string]*File{},
 		triggers: map[string]time.Time{},
+		actions:  map[string]string{},
 		changed:  make(chan struct{}),
 	}
 	s.sockets.init(s)

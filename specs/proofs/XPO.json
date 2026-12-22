@@ -74,7 +74,7 @@
   "XPO-13": {
     "break": "the bot has to be a member of the destination",
     "file": "internal/access/across.go",
-    "old": "case !there[\"is_member\"] && workspace.Scopes != \"\" && ",
+    "old": "case !there[\"is_member\"] && ",
     "new": "case !there[\"is_member\"] || "
   },
   "XPO-14": {

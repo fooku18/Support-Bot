@@ -363,25 +363,11 @@ func (s *Slack) oauth(p url.Values, r *http.Request) reply {
 	}
 }
 
-func (s *Slack) search(p url.Values) reply {
-	query := strings.ToLower(p.Get("query"))
-	rows := []reply{}
-	for _, id := range slices.Sorted(maps.Keys(s.channels)) {
-		c := s.channels[id]
-		if c.Private {
-			continue
-		}
-		for _, m := range c.messages {
-			if !m.Deleted && strings.Contains(strings.ToLower(m.Text), query) {
-				rows = append(rows, reply{"author_user_id": m.User, "team_id": TeamID, "channel_id": c.ID, "channel_name": c.Name, "message_ts": m.TS, "content": m.Text, "permalink": Permalink(c.ID, m.TS, m.ThreadTS), "is_author_bot": m.BotID != ""})
-			}
-		}
-	}
-	return reply{"ok": true, "results": reply{"messages": rows}, "response_metadata": reply{"next_cursor": ""}}
-}
-
 func (s *Slack) replies(c *Channel, p url.Values) reply {
 	s.shareLate()
+	if !slices.Contains(c.Members, BotUser) {
+		return failure("not_in_channel")
+	}
 	root := s.find(c.ID, p.Get("ts"))
 	if root == nil {
 		return failure("thread_not_found")

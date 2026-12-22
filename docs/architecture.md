@@ -121,6 +121,15 @@ connection for other packages too. What changes something in GitLab gets a
 package of its own, `gitlabapi/write`, that `boundaries.json` opens only to those
 who may, as with Slack.
 
+**Slack as a source.** Which channel a person may read through the bot is decided in
+one place, `Guard.Readable`, before and after a read. `integrations/slacktool` calls it
+for every link; its list of threads takes no channel, and its search asks Slack for
+public channels only, with the rights of the requester. The token for that comes with
+a mention: `bot` takes it out of the event before the event is stored and gives it to
+`slacktool.Actions`, which lives in memory. `leftOut` in `app` says which of these
+tools a run does not get; `Request.InReach` tells a tool which others the model can
+find.
+
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was

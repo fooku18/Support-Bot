@@ -109,7 +109,7 @@ func (b *Bot) postRoot(ctx context.Context, slack *slackapi.Client, c Call) (str
 		return b.Guard.PostNew(ctx, c.Subject, access.Message{Text: lead + "\n" + render.Escape(prompt), Metadata: m,
 			Blocks: []any{render.Section(render.Mrkdwn(lead)), render.Section(render.Plain(prompt))}})
 	}, func(ctx context.Context) ([]slackapi.Message, bool, error) {
-		return slack.History(ctx, c.Channel, c.Source, pagesToLook)
+		return slack.History(ctx, c.Channel, c.Source, "", pagesToLook)
 	})
 }
 

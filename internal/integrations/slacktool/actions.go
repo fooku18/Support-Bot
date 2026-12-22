@@ -1,0 +1,63 @@
+package slacktool
+
+import (
+	"sync"
+	"time"
+
+	"lumi/internal/access"
+)
+
+const keepAction = 24 * time.Hour
+
+type Actions struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	kept map[access.Subject]action
+}
+
+type action struct {
+	token string
+	since time.Time
+}
+
+func NewActions(now func() time.Time) *Actions {
+	return &Actions{now: now, kept: map[access.Subject]action{}}
+}
+
+func owner(s access.Subject) access.Subject {
+	s.Source = ""
+	return s
+}
+
+func (a *Actions) Keep(s access.Subject, token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for by, one := range a.kept {
+		if a.old(one) {
+			delete(a.kept, by)
+		}
+	}
+	a.kept[owner(s)] = action{token, a.now()}
+}
+
+func (a *Actions) Allow(s access.Subject) bool {
+	_, ok := a.of(s)
+	return ok
+}
+
+func (a *Actions) of(s access.Subject) (action, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	one, ok := a.kept[owner(s)]
+	return one, ok && !a.old(one)
+}
+
+func (a *Actions) old(one action) bool { return a.now().Sub(one.since) > keepAction }
+
+func (a *Actions) drop(s access.Subject, refused action) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.kept[owner(s)] == refused {
+		delete(a.kept, owner(s))
+	}
+}

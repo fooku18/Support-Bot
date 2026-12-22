@@ -15,6 +15,24 @@ To renew a credential, create the new one, enter it, wait for the check, then
 revoke the old one. A field that stays empty keeps its credential. Note the date
 on which a credential expires: the bot cannot see it coming.
 
+### Slack
+
+The connection has no credential of its own: it uses the token of the installed app.
+With it the bot follows links to messages, lists earlier threads of its channel,
+searches public channels and looks up people. The
+[manifest](../deploy/slack-app-settings.json) has everything it needs:
+
+| What | Scopes |
+| --- | --- |
+| Links and threads | `channels:history`, `groups:history`, `channels:read`, `groups:read` |
+| People | `users:read`, and `users:read.email` for addresses |
+| Search | `search:read.public` and the feature **Agents & AI Apps** |
+
+Install the app again through the settings after a change of its scopes. A link is
+read only when the bot is a member of that channel, so invite it where people link to.
+Slack allows a search only after somebody has mentioned the bot, and the bot forgets
+that at a restart: a new mention brings the search back.
+
 ### GitLab
 
 Enter the host and an access token with the scope `read_api`. The bot reads every
