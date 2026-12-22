@@ -86,18 +86,18 @@ func (s *Store) EnabledConnections(ctx context.Context) ([]Connection, error) {
 
 func (s *Store) Assigned(ctx context.Context, team, channel string) ([]Connection, error) {
 	return connections(ctx, s.db, "select "+connectionColumns+` from connections c join channel_connections used on used.connection_id = c.id
-		where used.team_id = $1 and used.channel_id = $2 order by c.kind`, team, channel)
+		where used.team_id = $1 and used.channel_id = $2 order by c.kind, c.label, c.id`, team, channel)
 }
 
 func (s *Store) UsableIn(ctx context.Context, team, channel, run string) ([]Connection, error) {
 	return connections(ctx, s.db, `with usable as (
-			select c.* from connections c join channel_connections used on used.connection_id = c.id
+			select c.*, used.slot from connections c join channel_connections used on used.connection_id = c.id
 			where used.team_id = $1 and used.channel_id = $2 and c.enabled
 		), fixed as (
 			insert into run_connections (run_id, kind, connection_id, settings) select $3::uuid, kind, id, settings from usable on conflict do nothing
 		)
-		select `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.kind = c.kind
-		where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings order by c.kind`, team, channel, run)
+		select `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.slot = c.slot
+		where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings order by c.kind, c.id`, team, channel, run)
 }
 
 func (s *Store) Open(c Connection) (Credential, error) {
@@ -234,6 +234,12 @@ func (s *Store) SaveConnection(ctx context.Context, actor, team, id string, kind
 		} else {
 			_, err = tx.Exec(ctx, `update connections set label = $2, note = $3, enabled = $4, settings = $5, credential = $6,
 				version = version + 1, problem = '', warning = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
+		}
+		if db.Taken(err, "connections_by_slug") {
+			return conflict("This workspace already has an MCP server with the slug %q.", settings["slug"])
+		}
+		if err == nil && kind.Name == Remote {
+			err = follow(ctx, tx, id, fresh, stored, settings)
 		}
 		if err != nil {
 			return err
