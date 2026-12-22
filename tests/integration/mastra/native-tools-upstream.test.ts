@@ -29,6 +29,7 @@ const credentials: ToolCredentials = {
   datadog: 'datadog-synthetic-0006',
   cloudflare: 'cloudflare-synthetic-0007',
   slack: 'xoxb-synthetic-0008',
+  slackAction: 'action-synthetic-0011',
   optimizely: '2:optimizely-synthetic-0009',
   opsgenie: 'opsgenie-synthetic-0010',
 };

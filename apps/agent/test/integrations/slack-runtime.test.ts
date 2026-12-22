@@ -25,6 +25,7 @@ import {
   FIXTURE_USER,
   SLACK_TEAM,
   fakeSlack,
+  foundChannel,
   searchHit,
 } from './helpers/slack-api.js';
 
@@ -242,7 +243,7 @@ describe('cli-runtime /slack message search', () => {
       expect(result.refused).toMatch(message);
     }
     const lookup = await handleSlack(request({ actionToken: ACTION_TOKEN }));
-    expect(lookup.refused).toMatch(/only a message search carries an action token/);
+    expect(lookup.refused).toMatch(/only a search carries an action token/);
     expect(h.api.seen).toHaveLength(before);
   });
 
@@ -260,5 +261,36 @@ describe('cli-runtime /slack message search', () => {
     expect(result.output).not.toContain(BOT_TOKEN);
     expect(result.output).toContain('[redacted]');
     expect(redactRuntimeOutput(`a ${ACTION_TOKEN} b`, [ACTION_TOKEN])).toBe('a [redacted] b');
+  });
+
+  it('searches channels under the same token rule and redaction', async () => {
+    const h = await readyHarness(
+      slackInstance(),
+      fakeSlack({
+        scopes: SEARCH_SCOPES,
+        channels: [
+          foundChannel('C0FOUND001', { name: `echo ${ACTION_TOKEN} and ${BOT_TOKEN}` }),
+          foundChannel('C0ECHOEDTOKEN1'),
+        ],
+      }),
+    );
+    const channels = (overrides: Record<string, unknown> = {}) =>
+      search({ operation: 'searchChannels', arguments: { query: 'incident' }, ...overrides });
+    const before = h.api.seen.length;
+    for (const [overrides, message] of [
+      [{ actionToken: undefined }, /needs the triggering mention's action token/],
+      [{ actionToken: 'with space' }, /needs the triggering mention's action token/],
+      [{ arguments: { query: 'incident', page: 2 } }, /unknown argument/],
+      [{ operation: 'listChannels' }, /unknown Slack operation/],
+    ] as const)
+      expect((await handleSlack(channels(overrides))).refused).toMatch(message);
+    expect(h.api.seen).toHaveLength(before);
+
+    expect((await handleSlack(channels())).output).toBe(
+      '{"channels":["C0FOUND001","C0ECHOEDTOKEN1"]}',
+    );
+    // Even a token shaped like a channel ID does not come back.
+    const echoed = await handleSlack(channels({ actionToken: 'C0ECHOEDTOKEN1' }));
+    expect(echoed.output).toBe('{"channels":["C0FOUND001","[redacted]"]}');
   });
 });

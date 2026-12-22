@@ -75,8 +75,10 @@ async function setup() {
     [SOURCE]: publicChannel(),
     [TARGET]: publicChannel({ is_member: false }),
   };
+  const reads = { channels: [] as string[], users: 0 };
   const state = {
     channels,
+    reads,
     /** The token's scopes on each response; undefined: Slack sent none. */
     scopes: ['chat:write', 'chat:write.public', 'channels:read'] as string[] | undefined,
     user: { team_id: 'T1', is_restricted: false, is_ultra_restricted: false } as Flags,
@@ -100,6 +102,7 @@ async function setup() {
           response_metadata: {},
         }),
         info: async ({ channel }: { channel: string }) => {
+          reads.channels.push(channel);
           const flags = state.channels[channel];
           if (!flags)
             throw Object.assign(new Error('An API error occurred: channel_not_found'), {
@@ -114,7 +117,12 @@ async function setup() {
         },
         replies: async () => ({ ok: true, messages: state.thread, response_metadata: {} }),
       },
-      users: { info: async () => ({ ok: true, user: { id: 'U1', ...state.user } }) },
+      users: {
+        info: async () => {
+          reads.users++;
+          return { ok: true, user: { id: 'U1', ...state.user } };
+        },
+      },
       chat: {
         getPermalink: async ({ channel, message_ts }: { channel: string; message_ts: string }) =>
           state.permalink
@@ -172,6 +180,8 @@ async function setup() {
         ...changes,
       })
     ).body;
+  const destinations = async (channels: unknown) =>
+    (await call('/native-cross-post/destinations', { identity, channels })).body;
   const footer = crossPostFooter('U1', SOURCE, LINK);
   const send = async (changes: Record<string, unknown> = {}) =>
     (
@@ -185,7 +195,7 @@ async function setup() {
         ...changes,
       })
     ).body;
-  return { state, identity, call, prepare, send, footer };
+  return { state, identity, call, destinations, prepare, send, footer };
 }
 
 describe('cross-post text', () => {
@@ -485,6 +495,111 @@ describe('cross-post routes', () => {
     const client = (fixtures.installation as { slack: { webClient: Record<string, unknown> } })
       .slack.webClient;
     expect((client.conversations as Record<string, unknown>).join).toBeUndefined();
+  });
+});
+
+describe('cross-post destinations', () => {
+  const named = (name: string, changes: Flags = {}) =>
+    publicChannel({ name, is_member: false, ...changes });
+
+  it('returns the first three allowed channels with their current names, after one round of shared checks', async () => {
+    const { destinations, state } = await setup();
+    const ids = ['C0ONE', 'C0TWO', 'C0THREE', 'C0FOUR'];
+    for (const id of ids) state.channels[id] = named(`${id.toLowerCase()}-now`);
+    state.reads.channels.length = 0;
+    state.reads.users = 0;
+    expect(await destinations(['C0ONE', 'C0ONE', 'C0TWO', 'C0THREE', 'C0FOUR'])).toEqual({
+      outcome: 'checked',
+      channels: [
+        { id: 'C0ONE', name: 'c0one-now' },
+        { id: 'C0TWO', name: 'c0two-now' },
+        { id: 'C0THREE', name: 'c0three-now' },
+      ],
+    });
+    const found = state.reads.channels.filter((id) => id !== SOURCE);
+    expect(found).toEqual(['C0ONE', 'C0TWO', 'C0THREE']);
+    // As many reads of the source and the requester as for a single channel.
+    const shared = [state.reads.channels.length - found.length, state.reads.users];
+    state.reads.channels.length = 0;
+    state.reads.users = 0;
+    await destinations(['C0ONE']);
+    expect([state.reads.channels.length - 1, state.reads.users]).toEqual(shared);
+    expect(state.posts).toHaveLength(0);
+  });
+
+  it.each([
+    ['private', { is_private: true, is_member: true }],
+    ['archived', { is_archived: true }],
+    ['read-only', { is_read_only: true }],
+    ['shared', { is_shared: true, is_ext_shared: true }],
+    ['pending shared', { is_pending_ext_shared: true }],
+    ['org shared', { is_org_shared: true }],
+    ['the general channel', { is_general: true }],
+    ['without a name', { name: undefined }],
+  ])('leaves out a channel that is %s and never names it', async (_, flags) => {
+    const { destinations, state } = await setup();
+    state.channels.C0ONE = named('hidden-name', flags);
+    state.channels.C0TWO = named('incidents');
+    const answer = await destinations(['C0ONE', SOURCE, 'C0UNKNOWN', 'G0PRIVATE', 'C0TWO']);
+    expect(answer).toEqual({
+      outcome: 'checked',
+      channels: [{ id: 'C0TWO', name: 'incidents' }],
+    });
+    expect(await destinations(['C0ONE'])).toEqual({ outcome: 'checked', channels: [] });
+  });
+
+  it('leaves out an unjoined channel without chat:write.public', async () => {
+    const { destinations, state } = await setup();
+    state.scopes = ['chat:write', 'channels:read'];
+    state.channels.C0ONE = named('unjoined');
+    state.channels.C0TWO = named('joined', { is_member: true });
+    expect(await destinations(['C0ONE', 'C0TWO'])).toEqual({
+      outcome: 'checked',
+      channels: [{ id: 'C0TWO', name: 'joined' }],
+    });
+  });
+
+  it('refuses with the shared check’s own code before it reads any found channel', async () => {
+    const { destinations, state } = await setup();
+    state.channels.C0ONE = named('incidents');
+    const refused = async (code: string) => {
+      state.reads.channels.length = 0;
+      expect(await destinations(['C0ONE'])).toEqual({ outcome: 'refused', code });
+      expect(state.reads.channels).not.toContain('C0ONE');
+    };
+    fixtures.crossPosts.clear();
+    await refused('cross_post_disabled');
+    fixtures.crossPosts.add(`T1/${SOURCE}`);
+    state.user = { team_id: 'T1', is_restricted: true };
+    await refused('requester_not_allowed');
+    state.user = { team_id: 'T1' };
+    state.channels[SOURCE] = publicChannel({ is_ext_shared: true });
+    state.reads.channels.length = 0;
+    expect((await destinations(['C0ONE'])).code).toMatch(/^source_/);
+    expect(state.reads.channels).not.toContain('C0ONE');
+  });
+
+  it('takes at most ten channel IDs, and names no channel when Slack cannot be read', async () => {
+    const { call, identity, destinations, state } = await setup();
+    for (const channels of [
+      Array.from({ length: 11 }, (_, i) => `C0N${i}`),
+      [5],
+      'C0ONE',
+      undefined,
+    ])
+      expect(
+        (await call('/native-cross-post/destinations', { identity, channels })).status,
+      ).not.toBe(200);
+    state.channels.C0ONE = named('incidents');
+    Object.defineProperty(state.channels, 'C0TWO', {
+      get: () => {
+        throw new Error('socket hang up');
+      },
+    });
+    expect(await destinations(['C0ONE', 'C0TWO'])).toEqual({
+      outcome: 'refused',
+      code: 'temporarily_unavailable',
+    });
   });
 });
 

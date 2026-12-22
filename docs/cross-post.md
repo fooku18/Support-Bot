@@ -51,9 +51,10 @@ an unjoined channel without the scope is refused with these instructions.
    cross-posting on, mention the assistant and name the
    destination with Slack's `#channel` autocomplete, for example
    "@Support Agent post a short summary of this in #incidents". The channel
-   has to appear as a channel reference somewhere in the thread. The
-   assistant never guesses a channel from a bare name and does not search
-   the channel list.
+   has to appear as a channel reference somewhere in the thread. For a
+   channel named only in words ("cross-post this to incident updates") the
+   assistant offers [matching channels](#name-the-channel-in-words) to choose
+   from; it never picks one itself.
 2. The assistant shows a card with the destination, the exact message, the
    attribution line, the requester and a link to the source thread. The
    message is shown as preformatted text, character for character: a code
@@ -65,6 +66,29 @@ an unjoined channel without the scope is refused with these instructions.
    earlier request in the thread: each button carries the ID of its run.
 
 `@Support Agent help` names the feature in a channel where it is on.
+
+### Name the channel in words
+
+The assistant searches Slack for public channels matching the words and asks
+which one is meant, with a button for each of up to three channels, also when
+only one matches. Its question names the channels as references, so the choice
+counts as named in the thread. Pressing a button posts nothing: it leads to
+the card of step 2 for that channel.
+
+- The search needs a Slack instance assigned to the channel and the same
+  `search:read.public` scope and `action_token` as
+  [message search](slack-tool.md#message-search). It is one request with the
+  asking user's permissions, for at most 10 public channels.
+- Of a search result only the channel ID in the permalink is used. The adapter
+  then runs the checks [below](#who-and-where) for the switch, the source and
+  the requester once, and those of the destination for each channel, until
+  three pass. It takes their names from `conversations.info`. A channel that
+  fails a check is left out and never named.
+- A name longer than Slack's 75 characters for a button is cut there; of two
+  channels with the same label the first is offered.
+- Without the search, or when nothing allowed matches, the assistant asks the
+  requester to pick the channel with `#`, as in step 1. With cross-posting off
+  no search runs.
 
 ## What is posted
 
@@ -85,7 +109,8 @@ payload is refused.
 
 ## Who and where
 
-Both the card and the send check, fresh each time:
+Both the card and the send check, fresh each time (and so does the offer of
+channels for a name, except that none has to be named in the thread yet):
 
 - **The switch.** Cross-posting is on for the workspace and the source is an
   enabled channel of it. Turning the switch off between the card and the
@@ -140,8 +165,11 @@ Each step writes one line without the message text:
 cross_post outcome=sent run_id=… tool_call_id=… source=C0123456789 destination=C0123456789 requester=U0123456789 ts=…
 ```
 
-The outcomes are `prepared`, `declined`, `refused` (before the card),
-`failed`, `sent` and `uncertain`, with a `reason` code where one applies.
+The outcomes are `suggested` (channels offered for a name, without a
+destination), `prepared`, `declined`, `refused` (before the card),
+`failed`, `sent` and `uncertain`, with a `reason` code where one applies. A
+search for channels also writes the `native slack search` line of
+[message search](slack-tool.md#message-search).
 
 ## The bot's own membership
 
@@ -160,7 +188,9 @@ there. Only the cross-post destination waives membership, and only with
   the workspace switch, the destination named in the thread, a read-only destination,
   the missing scope, the message format, a tampered payload, a destination
   that changed visibility, restricted and uncertain sends, a slow link
-  lookup after a confirmed send, and the bot-removal refusals of other
+  lookup after a confirmed send, the channels offered for a name (one round of
+  shared checks, at most 10 checked and three returned, a private, archived,
+  shared or general one never named), and the bot-removal refusals of other
   posting paths. `test/channel-commands.test.ts` and
   `test/native-channel-commands.test.ts` cover the receipts, thread command
   confirmations and welcomes in a channel the bot left.
@@ -168,8 +198,11 @@ there. Only the cross-post destination waives membership, and only with
   covers the card (a fenced code block shown verbatim), the send of the
   frozen text once, a duplicate click,
   a typed reply, a foreign or stale click, Cancel, the switch turned off
-  after the card, a lost authority, a crash after the claim and uncertain
-  sends.
+  after the card, a lost authority, a crash after the claim, uncertain
+  sends, and a channel named in words: the labels, each fallback to the `#`
+  hint and no search with the switch off. `test/integrations/slack-search.test.ts`
+  and `test/integrations/slack-runtime.test.ts` cover the channel search, the
+  permalinks it trusts and the redaction of the action token.
 - T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "cross-posting"`
   covers the workspace switch (off by default, on for every enabled public
   channel and never a private or turned-off one, off for all at once), its
@@ -178,12 +211,16 @@ there. Only the cross-post destination waives membership, and only with
   flag and migration `0027-workspace-cross-posts`, and
   `apps/slack/test/installations.test.ts` the adapter's view of the switch.
 - T3 `settings` applies the settings migrations on PostgreSQL.
-- T3 `application` applies migration `0017-cross-posts` and checks the grants
-  of the runtime role.
+- T3 `application` applies migration `0017-cross-posts`, checks the grants
+  of the runtime role and runs a channel named in words up to the send: the
+  buttons, the card after one press, nothing sent before **Post** and no
+  stored or logged action token. T3 `tools` searches channels through the CLI
+  runtime and the egress proxy against a synthetic Slack.
 - The model stub's `STUB_CROSS_POST <#C…> <text>` directive calls the tool.
   No stub or gateway scenario cross-posts: it would post outside the
   registered test channel. The [live test rules](live-test-rules.md) allow
   one manual check instead, from the test channel to the operator-designated
   `E2E_SLACK_CROSS_POST_CHANNEL_ID`, after a person's own **Post** click.
   That check passed on 2026-12-17 with the per-channel switch of the time.
-  Live acceptance of the workspace switch is BLOCKED until it passes again.
+  Live acceptance of the workspace switch and of the channels offered for a
+  name is BLOCKED until it passes again.

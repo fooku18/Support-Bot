@@ -26,6 +26,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
+import type { SearchRun } from '../../../apps/agent/src/application/agent-options.js';
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { createReadServiceTools } from '../../../apps/agent/src/mastra/tools/read-services.js';
 import { fetchCliRuntimeReadiness } from '../../../apps/agent/src/integrations/tools/tool-runtime-readiness.js';
@@ -71,6 +72,7 @@ import {
   OTHER_TEAM_ID,
   SLACK_BOT_USER,
   SLACK_FIXTURE_USER,
+  SLACK_FOUND_CHANNEL,
   TEAM_ID,
   createUpstreamHandler,
   credentialsIn,
@@ -277,12 +279,16 @@ async function client(): Promise<void> {
     });
   };
   /** The agent's binding for one run of the channel with the given assignment. */
-  const bind = async (assigned: readonly string[], messages?: NativeMessageClient) => {
+  const bind = async (
+    assigned: readonly string[],
+    messages?: NativeMessageClient,
+    run?: SearchRun,
+  ) => {
     const binding = await nativeReadServices({
       configuration: async () => configuration(assigned),
       cli: { url: runtimeUrl, token: runtimeToken },
       messages,
-    })({ teamId: TEAM_ID, channelId: CHANNEL_ID } as never, new AbortController().signal);
+    })({ teamId: TEAM_ID, channelId: CHANNEL_ID } as never, new AbortController().signal, run);
     const tools = createReadServiceTools({ ...binding, authorize: async () => {} }) as Record<
       string,
       any
@@ -874,6 +880,29 @@ async function client(): Promise<void> {
     assert.match(result.modelText, /\[redacted\]/, 'the echoed credential must be redacted');
     assert.deepEqual(leaks(result), []);
     return { ok: result.ok, redacted: true };
+  });
+
+  await check('slack-channel-search-returns-ids-and-no-token', async () => {
+    const outcomes: string[] = [];
+    const searched = (outcome: string) => void outcomes.push(outcome);
+    const search = async (actionToken: string) => {
+      const { binding } = await bind([ids.slack], undefined, { actionToken, searched });
+      return binding.searchChannels!('tools found');
+    };
+    const found = await search(credentials.slackAction);
+    assert.deepEqual(found, [SLACK_FOUND_CHANNEL]);
+    assert.deepEqual(leaks(found), []);
+    assert.deepEqual(await search('expired-action-token'), []);
+    assert.deepEqual(outcomes, ['completed', 'action_token_invalid']);
+    assert(!full.binding.searchChannels, 'a run without an action token has no channel search');
+    const body = '{"channel_types":["public_channel"],"content_types":["channels"],"limit":10}';
+    assert.deepEqual(
+      upstream()
+        .filter((r) => r.path === '/api/assistant.search.context')
+        .map((r) => [r.method, r.rpc]),
+      Array(2).fill(['POST', `tools found ${body}`]),
+    );
+    return { found, outcomes };
   });
 
   await check('slack-message-reads-return-the-names-of-people', async () => {

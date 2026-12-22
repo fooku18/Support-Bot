@@ -1,6 +1,11 @@
 import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
 import { mcpFixture, mcpPeer, mcpReply, mcpScenario } from './native-mcp-scenario.js';
-import { reviewPeer, reviewReply, reviewScenario } from './native-review-scenario.js';
+import {
+  reviewFixture,
+  reviewPeer,
+  reviewReply,
+  reviewScenario,
+} from './native-review-scenario.js';
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
 import { pdfWithPages } from '../../../apps/agent/test/pdf-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
@@ -253,7 +258,9 @@ function configuration() {
     ...(phase.startsWith('mcp')
       ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
       : {}),
-    ...(phase.startsWith('review') ? { crossPostWorkspaces: ['TDURABLE'] } : {}),
+    ...(phase.startsWith('review')
+      ? { crossPostWorkspaces: reviewFixture.crossPosting ? ['TDURABLE'] : [] }
+      : {}),
     ...(phase === 'skills' ? { skills: channelSkills, channelSkills: channelSkillLinks } : {}),
     toolInstances: [
       ...(phase.startsWith('mcp')
@@ -282,8 +289,36 @@ function configuration() {
         settings: {},
         hasCredential: true,
       },
+      ...(reviewFixture.slack
+        ? [
+            {
+              id: 'ti_1150000000000005',
+              teamId: 'TDURABLE',
+              kind: 'slack',
+              label: 'Synthetic Slack',
+              status: 'enabled',
+              credentialVersion: 1,
+              host: 'slack.com',
+              settings: {},
+              hasCredential: true,
+            },
+          ]
+        : []),
     ],
     toolStatuses: [
+      ...(reviewFixture.slack
+        ? [
+            {
+              instanceId: 'ti_1150000000000005',
+              state: 'ready',
+              detail: 'synthetic',
+              credentialVersion: 1,
+              reporter: 'fixture',
+              toolsCount: null,
+              reportedAt: Date.now(),
+            },
+          ]
+        : []),
       {
         instanceId: 'ti_1150000000000001',
         state: 'ready',
@@ -311,6 +346,16 @@ function configuration() {
               kind: 'gitlab',
               instanceId: 'ti_1150000000000001',
             },
+            ...(reviewFixture.slack
+              ? [
+                  {
+                    teamId: 'TDURABLE',
+                    channelId: 'CDURABLE',
+                    kind: 'slack',
+                    instanceId: 'ti_1150000000000005',
+                  },
+                ]
+              : []),
           ]
         : [],
   } as never);
@@ -1108,13 +1153,20 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         },
         ...(phase === 'review-cold' ? { send: nativeAgentSender(slack) } : {}),
         crossPosts: {
+          destinations: async ({ channels }) => ({
+            outcome: 'checked' as const,
+            channels: channels.map((id) => ({ id, name: `name-${id.toLowerCase()}` })),
+          }),
           prepare: async ({ text }) => ({
             outcome: 'prepared' as const,
             body: text,
             footer: 'Shared from a thread.',
             permalink: 'https://example.com/thread',
           }),
-          send: async () => ({ outcome: 'uncertain' as const }),
+          send: async ({ target }) => {
+            reviewFixture.crossPosts.push(target);
+            return { outcome: 'uncertain' as const };
+          },
         },
       }
     : {}),
@@ -1348,6 +1400,14 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         serviceRuns.push(run);
         return {
           unavailable: [],
+          ...(run && phase === 'review'
+            ? {
+                searchChannels: async (query: string) => {
+                  reviewFixture.searches.push([query, run.actionToken]);
+                  return ['C0TARGET01', 'C0TARGET02'];
+                },
+              }
+            : {}),
           enabled: new Set(),
           catalog: { gitlab: true, slackSearch: false },
           services: {

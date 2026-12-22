@@ -137,6 +137,10 @@ export function adapterCrossPosts(
   adapter: (route: string, body?: unknown) => Promise<unknown>,
 ): CrossPostClient {
   return {
+    destinations: async (value) =>
+      (await adapter('/native-cross-post/destinations', value)) as Awaited<
+        ReturnType<CrossPostClient['destinations']>
+      >,
     prepare: async (value) =>
       (await adapter('/native-cross-post/prepare', value)) as Awaited<
         ReturnType<CrossPostClient['prepare']>

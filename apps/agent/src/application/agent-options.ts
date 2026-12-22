@@ -107,6 +107,8 @@ export interface NativeAgentOptions {
   ): Promise<
     Omit<ServiceBinding, 'authorize'> & {
       unavailable: Array<{ tool: string; reason: string }>;
+      /** IDs of public channels matching the words, with a ready Slack instance and a search token. */
+      searchChannels?(query: string): Promise<string[]>;
     }
   >;
   /** Existing channel-memory authority; returns trusted instructions only. */

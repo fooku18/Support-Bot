@@ -42,6 +42,7 @@ import {
   validateCloudflareGraphql,
 } from '../../integrations/cloudflare/cloudflare-api-adapter.js';
 import {
+  isSlackSearch,
   validateSlackRequest,
   type SlackOperation,
 } from '../../integrations/slack/slack-api-adapter.js';
@@ -207,14 +208,23 @@ export function nativeReadServices(options: {
         cli.token,
         signal,
       ).catch((error: unknown) => {
-        if (operation === 'searchMessages') run?.searched('runtime_error');
+        if (isSlackSearch(operation)) run?.searched('runtime_error');
         throw error;
       });
-      if (operation === 'searchMessages') run?.searched(response.errorCategory ?? response.status);
+      if (isSlackSearch(operation)) run?.searched(response.errorCategory ?? response.status);
       return reply(response);
     };
     return {
       unavailable: leftOut,
+      ...(searchToken
+        ? {
+            searchChannels: async (query: string) => {
+              const found = await slackCall('searchChannels', { query }, searchToken);
+              const ids = (found.data as { channels?: unknown } | undefined)?.channels;
+              return found.ok && Array.isArray(ids) ? ids.map(String) : [];
+            },
+          }
+        : {}),
       enabled: new Set<EffectiveToolName>([
         ...(atlassian?.operations.length ? ['atlassian' as const] : []),
         ...(datadog ? ['datadog' as const] : []),

@@ -1,6 +1,6 @@
 /**
- * Read-only Slack Web API backend for user lookups and public-channel
- * message search. Trusted code pins the origin (`https://slack.com`), the
+ * Read-only Slack Web API backend for user lookups and for searches of
+ * public-channel messages and public channels. Trusted code pins the origin (`https://slack.com`), the
  * base path (`/api`), the four Web API methods and their verbs (`GET` with
  * query parameters for `auth.test` (readiness), `users.info` and
  * `users.lookupByEmail`; `POST` with a JSON body for
@@ -9,7 +9,9 @@
  * only to the search body. The model supplies a user ID (or a raw mention),
  * an e-mail address or a search query; it never sees the tokens, URLs,
  * headers or upstream error bodies, and there is no listing, history or
- * posting method. Search is pinned to public channels and messages.
+ * posting method. Search is pinned to public channels: to their messages, or
+ * (for a cross-post's destination, never as a model tool) to the channels
+ * themselves, of which only the IDs are kept.
  *
  * The same validators run in the broker (runner) and in the runtime, so a
  * request that reaches Slack was checked twice.
@@ -57,6 +59,8 @@ export const SLACK_SEARCH_PAGE = 20;
 export const SLACK_SEARCH_MAX_PAGES = 3;
 export const SLACK_SEARCH_MAX_QUERY_CHARS = 512;
 export const SLACK_SEARCH_MAX_TEXT_CHARS = 2000;
+/** The channels one channel search asks for and returns at most. */
+export const SLACK_CHANNEL_SEARCH_LIMIT = 10;
 /** Slack user IDs (the mention grammar). */
 /** Shape of a forwarded Slack `action_token` (no published grammar). */
 export const ACTION_TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
@@ -64,7 +68,12 @@ export const SLACK_USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 export const SLACK_TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 export const MAX_EMAIL_CHARS = 254;
 
-export type SlackOperation = 'getUser' | 'lookupByEmail' | 'searchMessages';
+export type SlackOperation = 'getUser' | 'lookupByEmail' | 'searchMessages' | 'searchChannels';
+
+/** The operations that call the search method and carry an action token. */
+export function isSlackSearch(operation: SlackOperation): boolean {
+  return operation === 'searchMessages' || operation === 'searchChannels';
+}
 
 export type SlackErrorCategory =
   | 'invalid_auth'
@@ -106,7 +115,7 @@ const SLACK_SEARCH_ERROR_TEXT: Partial<Record<SlackErrorCategory, string>> = {
 /** The fixed model-facing sentence of a category for an operation. */
 export function slackErrorText(category: SlackErrorCategory, operation?: SlackOperation): string {
   return (
-    (operation === 'searchMessages' ? SLACK_SEARCH_ERROR_TEXT[category] : undefined) ??
+    (operation && isSlackSearch(operation) ? SLACK_SEARCH_ERROR_TEXT[category] : undefined) ??
     SLACK_ERROR_TEXT[category]
   );
 }
@@ -124,7 +133,9 @@ export function slackToolName(operation: SlackOperation): string {
     ? SLACK_GET_USER_TOOL
     : operation === 'lookupByEmail'
       ? SLACK_LOOKUP_BY_EMAIL_TOOL
-      : SLACK_SEARCH_TOOL;
+      : operation === 'searchChannels'
+        ? 'channel search'
+        : SLACK_SEARCH_TOOL;
 }
 
 // --- Validation -------------------------------------------------------------------
@@ -194,7 +205,7 @@ export function normalizeSlackPageArgument(value: unknown): number {
 }
 
 export type ValidatedSlackRequest =
-  { user: string } | { email: string } | { query: string; page: number };
+  { user: string } | { email: string } | { query: string; page: number } | { query: string };
 
 /** Validates an operation's arguments (broker and runtime). */
 export function validateSlackRequest(
@@ -210,6 +221,10 @@ export function validateSlackRequest(
   if (operation === 'searchMessages') {
     onlyKeys(args, ['query', 'page'], tool);
     return { query: normalizeSlackQuery(args.query), page: normalizeSlackPageArgument(args.page) };
+  }
+  if (operation === 'searchChannels') {
+    onlyKeys(args, ['query'], tool);
+    return { query: normalizeSlackQuery(args.query) };
   }
   onlyKeys(args, ['email'], tool);
   return { email: normalizeSlackEmail(args.email) };
@@ -319,6 +334,20 @@ export function slackSearchBody(
     include_message_blocks: true,
     limit: SLACK_SEARCH_PAGE,
     ...(cursor !== null ? { cursor } : {}),
+  };
+}
+
+/** The pinned body of a channel search: public channels only, one page. */
+export function slackChannelSearchBody(
+  query: string,
+  actionToken: string,
+): Record<string, unknown> {
+  return {
+    query,
+    action_token: actionToken,
+    channel_types: ['public_channel'],
+    content_types: ['channels'],
+    limit: SLACK_CHANNEL_SEARCH_LIMIT,
   };
 }
 
@@ -685,6 +714,32 @@ export function normalizeSlackSearchResult(
     nextCursor:
       typeof cursor === 'string' && cursor.length > 0 && cursor.length <= 1024 ? cursor : null,
   };
+}
+
+/**
+ * The distinct channel IDs of one channel search, in Slack's order; null when
+ * the answer is malformed. Slack names no ID on a found channel, so it comes
+ * from the permalink, which must be on the workspace's host. Nothing else of
+ * the result is used: the caller reads the channel's current state itself.
+ */
+export function normalizeSlackChannelSearch(
+  http: SlackHttpResult,
+  workspaceHost: string | null,
+): string[] | null {
+  const results = http.body?.results;
+  if (results === null || typeof results !== 'object' || Array.isArray(results)) return null;
+  const raw = (results as Record<string, unknown>).channels;
+  if (!Array.isArray(raw)) return null;
+  const ids = new Set<string>();
+  for (const entry of raw.slice(0, SLACK_CHANNEL_SEARCH_LIMIT)) {
+    const link = slackPermalink(
+      (entry as { permalink?: unknown } | null)?.permalink,
+      workspaceHost,
+    );
+    const id = link && /^\/archives\/(C[A-Z0-9]{2,31})\/?$/.exec(new URL(link).pathname)?.[1];
+    if (id) ids.add(id);
+  }
+  return [...ids];
 }
 
 /**

@@ -11,7 +11,7 @@ const refs = { base_sha: 'a'.repeat(40), start_sha: 'b'.repeat(40), head_sha: SH
 const mrUrl = (iid: number) =>
   `https://gitlab.synthetic.invalid/synthetic/project/-/merge_requests/${iid}`;
 
-type Step = { tool: string; input: unknown; cut?: true } | { text: string };
+type Step = { tool: string; input: unknown; cut?: true; before?: () => void } | { text: string };
 export const reviewFixture = {
   /** What the model does next, one entry per request. */
   script: [] as Step[],
@@ -22,6 +22,12 @@ export const reviewFixture = {
   calls: [] as any[],
   /** Runs when a comment arrives, before its answer; may give another answer. */
   onComment: undefined as undefined | ((body: string) => Promise<unknown> | unknown),
+  /** The workspace's cross-posting switch and the channel's Slack assignment. */
+  crossPosting: true,
+  slack: false,
+  /** Each channel search with its action token, and each sent cross-post's destination. */
+  searches: [] as string[][],
+  crossPosts: [] as string[],
 };
 let notes = 0;
 
@@ -38,6 +44,7 @@ export function reviewReply(body: any): { content: any[]; reason: string } {
   const step = reviewFixture.script.shift();
   assert(step, 'unexpected model request');
   if ('text' in step) return { content: [{ type: 'text', text: step.text }], reason: 'end_turn' };
+  step.before?.();
   return {
     content: [
       {
@@ -104,6 +111,8 @@ export async function reviewScenario(c: any) {
     fixture.results = [];
     fixture.tools = [];
     fixture.calls = [];
+    fixture.searches = [];
+    fixture.crossPosts = [];
     fixture.onComment = undefined;
   };
   let index = phase === 'review' ? 0 : phase === 'review-killed' ? 300 : 600;
@@ -324,6 +333,97 @@ export async function reviewScenario(c: any) {
       const { blocks } = await present(h);
       assert.deepEqual(labels(blocks), [`${h.runId}:Post`, `${h.runId}:Cancel`]);
     });
+    const crossPost = (channel: string, before?: () => void): Step => ({
+      tool: 'slack_cross_post',
+      input: { channel, text: 'Summary' },
+      ...(before ? { before } : {}),
+    });
+    await check('cross-post-to-a-name-offers-buttons-and-one-press-leads-to-the-card', async () => {
+      const token = 'synthetic-cross-post-action';
+      const options = ['#name-c0target01', '#name-c0target02'];
+      fixture.slack = true;
+      try {
+        reset(
+          crossPost('incident updates'),
+          {
+            tool: 'ask_user',
+            input: {
+              question: 'Which channel: <#C0TARGET01> or <#C0TARGET02>?',
+              options: options.map((label) => ({ label })),
+            },
+          },
+          crossPost('<#C0TARGET02>'),
+          summary,
+        );
+        const h = await startAndWait(input({ actionToken: token }));
+        assert.deepEqual(fixture.searches, [['incident updates', token]]);
+        assert.deepEqual(JSON.parse(fixture.results[0]!).candidates, [
+          { channel: '<#C0TARGET01>', label: options[0] },
+          { channel: '<#C0TARGET02>', label: options[1] },
+        ]);
+        const asked = await present(h);
+        assert.deepEqual(
+          labels(asked.blocks),
+          options.map((label) => `${h.runId}:${label}`),
+        );
+        // The question itself names the channels, which the adapter's thread check reads.
+        assert(JSON.stringify(asked.blocks).includes('<#C0TARGET02>'));
+
+        const card = await answer(h, options[1]);
+        assert(card.suspended, JSON.stringify(fixture.results));
+        const shown = await present({ ...h, ...card });
+        assert.deepEqual(labels(shown.blocks), [`${h.runId}:Post`, `${h.runId}:Cancel`]);
+        assert(JSON.stringify(shown.blocks).includes('<#C0TARGET02>'));
+        assert.deepEqual(fixture.crossPosts, [], 'nothing is posted before Post');
+        await answer({ ...h, ...card }, 'Post');
+        assert.deepEqual(fixture.crossPosts, ['C0TARGET02']);
+        assert.equal(fixture.searches.length, 1);
+
+        const { rows } = await pool.query(
+          "SELECT schemaname AS s, tablename AS t FROM pg_tables WHERE schemaname IN ('framework','native_agents')",
+        );
+        for (const { s, t } of rows) {
+          const found = await pool.query(
+            `SELECT 1 FROM "${s}"."${t}" t WHERE strpos(row_to_json(t)::text, $1) > 0 LIMIT 1`,
+            [token],
+          );
+          assert.equal(found.rowCount, 0, `${s}.${t} stored the action token`);
+        }
+        assert(![...c.infos, ...slackBytes, ...fixture.results].some((l) => l.includes(token)));
+        return { tables: rows.length };
+      } finally {
+        fixture.slack = false;
+      }
+    });
+    await check(
+      'cross-post-to-a-name-searches-only-with-slack-a-token-and-the-switch',
+      async () => {
+        const actionToken = 'synthetic-cross-post-action';
+        const refused = async (change: object, before?: () => void) => {
+          reset(crossPost('incident updates', before), summary);
+          await startAndWait(input(change));
+          assert.deepEqual(fixture.searches, []);
+          return JSON.parse(fixture.results[0]!).error;
+        };
+        const hint = /pick the channel with Slack’s #channel autocomplete/;
+        assert.match(await refused({ actionToken }), hint);
+        fixture.slack = true;
+        try {
+          assert.match(await refused({}), hint);
+          // Off after the run started: the refusal. Off before: no tool at all.
+          assert.match(
+            await refused({ actionToken }, () => (fixture.crossPosting = false)),
+            /Cross-posting is off/,
+          );
+          reset(summary);
+          await startAndWait(input({ actionToken }));
+          assert(!fixture.tools[0]!.includes('slack_cross_post'));
+        } finally {
+          fixture.crossPosting = true;
+          fixture.slack = false;
+        }
+      },
+    );
     await check('review-reports-each-failed-comment-and-goes-on', async () => {
       const h = await card(4, comment(4, ['One', 'Two', 'Three']), summary);
       fixture.onComment = (body) =>

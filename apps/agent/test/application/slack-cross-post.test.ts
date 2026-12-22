@@ -72,6 +72,9 @@ function fixture(
     enabled?: () => boolean;
     prepare?: CrossPostClient['prepare'];
     send?: CrossPostClient['send'];
+    destinations?: CrossPostClient['destinations'];
+    /** Channel IDs the search finds; without it the run has no search. */
+    search?: (query: string) => Promise<string[]>;
   } = {},
 ) {
   const { rows, db } = fakeDb();
@@ -93,6 +96,14 @@ function fixture(
         link: 'https://example.com/p',
       })),
   );
+  const destinations = vi.fn(
+    options.destinations ??
+      (async ({ channels }: { channels: string[] }) => ({
+        outcome: 'checked' as const,
+        channels: channels.map((id) => ({ id, name: `name-of-${id.toLowerCase()}` })),
+      })),
+  );
+  const search = options.search && vi.fn(options.search);
   const authorize = vi.fn(async () => {});
   const clicked =
     options.clicked === undefined ? { toolCallId: 'call-1', answer: 'Post' } : options.clicked;
@@ -100,9 +111,10 @@ function fixture(
     runId: 'run-1',
     identity,
     db,
-    client: { prepare, send },
+    client: { destinations, prepare, send },
     authorize,
     enabled: async () => options.enabled?.() ?? true,
+    ...(search ? { search } : {}),
     ...(clicked ? { clicked } : {}),
     log: (line) => lines.push(line),
   });
@@ -115,7 +127,7 @@ function fixture(
     return { result, suspend };
   };
   const row = () => rows.get('run-1/call-1');
-  return { run, row, rows, prepare, send, authorize, lines };
+  return { run, row, rows, destinations, search, prepare, send, authorize, lines };
 }
 
 const input = { channel: '<#C0TARGET01|incidents>', text: 'Builds fail since 10:00 UTC.' };
@@ -344,5 +356,116 @@ describe('slack_cross_post tool', () => {
     await unsent.run(input);
     await unsent.run(input, 'Post');
     expect(unsent.row()).toMatchObject({ outcome: 'failed', failure: 'temporarily_unavailable' });
+  });
+});
+
+describe('slack_cross_post with a channel name', () => {
+  const HINT = { error: expect.stringContaining('#channel autocomplete') };
+  const named = (channel: string) => ({ ...input, channel });
+  type Suggested = { candidates: Array<{ channel: string; label: string }>; tell: string };
+
+  it('offers the allowed channels as labels and prepares the chosen one with a second call', async () => {
+    const f = fixture({ search: async () => ['C0TARGET01', 'C0TARGET02'] });
+    const { result, suspend } = await f.run(named(' #incident updates '));
+    expect(f.search).toHaveBeenCalledExactlyOnceWith('incident updates');
+    expect(f.destinations).toHaveBeenCalledExactlyOnceWith({
+      identity,
+      channels: ['C0TARGET01', 'C0TARGET02'],
+    });
+    const { candidates, tell } = result as Suggested;
+    expect(candidates).toEqual([
+      { channel: '<#C0TARGET01>', label: '#name-of-c0target01' },
+      { channel: '<#C0TARGET02>', label: '#name-of-c0target02' },
+    ]);
+    expect(tell).toContain('ask_user');
+    // Neither a card nor a post: only the question of the model follows.
+    expect(suspend).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.rows.size).toBe(0);
+    expect(f.lines).toEqual([
+      'cross_post outcome=suggested run_id=run-1 tool_call_id=call-1 source=C0SOURCE01 destination=- requester=U0REQUESTER',
+    ]);
+
+    const chosen = await f.run(named(candidates[1]!.channel));
+    expect(chosen.suspend).toHaveBeenCalledOnce();
+    expect(f.row()).toMatchObject({ outcome: 'prepared', target_channel: 'C0TARGET02' });
+    expect(f.search).toHaveBeenCalledOnce();
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it('asks also for a single match', async () => {
+    const f = fixture({ search: async () => ['C0TARGET01'] });
+    const { result, suspend } = await f.run(named('incidents'));
+    expect((result as Suggested).candidates).toHaveLength(1);
+    expect(suspend).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it('cuts a long name to a button label and keeps the first of two equal labels', async () => {
+    const long = 'a'.repeat(80);
+    const f = fixture({
+      search: async () => ['C0TARGET01'],
+      destinations: async () => ({
+        outcome: 'checked',
+        channels: [
+          { id: 'C0TARGET01', name: `${long}1` },
+          { id: 'C0TARGET02', name: `${long}2` },
+          { id: 'C0TARGET03', name: 'incidents' },
+        ],
+      }),
+    });
+    const { candidates } = (await f.run(named('incidents'))).result as Suggested;
+    expect(candidates).toEqual([
+      { channel: '<#C0TARGET01>', label: `#${'a'.repeat(74)}` },
+      { channel: '<#C0TARGET03>', label: '#incidents' },
+    ]);
+    expect(candidates.every(({ label }) => label.length <= 75)).toBe(true);
+  });
+
+  it('asks for a # reference without a search, a usable name, a match or an allowed channel', async () => {
+    const fail = async () => {
+      throw new Error('service_binding_revoked');
+    };
+    const none = async () => ({ outcome: 'checked' as const, channels: [] });
+    for (const [f, channel, checked] of [
+      [fixture(), 'incidents', 0],
+      [fixture({ search: async () => ['C0TARGET01'] }), ' # ', 0],
+      [fixture({ search: fail }), 'incidents', 0],
+      [fixture({ search: async () => [] }), 'incidents', 0],
+      [fixture({ search: async () => ['C0TARGET01'], destinations: none }), 'incidents', 1],
+    ] as const) {
+      expect((await f.run(named(channel))).result).toEqual(HINT);
+      expect(f.destinations).toHaveBeenCalledTimes(checked);
+      expect(f.prepare).not.toHaveBeenCalled();
+      expect(f.lines).toEqual([expect.stringContaining('reason=channel_not_in_thread')]);
+    }
+  });
+
+  it('returns a shared check’s own refusal, also when the adapter cannot be reached', async () => {
+    for (const [destinations, code, text] of [
+      [undefined, 'cross_post_disabled', 'Cross-posting is off'],
+      [undefined, 'source_not_public', 'only cross-post from a public channel'],
+      [undefined, 'requester_not_allowed', 'Only full members'],
+      [async () => Promise.reject(new Error('down')), 'temporarily_unavailable', 'right now'],
+    ] as const) {
+      const f = fixture({
+        search: async () => ['C0TARGET01'],
+        destinations: destinations ?? (async () => ({ outcome: 'refused', code })),
+      });
+      expect((await f.run(named('incidents'))).result).toEqual({
+        error: expect.stringContaining(text),
+      });
+      expect(f.lines).toEqual([expect.stringContaining(`outcome=refused`)]);
+      expect(f.lines[0]).toContain(`reason=${code}`);
+    }
+  });
+
+  it('runs no search when cross-posting was turned off after the run started', async () => {
+    const f = fixture({ enabled: () => false, search: async () => ['C0TARGET01'] });
+    expect((await f.run(named('incidents'))).result).toEqual({
+      error: expect.stringContaining('Cross-posting is off'),
+    });
+    expect(f.search).not.toHaveBeenCalled();
+    expect(f.destinations).not.toHaveBeenCalled();
   });
 });

@@ -1337,6 +1337,7 @@ async function toolsSuite() {
     cloudflare: random(),
     // The Slack provider accepts only a bot-token shape.
     slack: `xoxb-${random()}`,
+    slackAction: random(),
     optimizely: `2:${random()}`,
     opsgenie: random(),
   };
