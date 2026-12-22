@@ -21,6 +21,7 @@ import (
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/schema"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
@@ -53,6 +54,12 @@ func call(id, name, input string) (llm.Reply, error) {
 	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: "narration"}, {Kind: llm.Call, ID: id, Name: name, Input: json.RawMessage(input)}}, Stop: llm.StopCalls}, nil
 }
 
+type quiet struct{}
+
+func (quiet) Working(context.Context, run.Run)            {}
+func (quiet) Calling(context.Context, run.Run, llm.Block) {}
+func (quiet) Ended(context.Context, run.Run)              {}
+
 type bench struct {
 	*rig.Rig
 	model  *model
@@ -72,7 +79,10 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Tools: b.tools,
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
+		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) ([]tool.Tool, error) {
+			return b.tools, nil
+		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
 	stop := func() {

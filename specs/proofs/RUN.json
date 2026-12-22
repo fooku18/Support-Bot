@@ -20,8 +20,8 @@
   "RUN-4": {
     "break": "the model sees only the newest message",
     "file": "internal/run/engine.go",
-    "old": "for _, t := range j.turns {\n\t\trequest",
-    "new": "for _, t := range j.turns[len(j.turns)-1:] {\n\t\trequest"
+    "old": "func (j *job) messages() []llm.Message {\n\tout := make([]llm.Message, 0, len(j.turns))\n\tfor _, t := range j.turns {",
+    "new": "func (j *job) messages() []llm.Message {\n\tout := make([]llm.Message, 0, len(j.turns))\n\tfor _, t := range j.turns[len(j.turns)-1:] {"
   },
   "RUN-5": {
     "break": "the newest request goes first",
@@ -31,7 +31,7 @@
   },
   "RUN-6": {
     "break": "the request does not name the requester",
-    "file": "internal/run/prompt.go",
+    "file": "internal/run/compose.go",
     "old": "Requester: <@%s>.",
     "new": "Requester: %s."
   },
@@ -75,7 +75,7 @@
     "break": "a failed run ends silently",
     "file": "internal/run/engine.go",
     "old": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.store.answered(ctx, j.Run)",
-    "new": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.store.done(ctx, j.Run)"
+    "new": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.close(ctx, j.Run)"
   },
   "RUN-14": {
     "break": "a run without text posts an empty answer",

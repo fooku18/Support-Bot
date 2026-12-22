@@ -59,6 +59,8 @@ func stopLab() error {
 	return nil
 }
 
+const copySources = "set -e; tar -C /src --exclude=./.git --exclude=./apps --exclude=node_modules -cf - . | tar -C /work -xf -; set +e\n"
+
 func inContainer(mounts []string, script string) *exec.Cmd {
 	root, _ := os.Getwd()
 	args := []string{
@@ -68,12 +70,13 @@ func inContainer(mounts []string, script string) *exec.Cmd {
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
 		"-e", "GOFLAGS=-buildvcs=false",
-		"-w", "/src",
+		"--tmpfs", "/work:exec",
+		"-w", "/work",
 	}
 	for _, m := range mounts {
 		args = append(args, "-v", m)
 	}
-	return exec.Command("docker", append(args, goImage(), "bash", "-c", script)...)
+	return exec.Command("docker", append(args, goImage(), "bash", "-c", copySources+script)...)
 }
 
 type event struct {

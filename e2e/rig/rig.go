@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/db/dbtest"
@@ -117,10 +118,10 @@ func (r *Rig) Own(thread string) []fakeslack.Message {
 
 func Eventually(t testing.TB, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(patience.For(20 * time.Second))
 	for !ok() {
 		if time.Now().After(deadline) {
-			t.Fatalf("waited 20s for %s", what)
+			t.Fatalf("waited in vain for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

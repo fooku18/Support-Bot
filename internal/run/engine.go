@@ -27,13 +27,25 @@ var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16}
 
 const lastStepNeeds = 45 * time.Second
 
+type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
+
+type Offer func(ctx context.Context, r Run, channel settings.Channel, history []llm.Message) ([]tool.Tool, error)
+
+type Observer interface {
+	Working(ctx context.Context, r Run)
+	Calling(ctx context.Context, r Run, call llm.Block)
+	Ended(ctx context.Context, r Run)
+}
+
 type Config struct {
 	DB         *db.DB
 	Guard      *access.Guard
 	Models     *llm.Catalog
 	Dispatcher *tool.Dispatcher
 	Effects    *effect.Store
-	Tools      []tool.Tool
+	Compose    Compose
+	Offer      Offer
+	Observer   Observer
 	Limits     Limits
 	Log        *slog.Logger
 	Now        func() time.Time
@@ -100,8 +112,17 @@ type job struct {
 	turns   []turn
 }
 
+func (j *job) messages() []llm.Message {
+	out := make([]llm.Message, 0, len(j.turns))
+	for _, t := range j.turns {
+		out = append(out, t.Message)
+	}
+	return out
+}
+
 func (e *Engine) work(ctx context.Context, r Run) error {
 	j := &job{Run: r}
+	e.Observer.Working(ctx, r)
 	err := e.loop(ctx, j)
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -109,7 +130,7 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 	if access.IsDenied(err) {
 		e.Log.Info("run ended without a post", "run", j.ID, "reason", err)
 		j.Outcome = outcomeCanceled
-		return e.store.done(ctx, j.Run)
+		return e.close(ctx, j.Run)
 	}
 	failure, model := errors.AsType[*llm.Failure](err)
 	_, slack := errors.AsType[*slacktransport.Error](err)
@@ -169,14 +190,11 @@ func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Chan
 func (e *Engine) begin(ctx context.Context, j *job) error {
 	model := e.Models.Model(j.channel.Model)
 	j.Model, j.Effort = model.Key, j.channel.Effort
-	zone := ""
-	if slack, err := e.Guard.Slack(ctx, j.TeamID); err == nil {
-		if user, err := slack.User(ctx, j.UserID); err == nil {
-			zone = user.TZ
-		}
+	blocks, err := e.Compose(ctx, j.Run, j.channel)
+	if err != nil {
+		return err
 	}
-	text := opening(j.channel.Name, j.UserID, e.Now(), zone) + j.Request
-	t := turn{Message: llm.Message{Role: llm.User, Blocks: []llm.Block{{Kind: llm.Text, Text: text}}}, run: j.ID}
+	t := turn{Message: llm.Message{Role: llm.User, Blocks: blocks}, run: j.ID}
 	if err := e.store.begin(ctx, j.Run, len(j.turns), t); err != nil {
 		return err
 	}
@@ -198,10 +216,12 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		NoTools: j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
 		Effort:  j.Effort,
 	}
-	for _, t := range j.turns {
-		request.Messages = append(request.Messages, t.Message)
+	request.Messages = j.messages()
+	offered, err := e.Offer(ctx, j.Run, j.channel, request.Messages)
+	if err != nil {
+		return err
 	}
-	for _, t := range e.Tools {
+	for _, t := range offered {
 		request.Tools = append(request.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
 	}
 	if _, err := e.permitted(ctx, j.subject()); err != nil {
@@ -251,10 +271,14 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	}
 	answer := turn{Message: llm.Message{Role: llm.User}, run: j.ID}
 	start := e.Now()
+	offered, err := e.Offer(ctx, j.Run, j.channel, j.messages())
+	if err != nil {
+		return err
+	}
 	for _, call := range calls(last) {
 		result, ok := known[call.ID]
 		if !ok {
-			if result, err = e.callTool(ctx, j, call); err != nil {
+			if result, err = e.callTool(ctx, j, offered, call); err != nil {
 				return err
 			}
 			if err := e.store.saveResult(ctx, j.ID, call.ID, result); err != nil {
@@ -271,14 +295,15 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	return nil
 }
 
-func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block) (tool.Result, error) {
+func (e *Engine) callTool(ctx context.Context, j *job, offered []tool.Tool, call llm.Block) (tool.Result, error) {
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
 	if _, err := e.permitted(ctx, j.subject()); err != nil {
 		return tool.Result{}, err
 	}
-	return e.Dispatcher.Call(ctx, e.Tools, call.Name, tool.Request{
+	e.Observer.Calling(ctx, j.Run, call)
+	return e.Dispatcher.Call(ctx, offered, call.Name, tool.Request{
 		Subject: j.subject(), Run: j.ID, Conversation: j.ConversationID, Call: call.ID, Input: call.Input,
 	})
 }
@@ -300,4 +325,12 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 	j.Outcome, j.Answer = outcomeStopped, notice+"\n\n"+retryHint
 	return e.store.answered(ctx, j.Run)
+}
+
+func (e *Engine) close(ctx context.Context, r Run) error {
+	if err := e.store.done(ctx, r); err != nil {
+		return err
+	}
+	e.Observer.Ended(ctx, r)
+	return nil
 }

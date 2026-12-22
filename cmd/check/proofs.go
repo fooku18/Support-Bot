@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -36,6 +37,8 @@ func fingerprint(p proof, claims []claim) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+const slowProof = 20
 
 func cacheFile() string {
 	dir, err := os.UserCacheDir()
@@ -114,7 +117,8 @@ func replay(ids []string, explain bool) error {
 	defer os.RemoveAll(dir)
 	var script strings.Builder
 	script.WriteString("set -u\nprove() {\n" +
-		"  if GOFLAGS=\"$GOFLAGS -overlay=/proofs/$1/overlay.json\" LUMI_E2E_RACE=off go test -count=1 -timeout 5m -run \"$3\" \"$2\" >/results/$1.log 2>&1; then echo passed >/results/$1; else echo failed >/results/$1; fi\n}\nexport -f prove\n" +
+		"  local from=$SECONDS\n" +
+		"  if GOFLAGS=\"$GOFLAGS -overlay=/proofs/$1/overlay.json\" LUMI_E2E_RACE=off LUMI_TEST_PATIENCE=8s go test -vet=off -ldflags=-w -count=1 -timeout 5m -run \"$3\" \"$2\" >/results/$1.log 2>&1; then echo passed >/results/$1; else echo failed >/results/$1; fi\n  echo $((SECONDS-from)) >/results/$1.seconds\n}\nexport -f prove\n" +
 		"cat /proofs/list | xargs -P \"$(( $(nproc) / 2 + 1 ))\" -L 1 bash -c 'prove \"$1\" \"$2\" \"$3\"' _\n")
 	var list strings.Builder
 	var bad []string
@@ -135,7 +139,7 @@ func replay(ids []string, explain bool) error {
 		if err := os.MkdirAll(home, 0o755); err != nil {
 			return err
 		}
-		overlay, _ := json.Marshal(map[string]any{"Replace": map[string]string{"/src/" + p.File: "/proofs/" + id + "/broken.go"}})
+		overlay, _ := json.Marshal(map[string]any{"Replace": map[string]string{"/work/" + p.File: "/proofs/" + id + "/broken.go"}})
 		if err := errors.Join(os.WriteFile(filepath.Join(home, "broken.go"), []byte(broken), 0o644), os.WriteFile(filepath.Join(home, "overlay.json"), overlay, 0o644)); err != nil {
 			return err
 		}
@@ -176,6 +180,12 @@ func replay(ids []string, explain bool) error {
 				continue
 			}
 			fmt.Printf("%s fails as it should when broken (%s):\n%s\n", id, expected[id], indent(tail(text, 12)))
+		}
+	}
+	for id := range expected {
+		took, _ := os.ReadFile(filepath.Join(dir, "results", id+".seconds"))
+		if seconds, _ := strconv.Atoi(strings.TrimSpace(string(took))); seconds > slowProof {
+			fmt.Printf("     note: the proof of %s takes %ds; let its test fail sooner\n", id, seconds)
 		}
 	}
 	saveCache(cache)

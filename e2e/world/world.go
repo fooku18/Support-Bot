@@ -17,6 +17,7 @@ import (
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/mitm"
+	"lumi/e2e/patience"
 	"lumi/internal/db"
 	"lumi/internal/db/dbtest"
 	"lumi/internal/secretbox"
@@ -48,7 +49,7 @@ func compile() (string, error) {
 }
 
 func buildArgs(binary string) []string {
-	args := []string{"build", "-o", binary}
+	args := []string{"build", "-ldflags=-w", "-o", binary}
 	if os.Getenv("LUMI_E2E_RACE") != "off" {
 		args = append(args, "-race")
 	}
@@ -199,7 +200,7 @@ func (w *World) Start() *Process {
 
 func (p *Process) Until(what string, ok func() bool) {
 	p.w.T.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(patience.For(30 * time.Second))
 	for !ok() {
 		select {
 		case <-p.done:
@@ -207,7 +208,7 @@ func (p *Process) Until(what string, ok func() bool) {
 		default:
 		}
 		if time.Now().After(deadline) {
-			p.w.T.Fatalf("waited 30s for %s", what)
+			p.w.T.Fatalf("waited in vain for %s", what)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -261,13 +262,13 @@ func (w *World) Answers(channel, thread string) []fakeslack.Message {
 
 func (w *World) Await(channel, thread string, count int) []fakeslack.Message {
 	w.T.Helper()
-	deadline := time.Now().Add(40 * time.Second)
+	deadline := time.Now().Add(patience.For(40 * time.Second))
 	for {
 		if got := w.Answers(channel, thread); len(got) >= count {
 			return got
 		}
 		if time.Now().After(deadline) {
-			w.T.Fatalf("waited 40s for %d answers in the thread, got %d", count, len(w.Answers(channel, thread)))
+			w.T.Fatalf("waited in vain for %d answers in the thread, got %d", count, len(w.Answers(channel, thread)))
 		}
 		select {
 		case <-w.Slack.Changed():

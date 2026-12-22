@@ -92,7 +92,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Tools:      tools(guard),
+		Compose:    run.Request(guard, time.Now),
+		Offer:      offer(guard),
+		Observer:   reaction{guard, log},
 	})
 	intake := bot.New(ctx, d, engine, log)
 	runs, err := engine.Recover(ctx)

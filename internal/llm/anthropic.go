@@ -132,10 +132,21 @@ func antBlock(b Block) any {
 		return map[string]string{"type": "text", "text": b.Text}
 	case Call:
 		return map[string]any{"type": "tool_use", "id": b.ID, "name": b.Name, "input": b.Input}
+	case Image:
+		return map[string]any{"type": "image", "source": antSource(b)}
+	case Document:
+		if strings.HasPrefix(b.MIME, "text/") {
+			return map[string]any{"type": "document", "source": map[string]string{"type": "text", "media_type": "text/plain", "data": string(b.Data)}}
+		}
+		return map[string]any{"type": "document", "source": antSource(b)}
 	case Result:
 		return map[string]any{"type": "tool_result", "tool_use_id": b.ID, "content": b.Text, "is_error": b.Error}
 	}
 	return nil
+}
+
+func antSource(b Block) map[string]any {
+	return map[string]any{"type": "base64", "media_type": b.MIME, "data": b.Data}
 }
 
 type antEvent struct {

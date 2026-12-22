@@ -38,11 +38,3 @@ func instructions(l Limits, channel string) []string {
 	}
 	return out
 }
-
-func opening(channel, user string, now time.Time, zone string) string {
-	at := now.UTC().Format("2006-01-02T15:04Z")
-	if loc, err := time.LoadLocation(zone); err == nil && zone != "" {
-		at += fmt.Sprintf(" (%s: %s)", zone, now.In(loc).Format("2006-01-02 15:04"))
-	}
-	return fmt.Sprintf("Slack channel: #%s. Requester: <@%s>. Current time: %s.\n\n", channel, user, at)
-}

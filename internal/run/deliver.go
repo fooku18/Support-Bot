@@ -54,16 +54,16 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		if access.IsDenied(err) {
 			e.Log.Info("answer withheld", "run", r.ID, "reason", err)
 			r.Outcome = outcomeWithheld
-			return e.store.done(ctx, r)
+			return e.close(ctx, r)
 		}
 		if err == nil && outcome.State == effect.Done {
 			e.Log.Info("answer delivered", "run", r.ID, "outcome", r.Outcome)
-			return e.store.done(ctx, r)
+			return e.close(ctx, r)
 		}
 		if e.Now().Sub(r.CreatedAt) > keepAnswer {
 			e.Log.Error("answer given up", "run", r.ID, "error", err)
 			r.Outcome = outcomeWithheld
-			return e.store.done(ctx, r)
+			return e.close(ctx, r)
 		}
 		e.Log.Warn("answer not delivered yet", "run", r.ID, "state", outcome.State, "error", err, "retry_in", wait)
 		e.Sleep(ctx, wait)

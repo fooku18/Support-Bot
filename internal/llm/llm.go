@@ -11,10 +11,12 @@ import (
 type Kind string
 
 const (
-	Text   Kind = "text"
-	Call   Kind = "call"
-	Result Kind = "result"
-	Native Kind = "native"
+	Text     Kind = "text"
+	Call     Kind = "call"
+	Result   Kind = "result"
+	Image    Kind = "image"
+	Document Kind = "document"
+	Native   Kind = "native"
 )
 
 type Block struct {
@@ -24,6 +26,8 @@ type Block struct {
 	Name   string          `json:"name,omitempty"`
 	Input  json.RawMessage `json:"input,omitempty"`
 	Error  bool            `json:"error,omitempty"`
+	MIME   string          `json:"mime,omitempty"`
+	Data   []byte          `json:"data,omitempty"`
 	Native json.RawMessage `json:"native,omitempty"`
 	Route  string          `json:"route,omitempty"`
 }
