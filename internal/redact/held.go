@@ -34,6 +34,19 @@ func Hold(secret string) {
 		held.secrets = map[string]bool{}
 	}
 	held.secrets[secret] = true
+	prepare()
+}
+
+func Release(secret string) {
+	held.Lock()
+	defer held.Unlock()
+	if held.secrets[secret] {
+		delete(held.secrets, secret)
+		prepare()
+	}
+}
+
+func prepare() {
 	var forms []string
 	for s := range held.secrets {
 		forms = append(forms, writtenAs(s)...)

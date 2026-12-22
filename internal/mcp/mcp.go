@@ -34,10 +34,11 @@ var ErrVersion = errors.New("a version of MCP the bot does not know")
 var spoken = []string{"2025-11-25", preferred, "2025-03-26", "2024-11-05"}
 
 type Server struct {
-	HTTP  *http.Client
-	Name  string
-	URL   string
-	Token func(ctx context.Context) (string, error)
+	HTTP    *http.Client
+	Name    string
+	URL     string
+	Token   func(ctx context.Context) (string, error)
+	Refused func(token string)
 
 	calls   atomic.Int64
 	mu      sync.Mutex
@@ -56,12 +57,17 @@ type Error struct {
 func (e *Error) Error() string { return e.Service + " refused the call: " + e.Message }
 
 type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Annotations struct {
-		ReadOnlyHint *bool `json:"readOnlyHint"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema"`
+	Annotations  struct {
+		ReadOnlyHint    *bool `json:"readOnlyHint"`
+		DestructiveHint bool  `json:"destructiveHint"`
 	} `json:"annotations"`
+	Execution struct {
+		TaskSupport string `json:"taskSupport"`
+	} `json:"execution"`
 }
 
 type Result struct {
@@ -70,6 +76,14 @@ type Result struct {
 }
 
 func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
+	all, err := s.list(ctx)
+	if s.Refused != nil && rest.Status(err) == http.StatusUnauthorized {
+		return s.list(ctx)
+	}
+	return all, err
+}
+
+func (s *Server) list(ctx context.Context) ([]Tool, error) {
 	var all []Tool
 	cursor, size := "", 0
 	for range mostPages {
@@ -245,6 +259,9 @@ func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		if res.StatusCode == http.StatusUnauthorized && s.Refused != nil {
+			s.Refused(token)
+		}
 		return nil, nil, s.refusal(res, at)
 	}
 	if id == 0 {
