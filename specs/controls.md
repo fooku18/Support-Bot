@@ -45,7 +45,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Buttons and forms
 - **CTL-24** A click is stored, then acknowledged, within Slack's 3 seconds, however long its handling takes. It takes effect once, also after a restart in between.
 - **CTL-25** A form gets its answer while Slack waits, so that it can show what is wrong with an entry. A form that could not be handled is not acknowledged, and Slack lets the person send it again.
-- **CTL-26** Every typed message takes effect once, however often and in however many events Slack reports it, also when an edit adds a mention to it.
+- **CTL-26** Every typed message takes effect once, however often and in however many events Slack reports it. An edit that adds a mention to a message that already started a run starts no second one.
 - **CTL-37** Messages take effect in the order in which Slack delivers them, also when several arrive at once after a pause: a `stop` is not lost because it overtook the request.
 - **CTL-33** Messages, clicks and restarts may come in any order and at the same moment. Every run still ends or waits for an answer, posts at most one answer, and makes no change twice.
 
