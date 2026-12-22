@@ -73,12 +73,29 @@ hours or a restart later. For a button or a form of its own see [Messages and
 clicks](docs/architecture.md#messages-and-clicks). A script cannot wait for a
 person, so there a call with a question is refused.
 
+**Add a command.** One file in `internal/bot` with a function that calls
+`Bot.OnCommand`, and its call in `addCommands` in `commands.go`. `threads.go` is the
+smallest example. `Name` may have two words, `Args` is what the list of commands
+shows behind it; without `Args` the command takes no text. `Members: true` when
+only full members may use it, which every change of settings needs. `Do` reads and
+checks and returns the change as `Work`; `ErrUsage` answers with the syntax. Confirm
+a change with `confirmation`, tell the sender alone with `tells`. Text of a person or
+a service goes into `literal`, `render.Plain` or through `render.Escape`. See
+[Commands](docs/architecture.md#commands).
+
+**Add a section to `!config`.** One file in `internal/bot` with a function that
+calls `Bot.OnConfig`, and its call in `addCommands`; a package above `bot` calls it
+on the finished bot. The function gets the channel and returns a `Part`: a line for
+the answer of `!config`, a warning, and tools that are no connection, such as the
+servers of another kind, which `!help` and `!config` then count and name. What the
+settings pages change is not changed in Slack.
+
 **Add an integration.** A package under `internal/integrations` that returns one
 `tool.Integration`, listed in `integrations` in `internal/app/tools.go`. Its `Kind`
 describes the fields an administrator fills in, which is all that checking,
 storing and showing them needs; `About` says in one line what a channel gets from
-it. `Tools` gets a connection with its credential and
-returns its tools. `Probe` asks the service whether it accepts the credential and
+it, and `Ask` is a question to try for `!help`. `Tools` gets a connection with its
+credential and returns its tools. `Probe` asks the service whether it accepts the credential and
 returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
 of the connection still works. Talk to the service with `rest.Client`: it keeps
 the credential in the API of the service, waits when it is asked to and explains
@@ -117,7 +134,9 @@ It runs inside a transaction, before the new version starts.
 
 **Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
 that need no container also run with plain `go test` once the gate has started
-its database.
+its database. Tests and proofs run in a container that holds the Docker socket,
+because `internal/coding/docker_test.go` starts real sandboxes. So a test can do on
+this machine whatever its user can do with Docker; no other test may use the socket.
 
 # Public content
 

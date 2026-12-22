@@ -18,6 +18,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/mitm"
 	"lumi/e2e/patience"
+	"lumi/e2e/program"
 	"lumi/e2e/rig"
 	"lumi/internal/db"
 	"lumi/internal/db/dbtest"
@@ -27,36 +28,6 @@ import (
 )
 
 const encryptionKey = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
-
-var (
-	build  sync.Once
-	binary string
-	broken error
-)
-
-func compile() (string, error) {
-	build.Do(func() {
-		dir, err := os.MkdirTemp("", "lumi-e2e-")
-		if err != nil {
-			broken = err
-			return
-		}
-		binary = filepath.Join(dir, "lumi")
-		out, err := exec.Command("go", buildArgs(binary)...).CombinedOutput()
-		if err != nil {
-			broken = fmt.Errorf("build: %w\n%s", err, out)
-		}
-	})
-	return binary, broken
-}
-
-func buildArgs(binary string) []string {
-	args := []string{"build", "-ldflags=-w", "-o", binary}
-	if os.Getenv("LUMI_E2E_RACE") != "off" {
-		args = append(args, "-race")
-	}
-	return append(args, "lumi/cmd/lumi")
-}
 
 type World struct {
 	T        testing.TB
@@ -73,7 +44,7 @@ type World struct {
 }
 
 type Process struct {
-	w    *World
+	t    testing.TB
 	cmd  *exec.Cmd
 	out  *safeBuffer
 	done chan struct{}
@@ -98,10 +69,7 @@ func (s *safeBuffer) String() string {
 
 func New(t testing.TB) *World {
 	t.Helper()
-	bin, err := compile()
-	if err != nil {
-		t.Fatal(err)
-	}
+	bin := program.Build(t)
 	proxy, err := mitm.Start("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -183,23 +151,28 @@ func (w *World) Channel(name string) (channel, user string) {
 
 func (w *World) Launch() *Process {
 	w.T.Helper()
-	p := &Process{w: w, out: &safeBuffer{}, done: make(chan struct{})}
-	p.cmd = exec.Command(w.bin, "serve")
-	for k, v := range w.Env {
+	p := launch(w.T, exec.Command(w.bin, "serve"), w.Env)
+	w.mu.Lock()
+	w.all = append(w.all, p)
+	w.mu.Unlock()
+	return p
+}
+
+func launch(t testing.TB, cmd *exec.Cmd, env map[string]string) *Process {
+	t.Helper()
+	p := &Process{t: t, cmd: cmd, out: &safeBuffer{}, done: make(chan struct{})}
+	for k, v := range env {
 		p.cmd.Env = append(p.cmd.Env, k+"="+v)
 	}
 	p.cmd.Env = append(p.cmd.Env, "LISTEN=127.0.0.1:0")
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	if err := p.cmd.Start(); err != nil {
-		w.T.Fatal(err)
+		t.Fatal(err)
 	}
 	go func() {
 		p.cmd.Wait()
 		close(p.done)
 	}()
-	w.mu.Lock()
-	w.all = append(w.all, p)
-	w.mu.Unlock()
 	return p
 }
 
@@ -211,16 +184,26 @@ func (w *World) Start() *Process {
 }
 
 func (p *Process) Until(what string, ok func() bool) {
-	p.w.T.Helper()
-	deadline := time.Now().Add(patience.For(30 * time.Second))
-	for !ok() {
+	p.t.Helper()
+	p.await(what, func() bool {
+		if ok() {
+			return true
+		}
 		select {
 		case <-p.done:
-			p.w.T.Fatalf("the process ended before %s:\n%s", what, p.out)
+			p.t.Fatalf("the process ended before %s:\n%s", what, p.out)
 		default:
 		}
+		return false
+	})
+}
+
+func (p *Process) await(what string, ok func() bool) {
+	p.t.Helper()
+	deadline := time.Now().Add(patience.For(30 * time.Second))
+	for !ok() {
 		if time.Now().After(deadline) {
-			p.w.T.Fatalf("waited in vain for %s", what)
+			p.t.Fatalf("waited in vain for %s", what)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -231,7 +214,7 @@ func (p *Process) end(signal os.Signal) {
 	select {
 	case <-p.done:
 	case <-time.After(30 * time.Second):
-		p.w.T.Errorf("the process did not end within 30s after %v", signal)
+		p.t.Errorf("the process did not end within 30s after %v", signal)
 		p.cmd.Process.Kill()
 		<-p.done
 	}
@@ -250,7 +233,7 @@ func (p *Process) Address() string {
 			address, _, _ = strings.Cut(rest, `"`)
 		}
 	}
-	return "http://" + address
+	return address
 }
 
 func (w *World) Command(args ...string) string {
@@ -267,7 +250,7 @@ func (w *World) Command(args ...string) string {
 }
 
 func (p *Process) Get(path string) (int, error) {
-	res, err := http.Get(p.Address() + path)
+	res, err := http.Get("http://" + p.Address() + path)
 	if err != nil {
 		return 0, err
 	}

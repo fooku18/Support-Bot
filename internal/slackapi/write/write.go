@@ -56,6 +56,10 @@ func (w *Writer) Private(ctx context.Context, params slacktransport.Params) erro
 	return w.patiently(ctx, "chat.postEphemeral", params, nil)
 }
 
+func (w *Writer) OpenView(ctx context.Context, trigger string, view any) error {
+	return w.now(ctx, "views.open", slacktransport.Params{"trigger_id": trigger, "view": view}, nil)
+}
+
 func (w *Writer) Update(ctx context.Context, params slacktransport.Params) error {
 	return w.now(ctx, "chat.update", params, nil)
 }

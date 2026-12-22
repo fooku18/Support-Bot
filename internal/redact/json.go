@@ -47,7 +47,7 @@ func document(raw []byte) []byte {
 		if bytes.HasPrefix(bytes.TrimLeft(raw[i:], " \t\r\n"), []byte(":")) {
 			key = text
 		} else if !pageToken.MatchString(key) && (secretKey.MatchString(key) || vagueKey.MatchString(key) && looksRandom(text) || named && strings.EqualFold(key, "value")) {
-			clean = hide(text)
+			clean = plain.hide(text)
 		} else if namingKey.MatchString(key) {
 			named = secretKey.MatchString(text) && !pageToken.MatchString(text)
 		}

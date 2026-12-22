@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	statusEvent = "support_agent_run_status"
+	statusEvent = run.StatusEvent
 	hourglass   = "hourglass_flowing_sand"
 	betweenEdit = 3 * time.Second
 	surelyGone  = time.Minute

@@ -25,7 +25,7 @@ flowchart LR
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-`serve`, `migrate`, `admin` and `token`, and no package `coding`.
+`serve`, `migrate`, `admin`, `token`, `sandbox` and `egress`.
 
 ## Packages
 
@@ -36,14 +36,14 @@ enforces it from [boundaries.json](boundaries.json).
 | --- | --- | --- |
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 7 | `coding` | plans, sandboxes, publication |
+| 7 | `coding/...` | plans, sandboxes, publication |
 | 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on; `settings` and `usage` stand above the others |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -65,6 +65,33 @@ types and package boundaries leave no way around it.
    uses it, and `llm` never sees one from a tool. Every stored credential and
    every secret of the process is known to `redact` from the start, and it is
    removed from results, errors and the log in any form.
+
+## Addresses somebody else chose
+
+A page, a link, an MCP server or a webhook to call can name any address, also one
+inside the operator's network. Such a request goes through the client of
+`Config.Outside` in `internal/app`, never through `httpClient`. Take one client for
+each integration and keep it, because it holds the open connections.
+
+Behind it is `netguard.Dialer`. It looks a name up, checks every address it gets
+and connects to one of those, so there is no second lookup that could answer
+differently. A redirect opens a new connection and is checked like the first one.
+It returns a `netguard.Error` whose `Reason` tells a refusal from a host that does
+not answer. In a test set `Resolver` to one of `e2e/fakedns` and `Connect` to a
+function that leads public addresses to a local server.
+
+`lumi egress` uses the same dialer for the sandboxes. `internal/egress` accepts a
+connection (`gate`, the limits), asks the list (`Proxy.admit`) and then opens a
+tunnel, passes a plain HTTP request on, or hands the connection to `registry`,
+which serves the images of the private registry under its name. A tunnel to port 443
+first shows the name in its TLS handshake (`taken.greeting`), so that it cannot be
+used for another site. Whatever works for a connection of a sandbox ends with it:
+use the context that `bound` gives a request.
+
+`TestDeveloperTools` runs every package manager it finds. The gate has Go, Git,
+curl, wget and apt; for npm, pip and Docker compile it with `go test -c
+./internal/egress` and run it in an image that has them, for Docker with
+`LUMI_TEST_DOCKER_CLIENT=1`.
 
 ## A request
 
@@ -160,7 +187,8 @@ stateDiagram-v2
   mention ends an open question; a run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections, have tools with `Writes: true`, end an open question. A kind that
+  corrections, have tools with `Writes: true`, end an open question, start in a muted
+  thread. A kind that
   is not in the table gets none of it. `Engine.offer` leaves the writing tools
   out before the model or `search_tools` sees them, and a call of one of them
   finds no tool. It does the same for the first turn after a run that stopped.
@@ -187,19 +215,50 @@ outside the thread of a run, such as the greeting in a channel, goes through
 through a thread in order. The key of a stored event is
 `kind:team:channel:timestamp`, so the same message counts once in however many
 events it comes. A handler decides inside one transaction and returns `Then`:
-conversations to wake, runs to interrupt, a private note, work for afterwards. A
-handler that fails is tried five times, then `giveUp` closes the event.
+conversations to wake, runs to interrupt, a private note, a stored reply, work for
+afterwards. A handler that fails is tried five times, then `giveUp` closes the
+event.
 
 A request, a correction and a typed answer are read with the same
 `slackapi.Message.Content`, so attachments and escapes look alike in all three.
 
 | To add | Place |
 | --- | --- |
-| a word or command | `read` in `internal/bot/message.go` recognises it, `controlled` or `message` in `requests.go` acts |
+| a word that controls | `read` in `internal/bot/message.go` recognises it, `controlled` in `requests.go` acts |
+| a command with `!` | `Bot.OnCommand`, see [Commands](#commands) |
+| a line of `!config`, or tools that are no connection | `Bot.OnConfig`, see [Commands](#commands) |
 | a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
 | another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
-| a form | `Bot.OnForm(callback, form)`; its reply is what Slack shows, within 2.5 seconds |
+| a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent; its reply is what Slack shows, within 2.5 seconds; `forms.go` has the parts |
+
+## Commands
+
+`request.Command` recognises a command, `Bot.find` looks up its name and
+`Bot.command` runs it. `!help` and the list a wrong command gets are made from the
+registered commands.
+
+- A `Command` has two parts. `Do` checks and reads, also in Slack, and returns
+  `Work`, which changes the database in the transaction that handles the event.
+- A **stored reply** (`Then.Say`) takes the place of the handled event in
+  `slack_events`, so a change and its confirmation commit together. A form has no
+  event; it adds one with `Reply.queue` in the transaction of its change. Replies
+  are posted through `effect` in lanes of their own, one for each thread and one
+  for each person there who is told something privately. So they keep their order
+  and hold up nothing else in the thread. A post nobody confirmed is looked for by
+  the key in its metadata.
+- **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
+  them out of what the model reads.
+- **Forms** store nothing before they are sent. What a form is about travels in its
+  metadata with the fingerprint of the settings it shows, and the rights are
+  checked again.
+- **Restart and mute** are two columns of `conversations`. `epoch` counts the
+  conversations with the model in one thread: a message belongs to one, and only
+  those of the current one are read. `muted` is checked in `run.Accept`: a run
+  starts in a muted thread only if its kind is `Asked`. What starts runs by itself
+  needs no check of its own.
+- **A fork** is a conversation with `forked_thread` and `forked_ts`; `request`
+  reads that thread for the first request of every epoch.
 
 ## Settings pages and API
 
@@ -245,11 +304,68 @@ same for every route:
 
 ## Coding
 
-The server clones a project with its own credential and hands the sandbox a Git
-bundle. The sandbox hands back a bundle of its changes. The server checks the
-tree, commits it as its own and pushes with a lease. After every run the
-sandbox's changes are also kept as a bundle in the database, so a sandbox can be
-deleted at any time. The sandbox never sees a credential.
+A thread that works on code gets a sandbox: a container with checkouts, a shell,
+Docker and a browser. What is in it can be lost at any time. What counts is in the
+database, and no credential ever goes in.
+
+```mermaid
+flowchart LR
+    GitLab -->|clone, with the credential| Depot[coding/depot, scratch]
+    Depot -->|bundle| Sandbox[lumi sandbox]
+    Sandbox -->|bundle of the changes| Depot
+    Depot -->|checked| DB[(checkouts.bundle)]
+    DB -->|restored| Sandbox
+```
+
+| Package | Owns |
+| --- | --- |
+| `coding` | the tools, the life of a sandbox, secrets in files, stored work |
+| `coding/depot` | clones, bundles, and the check of what a sandbox hands back |
+| `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
+| `sandbox` | the messages between server and sandbox, and the client |
+| `sandbox/daemon` | the other end: commands, files, search, Git, dockerd, Chromium |
+| `sandbox/shim` | `docker` and `docker compose` in the sandbox, which put every container on its network |
+
+- **The daemon** is `lumi sandbox`. It answers calls on port 17080 and starts
+  nothing by itself. Every call that changes something carries the ID of the tool
+  call, and the daemon keeps the outcome, so a server that lost the answer or was
+  restarted asks again and gets it.
+- **Commands** are started and then followed with long polls. The name of the last
+  one is stored before it starts. After a restart the same call finds it running or
+  finished; if the sandbox is gone, the model reads that nobody knows what the
+  command did, and it is not started again.
+- **Life.** `sandboxes` has a row for each thread. The name is stored before the
+  container is made, so whatever a runtime lists beyond that is an orphan. Each tool
+  call goes through `Service.open`: may the channel still read the projects, is the
+  sandbox there, and if not, a new one with the stored work. One lock for each thread
+  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
+- **Secrets in files** go through `session.mask` on the way to the model and
+  `session.unmask` on the way back (D21). A tool that shows output of the sandbox
+  must use them.
+- **Rule files** are shown once for each `epoch` of the conversation. The daemon
+  keeps which ones, because a new sandbox shows them again anyway.
+- **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
+  tool that changes the sandbox and nothing outside. It is not an effect, because the
+  daemon knows the call, and it is left out where a run may only read.
+
+**What is still missing** is a plan, its confirmation and the merge request. Their
+place is prepared:
+
+| For | Use |
+| --- | --- |
+| deciding whether a run works on code | `codingStage` in `internal/app/coding.go` returns `Nothing`, `Reading` (clone and read, before a plan is confirmed) or `Changing`. It is asked before each step, and it also sets the steps and time of the run |
+| finding a project with the channel's access | `findProject` next to it: ID, path, clone address, default branch and a login that is asked for at each use. `coding.ErrUnreadable` closes the sandbox to the channel |
+| the changes as a commit | `session.take` returns a `depot.Work` whose tree was checked against the base. Push from there, never from the sandbox |
+| whether the checks passed | the table `checks`, with the tree each one ran on. Compare it with the tree of the work |
+| failures that were there before the change | nothing yet. `verify` had a field `preexisting` for them; add it with the gate that reads it |
+| callers a change may break | `session.references` |
+| pictures and videos for a merge request | `Service.Media` |
+| keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |
+
+**Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
+in `e2e/fakegit`. `internal/coding/docker_test.go` uses containers of the engine the
+gate runs in, `e2e/fakekube` is the API of a cluster. No test covers gVisor or a real
+cluster.
 
 ## Code Mode
 

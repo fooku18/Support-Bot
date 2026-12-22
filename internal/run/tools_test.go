@@ -215,6 +215,32 @@ func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 	}
 }
 
+func TestAPictureOfAToolReachesTheModel(t *testing.T) {
+	spec.Covers(t, "SBX-12")
+	look := func(id string) llm.Block {
+		return llm.Block{Kind: llm.Call, ID: id, Name: "lookup", Input: []byte("{}")}
+	}
+	b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		if n == 1 {
+			return llm.Reply{Blocks: []llm.Block{look("a"), look("b")}, Stop: llm.StopCalls}, nil
+		}
+		return text("seen")
+	}, lookup(func(context.Context) (tool.Result, error) {
+		return tool.Result{Text: "a page", Images: []llm.Block{{Kind: llm.Image, Name: "page.png", MIME: "image/png", Data: []byte("png")}}}, nil
+	}))
+	e, stop := b.engine()
+	defer stop()
+	b.answers(b.ask(e, "show the page"), 1)
+	last := b.model.seen()[1].Messages
+	var kinds []string
+	for _, block := range last[len(last)-1].Blocks {
+		kinds = append(kinds, string(block.Kind)+" "+block.Name)
+	}
+	if got := strings.Join(kinds, ", "); got != "result lookup, result lookup, image page.png, image page.png" {
+		t.Errorf("the model gets %s", got)
+	}
+}
+
 func TestFoundToolsStayLoaded(t *testing.T) {
 	spec.Covers(t, "TOL-7")
 	forge := kindOf("forge", reader{name: "forge_read", about: "Read projects."}, reader{name: "forge_list", about: "List pipelines."}, reader{name: "forge_other", about: "Something else."})

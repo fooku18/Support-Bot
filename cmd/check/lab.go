@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +20,31 @@ const (
 	labPostgres = "lumi-check-postgres"
 	postgres    = "postgres:17-bookworm"
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
+	labSandbox  = "lumi-check-sandbox"
+	sandboxFile = "deploy/sandbox/Dockerfile"
 )
 
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }
+
+func sandboxImage() string {
+	text, _ := os.ReadFile(sandboxFile)
+	sum := sha256.Sum256(text)
+	return labSandbox + ":" + hex.EncodeToString(sum[:6])
+}
+
+func buildSandboxImage() error {
+	image := sandboxImage()
+	if _, err := command("docker", "image", "inspect", image); err == nil {
+		return nil
+	}
+	fmt.Println("     building the image of the sandbox once, which takes some minutes")
+	if out, err := command("docker", "build", "--quiet", "-f", sandboxFile, "--target", "tools", "-t", image, "."); err != nil {
+		return fmt.Errorf("the image of the sandbox does not build: %s", tail(out, 40))
+	}
+	return nil
+}
+
+func startLab() error { return errors.Join(startPostgres(), buildSandboxImage()) }
 
 func startPostgres() error {
 	if out, err := command("docker", "version", "--format", "{{.Server.Os}}"); err != nil {
@@ -56,6 +80,17 @@ func startPostgres() error {
 func stopLab() error {
 	command("docker", "rm", "-f", labPostgres)
 	command("docker", "network", "rm", labNetwork)
+	for _, left := range []struct{ list, remove []string }{
+		{[]string{"ps", "-aq", "--filter", "label=lumi.check"}, []string{"rm", "-fv"}},
+		{[]string{"network", "ls", "-q", "--filter", "label=lumi.check"}, []string{"network", "rm"}},
+		{[]string{"image", "ls", "-q", "--filter", "label=lumi.check"}, []string{"image", "rm", "-f"}},
+		{[]string{"image", "ls", "-q", labSandbox}, []string{"image", "rm", "-f"}},
+	} {
+		ids, _ := command("docker", left.list...)
+		for id := range strings.FieldsSeq(ids) {
+			command("docker", append(left.remove, id)...)
+		}
+	}
 	return nil
 }
 
@@ -68,7 +103,9 @@ func inContainer(mounts []string, script string) *exec.Cmd {
 		"-v", root + ":/src:ro",
 		"-v", "lumi-check-build:/root/.cache/go-build",
 		"-v", "lumi-check-modules:/go/pkg/mod",
+		"-v", "//var/run/docker.sock:/var/run/docker.sock",
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
+		"-e", "LUMI_TEST_SANDBOX_IMAGE=" + sandboxImage(),
 		"-e", "GOFLAGS=-buildvcs=false",
 		"--tmpfs", "/work:exec",
 		"-w", "/work",
@@ -102,7 +139,7 @@ func testArgs(args []string) ([]string, string) {
 }
 
 func runTests(pkgs []string, name string) error {
-	if err := startPostgres(); err != nil {
+	if err := startLab(); err != nil {
 		return err
 	}
 	script := "go test -race -json -timeout 10m"

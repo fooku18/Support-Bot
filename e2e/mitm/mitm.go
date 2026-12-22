@@ -104,7 +104,7 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Unlock()
-	cert, err := p.certificate(host)
+	cert, err := p.Certificate(host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -124,7 +124,7 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 	server.Serve(&single{conn: &closeNotify{Conn: secure, done: done}, done: done})
 }
 
-func (p *Proxy) certificate(host string) (*tls.Certificate, error) {
+func (p *Proxy) Certificate(host string) (*tls.Certificate, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if c := p.certs[host]; c != nil {

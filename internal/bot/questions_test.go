@@ -41,7 +41,7 @@ func ask(options ...string) fakemodel.Script {
 }
 
 func TestQuestionWithButtons(t *testing.T) {
-	spec.Covers(t, "CTL-9", "CTL-11", "CTL-12", "CTL-13")
+	spec.Covers(t, "CTL-9", "CTL-11", "CTL-12", "CTL-13", "CTL-33")
 	b := newBench(t)
 	b.model.SetScript(ask("staging", "production"))
 	root := b.mention(rig.Requester, "", "deploy?")

@@ -38,8 +38,8 @@
   "FIL-7": {
     "break": "the model does not hear about missing files",
     "file": "internal/request/request.go",
-    "old": "text += left.text()",
-    "new": "_ = left.text()"
+    "old": "text += append(before, left...).text()",
+    "new": "_ = append(before, left...).text()"
   },
   "FIL-8": {
     "break": "text in another encoding is accepted",

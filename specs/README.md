@@ -62,8 +62,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
 | JSM | [code-mode](code-mode.md) | scripts over read tools | done |
-| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | todo |
-| FRK | [fork](fork.md) | `!fork` | todo |
+| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
+| FRK | [fork](fork.md) | `!fork` | done |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread | todo |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
@@ -73,10 +73,10 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
 | BUD | [budgets](budgets.md) | monthly limits | todo |
 | PLN | [plans](plans.md) | proposing and confirming a code change | todo |
-| SBX | [sandbox](sandbox.md) | where code is changed and run | todo |
+| SBX | [sandbox](sandbox.md) | where code is changed and run | done |
 | PUB | [publish](publish.md) | merge requests of a task | todo |
 | WCH | [pipeline-watch](pipeline-watch.md) | pipeline results, repairs, comments in Slack | todo |
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |
 | REV | [review](review.md) | reviews as merge request comments | todo |
-| EGR | [egress](egress.md) | what a sandbox may reach | todo |
+| EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose | done |
 | OPS | [operations](operations.md) | start, health, logs, `lumi ask`, backup | todo |

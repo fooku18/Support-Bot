@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,16 +24,16 @@ var ready = []string{
 	"cancel",
 	"channel-settings",
 	"files",
+	"fork",
 	"long-reply",
 	"message-lifecycle",
 	"no-answer",
 	"output-cap",
 	"progress-checklist",
 	"steer",
+	"thread-commands",
 	"thread-followup",
 }
-
-const answersWithTheTime = "ask-resume"
 
 func TestScenarios(t *testing.T) {
 	t.Parallel()
@@ -45,9 +47,7 @@ func TestScenarios(t *testing.T) {
 				t.Parallel()
 				channel, user := w.Channel(name)
 				runner.Run(t, channel, user, scenarios[name])
-				if name != answersWithTheTime {
-					likeTheBaseline(t, name, w.Slack.Channel(channel))
-				}
+				likeTheBaseline(t, name, w.Slack.Channel(channel))
 			})
 		}
 	})
@@ -59,6 +59,42 @@ type look struct {
 	File   string
 }
 
+var ofThisRun = []struct {
+	is *regexp.Regexp
+	as string
+}{
+	{regexp.MustCompile(`\bU0E2EP\d+\b`), "USER"},
+	{regexp.MustCompile(`\bC0E2EC\d+\b`), "CHANNEL"},
+	{regexp.MustCompile(`\b\d{10}\.\d{6}\b|\bp\d{16}\b`), "TS"},
+	{regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\dZ`), "TIME"},
+}
+
+var toolResult = regexp.MustCompile(`\{"content":".*","isError":false\}`)
+
+func leveled(v any) any {
+	switch v := v.(type) {
+	case string:
+		v = toolResult.ReplaceAllStringFunc(v, func(raw string) string {
+			var result struct{ Content string }
+			json.Unmarshal([]byte(raw), &result)
+			return strings.Join(strings.Fields(result.Content), " ")
+		})
+		for _, one := range ofThisRun {
+			v = one.is.ReplaceAllString(v, one.as)
+		}
+		return v
+	case []any:
+		for i := range v {
+			v[i] = leveled(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = leveled(v[k])
+		}
+	}
+	return v
+}
+
 func looks(t *testing.T, messages []fakeslack.Message) []look {
 	t.Helper()
 	var out []look
@@ -66,7 +102,7 @@ func looks(t *testing.T, messages []fakeslack.Message) []look {
 		if !m.FromApp() || m.MetadataType() == "support_agent_run_status" {
 			continue
 		}
-		one := look{Text: m.Text}
+		one := look{Text: leveled(m.Text).(string)}
 		var blocks []any
 		if len(m.Blocks) > 0 {
 			if err := json.Unmarshal(m.Blocks, &blocks); err != nil {
@@ -75,7 +111,7 @@ func looks(t *testing.T, messages []fakeslack.Message) []look {
 		}
 		for _, b := range blocks {
 			if b.(map[string]any)["type"] != "actions" {
-				one.Blocks = append(one.Blocks, b)
+				one.Blocks = append(one.Blocks, leveled(b))
 			}
 		}
 		for _, f := range m.Files {

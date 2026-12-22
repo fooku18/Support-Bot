@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/keyed"
+	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
@@ -21,19 +23,25 @@ import (
 )
 
 type Config struct {
-	DB       *db.DB
-	Engine   *run.Engine
-	Settings *settings.Store
-	Guard    *access.Guard
-	Effects  *effect.Store
-	Log      *slog.Logger
+	DB        *db.DB
+	Engine    *run.Engine
+	Settings  *settings.Store
+	Guard     *access.Guard
+	Effects   *effect.Store
+	Models    *llm.Catalog
+	Kinds     []settings.Kind
+	PublicURL string
+	Log       *slog.Logger
+	Now       func() time.Time
 }
 
 type Bot struct {
 	Config
-	lanes  *keyed.Group
-	clicks map[string]Action
-	forms  map[string]Form
+	lanes    *keyed.Group
+	clicks   map[string]Action
+	forms    map[string]Form
+	commands []Command
+	sections []Section
 }
 
 func New(ctx context.Context, c Config) *Bot {
@@ -41,6 +49,7 @@ func New(ctx context.Context, c Config) *Bot {
 	b.lanes = keyed.New(ctx, b.handleNext)
 	b.OnClick(run.ChoiceAction, b.choose)
 	b.OnClick(run.RetryAction, b.tryAgain)
+	b.addCommands()
 	return b
 }
 
@@ -108,7 +117,11 @@ func (b *Bot) Recover(ctx context.Context) (int, error) {
 	return len(lanes), err
 }
 
-const maxAttempts = 5
+const (
+	maxAttempts      = 5
+	patientAttempts  = 15
+	tirelessAttempts = 207
+)
 
 func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	var id string
@@ -125,8 +138,19 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 		return true
 	}
 	b.Log.Error("slack event failed", "event", id, "attempt", attempts, "error", err)
-	if attempts >= maxAttempts {
-		if err := b.giveUp(ctx, id, payload); err != nil {
+	most, notice := maxAttempts, noticeRefused
+	if late, ok := errors.AsType[undelivered](err); ok {
+		most = late.tries
+	} else if late, ok := errors.AsType[unconfirmed](err); ok {
+		if lane != id {
+			b.waitAside(ctx, id)
+			return true
+		}
+		most, notice = patientAttempts, cmp.Or(late.notice, notice)
+	}
+	if attempts >= most {
+		b.Log.Error("slack event given up", "event", id, "attempts", attempts)
+		if err := b.giveUp(ctx, id, payload, notice); err != nil {
 			b.Log.Error("slack event not closed", "event", id, "error", err)
 		}
 		return true
@@ -138,7 +162,14 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	return true
 }
 
-func (b *Bot) giveUp(ctx context.Context, id string, payload []byte) error {
+func (b *Bot) waitAside(ctx context.Context, id string) {
+	if _, err := b.DB.Exec(ctx, "update slack_events set lane = id where id = $1", id); err != nil {
+		b.Log.Error("slack event stays in its thread", "event", id, "error", err)
+	}
+	b.lanes.Wake(id)
+}
+
+func (b *Bot) giveUp(ctx context.Context, id string, payload []byte, notice string) error {
 	var d delivery
 	var i interaction
 	json.Unmarshal(payload, &d)
@@ -149,7 +180,7 @@ func (b *Bot) giveUp(ctx context.Context, id string, payload []byte) error {
 		s = c.Subject
 	}
 	if clicked || d.Event.Type == "app_mention" {
-		then.Tell = noticeRefused
+		then.Tell = notice
 	}
 	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return then, nil })
 }
@@ -161,23 +192,29 @@ type Then struct {
 	Interrupt []run.Run
 	Seen      bool
 	Tell      string
+	Say       *Reply
 	Do        func(ctx context.Context)
 }
+
+type Work func(ctx context.Context, tx pgx.Tx) (Then, error)
 
 func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
 	var d delivery
 	if err := json.Unmarshal(payload, &d); err != nil {
 		return err
 	}
-	if d.Type == "block_actions" {
+	switch d.Type {
+	case "block_actions":
 		return b.handleClick(ctx, id, payload)
+	case typeReply:
+		return b.deliver(ctx, id, payload)
 	}
 	bot, err := b.Settings.Workspace(ctx, d.TeamID)
 	if err != nil {
 		return err
 	}
 	m := read(d, id, bot.BotUserID)
-	do := nothing
+	do := Work(nothing)
 	switch d.kind(bot.BotUserID) {
 	case kindJoined:
 		err = b.joined(ctx, id, d, bot.BotUserID)
@@ -196,22 +233,26 @@ func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
 	return b.settle(ctx, id, m.Subject, do)
 }
 
-type work func(ctx context.Context, tx pgx.Tx) (Then, error)
-
 func nothing(context.Context, pgx.Tx) (Then, error) { return Then{}, nil }
 
-func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do work) error {
+func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) error {
 	var then Then
 	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
 		var err error
 		if then, err = do(ctx, tx); err != nil {
 			return err
 		}
+		if then.Say != nil {
+			return then.Say.keep(ctx, tx, id)
+		}
 		_, err = tx.Exec(ctx, closeEvent, id)
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	if then.Say != nil {
+		b.lanes.Wake(then.Say.lane())
 	}
 	for _, r := range then.Interrupt {
 		b.Engine.Interrupt(ctx, r)

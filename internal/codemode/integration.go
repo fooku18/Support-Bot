@@ -31,7 +31,7 @@ const (
 
 func Integration(log *slog.Logger) tool.Integration {
 	return tool.Integration{
-		Kind:    settings.Kind{Name: "codeMode", Title: "Code Mode", About: "Runs a short script inside the assistant, without network or credentials, that combines reads of the channel's other tools into one result. It has nothing to do with coding."},
+		Kind:    settings.Kind{Name: "codeMode", Title: "Code Mode", About: "Runs a short script inside the assistant, without network or credentials, that combines reads of the channel's other tools into one result. It has nothing to do with coding.", Ask: "Can you compare these tool results?"},
 		Combine: func(reads tool.Reads) tool.Tool { return script(log, reads) },
 	}
 }

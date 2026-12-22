@@ -1,0 +1,92 @@
+{
+  "FRK-1": {
+    "break": "the old thread gets no link",
+    "file": "internal/bot/fork.go",
+    "old": "Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: done}}, err",
+    "new": "Then{Wake: []string{conversation}, Tell: done}, err"
+  },
+  "FRK-2": {
+    "break": "the prompt can notify people",
+    "file": "internal/bot/fork.go",
+    "old": "Text: lead + \"\\n\" + render.Escape(prompt)",
+    "new": "Text: lead + \"\\n\" + prompt"
+  },
+  "FRK-3": {
+    "break": "the request has only what the new message shows",
+    "file": "internal/bot/fork.go",
+    "old": "Text: slackapi.Bounded(c.Text)",
+    "new": "Text: render.Head(strings.TrimSpace(c.Text), shownPrompt)"
+  },
+  "FRK-4": {
+    "break": "the new thread does not know the old one",
+    "file": "internal/run/thread.go",
+    "old": "set forked_thread = old.thread_ts,",
+    "new": "set forked_thread = '',"
+  },
+  "FRK-5": {
+    "break": "the new thread belongs to nobody",
+    "file": "internal/bot/fork.go",
+    "old": "Source: root, User: c.User}",
+    "new": "Source: root, User: c.Bot}"
+  },
+  "FRK-6": {
+    "break": "a muted thread cannot be continued",
+    "file": "internal/bot/fork.go",
+    "old": "\t\tconversation, err := t.Fork(",
+    "new": "\t\tif t.Muted {\n\t\t\treturn says(noticeRefused)\n\t\t}\n\t\tconversation, err := t.Fork("
+  },
+  "FRK-7": {
+    "break": "the new thread forgets that private data was read",
+    "file": "internal/run/thread.go",
+    "old": "private = c.private or old.private",
+    "new": "private = c.private"
+  },
+  "FRK-8": {
+    "break": "a file does not stop a fork",
+    "file": "internal/bot/fork.go",
+    "old": "\tcase c.Files:\n\t\treturn forkFiles, nil\n",
+    "new": ""
+  },
+  "FRK-9": {
+    "break": "a new message whose confirmation got lost is posted again",
+    "file": "internal/bot/replies.go",
+    "old": "return effect.Found, m.TS, nil",
+    "new": "return effect.Absent, m.TS, nil"
+  },
+  "FRK-10": {
+    "break": "without a link the answer is empty",
+    "file": "internal/bot/fork.go",
+    "old": "done := \"Continued in a new thread.\"",
+    "new": "done := \"\""
+  },
+  "FRK-11": {
+    "break": "an old thread that was not read is never read again",
+    "file": "internal/request/fork.go",
+    "old": "return noBackground, nil, slacktransport.Code(err) == \"thread_not_found\", nil",
+    "new": "return noBackground, nil, slacktransport.Code(err) != \"\", nil"
+  },
+  "FRK-12": {
+    "break": "the whole prompt stands in the new message",
+    "file": "internal/bot/fork.go",
+    "old": "shownPrompt = 500",
+    "new": "shownPrompt = 2500"
+  },
+  "FRK-13": {
+    "break": "the model is not told about the files of the old thread",
+    "file": "internal/request/fork.go",
+    "old": "\t\tfiles = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})\n",
+    "new": "\t\t_ = leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)}\n"
+  },
+  "FRK-14": {
+    "break": "a later conversation knows only the beginning of the prompt",
+    "file": "internal/request/fork.go",
+    "old": " || m.TS == before && until == \"up to\" {",
+    "new": " {"
+  },
+  "FRK-15": {
+    "break": "a new message that may still appear is reported as refused",
+    "file": "internal/bot/fork.go",
+    "old": "late.notice = forkUnsure",
+    "new": "late.notice = noticeRefused"
+  }
+}
