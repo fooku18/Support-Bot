@@ -37,7 +37,8 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 		if at := strings.Index("/"+file, "/.claude/rules/"); at >= 0 {
 			scope = path.Clean(file[:at])
 		}
-		if c.shown[file] || scope != "." && !strings.HasPrefix(rel+"/", scope+"/") {
+		once := shown{file, in.Epoch}
+		if c.shown[once] || scope != "." && !strings.HasPrefix(rel+"/", scope+"/") {
 			continue
 		}
 		raw, err := d.git(ctx, c, nil, "cat-file", "blob", c.base+":"+file)
@@ -48,7 +49,7 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 		if strings.Contains(file, ".claude/rules/") && !applies(text, strings.TrimPrefix(strings.TrimPrefix(rel, scope), "/")) {
 			continue
 		}
-		c.shown[file] = true
+		c.shown[once] = true
 		if len(text) > longestRule {
 			text = strings.ToValidUTF8(text[:longestRule], "") + fmt.Sprintf("\n[cut: read the rest with read_file %s/%s]", c.name, file)
 		}
