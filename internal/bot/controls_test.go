@@ -20,7 +20,7 @@ import (
 const held = "STUB_HOLD 60\nSTUB_REPLY held"
 
 func TestWordsThatControl(t *testing.T) {
-	spec.Covers(t, "CTL-1", "CTL-2")
+	spec.Covers(t, "CTL-1")
 	for _, words := range []string{"cancel", "Cancel!", "`cancel`", "<@" + fakeslack.BotUser + "> cancel", "cancel <@" + fakeslack.BotUser + "|lumi>.", "cancel *Sent using* <@U0E2EAPP01|App>"} {
 		t.Run(words, func(t *testing.T) {
 			b := newBench(t)
@@ -181,7 +181,7 @@ func TestNobodyElsesWordCountsWithoutConfirmation(t *testing.T) {
 }
 
 func TestTryAgain(t *testing.T) {
-	spec.Covers(t, "CTL-6", "CTL-7")
+	spec.Covers(t, "CTL-6")
 	for name, press := range map[string]func(b *bench, root string, m fakeslack.Message){
 		"button":    func(b *bench, _ string, m fakeslack.Message) { b.press(rig.Requester, m, "Try again") },
 		"continue":  func(b *bench, root string, _ fakeslack.Message) { b.say(rig.Requester, root, "continue") },
@@ -199,10 +199,6 @@ func TestTryAgain(t *testing.T) {
 			root := b.mention(rig.Requester, "", "count the orders")
 			notice := b.posted(root, "Press Try again or reply `continue`")
 			b.Slack.Edit(rig.Channel, root, "<@"+fakeslack.BotUser+"> something else")
-			b.press(rig.Colleague, notice, "Try again")
-			b.told(rig.Colleague, "Only the person who asked can try this again.")
-			b.mention(rig.Colleague, root, "cancel")
-			b.told(rig.Colleague, "Only the person who asked can cancel this.")
 			press(b, root, notice)
 			b.posted(root, "second try")
 			b.press(rig.Requester, notice, "Try again")
@@ -218,12 +214,31 @@ func TestTryAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
+	spec.Covers(t, "CTL-7")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_LENGTH")
+	notice := b.posted(root, "Press Try again")
+	b.until(root, "done")
+	b.press(rig.Colleague, notice, "Try again")
+	b.told(rig.Colleague, "Only the person who asked can try this again.")
+	b.mention(rig.Colleague, root, "cancel")
+	b.told(rig.Colleague, "Only the person who asked can cancel this.")
+	b.never("a colleague ran the request again", func() bool { return len(b.model.Requests()) != 1 })
+	b.press(rig.Requester, notice, "Try again")
+	b.requests(2)
+}
+
+func TestDroppedRequest(t *testing.T) {
+	spec.Covers(t, "CTL-7")
 	for name, drop := range map[string]func(b *bench, root, cut string){
 		"cancel":   func(b *bench, root, _ string) { b.say(rig.Requester, root, "cancel") },
 		"stop":     func(b *bench, root, _ string) { b.say(rig.Colleague, root, "stop") },
 		"deletion": func(b *bench, _, cut string) { b.Slack.Delete(rig.Channel, cut) },
 	} {
-		t.Run("dropped by "+name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
 			root := b.mention(rig.Requester, "", "STUB_REPLY fine")
 			b.posted(root, "fine")

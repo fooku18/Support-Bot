@@ -162,10 +162,10 @@
     "new": "return says(\"\")"
   },
   "CTL-28": {
-    "break": "a run goes on without access",
+    "break": "a run without access is tried forever",
     "file": "internal/run/engine.go",
-    "old": "|| attempt == len(waits) {\n\t\t\treturn channel, err",
-    "new": "|| attempt == len(waits) {\n\t\t\treturn channel, nil"
+    "old": "if access.IsDenied(err) {\n\t\te.Log.Info(\"run ended",
+    "new": "if access.IsDenied(err) && false {\n\t\te.Log.Info(\"run ended"
   },
   "CTL-29": {
     "break": "the results of a stopped run are forgotten",

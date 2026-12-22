@@ -26,7 +26,15 @@ type event struct {
 	ThreadTS  string            `json:"thread_ts"`
 	Files     []json.RawMessage `json:"files"`
 	DeletedTS string            `json:"deleted_ts"`
+	Message   *event            `json:"message"`
 	Previous  *event            `json:"previous_message"`
+}
+
+func (e event) deleted() string {
+	if e.Subtype == "message_changed" && e.Message != nil && e.Message.Subtype == "tombstone" {
+		return e.Message.TS
+	}
+	return e.DeletedTS
 }
 
 const (
@@ -40,7 +48,7 @@ func (d delivery) kind(botUser string) string {
 	switch {
 	case d.TeamID == "" || e.Channel == "":
 		return ""
-	case e.Type == "message" && e.Subtype == "message_deleted" && e.DeletedTS != "":
+	case e.Type == "message" && e.deleted() != "":
 		return kindDeletion
 	case e.User == "" || e.User == botUser || e.BotID != "" || e.TS == "":
 		return ""
@@ -57,8 +65,8 @@ func (d delivery) kind(botUser string) string {
 func (d delivery) subject() access.Subject {
 	e := d.Event
 	s := access.Subject{Team: d.TeamID, Channel: e.Channel, Thread: e.ThreadTS, User: e.User, Source: e.TS}
-	if e.DeletedTS != "" {
-		s.Thread, s.Source = "", e.DeletedTS
+	if gone := e.deleted(); gone != "" {
+		s.Thread, s.Source = "", gone
 		if e.Previous != nil {
 			s.Thread, s.User = e.Previous.ThreadTS, e.Previous.User
 		}

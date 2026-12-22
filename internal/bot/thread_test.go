@@ -167,6 +167,13 @@ func TestGoingOnWithoutAMention(t *testing.T) {
 
 func TestDeletedMessage(t *testing.T) {
 	spec.Covers(t, "CTL-22")
+	t.Run("alone in its thread", func(t *testing.T) {
+		b := newBench(t)
+		root := b.mention(rig.Requester, "", held)
+		b.requests(1)
+		b.Slack.Delete(rig.Channel, root)
+		b.until(root, "done")
+	})
 	t.Run("works", func(t *testing.T) {
 		b := newBench(t)
 		root := b.mention(rig.Requester, "", "STUB_REPLY first")
@@ -232,11 +239,16 @@ func TestMessageCountsOnce(t *testing.T) {
 	second := b.mention(rig.Requester, root, "STUB_REPLY second")
 	b.posted(root, "second")
 	b.until(second, "done")
-	b.say(rig.Requester, root, "STUB_REPLY third")
+	third := b.say(rig.Requester, root, "STUB_REPLY third")
 	b.posted(root, "third")
 	b.Slack.Redeliver()
 	b.Slack.RepeatMention(rig.Channel, second)
 	b.never("a message counted twice", func() bool { return len(b.model.Requests()) != 3 })
+	for _, ts := range []string{root, second, third} {
+		if m, _ := b.Slack.Message(rig.Channel, ts); len(m.Reactions["eyes"]) != 0 {
+			t.Fatalf("the repeated message corrected a run: %s", m.Text)
+		}
+	}
 }
 
 func TestRefusedMention(t *testing.T) {

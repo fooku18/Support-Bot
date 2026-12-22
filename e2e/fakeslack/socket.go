@@ -318,7 +318,13 @@ func (s *Slack) Delete(channel, ts string) {
 	previous := s.messageView(m, true)
 	m.Deleted, m.DeletedAt = true, time.Now()
 	s.touched()
-	s.sockets.event(channel, reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous})
+	event := reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous}
+	if slices.ContainsFunc(c.messages, func(m *Message) bool { return m.ThreadTS == ts && !m.Deleted }) {
+		delete(event, "deleted_ts")
+		event["subtype"] = "message_changed"
+		event["message"] = reply{"type": "message", "subtype": "tombstone", "user": "USLACKBOT", "text": "This message was deleted.", "hidden": true, "ts": ts, "thread_ts": ts}
+	}
+	s.sockets.event(channel, event)
 }
 
 func (s *Slack) Join(channel, user, inviter string) {
