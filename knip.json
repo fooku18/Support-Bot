@@ -16,7 +16,8 @@
         "tests/fixtures/oauth-mcp/main.ts",
         "tests/integration/mastra/*-vertical.ts",
         "tests/integration/mastra/mcp-network-fixture.mjs",
-        "tests/integration/sandbox-image/contract.ts"
+        "tests/integration/sandbox-image/contract.ts",
+        "tests/spikes/registry-proxy/*.mjs"
       ]
     },
     "apps/agent": {
