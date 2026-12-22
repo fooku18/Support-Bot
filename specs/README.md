@@ -70,10 +70,10 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SCH | [schedules](schedules.md) | posts at fixed times | todo |
 | XPO | [cross-post](cross-post.md) | a summary in another channel | todo |
 | SKL | [skills](skills.md) | reusable instructions | todo |
-| ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
-| BUD | [budgets](budgets.md) | monthly limits | todo |
+| ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger | done |
+| BUD | [budgets](budgets.md) | monthly limits of workspaces and channels | done |
 | PLN | [plans](plans.md) | proposing and confirming a code change | todo |
-| SBX | [sandbox](sandbox.md) | where code is changed and run | todo |
+| SBX | [sandbox](sandbox.md) | where code is changed and run | done |
 | PUB | [publish](publish.md) | merge requests of a task | todo |
 | WCH | [pipeline-watch](pipeline-watch.md) | pipeline results, repairs, comments in Slack | todo |
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |

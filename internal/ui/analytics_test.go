@@ -199,6 +199,9 @@ func TestWrittenFeedback(t *testing.T) {
 	has(t, "the newest", p.Body, "<p class=\"said\">It says:\n  &lt;b&gt;nothing&lt;/b&gt;</p>", `href="https://slack.com/archives/`+rig.Channel+`/p1700000000000001"`)
 	has(t, "the newest", p.text(), "report 50.", "report 2.", "#alerts · "+rig.Requester+" · Open thread", "Older")
 	lacks(t, "the newest", p.text(), "report 1.", "Newer", "Delete")
+	if p := b.send(http.MethodPost, "/feedback/2/delete", nil); p.Status != http.StatusForbidden {
+		t.Errorf("a member deletes a report: %d", p.Status)
+	}
 	b = s.signedIn(boss)
 	p = b.open("/analytics?from=2026-12-01&to=2026-12-02&reports=50")
 	has(t, "the next page", p.text(), "report 1.", "report 0.", "Newer")

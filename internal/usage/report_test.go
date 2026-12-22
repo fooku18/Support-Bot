@@ -15,8 +15,8 @@ import (
 const (
 	team    = "T0123456789"
 	alerts  = "C0123456789"
-	trials  = "C0TEST00001"
-	unsaved = "C0UNSAVED01"
+	trials  = "C0123456787"
+	unsaved = "C0123456788"
 )
 
 type request struct {
@@ -45,7 +45,7 @@ func store(t *testing.T, requests ...request) *usage.Store {
 	t.Helper()
 	d := dbtest.New(t)
 	for _, sql := range []string{
-		"insert into workspaces (team_id, name, bot_user_id, bot_token) values ('" + team + "', 'Example', 'U0BOT000001', 'x')",
+		"insert into workspaces (team_id, name, bot_user_id, bot_token) values ('" + team + "', 'Example', 'U0123456789', 'x')",
 		"insert into channels (team_id, channel_id, name, test) values ('" + team + "', '" + alerts + "', 'alerts', false), ('" + team + "', '" + trials + "', 'bot-tests', true)",
 	} {
 		if _, err := d.Exec(t.Context(), sql); err != nil {
@@ -72,20 +72,20 @@ func store(t *testing.T, requests ...request) *usage.Store {
 }
 
 var counted = []request{
-	{"11-01 23:58", 1, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", 100, 10, 10, 0.5, ""},
-	{"11-01 23:59", 1, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", 200, 10, 10, 0.25, ""},
-	{"11-02 00:01", 1, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", 300, 10, 10, 0.125, ""},
-	{"11-02 10:00", 2, alerts, "1.1", "U0BBBBBBBB1", "two", "completed", 400, 10, 10, 0.25, ""},
-	{"11-02 10:01", 2, alerts, "1.1", "U0BBBBBBBB1", "two", "failed", 50, 10, 0, nil, ""},
-	{"11-03 12:00", 3, alerts, "2.2", "U0AAAAAAAA1", "one", "interrupted", 1000, 0, 0, nil, ""},
-	{"11-02 12:00", 4, trials, "3.3", "U0CCCCCCCC1", "one", "completed", 100, 10, 10, 2, ""},
-	{"11-03 12:00", 5, unsaved, "4.4", "B0BOT000001", "two", "completed", 600, 10, 10, 0.5, ""},
-	{"11-03 13:00", 6, unsaved, "", "U0AAAAAAAA1", "two", "completed", 600, 10, 10, 0.25, ""},
-	{"11-03 13:01", 0, unsaved, "4.4", "U0DDDDDDDD1", "one", "completed", 10, 10, 1, 0.0625, "decide"},
-	{"11-04 00:00", 7, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", 100, 10, 10, 8, ""},
-	{"10-31 23:59", 8, alerts, "5.5", "U0AAAAAAAA1", "one", "completed", 100, 10, 10, 16, ""},
-	{"11-01 00:00", 8, alerts, "5.5", "U0AAAAAAAA1", "one", "failed", 700, 0, 0, nil, ""},
-	{"11-01 00:01", 8, alerts, "5.5", "U0AAAAAAAA1", "one", "completed", 700, 10, 10, 1, ""},
+	{"11-01 23:58", 1, alerts, "1.1", "U0123456781", "one", "completed", 100, 10, 10, 0.5, ""},
+	{"11-01 23:59", 1, alerts, "1.1", "U0123456781", "one", "completed", 200, 10, 10, 0.25, ""},
+	{"11-02 00:01", 1, alerts, "1.1", "U0123456781", "one", "completed", 300, 10, 10, 0.125, ""},
+	{"11-02 10:00", 2, alerts, "1.1", "U0123456782", "two", "completed", 400, 10, 10, 0.25, ""},
+	{"11-02 10:01", 2, alerts, "1.1", "U0123456782", "two", "failed", 50, 10, 0, nil, ""},
+	{"11-03 12:00", 3, alerts, "2.2", "U0123456781", "one", "interrupted", 1000, 0, 0, nil, ""},
+	{"11-02 12:00", 4, trials, "3.3", "U0123456783", "one", "completed", 100, 10, 10, 2, ""},
+	{"11-03 12:00", 5, unsaved, "4.4", "B0123456789", "two", "completed", 600, 10, 10, 0.5, ""},
+	{"11-03 13:00", 6, unsaved, "", "U0123456781", "two", "completed", 600, 10, 10, 0.25, ""},
+	{"11-03 13:01", 0, unsaved, "4.4", "U0123456784", "one", "completed", 10, 10, 1, 0.0625, "decide"},
+	{"11-04 00:00", 7, alerts, "1.1", "U0123456781", "one", "completed", 100, 10, 10, 8, ""},
+	{"10-31 23:59", 8, alerts, "5.5", "U0123456781", "one", "completed", 100, 10, 10, 16, ""},
+	{"11-01 00:00", 8, alerts, "5.5", "U0123456781", "one", "failed", 700, 0, 0, nil, ""},
+	{"11-01 00:01", 8, alerts, "5.5", "U0123456781", "one", "completed", 700, 10, 10, 1, ""},
 }
 
 func days(from, to string) usage.Range {
@@ -157,7 +157,7 @@ func TestWhichChannelsCount(t *testing.T) {
 	if r := read(t, s, usage.Filter{Range: november, Team: team, Channel: unsaved}); r.Totals.Runs != 2 || *r.Totals.USD != 0.8125 || len(r.Threads) != 1 || len(r.Purposes) != 2 {
 		t.Errorf("one channel: %+v", r)
 	}
-	if r := read(t, s, usage.Filter{Range: november, Team: "T0999999999", Channel: alerts}); r.Totals.Requests != 0 {
+	if r := read(t, s, usage.Filter{Range: november, Team: "T0000000000", Channel: alerts}); r.Totals.Requests != 0 {
 		t.Errorf("a channel of another workspace: %+v", r.Totals)
 	}
 }
@@ -172,7 +172,7 @@ func TestADayAndAnEmptyLedger(t *testing.T) {
 	if r.Totals != (usage.Totals{}) || r.PerRun != (usage.CostPerRun{}) || len(r.Runs)+len(r.Costs)+len(r.Channels)+len(r.Models)+len(r.Threads)+len(r.Purposes) != 0 {
 		t.Errorf("before the first request: %+v", r)
 	}
-	only := store(t, request{"11-01 00:00", 1, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", 1, 10, 10, nil, ""})
+	only := store(t, request{"11-01 00:00", 1, alerts, "1.1", "U0123456781", "one", "completed", 1, 10, 10, nil, ""})
 	if r := read(t, only, usage.Filter{Range: days("11-01", "11-01")}); r.Totals.USD != nil || r.Totals.Measured != 1 || r.PerRun.Median != nil || r.PerRun.LeftBy != 1 || len(r.Costs) != 0 || len(r.Threads) != 0 {
 		t.Errorf("without a price: %+v", r)
 	}
@@ -182,7 +182,7 @@ func TestNinetyPercent(t *testing.T) {
 	spec.Covers(t, "ANA-16")
 	var many []request
 	for i := 1; i <= 20; i++ {
-		many = append(many, request{"11-01 00:00", i, alerts, "1.1", "U0AAAAAAAA1", "one", "completed", i, 1, 1, float64(i), ""})
+		many = append(many, request{"11-01 00:00", i, alerts, "1.1", "U0123456781", "one", "completed", i, 1, 1, float64(i), ""})
 	}
 	filter := usage.Filter{Range: days("11-01", "11-01")}
 	r := read(t, store(t, many...), filter)

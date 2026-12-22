@@ -25,7 +25,7 @@ workspace, for a channel or for both. The amounts are the estimates of
 ## Limits
 - **BUD-13** A budget is at most 1,000,000 US dollars.
 - **BUD-14** A bot that writes into a thread is refused without a message there. Otherwise two bots could answer each other without end, because no run counts them.
-- **BUD-15** Whether a message without a mention was meant for the bot is still decided, at most 200 times in an hour and channel (REP). Without it nobody would learn why the bot is quiet. It counts like every request.
+- **BUD-15** Whether a message without a mention was meant for the bot is still decided, at most 200 times in an hour and channel ([REP-27](replies.md)). Without it nobody would learn why the bot is quiet. It counts like every request.
 
 ## Dropped
 - Refusing new work when the settings service does not answer. There is one process; without its database it hears nothing, and Slack's event is handled when it is back.

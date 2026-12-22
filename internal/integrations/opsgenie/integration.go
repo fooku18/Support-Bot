@@ -28,7 +28,7 @@ func Integration(web *http.Client) tool.Integration {
 		return client{&rest.Client{HTTP: web, Service: "Opsgenie", Base: "https://api.opsgenie.com", Auth: http.Header{"Authorization": {"GenieKey " + credential["token"]}}}}
 	}
 	return tool.Integration{
-		Kind: settings.Kind{Name: "opsgenie", Title: "Opsgenie", About: "Reads who is on call, how alerts are routed and escalated, and who responded to an alert.",
+		Kind: settings.Kind{Name: "opsgenie", Title: "Opsgenie", About: "Reads who is on call, how alerts are routed and escalated, and who responded to an alert.", Ask: "Who is on call for this service?",
 			Fields: []settings.Field{{Name: "token", Label: "API key", Secret: true}}},
 		Tools: func(_ context.Context, _ settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
 			c := open(credential)

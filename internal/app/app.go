@@ -11,6 +11,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/accounts"
 	"lumi/internal/bot"
+	"lumi/internal/coding"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
@@ -107,14 +108,22 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	board := progress.New(ctx, d, guard, log)
 	tools := &tool.Toolbox{Settings: store, Kinds: services, Own: own(board), Log: log}
 	composer := composer(c, d, guard, store, models, log)
-	engine := run.New(ctx, run.Config{
+	config := run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer.Compose,
 		Offer:      offer(tools),
 		Observer:   board,
 		Buttons:    bot.VoteButtons,
-	})
+	}
+	var work *coding.Service
+	if c.Sandboxes.Image != "" {
+		if work, err = codingIn(ctx, c.Sandboxes, d, box, log); err != nil {
+			return err
+		}
+		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
+	}
+	engine := run.New(ctx, config)
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: composer.People, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
@@ -129,6 +138,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	go tools.Watch(ctx, tool.CheckEvery)
 	go ledger.KeepShort(ctx)
+	if work != nil {
+		go work.Tend(ctx)
+		defer work.Wait()
+	}
 	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {

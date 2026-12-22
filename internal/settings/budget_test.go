@@ -10,7 +10,7 @@ import (
 	"lumi/internal/spec"
 )
 
-const second = "C0999999999"
+const second = "C0123456788"
 
 func (b bench) budgets() {
 	b.Helper()
@@ -127,7 +127,7 @@ func TestChangingABudget(t *testing.T) {
 			t.Errorf("%q: %v", given, err)
 		}
 	}
-	for _, id := range [][2]string{{"T0999999999", ""}, {team, "C0000000000"}} {
+	for _, id := range [][2]string{{"T0000000000", ""}, {team, "C0000000000"}} {
 		if _, err := b.SetBudget(t.Context(), admin, id[0], id[1], "1", nil); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("a budget of nothing: %v", err)
 		}

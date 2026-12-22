@@ -61,20 +61,17 @@ func (b *Board) Tool() tool.Tool {
 	})
 }
 
-var (
-	formatting = regexp.MustCompile("[*_~`]")
-	escapes    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-)
+var formatting = regexp.MustCompile("[*_~`]")
 
 func oneLine(text string) string {
 	return strings.Join(strings.Fields(formatting.ReplaceAllString(text, "")), " ")
 }
 
 func safe(title string) string {
-	out := escapes.Replace(title)
+	out := render.Escape(title)
 	for r := []rune(title); len(out) > longestRow; {
 		r = r[:len(r)-1]
-		out = escapes.Replace(string(r)) + "…"
+		out = render.Escape(string(r)) + "…"
 	}
 	return out
 }

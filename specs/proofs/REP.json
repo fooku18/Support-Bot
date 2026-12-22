@@ -62,8 +62,8 @@
   "REP-11": {
     "break": "a trusted bot has to be a member of the channel",
     "file": "internal/access/access.go",
-    "old": "err != nil || s.IsBot() {",
-    "new": "err != nil {"
+    "old": "\tif s.IsBot() {\n\t\treturn nil\n\t}\n\tin, err := slack.IsMember(",
+    "new": "\tin, err := slack.IsMember("
   },
   "REP-12": {
     "break": "a run goes on after its bot has lost the trust",

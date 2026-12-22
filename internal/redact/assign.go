@@ -26,7 +26,7 @@ var (
 		`(?:name|key|variable)(?:` + quote + `)?[ \t]*[:=][ \t]*(?:` + quote + `)?(?:` + secretName + `|` + secretWord + `)(?:` + quote + `)?,?\s*(?:` + quote + `)?value(?:` + quote + `)?[ \t]*[:=][ \t]*)`)
 
 	pageToken     = regexp.MustCompile(`(?i)(?:page|next|cursor|sync|continuation)[_-]*token$`)
-	placeholder   = regexp.MustCompile(`^(?:\$(?:\{[A-Za-z0-9_.]+(?::?\?[^{}]*|:?-)?\}|\{\{[^{}]*\}\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*])|<[^<>]*>|\{\{[^{}]*\}\}|\{[A-Za-z_][A-Za-z0-9_.]*\}|%[A-Za-z_][A-Za-z0-9_]*%|\*+|[xX]{3,}|\.{3}|(?i:\[(?:redacted|masked)\]|true|false|null|nil|none|undefined|str|string|required|optional))$`)
+	placeholder   = regexp.MustCompile(`^(?:\$(?:\{[A-Za-z0-9_.]+(?::?\?[^{}]*|:?-)?\}|\{\{[^{}]*\}\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*])|<[^<>]*>|\{\{[^{}]*\}\}|\{[A-Za-z_][A-Za-z0-9_.]*\}|%[A-Za-z_][A-Za-z0-9_]*%|\*+|[xX]{3,}|\.{3}|(?i:\[(?:redacted|masked|secret-[0-9a-f]{10})\]|true|false|null|nil|none|undefined|str|string|required|optional))$`)
 	schemeWord    = regexp.MustCompile(`(?i)^` + schemes + `(?:[ \t]+|$)`)
 	schemeOfName  = regexp.MustCompile("^(?:f?[\"'`])?(?i:" + schemes + "[ \t]+)?(?:\\$\\{(?:[^:}]|:[^-=])*\\}|\\$[A-Za-z_(]|<[^<>\n]*>)|^f[\"'](?i:" + schemes + "[ \t]+)?\\{")
 	escapedQuoted = regexp.MustCompile(`^\\"` + escapedContent + `\\"`)
@@ -67,13 +67,13 @@ func unquote(value string) (open, inner, end string) {
 
 func names(value string) bool { return value == "" || placeholder.MatchString(value) }
 
-func hide(value string) string {
+func (h hiding) hide(value string) string {
 	open, inner, end := unquote(value)
 	plain := strings.TrimSpace(inner)
 	if names(plain) || names(schemeWord.ReplaceAllLiteralString(plain, "")) || open == "`" && strings.ContainsAny(plain, " ${") {
 		return value
 	}
-	return open + Mark + end
+	return open + h.secret(inner) + end
 }
 
 type assignment struct {
@@ -91,7 +91,7 @@ type assignment struct {
 	tight         bool
 }
 
-func assignments(text string) string {
+func (h hiding) assignments(text string) string {
 	var out strings.Builder
 	copied, from := 0, 0
 	for {
@@ -133,7 +133,7 @@ func assignments(text string) string {
 			continue
 		}
 		out.WriteString(text[copied:start])
-		out.WriteString(hide(text[start:end]))
+		out.WriteString(h.hide(text[start:end]))
 		copied, from = end, end
 	}
 }

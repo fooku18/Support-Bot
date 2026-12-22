@@ -42,7 +42,7 @@ func TestTheBudgetOnThePages(t *testing.T) {
 		if p.Path != path || s.budgetOf(c.channel) != "1000000.00" {
 			t.Errorf("%s leads to %s and stores %s", path, p.Path, s.budgetOf(c.channel))
 		}
-		has(t, path, p.text(), "Monthly budget set to $1000000.00.", "$12.50 of $1000000.00 spent in "+month)
+		has(t, path, p.text(), "Monthly budget set to $1,000,000.00.", "$12.50 of $1,000,000.00 spent in "+month)
 		if now := s.latest(); now.Actor != boss || now.Action != c.action || string(now.Detail) != `{"to": "1000000.00", "from": ""}` {
 			t.Errorf("recorded %+v %s", now, now.Detail)
 		}

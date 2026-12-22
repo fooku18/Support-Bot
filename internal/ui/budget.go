@@ -38,7 +38,7 @@ func (b budgetRow) Says() string {
 	if b.USD == "" {
 		return fmt.Sprintf("%s spent in %s, no budget", usd(b.Spent), b.Month.Format("2006-01"))
 	}
-	return fmt.Sprintf("%s of $%s spent in %s", usd(b.Spent), b.USD, b.Month.Format("2006-01"))
+	return fmt.Sprintf("%s of $%s spent in %s", usd(b.Spent), grouped(b.USD), b.Month.Format("2006-01"))
 }
 
 func budgetPage(team, channel string) string {
@@ -85,7 +85,7 @@ func (u *UI) saveBudget(v *visit) error {
 	case changed && now.USD == "":
 		notice = "Monthly budget removed."
 	case changed:
-		notice = "Monthly budget set to $" + now.USD + "."
+		notice = "Monthly budget set to $" + grouped(now.USD) + "."
 	}
 	return v.done(budgetPage(team, channel), notice)
 }

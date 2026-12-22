@@ -137,6 +137,16 @@ func TestOldFilesMakeRoom(t *testing.T) {
 		}
 	}
 	b := newBench(t, fourRoutes)
+	steps := []llm.Message{picture("1", "asked.png", 10)}
+	for i := range 21 {
+		step := result("1", fmt.Sprint("call", i), 10)
+		step[1].Blocks = append(step[1].Blocks, llm.Block{Kind: llm.Image, Name: fmt.Sprintf("shot-%d.png", i), MIME: "image/png", Data: []byte("x")})
+		steps = append(steps, step...)
+	}
+	b.send("claude", llm.Request{Messages: steps})
+	if text := b.last().AllText(); count(text, "[Older file left out") != 2 || !strings.Contains(text, "fit the request: shot-1.png.") || strings.Contains(text, "asked.png.") {
+		t.Errorf("pictures of tools do not make room for each other: %.600s", text)
+	}
 	for _, bytes := range []int{10, 21_000_000} {
 		question := said("1", "look")
 		for i := range map[int]int{10: 21, 21_000_000: 1}[bytes] {
