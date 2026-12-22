@@ -1,9 +1,9 @@
 {
   "OPG-1": {
-    "break": "the key goes without the scheme Opsgenie expects",
+    "break": "a connection also asks for a host",
     "file": "internal/integrations/opsgenie/integration.go",
-    "old": "{\"GenieKey \" + credential[\"token\"]}",
-    "new": "{credential[\"token\"]}"
+    "old": "{Name: \"token\", Label: \"API key\", Secret: true}",
+    "new": "{Name: \"host\", Label: \"Host\", Must: \"api.opsgenie.com\"}, {Name: \"token\", Label: \"API key\", Secret: true}"
   },
   "OPG-2": {
     "break": "a refused key passes the check",

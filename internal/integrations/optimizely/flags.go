@@ -103,7 +103,7 @@ func (d desk) search(ctx context.Context, _ tool.Request, in struct {
 	}
 	flags := []foundFlag{}
 	for _, item := range listed.Items {
-		f := foundFlag{Key: item.Key, Name: item.Name, Archived: item.Archived}
+		f := foundFlag{Key: item.Key, Name: item.Name, Archived: item.Archived, Environments: []foundEnvironment{}}
 		for _, name := range productionFirst(item.Environments) {
 			e := item.Environments[name]
 			one := foundEnvironment{Environment: name, Enabled: e.Enabled, Status: e.Status, Rules: []foundRule{}}
@@ -369,14 +369,18 @@ func (d desk) variations(ctx context.Context, p project, flag string) ([]readVar
 		Items []struct {
 			Key, Name         string
 			Enabled, Archived bool
-			Variables         map[string]struct{ Value scalar }
+			Variables         map[string]json.RawMessage
 		}
 	}
 	err := d.Get(ctx, flagPath(p, flag)+"/variations", nil, &listed)
 	out := []readVariation{}
 	for _, v := range listed.Items {
 		one := readVariation{v.Key, v.Name, v.Enabled, v.Archived, map[string]string{}}
-		for name, variable := range v.Variables {
+		for name, raw := range v.Variables {
+			var variable struct{ Value scalar }
+			if json.Unmarshal(raw, &variable) != nil {
+				variable.Value = scalar(raw)
+			}
 			one.Variables[name] = short(variable.Value.text(), longestValue)
 		}
 		out = append(out, one)

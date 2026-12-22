@@ -39,6 +39,9 @@ var shop = fakehost.Answers{
 		{"id":1003,"name":"Web","status":"active","is_flags_enabled":false},{"id":1004,"name":"Old","status":"archived","is_flags_enabled":true},{"id":1005,"name":"Closed","status":"active","is_flags_enabled":true}]`,
 	flags + "1001/environments": `{"items":[{"key":"production","archived":false},{"key":"development","archived":false},{"key":"testing","archived":true}]}`,
 	flags + "1002/environments": `{"items":[{"key":"production","archived":false}]}`,
+	flags + "1003/environments": `{"items":[{"key":"production","archived":false}]}`,
+	flags + "1004/environments": `{"items":[{"key":"production","archived":false}]}`,
+	flags + "1005/environments": answering(http.StatusForbidden),
 	flags + "1001/flags": `{"total_count":2,"items":[
 		{"key":"shop_banner_old","name":"Old banner","archived":false,"environments":{"production":{"enabled":false,"status":"paused","rules_detail":[]}}},
 		{"key":"shop_banner","name":"Banner","archived":false,"environments":{"development":{"enabled":false,"status":"draft"},"production":{"enabled":true,"status":"running","rules_detail":[{"key":"banner_test","type":"a/b","status":"running","enabled":true,"traffic_allocation":5000,"primary_metric":"Clicks","days_running":3}]}}}]}`,
@@ -47,14 +50,14 @@ var shop = fakehost.Answers{
 		"environments":{"production":{"enabled":true,"status":"running","rules_detail":[]},"development":{"enabled":false,"status":"paused","rules_detail":[{"key":"banner_dev","type":"a/b","status":"paused"}]},"testing":{"enabled":false,"status":"paused"}}}`,
 	banner + "/environments/production/ruleset":  `{"id":9001,"enabled":true,"default_variation_key":"off","updated_time":"2026-11-02T00:00:00Z","rule_priorities":["banner_test","banner_rollout"],"rules":` + rules + `}`,
 	banner + "/environments/development/ruleset": `{"id":9002,"enabled":false,"rule_priorities":[],"rules":{}}`,
-	banner + "/variations":                       `{"items":[{"key":"a","name":"A","enabled":true,"variables":{"banner_text":{"value":"Hi"}}},{"key":"off","name":"Off","enabled":false,"variables":{}}]}`,
+	banner + "/variations":                       `{"items":[{"key":"a","name":"A","enabled":true,"variables":{"banner_text":{"value":"Hi"},"size":7}},{"key":"off","name":"Off","enabled":false,"variables":{}}]}`,
 	v2 + "audiences/301":                         `{"name":"Testers in DE","conditions":"[\"and\",[\"or\",{\"name\":\"x-storefront\",\"match_type\":\"exact\",\"value\":\"de\"}],[\"not\",[\"or\",{\"name\":\"user_id\",\"value\":\"` + user + `\"}]],[\"or\",{\"name\":\"plan\",\"match_type\":\"exists\"},{\"name\":\"age\",\"match_type\":\"gt\",\"value\":30}]]"}`,
 	v2 + "audiences/302":                         `{"name":"Staff","conditions":"[\"or\",{\"name\":\"email\",\"match_type\":\"substring\",\"value\":\"` + email + `\"}]"}`,
 	v2 + "experiments/7001/results": `{"start_time":"2026-11-01T00:00:00Z","last_calculated_time":"2026-11-03T00:00:00Z","is_stale":false,"confidence_threshold":0.9,
 		"reach":{"total_count":200,"variations":{"1":{"name":"a","count":100,"variation_reach":0.5}}},
 		"metrics":[{"name":"Clicks","aggregator":"unique","scope":"visitor","winning_direction":"increasing","results":{
 			"1":{"name":"b","is_baseline":false,"samples":100,"value":12,"lift":{"value":0.2,"confidence_interval":[0.1,null],"significance":0.95,"is_significant":true,"lift_status":"better","visitors_remaining":0}},
-			"2":{"name":"a","is_baseline":true,"samples":100,"value":10,"rate":0.1}}}]}`,
+			"2":{"name":"a","is_baseline":true,"samples":100,"value":10,"rate":0.1,"lift":{}}}}]}`,
 	v2 + "changes": `[{"created":"2026-11-02T00:00:00Z","environment":{"key":"production"},"entity":{"type":"ruleset","name":"banner rules","api_url":"https://api.optimizely.com/v2/projects/1001/flags/shop_banner/rules/production/edit/x"},"summary":"Updated ruleset","source":"ui","user":{"email":"editor@example.com"},"changes":[
 		{"property":"enabled","before":false,"after":true},{"property":"percentage_included","before":0,"after":2500},{"property":"traffic_allocation","before":[],"after":[{"entity_id":"1"}]},
 		{"property":"rules","before":{"banner_test":{"enabled":false,"percentage_included":0,"variations":{"a":{"percentage_included":5000}}},"quiet":{"enabled":true}},"after":{"banner_test":{"enabled":true,"percentage_included":5000,"allow_list":{"` + user + `":{}},"variations":{"a":{"percentage_included":5000}}},"quiet":{"enabled":true,"allow_list":{"` + user + `":{}}}}},
@@ -242,7 +245,7 @@ func TestAFlagIsRead(t *testing.T) {
 		`"environment":{"key":"production","enabled":true,"status":"running","defaultVariation":"off","updated":"2026-11-02T00:00:00Z","rules":[` +
 		`{"position":1,"key":"banner_test","name":"Banner test","type":"a/b","status":"running","enabled":true,"audience":"Testers in DE","audiences":[{"id":"301","name":"Testers in DE","conditions":"(x-storefront exact \"de\" AND NOT (user_id exact <hidden>) AND (plan exists OR age gt 30))"}],"percentIncluded":50,"variations":[{"key":"a","percent":66.67},{"key":"b","percent":33.33}],"metrics":["Clicks","event 12"],"hypothesis":"More clicks","created":"2026-11-01T00:00:00Z","updated":"2026-11-02T00:00:00Z","resultsUrl":"https://app.optimizely.com/r/7001","allowListedUsers":1},` +
 		`{"position":2,"key":"banner_rollout","name":"Rollout","type":"targeted_delivery","status":"running","enabled":true,"audience":"Staff","audiences":[{"id":"302","name":"Staff","conditions":"email substring <hidden>"}],"percentIncluded":100,"variations":[{"key":"a","percent":100}],"allowListedUsers":0}]},` +
-		`"variations":[{"key":"a","name":"A","enabled":true,"archived":false,"variables":{"banner_text":"Hi"}},{"key":"off","name":"Off","enabled":false,"archived":false,"variables":{}}]}`
+		`"variations":[{"key":"a","name":"A","enabled":true,"archived":false,"variables":{"banner_text":"Hi","size":"7"}},{"key":"off","name":"Off","enabled":false,"archived":false,"variables":{}}]}`
 	if got != want {
 		t.Errorf("the flag is %s", got)
 	}

@@ -25,7 +25,7 @@ sees. It never writes.
 - **ATL-14** Text that looks like markup stays as it was written, also in code.
 
 ## Limits
-- **ATL-15** A page that is too long for one result comes in parts, cut between lines. Each part says where the next one starts.
+- **ATL-15** A page that is too long for one result comes in parts, cut between lines or words. Each part says where the next one starts.
 - **ATL-16** Comments are never shortened to save room. Those that do not fit are left out, and the answer says where to go on. Only a comment of more than 30,000 characters is cut, and marked.
 - **ATL-17** A search returns 10 hits unless the model asks for up to 20, comments and projects 20 or up to 50.
 - **ATL-18** A document is read to a depth of 60 nested parts. What lies deeper is left out and marked.

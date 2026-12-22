@@ -161,7 +161,7 @@ func (c calculated) metrics() []metricResult {
 		for _, id := range slices.Sorted(maps.Keys(m.Results)) {
 			v := m.Results[id]
 			result := variationResult{Name: v.Name, Baseline: v.Baseline, Samples: v.Samples, Value: v.Value, Rate: v.Rate}
-			if l := v.Lift; l != nil {
+			if l := v.Lift; l != nil && len(l.Value)+len(l.Status) > 0 {
 				result.Lift = &lift{l.Value, l.ConfidenceInterval, l.Significance, l.IsSignificant, l.Status, l.VisitorsRemaining}
 			}
 			one.Variations = append(one.Variations, result)

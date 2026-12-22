@@ -165,9 +165,11 @@ func (w *confluence) page() tool.Tool {
 }
 
 func lineEnd(text []rune, n int) int {
-	for end := n; end > n/2; end-- {
-		if text[end-1] == '\n' {
-			return end
+	for _, gap := range "\n " {
+		for end := n; end > n/2; end-- {
+			if text[end-1] == gap {
+				return end
+			}
 		}
 	}
 	return n

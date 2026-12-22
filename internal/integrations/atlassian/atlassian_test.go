@@ -329,7 +329,10 @@ func TestCommentsAreNotShortened(t *testing.T) {
 		}
 		desk.Read("listJiraIssueComments", fmt.Sprintf(`{"issueKey":"ABC-1","startAt":%d}`, from), &part)
 		for _, c := range part.Items {
-			sizes = append(sizes, len(strings.TrimSuffix(c.Body, " […truncated]")))
+			body, marked := strings.CutSuffix(c.Body, " […truncated]")
+			if sizes = append(sizes, len(body)); marked != (len(body) == 30_000) {
+				t.Errorf("a comment of %d characters is marked: %v", len(body), marked)
+			}
 		}
 		if part.ReturnedCount != len(part.Items) || part.NextStartAt == nil {
 			break
