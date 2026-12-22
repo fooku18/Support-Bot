@@ -9,6 +9,7 @@
       "internal/schema",
       "internal/keyed",
       "internal/pdf",
+      "internal/rest",
       "internal/slacktransport",
       "internal/render"
     ],

@@ -1,0 +1,44 @@
+{
+  "SVC-1": {
+    "break": "a read follows a redirect to any host with its credential",
+    "file": "internal/rest/rest.go",
+    "old": "if r.Method != http.MethodGet || len(via) > mostRedirects || !c.within(next.URL) {",
+    "new": "if maps.Copy(next.Header, c.Auth); r.Method != http.MethodGet || len(via) > mostRedirects {"
+  },
+  "SVC-2": {
+    "break": "a name with a slash becomes more of the path",
+    "file": "internal/rest/rest.go",
+    "old": "escaped[i] = url.PathEscape(v)",
+    "new": "escaped[i] = v"
+  },
+  "SVC-3": {
+    "break": "a request that is asked too often waits a second whatever the service names",
+    "file": "internal/rest/error.go",
+    "old": "Wait: pause(res.Header)}",
+    "new": "Wait: min(pause(res.Header), time.Second)}"
+  },
+  "SVC-4": {
+    "break": "what the service says about the error is left out",
+    "file": "internal/rest/error.go",
+    "old": "if e.Says != \"\" {",
+    "new": "if e.Says != \"\" && e.Status == 0 {"
+  },
+  "SVC-5": {
+    "break": "a call waits for as long as the service names",
+    "file": "internal/rest/rest.go",
+    "old": "d > longestWait || ok && time.Until(end) <= d",
+    "new": "ok && time.Until(end) < 0"
+  },
+  "SVC-6": {
+    "break": "a large answer is cut without a word",
+    "file": "internal/rest/rest.go",
+    "old": "if len(answer) > bound {",
+    "new": "if answer = answer[:min(len(answer), bound)]; len(answer) > bound {"
+  },
+  "SVC-7": {
+    "break": "an answer without content counts as an empty one",
+    "file": "internal/rest/rest.go",
+    "old": "return fmt.Errorf(\"%s gave an answer without %s, so nothing is known\", c.Service, what)",
+    "new": "return nil"
+  }
+}

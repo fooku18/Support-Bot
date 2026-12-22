@@ -29,6 +29,7 @@ type Connection struct {
 	Version   int             `db:"version"`
 	Enabled   bool            `db:"enabled"`
 	Problem   string          `db:"problem"`
+	Warning   string          `db:"warning"`
 	CheckedAt *time.Time      `db:"checked_at"`
 	CreatedAt time.Time       `db:"created_at"`
 	Channels  []string        `db:"channels"`
@@ -44,7 +45,7 @@ func (c Connection) Read(into any) error { return json.Unmarshal(c.Settings, int
 
 func (c Connection) HasCredential() bool { return len(c.sealed) > 0 }
 
-const connectionColumns = `c.id, c.team_id, c.kind, c.label, c.note, c.settings, c.version, c.enabled, c.problem, c.checked_at, c.created_at, c.credential,
+const connectionColumns = `c.id, c.team_id, c.kind, c.label, c.note, c.settings, c.version, c.enabled, c.problem, c.warning, c.checked_at, c.created_at, c.credential,
 	array(select a.channel_id from channel_connections a where a.connection_id = c.id order by a.channel_id) as channels`
 
 func connections(ctx context.Context, q db.Querier, sql string, args ...any) ([]Connection, error) {
@@ -232,7 +233,7 @@ func (s *Store) SaveConnection(ctx context.Context, actor, team, id string, kind
 			_, err = tx.Exec(ctx, "update connections set label = $2, note = $3, enabled = $4 where id = $1", id, now.Label, now.Note, now.Enabled)
 		} else {
 			_, err = tx.Exec(ctx, `update connections set label = $2, note = $3, enabled = $4, settings = $5, credential = $6,
-				version = version + 1, problem = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
+				version = version + 1, problem = '', warning = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
 		}
 		if err != nil {
 			return err
@@ -315,10 +316,22 @@ func channelNames(ctx context.Context, tx pgx.Tx, team string, ids []string) (st
 const longestProblem = 200
 
 func (s *Store) RecordCheck(ctx context.Context, c Connection, problem string) error {
+	return s.recordCheck(ctx, c, problem, "")
+}
+
+func (s *Store) RecordWarning(ctx context.Context, c Connection, warning string) error {
+	return s.recordCheck(ctx, c, "", warning)
+}
+
+func (s *Store) recordCheck(ctx context.Context, c Connection, problem, warning string) error {
+	_, err := s.db.Exec(ctx, "update connections set problem = $3, warning = $4, checked_at = now() where id = $1 and version = $2", c.ID, c.Version, shown(problem), shown(warning))
+	return err
+}
+
+func shown(problem string) string {
 	problem = strings.Join(strings.Fields(redact.Secrets(problem)), " ")
 	if text := []rune(problem); len(text) > longestProblem {
-		problem = string(text[:longestProblem-1]) + "…"
+		return string(text[:longestProblem-1]) + "…"
 	}
-	_, err := s.db.Exec(ctx, "update connections set problem = $3, checked_at = now() where id = $1 and version = $2", c.ID, c.Version, problem)
-	return err
+	return problem
 }
