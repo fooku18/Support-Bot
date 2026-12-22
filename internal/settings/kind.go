@@ -20,6 +20,7 @@ type Field struct {
 type Kind struct {
 	Name   string
 	Title  string
+	About  string
 	Fields []Field
 	Check  func(settings map[string]any, credential Credential) error
 }
@@ -49,7 +50,7 @@ func (f Field) clean(given any) (any, error) {
 		return nil, f.wrong()
 	}
 	for _, word := range list {
-		if !f.fits(word) {
+		if !f.fits(word) || control.MatchString(word) {
 			return nil, f.wrong()
 		}
 	}

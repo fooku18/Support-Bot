@@ -38,7 +38,7 @@ func (s *Store) SignInWithProvider(ctx context.Context, email string) (string, e
 
 func (s *Store) begin(ctx context.Context, name, hash, action string) (string, error) {
 	token, key := secret()
-	return token, s.db.Tx(ctx, func(tx pgx.Tx) error {
+	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "delete from sessions where expires_at <= now()"); err != nil {
 			return err
 		}
@@ -54,6 +54,10 @@ func (s *Store) begin(ctx context.Context, name, hash, action string) (string, e
 		}
 		return settings.Record(ctx, tx, a.Actor(), action, a.Name, nil)
 	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func (s *Store) Session(ctx context.Context, token string) (Session, error) {

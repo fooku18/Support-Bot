@@ -6,7 +6,7 @@ mean is in [settings](settings.md); this is about who gets in and what the pages
 show.
 
 ## Signing in
-- **UIX-1** Without an account nobody sees or changes anything: a page leads to the sign-in page, every other request is refused. The UI is on when `ADMIN_PUBLIC_URL` names its public HTTPS address.
+- **UIX-1** Without an account nobody sees or changes anything: a page leads to the sign-in page and from there back to itself, every other request is refused. The UI is on when `ADMIN_PUBLIC_URL` names its public HTTPS address.
 - **UIX-2** A password account signs in with its name and password. An unknown name, a disabled account and a wrong password get the same answer after the same work.
 - **UIX-3** With the four `ADMIN_OIDC_*` settings people sign in with single sign-on. The first sign-in of a verified e-mail address from an allowed domain creates a member account.
 - **UIX-4** Single sign-on is refused, with the reason in the log only, for an address that is not verified or of another domain, for a Google account that is not managed by an allowed domain, and for an answer that this browser did not ask for.
@@ -27,7 +27,7 @@ show.
 - **UIX-15** The channels of a workspace are the ones the bot is in and the ones with settings, the answering ones first. Each shows what it changes from the defaults, or that it is off, waits for an administrator or lost the bot.
 - **UIX-16** When Slack does not list the channels, the page shows the last list with its age, or the channels with settings, and says so.
 - **UIX-17** Turning a channel on asks Slack first: the bot has to be in it. Only an administrator turns on a channel that is shared beyond the workspace.
-- **UIX-18** The defaults page holds the instructions, models and effort a channel starts from, the trusted bots with their names, and the switch for cross-posting.
+- **UIX-18** The defaults page holds the instructions, models and effort a channel starts from, the trusted bots with their names, and the switch for cross-posting. A save of the first three that a colleague overtook is refused like one of a channel (UIX-20).
 
 ## Channels
 - **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart.
@@ -61,8 +61,8 @@ show.
 ## Limits
 - **UIX-38** After 5 failed sign-ins for one name within 15 minutes that name is refused, also with the right password, until 15 minutes after the first of them. At most 4 passwords are checked at a time, because each check is made expensive.
 - **UIX-39** A session lasts 12 hours, a sign-in with single sign-on and an installation link 10 minutes. A password has at least 12 characters, the name of an account or token at most 64.
-- **UIX-40** A request has at most 64 KiB, and 256 KiB where a longer text is entered.
-- **UIX-41** The list of channels is asked from Slack at most every 10 minutes unless somebody refreshes it, the name of a bot every hour.
+- **UIX-40** A request has at most 256 KiB, which holds the longest text of every form.
+- **UIX-41** The list of channels is asked from Slack at most every 10 minutes, or every minute while Slack failed to give it or a channel that is on is missing from it. The name of a bot is asked every hour. Somebody who refreshes the list gets a new one at once.
 
 ## Dropped
 - Using the pages without signing in (`ADMIN_UI_LOGIN_REQUIRED=false`). Changes had no name on them, and anybody who reached the address could turn channels on. Colleagues without single sign-on now get a password account with the role of a member, which did not exist before.

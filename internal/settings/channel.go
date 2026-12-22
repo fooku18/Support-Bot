@@ -36,14 +36,26 @@ type Channel struct {
 
 func (c Channel) Waits() bool { return c.Enabled && c.Shared && !c.SharedConfirmed }
 
-const selectChannels = `select c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test, c.shared, c.shared_confirmed,
+type Overview struct {
+	Channel
+	OwnModel bool `db:"own_model"`
+	Tools    int  `db:"tools"`
+}
+
+const channelColumns = `c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test, c.shared, c.shared_confirmed,
 	coalesce(nullif(c.model, ''), w.model) as model,
 	coalesce(nullif(c.planning_model, ''), w.planning_model) as planning_model,
 	coalesce(nullif(c.coding_model, ''), w.coding_model) as coding_model,
 	coalesce(nullif(c.effort, ''), w.effort) as effort,
 	w.instructions as workspace_instructions, c.instructions,
-	c.auto_replies, c.new_threads, w.cross_post and not c.private as cross_post
-	from channels c join workspaces w on w.team_id = c.team_id`
+	c.auto_replies, c.new_threads, w.cross_post and not c.private as cross_post`
+
+const (
+	fromChannels   = " from channels c join workspaces w on w.team_id = c.team_id"
+	selectChannels = "select " + channelColumns + fromChannels
+	selectOverview = "select " + channelColumns + `, c.model || c.planning_model || c.coding_model || c.effort <> '' as own_model,
+		(select count(*) from channel_connections a where a.team_id = c.team_id and a.channel_id = c.channel_id) as tools` + fromChannels
+)
 
 func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
 	c, err := db.One[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 and c.channel_id = $2", team, channel)
@@ -55,6 +67,10 @@ func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, err
 
 func (s *Store) Channels(ctx context.Context, team string) ([]Channel, error) {
 	return db.All[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 order by c.name, c.channel_id", team)
+}
+
+func (s *Store) ChannelOverviews(ctx context.Context, team string) ([]Overview, error) {
+	return db.All[Overview](ctx, s.db, selectOverview+" where c.team_id = $1 order by c.name, c.channel_id", team)
 }
 
 type Place struct {
@@ -182,8 +198,12 @@ type Choices struct {
 	NewThreads  bool `db:"new_threads" json:"newThreads"`
 }
 
-func (c Choices) Fingerprint() string {
-	raw, _ := json.Marshal(c)
+func (c Choices) Fingerprint() string { return fingerprint(c) }
+
+func (d Defaults) Fingerprint() string { return fingerprint(d) }
+
+func fingerprint(v any) string {
+	raw, _ := json.Marshal(v)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
 }

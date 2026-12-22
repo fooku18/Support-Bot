@@ -106,7 +106,7 @@ func (s *Store) Rescue(ctx context.Context, actor, name string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return password, s.db.Tx(ctx, func(tx pgx.Tx) error {
+	err = s.db.Tx(ctx, func(tx pgx.Tx) error {
 		var id int64
 		if err := tx.QueryRow(ctx, `insert into accounts (name, password, admin) values ($1, $2, true)
 			on conflict (name) do update set password = excluded.password, admin = true, disabled = false returning id`, name, hash).Scan(&id); err != nil {
@@ -117,6 +117,10 @@ func (s *Store) Rescue(ctx context.Context, actor, name string) (string, error) 
 		}
 		return settings.Record(ctx, tx, actor, "admin.password", name, map[string]any{"admin": true})
 	})
+	if err != nil {
+		return "", err
+	}
+	return password, nil
 }
 
 func (s *Store) SetAdmin(ctx context.Context, by Account, id int64, admin bool) error {

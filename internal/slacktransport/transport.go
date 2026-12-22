@@ -65,7 +65,9 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 		return &Error{Method: method, Code: "request"}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	res, err := t.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

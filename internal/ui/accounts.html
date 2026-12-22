@@ -1,0 +1,24 @@
+{{define "body"}}
+<div class="card rows">
+{{- range .Data.Accounts}}
+<div class="row"><span class="avatar" aria-hidden="true">{{initials .Name}}</span>
+<div class="grow"><strong>{{.Name}}</strong>{{if eq .ID $.Session.ID}} <span class="tag">You</span>{{end}}
+<p class="help">{{if .Single}}Single sign-on{{else if $.Passwords}}Password{{else}}Password, which is turned off{{end}} · {{with .SignedInAt}}last signed in {{time .}}{{else}}never signed in{{end}}</p></div>
+{{- if .Disabled}}<span class="state bad">Disabled</span>{{else}}<span class="tag">{{if .Admin}}Administrator{{else}}Member{{end}}</span>{{end}}
+{{- if ne .ID $.Session.ID}}
+<form method="post" action="/admins/{{.ID}}/role"><button class="quiet" name="admin" value="{{not .Admin}}">{{if .Admin}}Make member{{else}}Make administrator{{end}}</button></form>
+<form method="post" action="/admins/{{.ID}}/disabled"><button class="quiet" name="disabled" value="{{not .Disabled}}">{{if .Disabled}}Enable{{else}}Disable{{end}}</button></form>
+{{- end}}</div>
+{{- end}}
+</div>
+{{- if .Passwords}}
+<form class="card" method="post" action="/admins">
+<h2>Add a password account</h2>
+<label class="field">Name <input name="name" value="{{.Typed "name" ""}}" autocomplete="off" autocapitalize="none" maxlength="64" required></label>
+<label class="field">Password, 12 characters or more <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+<p class="help">Give it to the person; they change it under their name.</p>
+<label class="field">Role <select name="role"><option value="member">Member</option><option value="admin"{{if eq (.Typed "role" "") "admin"}} selected{{end}}>Administrator</option></select></label>
+<button>Add account</button>
+</form>
+{{- end}}
+{{end}}

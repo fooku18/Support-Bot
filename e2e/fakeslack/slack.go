@@ -114,6 +114,7 @@ type Slack struct {
 	views      []View
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
+	installed  map[string]any
 	elsewhere  []string
 	lastTS     int64
 	sequence   int

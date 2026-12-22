@@ -29,7 +29,7 @@ func (s *Store) NewToken(ctx context.Context, actor, name string) (string, error
 	}
 	random, _ := secret()
 	token := "lumi_" + random
-	return token, s.db.Tx(ctx, func(tx pgx.Tx) error {
+	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "insert into api_tokens (name, hash, created_by) values ($1, $2, $3) on conflict do nothing", name, digest(token), actor)
 		if err != nil {
 			return err
@@ -39,6 +39,10 @@ func (s *Store) NewToken(ctx context.Context, actor, name string) (string, error
 		}
 		return settings.Record(ctx, tx, actor, "token.create", name, nil)
 	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func (s *Store) DeleteToken(ctx context.Context, actor string, id int64) error {
