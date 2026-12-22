@@ -88,8 +88,12 @@ func words(v any) string {
 		}
 	case map[string]any:
 		for _, name := range slices.Sorted(maps.Keys(v)) {
-			if said := words(v[name]); said != "" {
-				out = append(out, name+": "+said)
+			said := words(v[name])
+			if said != "" && name != "message" {
+				said = name + ": " + said
+			}
+			if said != "" {
+				out = append(out, said)
 			}
 		}
 	}

@@ -161,6 +161,7 @@ func TestAnErrorSaysWhatHappened(t *testing.T) {
 		{400, `{"errorMessages":["The value 'X' does not exist."],"errors":{}}`, "Tracker refused the request (400). It says: The value 'X' does not exist."},
 		{422, `{"message":{"title":["is missing","is short"],"base":"no"}}`, "Tracker refused the request (422). It says: base: no title: is missing is short"},
 		{401, `{"message":"Unauthorized; scope does not match"}`, "Tracker does not accept the credential of this connection (401). It says: Unauthorized; scope does not match"},
+		{400, `{"success":false,"errors":[{"code":7003,"message":"Could not route to /x"}]}`, "Tracker refused the request (400). It says: Could not route to /x"},
 		{403, `<html>secret page</html>`, "Tracker does not allow this to the account of this connection (403)."},
 		{404, ``, "Tracker has no such thing, or does not show it to the account of this connection (404)."},
 		{503, `{"error":"` + strings.Repeat("long ", 100) + `"}`, "Tracker has a problem of its own; try again later (503). It says: " + strings.TrimSpace(strings.Repeat("long ", 100))[:299] + "…"},

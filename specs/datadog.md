@@ -26,6 +26,7 @@ for each of its sites, and it never changes anything there.
 - **DDG-13** Datadog's reason for a failed call reaches the model. For a missing permission it also reads which read scopes the token needs. When Datadog asks for a write permission, it reads that the bot is read-only, and no scope is suggested.
 - **DDG-14** When Datadog has ended the session, the bot opens a new one and makes the call again. Nobody notices.
 - **DDG-15** When Datadog limits the calls, which it does above 50 in 10 seconds, the bot waits up to 15 seconds and tries again, twice at most. After that the model reads when it may ask again.
+- **DDG-19** The bot speaks the versions of MCP from 2024-11-05 to 2025-11-25. When Datadog answers in another one, the check and every call say so, and no tool is called.
 
 ## Limits
 - **DDG-16** One answer of Datadog has at most 4 MB. A larger one is refused with the advice to ask for less.
