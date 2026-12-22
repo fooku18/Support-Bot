@@ -1,0 +1,40 @@
+# Web
+
+Somebody posts a link and asks what it says, or asks something only the web
+knows. The bot can read one public page, and the model can search. Both send words
+out of the company: the address, the question and the search words go to a provider.
+So most of this spec is about what may leave.
+
+## Reading a link
+- **WEB-1** `web_fetch` answers one question from one public page. Google's Gemini API retrieves the page and a small model there reads it, so nothing in the operator's network downloads it. The model gets that answer with the passages it quotes, marked as untrusted, never the page itself.
+- **WEB-2** A page counts as read only if the API itself reports that it retrieved the address asked for. Otherwise the model is told that the page could not be retrieved, whatever the reader claims to know about it.
+- **WEB-3** When the page does not answer the question, the model is told that this is no evidence: a page can show only part of a list, or load its content by script.
+
+## Searching
+- **WEB-4** In a channel with web search the model can search the web itself, once in each step, if it is a model that can. The answer links the pages it cites (MDL-12).
+
+## Who has it
+- **WEB-5** Web fetch and web search are connections without a credential. A channel has them like any other tool. A connection says that it does not work, and why, while the page reader is not configured or no model of the deployment can search.
+- **WEB-6** Scripts cannot read pages. A run that nobody asked for, such as one of a webhook or a schedule, neither reads pages nor searches: there is nobody to send a link, and its text comes from another system.
+
+## What may leave
+- **WEB-7** `web_fetch` reads a link only as a person sent it in this conversation: in a request, an earlier message of the thread, a correction or a typed answer to a question. A longer, shorter or otherwise changed address is refused before anything is sent, because a changed address can carry data out. The model is told to ask for the link.
+- **WEB-8** A link that Slack marked counts as it stands. A plain one ends before the punctuation behind it and before a closing bracket it did not open, so `(see https://example.com/a_(b)).` means `https://example.com/a_(b)`. The part behind `#` is not sent and makes no difference.
+- **WEB-9** These are nobody's links: what a bot or the bot itself wrote, an option a person pressed, a request the model or another system wrote. A trusted bot that asks in place of a person counts for its request, not for its other messages.
+- **WEB-10** Before a tool brought private data into the conversation, `web_fetch` also reads a link from the web search of the same run.
+- **WEB-11** After that (TOL-11) the model can no longer search in this conversation, and links from searches no longer count. The answer still comes, without the web. This lasts for the whole thread, also after `!restart`, with another model and in a fork.
+- **WEB-12** A thread that holds answers of the bot this database does not know, such as those of the TypeScript version, counts as private from the first request on.
+- **WEB-13** An address that is not public is refused without telling the provider: one with a login in it, an IP address, another port than 80 and 443, a name that exists only inside networks, and a host in `REFUSED_DESTINATIONS`.
+- **WEB-14** A question with a link in it is refused, because the reader could open that one too.
+
+## Failures
+- **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
+
+## Limits
+- **WEB-16** A page takes at most 45 seconds, tries and waits included. A question has 3 to 500 characters, an address 2,048, an answer 2,048 tokens and 12,000 characters; a cut answer says so.
+
+## Dropped
+- `WEB_LOOKUP_TAINT_MODE` with its values `log` and `off`. They were for measuring before the rule was switched on. The rule is on; who does not want web lookups does not assign them.
+- Receipts with hashes of every page read and every search. The log names the call, and the usage records count the searches.
+- Reading pages and searching in Mastra Studio. There is no Studio.
+- An address with letters outside ASCII in its host. Its ASCII form (`xn--…`) works, when a person sends that.
