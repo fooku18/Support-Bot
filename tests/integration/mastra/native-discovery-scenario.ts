@@ -260,7 +260,7 @@ export async function discoveryScenario(c: any) {
       const text = new URLSearchParams(slackBytes.at(-1)).get('text')!;
       assert.match(
         text,
-        /^The settings of this channel changed, so this question can’t be answered any more\./,
+        /^My setup changed since I asked \(an update or this channel’s settings\), so this question can’t be answered any more\./,
       );
       assert.doesNotMatch(text, /Which discovery project/);
       assert.equal(c.calls(), 0);

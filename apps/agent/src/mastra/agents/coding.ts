@@ -5,6 +5,11 @@ import { chartTool } from '../tools/chart.js';
 import { nativeAgentConfiguration, type NativeAgentConfiguration } from './shared.js';
 
 export const NATIVE_AGENT_ID = 'coding';
+/**
+ * Part of every execution policy hash. Open questions survive a release that
+ * only changes the built-in instructions, and their runs keep the old text;
+ * raise this when a change must expire them.
+ */
 export const NATIVE_AGENT_VERSION = 1;
 
 /** Assigned reads and Code Mode are discovered on demand. Coding tools depend on the trusted binding. */

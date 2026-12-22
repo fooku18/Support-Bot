@@ -6,11 +6,13 @@
  * input check covers no earlier Slack run's file.
  */
 import { expect, it, vi } from 'vitest';
-import { testConfig } from '../config-fixture.js';
+import { testConfig, type TestConfigOptions } from '../config-fixture.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
 import { modelRequest } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { MENTION_RUN, nativeInstructions } from '../../src/application/instructions.js';
+import type { CoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testSelection } from '../model-fixture.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import type { createNativeAgentStorage } from '../../src/infrastructure/storage/agent-storage.js';
 
@@ -22,7 +24,7 @@ const identity = {
 } as IntakeRequest;
 const limits = { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
 
-function config() {
+function config(changes: TestConfigOptions = {}) {
   return testConfig({
     toolInstances: [
       {
@@ -58,6 +60,7 @@ function config() {
       },
     ],
     maxInferenceInvocations: 1,
+    ...changes,
   });
 }
 
@@ -78,24 +81,37 @@ const receipts = {
   inputReceipts: async () => [],
 } as unknown as ReturnType<typeof createNativeAgentStorage>;
 
-async function policy(
-  definition: { instructions?: string; limits?: typeof limits; coding?: { version: string } } = {},
-  readOnly = false,
-  extra: Partial<IntakeRequest> = {},
-) {
-  const options = {
+type Definition = {
+  instructions?: string;
+  limits?: typeof limits;
+  coding?: { version: string };
+  note?: string;
+};
+
+function optionsFor(definition: Definition) {
+  return {
     instructions: definition.instructions ?? nativeInstructions(limits),
     limits: definition.limits ?? limits,
-    channelInstructions: async () => '',
+    channelInstructions: async () => definition.note ?? '',
     inputs: {},
     ...(definition.coding ? { coding: definition.coding } : {}),
   } as unknown as NativeAgentOptions;
-  return (
-    await createNativeAgentAuthority(options, receipts).definition(
-      { ...identity, ...(readOnly ? { readOnly: true } : {}), ...extra } as IntakeRequest,
-      config(),
-    )
-  ).hash;
+}
+
+async function policies(
+  definition: Definition = {},
+  readOnly = false,
+  extra: Partial<IntakeRequest> = {},
+  cfg = config(),
+) {
+  return createNativeAgentAuthority(optionsFor(definition), receipts).definition(
+    { ...identity, ...(readOnly ? { readOnly: true } : {}), ...extra } as IntakeRequest,
+    cfg,
+  );
+}
+
+async function policy(...args: Parameters<typeof policies>) {
+  return (await policies(...args)).hash;
 }
 
 it('keeps the hash of a known definition, so accepted runs stay answerable', async () => {
@@ -121,6 +137,78 @@ it('changes the hash with the instructions, the limits and the coding deployment
   );
   expect(new Set(hashes).size).toBe(hashes.length);
 });
+
+const channel = { teamId: 'TTEAM', channelId: 'CCHAN' };
+const skill = {
+  id: 'sk-0000000000000001',
+  teamId: 'TTEAM',
+  slug: 'deploy-check',
+  description: 'Canary checks',
+  instructions: 'Verify canary metrics first.',
+  scope: 'all_channels' as const,
+  enabled: true,
+};
+const model = testSelection('test', 'synthetic');
+
+it('leaves only the built-in instructions and the channel notes out of the hash for open questions', async () => {
+  const base = await policies();
+  for (const definition of [{ instructions: 'Another release.' }, { note: 'A new note.' }]) {
+    const changed = await policies(definition);
+    expect(changed.hash).not.toBe(base.hash);
+    expect(changed.answerHash).toBe(base.answerHash);
+  }
+  const changes: Array<[string, Definition, TestConfigOptions?]> = [
+    ['steps', { limits: { ...limits, maxSteps: 26 } }],
+    ['timeout', { limits: { ...limits, timeoutMs: 300001 } }],
+    ['output tokens', { limits: { ...limits, outputTokens: 6001 } }],
+    ['coding version', { coding: { version: 'synthetic-1' } }],
+    ['another coding version', { coding: { version: 'synthetic-2' } }],
+    ['model', {}, { models: [testSelection('test', 'synthetic-2')] }],
+    ['output limit', {}, { models: [{ ...model, maxOutputTokens: 100 }] }],
+    ['effort', {}, { effortAssignments: [{ ...channel, effort: 'high' }] }],
+    ['tools', {}, { channelTools: [] }],
+    ['skills', {}, { skills: [skill] }],
+    ['skill body', {}, { skills: [{ ...skill, instructions: 'Verify them last.' }] }],
+    ['channel instructions', {}, { promptAssignments: [{ ...channel, text: 'Be brief.' }] }],
+    [
+      'workspace instructions',
+      {},
+      { promptAssignments: [{ ...channel, channelId: null, text: 'Be brief.' }] },
+    ],
+  ];
+  const all = await Promise.all(
+    changes.map(async ([name, definition, rows]) => ({
+      name,
+      ...(await policies(definition, false, {}, config(rows))),
+    })),
+  );
+  for (const { name, hash } of all) expect(hash, name).not.toBe(base.hash);
+  expect(new Set([base, ...all].map((p) => p.answerHash)).size).toBe(all.length + 1);
+});
+
+it.each([
+  ['an unchanged definition', {}, undefined, true, true],
+  ['another built-in text', { instructions: 'Another release.' }, undefined, true, false],
+  ['a new channel note', { note: 'A new note.' }, undefined, true, false],
+  ['other limits', { limits: { ...limits, maxSteps: 26 } }, undefined, false, false],
+  ['a removed model', {}, 'gone', false, false],
+] as Array<[string, Definition, string | undefined, boolean, boolean]>)(
+  'answers an open question after %s by its recorded hash, or strictly without one',
+  async (_name, definition, modelKey, recorded, legacy) => {
+    const accepted = await policies();
+    const cfg: CoordinatorConfig = config(
+      modelKey ? { modelAssignments: [{ ...channel, modelKey }] } : {},
+    );
+    const run = { accepted: identity, execution_policy_hash: accepted.hash };
+    const current = (answerHash?: string) =>
+      createNativeAgentAuthority(optionsFor(definition), {
+        ...receipts,
+        answerPolicy: async () => answerHash,
+      }).answerPolicyCurrent(run as never, cfg);
+    expect(await current(accepted.answerHash)).toBe(recorded);
+    expect(await current()).toBe(legacy);
+  },
+);
 
 it('gives a mention run its own hash, which changed with its tools (no repository acquisition) and its instructions', async () => {
   const mention = {

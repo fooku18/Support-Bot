@@ -40,7 +40,7 @@ function fixture(
      */
     unsent?: boolean;
   },
-  policyCurrent: () => Promise<boolean> = async () => true,
+  answerPolicyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
   admitFailureNotice?: Parameters<typeof createNativeAgentDelivery>[3]['admitFailureNotice'],
   authorize: () => Promise<unknown> = async () => ({}),
@@ -92,7 +92,7 @@ function fixture(
     {
       authorize,
       recipient: async () => ({ modelPolicy: { models: [] } }),
-      policyCurrent,
+      answerPolicyCurrent,
     } as never,
     {
       track: (work) => work,
@@ -521,7 +521,7 @@ describe('native presentation', () => {
       outcome: 'delivered',
     });
     expect(send.mock.calls[1]![0].text).toBe(
-      'The settings of this channel changed, so this question can’t be answered any more.',
+      'My setup changed since I asked (an update or this channel’s settings), so this question can’t be answered any more.',
     );
     expect(send.mock.calls[1]![0].choices).toBeUndefined();
     expect(changed.actions.map((a) => a[1])).toEqual(['notice:failure']);
@@ -799,7 +799,7 @@ function fixRunFixture(gate: Promise<void>) {
         return {};
       },
       recipient: async () => ({ modelPolicy: { models: [] } }),
-      policyCurrent: async () => true,
+      answerPolicyCurrent: async () => true,
     } as never,
     {
       track: (work) => work,

@@ -269,6 +269,12 @@ export function assignedGitlab(
   };
 }
 
+/**
+ * Part of the execution policy hash of a coding deployment's runs. Open
+ * questions and plans survive a release that only changes the built-in
+ * instructions, and their runs keep the old text; raise the version when a
+ * change must expire them.
+ */
 function sandboxVersion(publish: boolean, draft: boolean): string {
   if (!publish) return 'sandbox-4';
   return draft ? 'sandbox-publish-draft-4' : 'sandbox-publish-8';

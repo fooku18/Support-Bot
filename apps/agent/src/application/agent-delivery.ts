@@ -100,7 +100,7 @@ const MENTION_CANCEL_NOTICE = 'notice:mention-cancel';
 const INTERRUPTED = 'Something went wrong and I couldn’t finish this.';
 const SETTINGS_CHANGED_BEFORE_START = 'The settings of this channel changed before I could start.';
 const SETTINGS_CHANGED_QUESTION =
-  'The settings of this channel changed, so this question can’t be answered any more.';
+  'My setup changed since I asked (an update or this channel’s settings), so this question can’t be answered any more.';
 
 function interruptionNotice(
   storageDir: string | undefined,
@@ -278,7 +278,7 @@ export function createNativeAgentDelivery(
   },
 ) {
   const { row, admit, runModel } = receipts;
-  const { authorize, recipient, policyCurrent } = authority;
+  const { authorize, recipient, policyCurrent, answerPolicyCurrent } = authority;
   const {
     track,
     result,
@@ -463,14 +463,14 @@ export function createNativeAgentDelivery(
           )
             return { preempted: true };
           const cfg = await authorize(r, 'task.read');
-          // A question needs an answer, and an answer runs only under the
-          // run's accepted settings. After a settings change it could never be
+          // A question needs an answer, and an answer runs only while the
+          // run's answer policy holds. Once that changed it could never be
           // answered, so the run ends with the failure notice instead.
           // A question already withdrawn (the end of a fix run's watch) is
           // never posted after it.
           const withdrawn = inspected.actions.some((a) => a.action === 'notice:failure');
           const asked = cancelled || withdrawn || cut ? undefined : inspected.suspended;
-          const current = asked ? await policyCurrent(r, cfg) : true;
+          const current = asked ? await answerPolicyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(runId, question);
           const opening = !current

@@ -61,6 +61,9 @@ function unmentionedRequest(event: MentionEvent, identity: BotIdentity): Mention
   return normalized;
 }
 
+/** A resume's refusal for a question that no answer can continue any more. */
+export const QUESTION_EXPIRED = 'execution_policy_changed_start_fresh';
+
 /** A mention inside a forwarded message never raises an `app_mention`. */
 function withoutForwards(event: MentionEvent): MentionEvent {
   if (!Array.isArray(event.attachments)) return event;
@@ -97,9 +100,9 @@ export function createNativeAgentAdapter(options: {
           typeof refusal?.error === 'string' &&
           (response.status === 503
             ? refusal.error === 'native_agent_fenced'
-            : // A resume exposes only `thread_muted`: its other refusals keep the generic notice.
+            : // A resume exposes only these: its other refusals keep the generic notice.
               operation === 'resume'
-              ? refusal.error === 'thread_muted'
+              ? ['thread_muted', QUESTION_EXPIRED].includes(refusal.error)
               : /^[a-z_]{1,64}$/.test(refusal.error))
         )
           throw new NativeAgentRefusal(operation, refusal.error, response.status);

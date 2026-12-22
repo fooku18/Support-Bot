@@ -215,7 +215,9 @@ describe('a press', () => {
       boost: { key: 'test', effort: 'high' },
     });
     expect(s.accepted()).not.toHaveProperty('readOnly');
-    expect(s.inserted('actions')).toEqual([]);
+    expect(s.inserted('actions')).toEqual([
+      [expect.any(String), expect.arrayContaining([expect.stringMatching(/^answer-policy:/)])],
+    ]);
   });
 
   it.each([
