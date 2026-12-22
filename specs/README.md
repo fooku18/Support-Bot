@@ -71,7 +71,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
 | BUD | [budgets](budgets.md) | monthly limits | todo |
 | PLN | [plans](plans.md) | proposing and confirming a code change | todo |
-| SBX | [sandbox](sandbox.md) | where code is changed and run | todo |
+| SBX | [sandbox](sandbox.md) | where code is changed and run | spec |
 | PUB | [publish](publish.md) | merge requests of a task | todo |
 | WCH | [pipeline-watch](pipeline-watch.md) | pipeline results, repairs, comments in Slack | todo |
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |
