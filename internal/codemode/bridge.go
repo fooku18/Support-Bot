@@ -19,7 +19,7 @@ const (
 	mostInput   = 100_000
 	mostOutput  = 48_000
 	longestLine = 1 << 20
-	pause       = 2 * time.Millisecond
+	pause       = 10 * time.Millisecond
 )
 
 var tooLarge = &problem{"OutputLimitError", fmt.Sprintf("the script's result and logs exceed %d bytes; return only the data needed", mostOutput)}

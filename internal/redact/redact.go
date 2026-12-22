@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/base64"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,28 +16,44 @@ const (
 	keyKind = `[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----`
 )
 
+type token struct{ starts, rest string }
+
+var tokens = []token{
+	{"ghp_ gho_ ghu_ ghs_ ghr_", `[A-Za-z0-9]{20,}`},
+	{"github_pat_", `[A-Za-z0-9_]{20,}`},
+	{"xox", `[a-z]-[A-Za-z0-9-]{8,}`},
+	{"xapp-", `[A-Za-z0-9-]{10,}`},
+	{"sk-", `[A-Za-z0-9_-]{20,}`},
+	{"ATATT ATCTT ATBB ATP", `[A-Za-z0-9_=-]{16,}`},
+	{"ddpat_ ddsat_", `[A-Za-z0-9_-]{8,}`},
+	{"AKIA ASIA", `[A-Z0-9]{16}\b`},
+	{"AIza", `[A-Za-z0-9_-]{35}`},
+	{"ya29. GOCSPX- hvs. hvb. hvr. npm_ glsa_ dckr_pat_ sntrys_ sntryu_", `[A-Za-z0-9_-]{20,}`},
+	{"rk_live_ sk_live_", `[A-Za-z0-9]{16,}`},
+	{"SG.", `[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`},
+	{"LS0tLS1CRUdJTi", `[A-Za-z0-9+/=]{20,}`},
+	{"eyJ", `[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`},
+}
+
+var gitlab = token{"glpat- gldt- glrt- glrtr- glcbt- glptt- glft- glsoat- glagent- gloas- glimt- glffct-", `[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+)*`}
+
+func (t token) pattern() string {
+	return "(?:" + strings.ReplaceAll(strings.ReplaceAll(t.starts, ".", `\.`), " ", "|") + ")" + t.rest
+}
+
+var shapes, starts = func() (*regexp.Regexp, []string) {
+	all := strings.Fields(gitlab.starts)
+	var forms []string
+	for _, t := range tokens {
+		all = append(all, strings.Fields(t.starts)...)
+		forms = append(forms, t.pattern())
+	}
+	return regexp.MustCompile(before + "(" + strings.Join(forms, "|") + ")|(" + gitlab.pattern() + ")"), all
+}()
+
 var (
-	privateKey = regexp.MustCompile(`-----BEGIN ` + keyKind + `(?s:.*?)(?:-----END ` + keyKind + `|\z)`)
-	keyTail    = regexp.MustCompile(`(?:[A-Za-z0-9+/=]{20,}(?:[\s>+-]|\\[nr])+)+(?:[A-Za-z0-9+/=]+(?:[\s>+-]|\\[nr])+)?-----END ` + keyKind)
-	shapes     = regexp.MustCompile(before + `(` + strings.Join([]string{
-		`gh[pousr]_[A-Za-z0-9]{20,}`,
-		`github_pat_[A-Za-z0-9_]{20,}`,
-		`xox[a-z]-[A-Za-z0-9-]{8,}`,
-		`xapp-[A-Za-z0-9-]{10,}`,
-		`sk-[A-Za-z0-9_-]{20,}`,
-		`AT(?:ATT|CTT|BB|P)[A-Za-z0-9_=-]{16,}`,
-		`dd(?:pat|sat)_[A-Za-z0-9_-]{8,}`,
-		`(?:AKIA|ASIA)[A-Z0-9]{16}\b`,
-		`AIza[A-Za-z0-9_-]{35}`,
-		`ya29\.[A-Za-z0-9_-]{20,}`,
-		`GOCSPX-[A-Za-z0-9_-]{20,}`,
-		`hv[sbr]\.[A-Za-z0-9_-]{20,}`,
-		`[rs]k_live_[A-Za-z0-9]{16,}`,
-		`(?:npm|glsa|dckr_pat|sntry[su])_[A-Za-z0-9_-]{20,}`,
-		`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`,
-		`LS0tLS1CRUdJTi[A-Za-z0-9+/=]{20,}`,
-		`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`,
-	}, "|") + `)|(gl(?:pat|dt|rt|rtr|cbt|ptt|ft|soat|agent|oas|imt|ffct)-[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+)*)`)
+	privateKey     = regexp.MustCompile(`-----BEGIN ` + keyKind + `(?s:.*?)(?:-----END ` + keyKind + `|\z)`)
+	keyTail        = regexp.MustCompile(`(?:[A-Za-z0-9+/=]{20,}(?:[\s>+-]|\\[nr])+)+(?:[A-Za-z0-9+/=]+(?:[\s>+-]|\\[nr])+)?-----END ` + keyKind)
 	slackHook      = regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}`)
 	scheme         = regexp.MustCompile(`(?i)` + before + `((?:basic|bearer)[ \t]+)([A-Za-z0-9._~+/=-]{8,})`)
 	urlCredentials = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,24}://)(?:([^\s/@:"']*:([^\s/"']+))|([a-z0-9._~%-]{16,}))@`)
@@ -49,27 +66,43 @@ var (
 func Secrets(text string) string {
 	text = withoutHeld(text)
 	text = privateKey.ReplaceAllLiteralString(text, keyMark)
-	text = keyTail.ReplaceAllLiteralString(text, keyMark)
-	text = replace(shapes, text, func(m []string) string {
-		if plainName.MatchString(m[2] + m[3]) {
-			return m[0]
-		}
-		return m[1] + Mark
-	})
+	if strings.Contains(text, "-----END ") {
+		text = keyTail.ReplaceAllLiteralString(text, keyMark)
+	}
+	if has(text, starts...) {
+		text = replace(shapes, text, func(m []string) string {
+			if plainName.MatchString(m[2] + m[3]) {
+				return m[0]
+			}
+			return m[1] + Mark
+		})
+	}
 	text = slackHook.ReplaceAllString(text, "${1}"+Mark)
-	text = assignments(text)
-	text = replace(scheme, text, func(m []string) string {
-		if !looksRandom(m[3]) && !isPair(m[3]) {
-			return m[0]
-		}
-		return m[1] + m[2] + Mark
-	})
+	lower := strings.ToLower(text)
+	if has(lower, secretHints...) {
+		text = assignments(text)
+	}
+	if has(lower, "basic", "bearer") {
+		text = replace(scheme, text, func(m []string) string {
+			if !looksRandom(m[3]) && !isPair(m[3]) {
+				return m[0]
+			}
+			return m[1] + m[2] + Mark
+		})
+	}
+	if !has(text, "://") || !has(text, "@") {
+		return text
+	}
 	return replace(urlCredentials, text, func(m []string) string {
 		if names(m[3]) && !looksRandom(m[4]) {
 			return m[0]
 		}
 		return m[1] + Mark + "@"
 	})
+}
+
+func has(text string, any ...string) bool {
+	return slices.ContainsFunc(any, func(one string) bool { return strings.Contains(text, one) })
 }
 
 func replace(pattern *regexp.Regexp, text string, by func(m []string) string) string {

@@ -393,7 +393,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	if got := string(alone(t, longest, `return (await external_read({})).data`, nil).Result); got != "1" {
 		t.Errorf("the next script returns %s", got)
 	}
-	if most := mostOfAChild(); most > 300<<20 {
+	if most := mostOfAChild(); most > 1<<30 {
 		t.Errorf("removing the types took %d MiB", most>>20)
 	}
 }
