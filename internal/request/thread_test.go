@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
@@ -73,7 +74,7 @@ func TestThreadThatCannotBeReadComesLater(t *testing.T) {
 	contains(t, blind.text(), ".\n\none\n\nSlack did not give the thread of this request just now, so its earlier messages and all attachments are missing here. If they matter, say so.")
 	b.Slack.SetFault(nil)
 	_, seen := b.ask(root, "two")
-	check(t, "the whole thread", seen.thread().texts(), "the question|one|answer 1\n✅ Done · *m*"[:len("the question|one|answer 1")])
+	check(t, "the whole thread", seen.thread().texts(), "the question|one|answer 1")
 	check(t, "files", seen.files(), "log.txt document text/plain")
 	contains(t, seen.text(), "the thread's earlier messages: the first one")
 }
@@ -89,6 +90,13 @@ func TestDeletedMessagesAreNotReadButKeptOnceRead(t *testing.T) {
 	b.Slack.Delete(rig.Channel, later)
 	_, seen = b.ask(root, "two")
 	contains(t, seen.messages[0].Blocks[0].Text, "deleted later")
+	other := b.say("", "deleted at the last moment")
+	b.composer.Now = func() time.Time {
+		b.Slack.Delete(rig.Channel, other)
+		return b.Clock.Now()
+	}
+	_, seen = b.ask(other, "one")
+	check(t, "messages", seen.thread().texts(), "")
 }
 
 func TestThreadIsBounded(t *testing.T) {

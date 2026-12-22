@@ -9,7 +9,7 @@ request or to an earlier message of the thread, and asks about it.
 - **FIL-3** A video (MP4, QuickTime, WebM) is watched once by the Gemini model of the page reader. The model gets that description, marked as untrusted and as a model's words, never the video.
 - **FIL-4** A file is loaded once and kept with the conversation. Later requests and a restart need no copy from Slack.
 - **FIL-5** The files of the request go first, then those of the thread's first message, then the newest. The bot's own files are left out.
-- **FIL-6** A file that was deleted in Slack is taken out of the conversation before the next request. The model finds a note in its place.
+- **FIL-6** A file that was deleted in Slack is taken out of the conversation before the next request. The model finds a note in its place. Its earlier thinking after that place goes too, because providers refuse thinking whose earlier messages have changed.
 - **FIL-7** No request is refused because of a file. The model gets the name, type, size and reason of each file it cannot see, and says so when it matters.
 
 ## Failures
@@ -17,14 +17,16 @@ request or to an earlier message of the thread, and asks about it.
 - **FIL-9** Files come from `files.slack.com` only. A redirect elsewhere is not followed, so the bot token goes nowhere else, and a download ends at the size Slack named.
 - **FIL-10** An encrypted PDF and one whose pages cannot be read are left out, because the model provider would refuse the whole request, and every later one of the thread.
 - **FIL-11** A video is left out when the page reader is not configured, fails, says nothing or takes more than 90 seconds.
+- **FIL-18** When the model provider refuses a request whose conversation holds images or documents, the bot asks once more with a note in place of the newest request's files, then of all of them. The note stays if that was the reason, so one bad file never ends a thread; otherwise the files stay and the run fails.
 - **FIL-12** When Slack does not say whether a kept file still exists, it stays, and the next request asks again.
 
 ## Limits
-- **FIL-13** The files of one request take at most a third of the model's context, so that the conversation still fits: a token for 3 bytes of text or description, 1,600 for an image, 3,000 for a page of a PDF. A video needs 4,000 free tokens before it is watched.
-- **FIL-14** A conversation holds at most 20 files and 20 MB, because a model request takes 20 images of full size and 32 MB. Files past that need a new thread.
-- **FIL-15** One image has at most 3.5 MB and 8,000 pixels a side, one PDF at most 100 pages: the providers take no more. One video has at most 15 MB, which the reader gets in one request.
+- **FIL-13** The files of one request take at most a third of the model's context, so that the conversation still fits: a token for 3 bytes of text or description, 3,000 for a page of a PDF, and for an image one per 28 × 28 pixels, at most 4,784. A video needs 4,000 free tokens before it is watched.
+- **FIL-14** A conversation holds at most 20 files and 20 MB. Above 20 images and documents Claude takes only smaller pictures, and 20 MB become 27 MB in a request, of which Vertex AI takes 30. Files past that need a new thread. A video counts as a file but with no bytes, because only its description is kept.
+- **FIL-15** One image has at most 8,000 pixels a side and one PDF at most 100 pages; Claude refuses more. One image has at most 3.5 MB, which every platform of Claude takes. One video has at most 15 MB, which the reader gets in one request.
 - **FIL-16** Reading a PDF unpacks at most 64 MB, whatever the file claims, and never its pictures or metadata.
 - **FIL-17** The description of a video has at most 12,000 characters.
+- **FIL-19** Loading the files of one request ends after 4 minutes. What is missing by then is left out.
 
 ## Dropped
 - Downloading every file again once a minute during a run, and before each answer and each look at a result. The conversation holds its own copy.

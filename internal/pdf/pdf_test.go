@@ -67,7 +67,7 @@ func inObjectStream(t *testing.T, padding int) []byte {
 }
 
 func TestPagesAreCounted(t *testing.T) {
-	spec.Covers(t, "FIL-10", "FIL-15")
+	spec.Covers(t, "FIL-10")
 	revised := append(flat(3), "2 0 obj << /Type /Pages /Kids [3 0 R] >> endobj trailer << /Root 1 0 R >>"...)
 	for name, c := range map[string]struct {
 		data []byte

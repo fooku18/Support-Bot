@@ -227,7 +227,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	}
 	start := e.Now()
 	limited, cancel := context.WithTimeout(ctx, left)
-	reply, err := e.Models.Send(limited, j.model, request)
+	reply, err := e.send(limited, j, request)
 	cancel()
 	j.worked += e.Now().Sub(start)
 	if err != nil {

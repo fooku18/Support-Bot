@@ -52,5 +52,11 @@
     "file": "internal/access/access.go",
     "old": "sourceDuringRun = 10 * time.Second",
     "new": "sourceDuringRun = 60 * time.Second"
+  },
+  "ACC-10": {
+    "break": "a deleted first message changes nothing",
+    "file": "internal/slackapi/client.go",
+    "old": "if m.TS == thread && m.Deleted() {",
+    "new": "if m.TS == thread && m.TS == ts && m.Deleted() {"
   }
 }

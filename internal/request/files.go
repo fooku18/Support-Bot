@@ -32,7 +32,8 @@ const (
 	loadTime       = 4 * time.Minute
 
 	bytesPerToken = 3
-	imageTokens   = 1_600
+	patch         = 28
+	imageTokens   = 4_784
 	pageTokens    = 3_000
 	videoTokens   = 4_000
 )
@@ -174,8 +175,11 @@ func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f attach
 		}
 		blocks = []llm.Block{{Kind: llm.Text, Text: from}, {Kind: llm.Document, ID: f.ID, Name: cleanName(f.Name), MIME: f.MIME, Data: data}}
 	case picture:
-		if err := checkPicture(data, f.MIME); err != nil {
+		if tokens, err = pictureTokens(data, f.MIME); err != nil {
 			return nil, err
+		}
+		if tokens > left.tokens {
+			return nil, noRoom
 		}
 		blocks = []llm.Block{{Kind: llm.Text, Text: from}, {Kind: llm.Image, ID: f.ID, Name: cleanName(f.Name), MIME: f.MIME, Data: data}}
 	case video:
@@ -216,7 +220,7 @@ func leastTokens(kind format, size int) int {
 	case video:
 		return videoTokens
 	}
-	return imageTokens
+	return 1
 }
 
 func origin(f attached) string {
@@ -258,22 +262,23 @@ func pagesOf(data []byte) (int, error) {
 	return pages, nil
 }
 
-func checkPicture(data []byte, mime string) error {
+func pictureTokens(data []byte, mime string) (int, error) {
 	width, height, kind := webpSize(data)
 	if kind == "" {
 		size, found, err := image.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			return unreadable
+			return 0, unreadable
 		}
 		width, height, kind = size.Width, size.Height, found
 	}
 	if "image/"+kind != mime {
-		return unreadable
+		return 0, unreadable
 	}
 	if max(width, height) > mostPixels {
-		return reason(fmt.Sprintf("image over %d pixels wide or high", mostPixels))
+		return 0, reason(fmt.Sprintf("image over %d pixels wide or high", mostPixels))
 	}
-	return nil
+	patches := func(side int) int { return (side + patch - 1) / patch }
+	return min(patches(width)*patches(height), imageTokens), nil
 }
 
 func webpSize(data []byte) (width, height int, kind string) {
