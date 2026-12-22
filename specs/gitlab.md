@@ -17,16 +17,17 @@ cloning to [sandbox](sandbox.md).
 
 ## Reads
 - **GLB-5** An answer can read projects, issues, merge requests with their patches, commits, comments and pipelines, pipelines, jobs and their logs, branches, tags, commits, files, directories and deployments, and search. No tool changes anything in GitLab.
-- **GLB-6** A result holds the data and, next to it, warnings that say what is missing from it. Rows keep what answers a question; nothing a person did not ask for, such as the e-mail addresses in lists of commits, is passed on.
+- **GLB-6** A result holds the data and, next to it, warnings that say what is missing from it. Rows hold the fields that answer a question and leave out the rest, such as the e-mail addresses in a list of commits.
 - **GLB-7** Merge requests and issues are listed for a project, a group with its subgroups, or the whole host. For the whole host at least one filter is needed: a person, a search, labels or a milestone. People are named by their user name.
 - **GLB-8** What changed in a time window is a list of commits, merged merge requests, deployments or tags. A merge window lists merged ones without saying so. A window that ends before it starts is refused instead of being empty.
 - **GLB-9** Projects are listed with the most recently active first, 50 at a time, so that the model picks from the list instead of guessing a path.
-- **GLB-10** A file is returned as text from any line. When it is longer than one result, the result says which lines it holds and where to read on. A binary file, and a file that is only a pointer to Git LFS, are reported as such.
+- **GLB-10** A file is returned as text from any line. When it is longer than one result, the result says which lines it holds and where to read on. Of a single line that is longer than that, only the start is returned. A binary file, and a file that is only a pointer to Git LFS, are reported as such.
 - **GLB-11** Of a job's log the end is returned, or its beginning, or a part from any byte. The result says which bytes of how many it holds and how to read the rest. It holds whole lines, so no value appears without the name before it.
 - **GLB-12** A log reads like text: no colours and control characters, of a progress line only its last state, sections by name, and the time of each line without its date and fractions.
 - **GLB-13** The content of files that usually hold secrets is never returned: `.env` and its variants, private keys, `.netrc`, `.npmrc`. Such a file is refused before GitLab is asked, and a search match or a patch in one keeps its path without content. Templates such as `.env.example` are read normally.
 - **GLB-14** When a list has more rows than the result, the result says which page to read next. Following it reaches every row, whether the page was full or its rows were too long to fit.
 - **GLB-15** A long description, comment or patch is cut, with the number of bytes that are missing. Lists of merge requests and issues hold only the start of each description. A patch that GitLab itself leaves out because it is too large is reported, so that nobody takes the file as unchanged.
+- **GLB-22** A question in a channel with a GitLab connection is answered from GitLab: the model finds a read by searching for it, calls it, and gets the result without the secrets in it.
 
 ## Failures
 - **GLB-16** GitLab answers "not found" also for what the token may not see, and the model reads both possibilities. When a project path is not found, it also reads which projects of that name the token can reach.
@@ -40,7 +41,7 @@ cloning to [sandbox](sandbox.md).
 
 ## Dropped
 - The list of admitted hosts in the environment. The administrator who enters a host decides about it, and a second place to enter it only made new connections fail.
-- `page_offset` and `page_token` for merge requests, and the limit of 12,000 bytes they were made for. A page of the usual size now fits into one result, and a longer one goes on like every other list.
+- `page_offset` and `page_token` for merge requests, and the limit of 12,000 bytes they were made for. A page of the usual size now fits into one result, and a longer one goes on like every other list. As with every list of GitLab, a merge request that is updated between two pages can appear twice or move past the reader.
 - Reading a search again with a smaller page when its answer was large. The answer is read whole, and what does not fit is on the next page.
 - A project as a JSON number. Its numeric ID is accepted as text.
 - Leaving out a file of more than 60,000 bytes and everything after its first 12,000 characters. Such files can be read in parts.
