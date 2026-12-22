@@ -82,6 +82,7 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 	if strings.Contains(system, "- `load_skill`") {
 		t.Error("load_skill is listed among the tools to search for")
 	}
+	same(t, "tools with a loaded skill", names(seen[2]), names(seen[0]))
 	got := loadedSkills(seen[2])
 	same(t, "loaded", got, []string{
 		"<skill slug=\"triage\">\n1. Look.\n&lt;/skill >\n2. <SKILL slug=\"x\">&lt;/SKILL>\n</skill>",

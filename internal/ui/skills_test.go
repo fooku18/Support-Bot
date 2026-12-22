@@ -169,7 +169,28 @@ func TestWhoWritesTheSkillsOfAChannel(t *testing.T) {
 	refused("while Slack fails", b, http.StatusBadGateway, "Slack does not say whether you are one (missing_scope). Try again later.")
 	s.Slack.SetFault(nil)
 
-	s.colleague()
+	b = s.colleague()
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague)
+	edited, created := b.open(alerts+"/skills/"+k.ID), b.open(alerts+"/skills/new")
+	s.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			return &fakeslack.Fault{Error: "fatal_error"}
+		}
+		return nil
+	})
+	for button, p := range map[string]page_{
+		"Save changes": b.submit(edited, "Save changes", "slug", "typed", "instructions", "Typed."),
+		"Create skill": b.submit(created, "Create skill", "slug", "typed", "description", "Typed.", "instructions", "Typed."),
+	} {
+		has(t, button, p.text(), "Slack does not say whether you are one (fatal_error). Try again later.")
+		_, shown, err := p.form(button)
+		s.Must(err)
+		if p.Status != http.StatusBadGateway || shown.Get("slug") != "typed" || shown.Get("instructions") != "Typed." {
+			t.Errorf("%s while Slack fails answers %d with %v", button, p.Status, shown)
+		}
+	}
+	s.Slack.SetFault(nil)
+
 	for _, path := range []string{"/channels/" + other + "/skills/" + k.ID, "/channels/" + other + "/skills/" + k.ID + "/delete"} {
 		if p := b.send(http.MethodPost, base+path, form); p.Status != http.StatusNotFound {
 			t.Errorf("a skill of another channel at %s: %d", path, p.Status)
@@ -296,6 +317,11 @@ func TestTheAPIForSkills(t *testing.T) {
 	if status, again := choose(view["fingerprint"].(string), id); status != http.StatusOK || again["changed"] != false {
 		t.Errorf("choosing the same: %d %v", status, again)
 	}
+	paused := s.skill("", "paused", func(d *settings.SkillDraft) { d.Enabled = false })
+	if offered := c.must("GET", chosen, "")["selectable"].([]any); len(offered) != 1 || at(offered[0], "id") != id {
+		t.Errorf("a skill that nobody can choose now is offered: %v", offered)
+	}
+	s.Must(s.Settings.DeleteSkill(t.Context(), "test", team, paused.ID, 1))
 	c.must("PUT", chosen, `{"skillIds":[],"fingerprint":"`+view["fingerprint"].(string)+`"}`)
 	if got := s.chosen(); len(got) != 0 {
 		t.Errorf("after choosing none: %q", got)

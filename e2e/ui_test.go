@@ -54,7 +54,7 @@ func (r *reader) ask(method, path string, form url.Values, header ...string) (*h
 
 func TestTheSettingsOfARunningBot(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-1", "UIX-3", "UIX-11", "UIX-29")
+	spec.Covers(t, "UIX-1", "UIX-3", "UIX-11", "UIX-29", "CMD-12")
 	w := world.New(t)
 	single := fakeoidc.New()
 	single.Person(map[string]any{"email": "colleague@example.com", "email_verified": true})
@@ -113,6 +113,11 @@ func TestTheSettingsOfARunningBot(t *testing.T) {
 	}
 	if !used {
 		t.Error("the answer did not use the saved settings")
+	}
+	w.Say(channel, user, "", "!config")
+	p.Until("the answer to !config", func() bool { return len(w.Slack.Ephemerals(user)) == 1 })
+	if entry := w.Slack.Ephemerals(user)[0]; !strings.Contains(string(entry.Blocks), `"url":"`+publicURL+"/workspaces/"+fakeslack.TeamID+"/channels/"+channel+`/settings"`) {
+		t.Errorf("!config does not lead to the settings: %s", entry.Blocks)
 	}
 	if strings.Contains(p.Log(), password) || strings.Contains(p.Log(), token) {
 		t.Error("the log holds a password or a token")

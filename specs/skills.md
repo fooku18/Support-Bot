@@ -14,7 +14,7 @@ skills of its own.
 
 ## In a run
 - **SKL-5** With every request the model reads the slug and the description of each skill that counts in the channel, in the order of their slugs, below the channel's instructions, and that it should load one whose description matches its task. A description cannot leave its place there, whatever it contains. That holds for every run of the channel, whatever started it.
-- **SKL-6** `load_skill` gives the model the whole text of a skill by its slug, marked as this skill, and nothing in the text can end the mark. The model has the tool from its first step, but only in a channel with skills.
+- **SKL-6** `load_skill` gives the model the whole text of a skill by its slug, marked as this skill, and nothing in the text can end the mark. The model has the tool from its first step, but only in a channel with skills. A skill gives it no tool that it does not have without.
 - **SKL-7** For a slug that does not count in the channel, the model reads which ones do.
 - **SKL-8** A skill that was loaded counts for the later requests of the conversation too, until its text changes, it is turned off or deleted, or the channel no longer has it. From the next request to the model on, also in the middle of a run and in threads that loaded it long ago, the model does not get that text any more and reads that it has to load the skill again if it is still there.
 - **SKL-9** Loading a skill counts as reading private data (TOL-11).
@@ -28,7 +28,7 @@ skills of its own.
 - **SKL-15** The API reads and writes skills, those of a channel too, and the choices of a channel, with the paths and names of the TypeScript version.
 
 ## Failures
-- **SKL-16** When Slack does not say whether somebody is in the channel, they can read its skills and write none, and the page gives the reason.
+- **SKL-16** When Slack does not say whether somebody is in the channel, they can read its skills and write none, and the page gives the reason. A form that is sent then comes back with what was typed.
 
 ## Limits
 - **SKL-17** A slug has 1 to 64 lowercase letters, digits and hyphens, starts and ends with a letter or digit, and exists once in a workspace, the skills of its channels included. A description is one line of at most 256 characters, a text has at most 8,000. What does not fit is refused with the reason, and the form keeps what was typed.
@@ -41,5 +41,5 @@ skills of its own.
 - The limit of 50 skills in a workspace. It kept the compiled configuration below 1 MiB, and each skill of a channel took one place from everybody else.
 - The limit of 6,000 characters for the list the model reads. 16 descriptions of 256 characters bound it as well.
 - The roles `skills-<24-hex>` with a permission for each skill, and with them the limit of 64 different sets of skills in a deployment. A channel's skills follow from the settings, which are read again for each request to the model.
-- Who created a skill and who changed it last, as fields in the API. The record of changes says it.
+- Who created a skill, when, and who changed it last, as fields in the API. The record of changes says it.
 - Choosing or editing skills in Slack. It never could; `!config` leads to the pages (CMD-12).

@@ -90,8 +90,10 @@ func (u *UI) newSkill(v *visit) error {
 			return err
 		}
 	}
-	if err := v.writesSkills(); err != nil {
-		return err
+	if v.Problem == "" {
+		if err := v.writesSkills(); err != nil {
+			return err
+		}
 	}
 	return u.showSkill(v, settings.Skill{ChannelID: channel, SkillDraft: settings.SkillDraft{Enabled: true}}, "")
 }
@@ -100,6 +102,9 @@ func (u *UI) skill(v *visit) error {
 	k, err := u.skillHere(v)
 	if err != nil {
 		return err
+	}
+	if v.Problem != "" {
+		return u.showSkill(v, k, "")
 	}
 	locked := ""
 	if err := v.writesSkills(); err != nil {
@@ -158,12 +163,13 @@ func (v *visit) readSkill(d *settings.SkillDraft) {
 }
 
 func (u *UI) addSkill(v *visit) error {
-	if err := v.writesSkills(); err != nil {
-		return err
+	var k settings.Skill
+	err := v.writesSkills()
+	if err == nil {
+		var draft settings.SkillDraft
+		v.readSkill(&draft)
+		k, err = u.Settings.AddSkill(v.Context(), v.Actor(), v.Workspace.TeamID, v.PathValue("channel"), draft)
 	}
-	var draft settings.SkillDraft
-	v.readSkill(&draft)
-	k, err := u.Settings.AddSkill(v.Context(), v.Actor(), v.Workspace.TeamID, v.PathValue("channel"), draft)
 	if err != nil {
 		return v.again(err, u.newSkill)
 	}
@@ -181,13 +187,13 @@ func (v *visit) revision() int {
 
 func (u *UI) saveSkill(v *visit) error {
 	k, err := u.skillHere(v)
-	if err == nil {
-		err = v.writesSkills()
-	}
 	if err != nil {
 		return err
 	}
-	saved, err := u.Settings.SaveSkill(v.Context(), v.Actor(), k.TeamID, k.ID, v.revision(), v.readSkill)
+	saved := false
+	if err = v.writesSkills(); err == nil {
+		saved, err = u.Settings.SaveSkill(v.Context(), v.Actor(), k.TeamID, k.ID, v.revision(), v.readSkill)
+	}
 	if err != nil {
 		return v.again(err, u.skill)
 	}

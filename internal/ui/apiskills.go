@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"slices"
 
 	"lumi/internal/settings"
 )
@@ -168,7 +169,7 @@ func (u *UI) viewChannelSkills(c *call) (channelSkillsView, error) {
 			out.Owned = append(out.Owned, label)
 		case k.Everywhere && k.Enabled:
 			out.Inherited = append(out.Inherited, label)
-		case k.Selectable():
+		case k.Selectable() && (k.Enabled || slices.Contains(chosen, k.ID)):
 			out.Selectable = append(out.Selectable, label)
 		}
 	}
