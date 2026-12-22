@@ -1,0 +1,37 @@
+{
+  "layers": [
+    [
+      "internal/spec",
+      "internal/redact",
+      "internal/secretbox",
+      "internal/netguard",
+      "internal/cron",
+      "internal/schema",
+      "internal/keyed",
+      "internal/slacktransport",
+      "internal/render"
+    ],
+    ["internal/db/...", "internal/slackapi/...", "internal/llm/..."],
+    ["internal/settings/..."],
+    ["internal/access", "internal/effect"],
+    ["internal/tool"],
+    ["internal/integrations/...", "internal/codemode", "internal/mcp"],
+    ["internal/run/..."],
+    ["internal/coding/..."],
+    ["internal/bot/...", "internal/ui/..."],
+    ["internal/app/..."]
+  ],
+  "only": {
+    "internal/slackapi/write": ["internal/access"],
+    "internal/secretbox": ["internal/settings/...", "internal/app"]
+  },
+  "banned": {
+    "log": { "except": [], "use": "log with log/slog" },
+    "math/rand": { "except": [], "use": "use crypto/rand" },
+    "math/rand/v2": { "except": [], "use": "use crypto/rand" },
+    "database/sql": {
+      "except": ["internal/settings/..."],
+      "use": "use internal/db; only the import of the old settings reads SQLite"
+    }
+  }
+}

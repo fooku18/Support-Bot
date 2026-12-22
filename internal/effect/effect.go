@@ -1,0 +1,115 @@
+package effect
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"lumi/internal/db"
+)
+
+type State string
+
+const (
+	Done      State = "done"
+	Uncertain State = "uncertain"
+)
+
+type Outcome struct {
+	State  State
+	Result json.RawMessage
+	Reused bool
+}
+
+type refused struct{ error }
+
+func (r refused) Unwrap() error { return r.error }
+
+func NotDone(err error) error { return refused{err} }
+
+type Finding int
+
+const (
+	Unknown Finding = iota
+	Found
+	Absent
+)
+
+type Effect struct {
+	Key  string
+	Do   func(ctx context.Context) (any, error)
+	Look func(ctx context.Context, started time.Time) (Finding, any, error)
+}
+
+type Store struct {
+	db *db.DB
+}
+
+func New(d *db.DB) *Store { return &Store{d} }
+
+type row struct {
+	State     string          `db:"state"`
+	Result    json.RawMessage `db:"result"`
+	StartedAt time.Time       `db:"started_at"`
+}
+
+func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
+	tag, err := s.db.Exec(ctx, "insert into effects (key, state) values ($1, 'started') on conflict do nothing", e.Key)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if tag.RowsAffected() == 1 {
+		return s.do(ctx, e)
+	}
+	known, err := db.One[row](ctx, s.db, "select state, result, started_at from effects where key = $1", e.Key)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if known.State == string(Done) {
+		return Outcome{State: Done, Result: known.Result, Reused: true}, nil
+	}
+	if e.Look == nil {
+		return s.settle(ctx, e.Key, Uncertain, nil)
+	}
+	finding, result, err := e.Look(ctx, known.StartedAt)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("look for the outcome of %s: %w", e.Key, err)
+	}
+	switch finding {
+	case Found:
+		return s.settle(ctx, e.Key, Done, result)
+	case Absent:
+		if _, err := s.db.Exec(ctx, "update effects set state = 'started', started_at = now() where key = $1", e.Key); err != nil {
+			return Outcome{}, err
+		}
+		return s.do(ctx, e)
+	}
+	return s.settle(ctx, e.Key, Uncertain, nil)
+}
+
+func (s *Store) do(ctx context.Context, e Effect) (Outcome, error) {
+	result, err := e.Do(ctx)
+	if err == nil {
+		return s.settle(ctx, e.Key, Done, result)
+	}
+	store := context.WithoutCancel(ctx)
+	if _, ok := errors.AsType[refused](err); ok {
+		if _, dberr := s.db.Exec(store, "delete from effects where key = $1", e.Key); dberr != nil {
+			return Outcome{}, errors.Join(err, dberr)
+		}
+		return Outcome{}, err
+	}
+	out, dberr := s.settle(store, e.Key, Uncertain, nil)
+	return out, errors.Join(err, dberr)
+}
+
+func (s *Store) settle(ctx context.Context, key string, state State, result any) (Outcome, error) {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return Outcome{}, err
+	}
+	_, err = s.db.Exec(context.WithoutCancel(ctx), "update effects set state = $2, result = $3, ended_at = now() where key = $1", key, string(state), raw)
+	return Outcome{State: state, Result: raw}, err
+}

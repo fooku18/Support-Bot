@@ -1,0 +1,181 @@
+package slackapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"lumi/internal/slacktransport"
+)
+
+type Client struct {
+	transport *slacktransport.Transport
+	token     string
+}
+
+func New(t *slacktransport.Transport, token string) *Client {
+	return &Client{transport: t, token: token}
+}
+
+type Identity struct {
+	TeamID string `json:"team_id"`
+	Team   string `json:"team"`
+	UserID string `json:"user_id"`
+	BotID  string `json:"bot_id"`
+}
+
+type Channel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	IsPrivate   bool   `json:"is_private"`
+	IsArchived  bool   `json:"is_archived"`
+	IsMember    bool   `json:"is_member"`
+	IsExtShared bool   `json:"is_ext_shared"`
+}
+
+type User struct {
+	ID       string `json:"id"`
+	TeamID   string `json:"team_id"`
+	Name     string `json:"name"`
+	RealName string `json:"real_name"`
+	Deleted  bool   `json:"deleted"`
+	IsBot    bool   `json:"is_bot"`
+	TZ       string `json:"tz"`
+	Profile  struct {
+		DisplayName string `json:"display_name"`
+		RealName    string `json:"real_name"`
+		Email       string `json:"email"`
+	} `json:"profile"`
+}
+
+type Message struct {
+	Type        string            `json:"type"`
+	Subtype     string            `json:"subtype"`
+	TS          string            `json:"ts"`
+	ThreadTS    string            `json:"thread_ts"`
+	User        string            `json:"user"`
+	BotID       string            `json:"bot_id"`
+	AppID       string            `json:"app_id"`
+	Text        string            `json:"text"`
+	Blocks      json.RawMessage   `json:"blocks"`
+	Attachments json.RawMessage   `json:"attachments"`
+	Files       []json.RawMessage `json:"files"`
+	Metadata    Metadata          `json:"metadata"`
+}
+
+type Metadata struct {
+	EventType    string          `json:"event_type"`
+	EventPayload json.RawMessage `json:"event_payload"`
+}
+
+const readDeadline = 20 * time.Second
+
+func (c *Client) read(ctx context.Context, method string, params slacktransport.Params, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, readDeadline)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		err := c.transport.Call(ctx, c.token, method, params, out)
+		if err == nil || attempt == 2 || ctx.Err() != nil {
+			return err
+		}
+		wait := time.Duration(attempt+1) * 300 * time.Millisecond
+		if e, ok := errors.AsType[*slacktransport.Error](err); ok && e.RetryAfter > 0 {
+			wait = e.RetryAfter
+		} else if !slacktransport.Unknown(err) {
+			return err
+		}
+		if deadline, _ := ctx.Deadline(); time.Until(deadline) < wait {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c *Client) Identity(ctx context.Context) (Identity, error) {
+	var out Identity
+	err := c.read(ctx, "auth.test", nil, &out)
+	return out, err
+}
+
+func (c *Client) Channel(ctx context.Context, id string) (Channel, error) {
+	var out struct{ Channel Channel }
+	err := c.read(ctx, "conversations.info", slacktransport.Params{"channel": id}, &out)
+	return out.Channel, err
+}
+
+func (c *Client) User(ctx context.Context, id string) (User, error) {
+	var out struct{ User User }
+	err := c.read(ctx, "users.info", slacktransport.Params{"user": id}, &out)
+	return out.User, err
+}
+
+func (c *Client) IsMember(ctx context.Context, channel, user string) (bool, error) {
+	cursor := ""
+	for range 100 {
+		var out struct {
+			Members []string
+			Next    struct {
+				Cursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		if err := c.read(ctx, "conversations.members", slacktransport.Params{"channel": channel, "limit": 1000, "cursor": cursor}, &out); err != nil {
+			return false, err
+		}
+		for _, m := range out.Members {
+			if m == user {
+				return true, nil
+			}
+		}
+		if cursor = out.Next.Cursor; cursor == "" {
+			return false, nil
+		}
+	}
+	return false, &slacktransport.Error{Method: "conversations.members", Code: "too_many_pages", Unknown: true}
+}
+
+func (c *Client) Message(ctx context.Context, channel, thread, ts string) (Message, bool, error) {
+	var out struct{ Messages []Message }
+	err := c.read(ctx, "conversations.replies", slacktransport.Params{
+		"channel": channel, "ts": thread, "oldest": ts, "latest": ts, "inclusive": true, "limit": 2,
+	}, &out)
+	if slacktransport.Code(err) == "thread_not_found" {
+		return Message{}, false, nil
+	}
+	if err != nil {
+		return Message{}, false, err
+	}
+	for _, m := range out.Messages {
+		if m.TS == ts {
+			return m, m.Subtype != "tombstone", nil
+		}
+	}
+	return Message{}, false, nil
+}
+
+func (c *Client) Thread(ctx context.Context, channel, root, oldest string) ([]Message, error) {
+	var all []Message
+	cursor := ""
+	for range 20 {
+		var out struct {
+			Messages []Message
+			Next     struct {
+				Cursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		if err := c.read(ctx, "conversations.replies", slacktransport.Params{
+			"channel": channel, "ts": root, "oldest": oldest, "limit": 200, "cursor": cursor, "include_all_metadata": true,
+		}, &out); err != nil {
+			return nil, err
+		}
+		all = append(all, out.Messages...)
+		if cursor = out.Next.Cursor; cursor == "" {
+			break
+		}
+	}
+	return all, nil
+}

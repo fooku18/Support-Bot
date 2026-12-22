@@ -1,0 +1,115 @@
+package access_test
+
+import (
+	"net/url"
+	"testing"
+	"time"
+
+	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
+	"lumi/internal/access"
+	"lumi/internal/settings"
+	"lumi/internal/spec"
+)
+
+func TestWhoMayUseTheBot(t *testing.T) {
+	spec.Covers(t, "ACC-1", "ACC-6")
+	for name, c := range map[string]struct {
+		user    string
+		prepare func(r *rig.Rig)
+		reason  string
+	}{
+		"requester": {user: rig.Requester},
+		"colleague": {user: rig.Colleague},
+		"outsider":  {user: rig.Outsider, reason: "requester_not_in_channel"},
+		"channel off": {user: rig.Requester, reason: "channel_not_enabled", prepare: func(r *rig.Rig) {
+			r.Must(r.Settings.SaveChannel(r.T.Context(), settings.Channel{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts"}))
+		}},
+		"bot left": {user: rig.Requester, reason: "bot_not_in_channel", prepare: func(r *rig.Rig) {
+			r.Slack.SetMembers(rig.Channel, rig.Requester)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := rig.New(t)
+			if c.prepare != nil {
+				c.prepare(r)
+			}
+			s := r.Ask(c.user, "", "hello")
+			_, during := r.Guard.DuringRun(t.Context(), s)
+			_, post := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"})
+			want := ""
+			if c.reason != "" {
+				want = "access refused: " + c.reason
+			}
+			for what, err := range map[string]error{"during a run": during, "before a post": post} {
+				got := ""
+				if err != nil {
+					got = err.Error()
+				}
+				if got != want || access.IsDenied(err) != (want != "") {
+					t.Fatalf("%s: %q, want %q", what, got, want)
+				}
+			}
+			if posted := len(r.Own(s.Thread)); (posted == 1) != (want == "") {
+				t.Fatalf("%d posts", posted)
+			}
+		})
+	}
+}
+
+func TestUnknownMembershipIsNoAccess(t *testing.T) {
+	spec.Covers(t, "ACC-7")
+	r := rig.New(t)
+	s := r.Ask(rig.Requester, "", "hello")
+	r.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	_, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"})
+	if err == nil || access.IsDenied(err) || !access.NothingPosted(err) {
+		t.Fatalf("got %v; want an error that is no refusal and says that nothing was posted", err)
+	}
+	if len(r.Own(s.Thread)) != 0 {
+		t.Fatal("posted without knowing the membership")
+	}
+	r.Slack.SetFault(nil)
+	if _, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHowLongAConfirmationHolds(t *testing.T) {
+	spec.Covers(t, "ACC-5", "ACC-9")
+	r := rig.New(t)
+	s := r.Ask(rig.Requester, "", "hello")
+	asked := func() (int, int) {
+		return len(r.Slack.Calls("conversations.members")), len(r.Slack.Calls("conversations.replies"))
+	}
+	expect := func(what string, members, sources int, do func() error) {
+		t.Helper()
+		m0, s0 := asked()
+		r.Must(do())
+		m1, s1 := asked()
+		if m1-m0 != members || s1-s0 != sources {
+			t.Fatalf("%s: asked for %d members and %d messages, want %d and %d", what, m1-m0, s1-s0, members, sources)
+		}
+	}
+	during := func() error { _, err := r.Guard.DuringRun(t.Context(), s); return err }
+	post := func() error { _, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"}); return err }
+	expect("first check", 1, 1, during)
+	expect("again at once", 0, 0, during)
+	r.Clock.Advance(4 * time.Second)
+	expect("post within 5 seconds", 0, 0, post)
+	r.Clock.Advance(2 * time.Second)
+	expect("post after 6 seconds", 1, 1, post)
+	r.Clock.Advance(9 * time.Second)
+	expect("run after 9 seconds", 0, 0, during)
+	r.Clock.Advance(2 * time.Second)
+	expect("run after 11 seconds", 0, 1, during)
+	r.Clock.Advance(50 * time.Second)
+	expect("run after 61 seconds", 1, 1, during)
+	other := r.Ask(rig.Colleague, s.Thread, "me too")
+	expect("another person", 1, 1, func() error { _, err := r.Guard.DuringRun(t.Context(), other); return err })
+}

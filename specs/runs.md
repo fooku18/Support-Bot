@@ -1,0 +1,34 @@
+# Runs
+
+A person mentions the bot in Slack; the bot works on it with a model and tools,
+and answers in the thread. A run is that work, from the message to the answer.
+
+## Behaviour
+- **RUN-1** A mention in an enabled channel starts one run, and its answer is posted in the thread of the message.
+- **RUN-2** A message starts one run, however often and in however many events Slack reports it.
+- **RUN-3** An event is stored before Slack gets its acknowledgement, and an event that was stored but not handled is handled at the next start.
+- **RUN-4** All requests of a thread share one conversation: the model sees the earlier requests, tool results and answers of the thread, and nothing of another thread.
+- **RUN-5** Two requests in one thread run one after the other, in the order they arrived.
+- **RUN-6** The model gets the channel's name, the requester's mention and the current time with each request, also in the requester's time zone.
+- **RUN-7** What the model wrote before is sent back unchanged, including its thinking, so the provider's cache and its checks keep working.
+- **RUN-8** The answer names the model it ran on, and its effort if one is set: `✅ Done · *Claude Opus 5.5 High*`.
+
+## Restart
+- **RUN-9** Every step is stored before the next one starts. After a restart, or a crash at any point, an unfinished run continues from its last stored step.
+- **RUN-10** A read that was cut off runs again. A write that was started and not confirmed does not: the model is told that its outcome is unknown.
+- **RUN-11** An answer is posted once. When a crash hides whether the post reached Slack, the bot looks for it in the thread and posts only if it is certainly absent.
+- **RUN-12** One process works at a time. A second one waits until the first has gone.
+
+## Failures
+- **RUN-13** A run that cannot finish says so in its thread: "Something went wrong and I couldn’t finish this."
+- **RUN-14** A run that ends without an answer says why and offers to try again: all steps used, out of time, the model's output limit, or no text.
+- **RUN-15** Unfinished text of a step that was cut off or ended in a tool call is never posted as the answer.
+
+## Limits
+- **RUN-16** A run takes at most 25 model steps and 300 seconds of work. The last step offers no tools, so the model has to answer. Waiting for a restart or for a person does not count.
+- **RUN-17** At most 16 runs work at the same time. Others wait their turn; none is refused.
+
+## Dropped
+- Refusing a request while eight others run. A request now waits its turn, so nobody has to send it again.
+- The private notice that the bot is being updated. A run continues after a restart by itself.
+- Refusing a run because the channel's settings changed between the message and its start. It runs with the settings of its first step.

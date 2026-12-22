@@ -1,0 +1,98 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type boundaries struct {
+	Layers [][]string          `json:"layers"`
+	Only   map[string][]string `json:"only"`
+	Banned map[string]banned   `json:"banned"`
+}
+
+type banned struct {
+	Except []string `json:"except"`
+	Use    string   `json:"use"`
+}
+
+func checkBoundaries() error {
+	data, err := os.ReadFile("boundaries.json")
+	if err != nil {
+		return err
+	}
+	var b boundaries
+	if err := json.Unmarshal(data, &b); err != nil {
+		return fmt.Errorf("boundaries.json: %w", err)
+	}
+	files, err := goFiles()
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, f := range files {
+		pkg := path.Dir(f)
+		if strings.HasSuffix(f, "_test.go") || !strings.HasPrefix(pkg, "internal/") {
+			continue
+		}
+		from := b.layer(pkg)
+		if from < 0 {
+			bad = append(bad, fmt.Sprintf("%s: %s has no layer; add it to boundaries.json at the lowest layer above its imports", f, pkg))
+			continue
+		}
+		set := token.NewFileSet()
+		file, err := parser.ParseFile(set, f, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, imp := range file.Imports {
+			name, _ := strconv.Unquote(imp.Path.Value)
+			at := fmt.Sprintf("%s:%d", f, set.Position(imp.Pos()).Line)
+			if rule, ok := b.Banned[name]; ok && !matches(rule.Except, pkg) {
+				bad = append(bad, fmt.Sprintf("%s: %s is not allowed here; %s", at, name, rule.Use))
+			}
+			target, ok := strings.CutPrefix(name, "lumi/")
+			if !ok {
+				continue
+			}
+			if !strings.HasPrefix(target, "internal/") {
+				bad = append(bad, fmt.Sprintf("%s: a package must not import %s", at, target))
+				continue
+			}
+			if who, ok := b.Only[target]; ok && !matches(who, pkg) {
+				bad = append(bad, fmt.Sprintf("%s: only %s may import %s", at, strings.Join(who, ", "), target))
+			}
+			if to := b.layer(target); to >= from && !sibling(pkg, target) {
+				bad = append(bad, fmt.Sprintf("%s: %s (layer %d) must not import %s (layer %d); pass what it needs as a function or an interface", at, pkg, from, target, to))
+			}
+		}
+	}
+	return problems(bad)
+}
+
+func (b boundaries) layer(pkg string) int {
+	return slices.IndexFunc(b.Layers, func(names []string) bool { return matches(names, pkg) })
+}
+
+func matches(patterns []string, pkg string) bool {
+	for _, p := range patterns {
+		if prefix, ok := strings.CutSuffix(p, "/..."); ok && (pkg == prefix || strings.HasPrefix(pkg, prefix+"/")) {
+			return true
+		}
+		if p == pkg {
+			return true
+		}
+	}
+	return false
+}
+
+func sibling(from, to string) bool {
+	return strings.HasPrefix(to, from+"/") || strings.HasPrefix(from, to+"/")
+}

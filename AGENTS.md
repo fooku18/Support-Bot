@@ -34,6 +34,39 @@ not change it; port from it or drop it.
 - No code comments, except those a tool requires. Names and specs explain.
 - A released migration is never edited. Add a new one.
 
+# Where things are
+
+| Path | Holds |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | packages, their layers, and how a request runs |
+| [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
+| `cmd/lumi`, `internal/` | the program |
+| `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process |
+
+# How to
+
+**Prove a requirement.** Add the smallest edit that breaks it to
+`specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate
+applies the edit to a copy and insists that the requirement's test fails.
+
+**Add a tool.** Write it with `tool.New` in the package of its integration, see
+`internal/integrations/slacktool`. `Writes: true` when it changes something
+outside; `Public: true` only when neither its input nor its output can hold
+private data. Return `tool.NotDone` when a write certainly did not happen. Add it
+to `tools` in `internal/app/tools.go`.
+
+**Add an integration.** A package under `internal/integrations` that takes its
+HTTP client and credentials from its caller and exports tools. Test it against a
+fake server, with answers in the shape of the real service.
+
+**Add a migration.** A new file in `internal/db/migrations` with the next number.
+It runs inside a transaction, before the new version starts.
+
+**Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
+that need no container also run with plain `go test` once the gate has started
+its database.
+
 # Public content
 
 This repository is public: code, tests, docs, commit messages, branch names and

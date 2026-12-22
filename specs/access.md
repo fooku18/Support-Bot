@@ -1,0 +1,22 @@
+# Access
+
+Who may use the bot, and how that is checked while it works. Settings decide
+which workspaces and channels it serves; Slack decides who is a member.
+
+## Behaviour
+- **ACC-1** Every member of an enabled channel in a paired workspace may use the bot there. Nobody else gets an answer.
+- **ACC-2** Access is checked again before every tool call. After the channel is disabled or the requester has left it, the next call is refused and the run ends without posting.
+- **ACC-3** Access is checked again before every Slack post.
+- **ACC-4** A deleted request is withdrawn: its run stops, and nothing more is called or posted for it. An edit changes nothing.
+- **ACC-5** A post never relies on a check older than 5 seconds, and a check counts only for the person and message it was made for.
+- **ACC-6** The bot posts only in channels it is a member of.
+
+## Failures
+- **ACC-7** When Slack cannot say whether somebody is a member, the bot treats it as unknown: nothing is called or posted, and the check is tried again.
+- **ACC-8** A finished answer whose recipient has lost access is withheld for good. One that could not be checked is kept and delivered once Slack answers again.
+
+## Limits
+- **ACC-9** During a run a confirmed membership is reused for 60 seconds and a confirmed request message for 10 seconds, because Slack limits how often it answers.
+
+## Dropped
+- The compiled policy document with roles and permissions. Every member of an enabled channel had the same rights, so the channel's own settings say everything.

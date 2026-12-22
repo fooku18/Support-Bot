@@ -1,0 +1,90 @@
+create table workspaces (
+  team_id text primary key,
+  name text not null default '',
+  bot_user_id text not null,
+  bot_id text not null default '',
+  bot_token bytea not null,
+  created_at timestamptz not null default now()
+);
+
+create table channels (
+  team_id text not null references workspaces on delete cascade,
+  channel_id text not null,
+  name text not null default '',
+  enabled boolean not null default false,
+  model text not null default '',
+  effort text not null default '',
+  instructions text not null default '',
+  primary key (team_id, channel_id)
+);
+
+create table slack_events (
+  id text primary key,
+  seq bigint generated always as identity,
+  lane text not null,
+  payload jsonb not null,
+  received_at timestamptz not null default now(),
+  handled_at timestamptz,
+  attempts int not null default 0
+);
+create index slack_events_open on slack_events (lane, seq) where handled_at is null;
+
+create table conversations (
+  id uuid primary key default gen_random_uuid(),
+  team_id text not null,
+  channel_id text not null,
+  thread_ts text not null,
+  epoch int not null default 1,
+  private boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (team_id, channel_id, thread_ts, epoch)
+);
+
+create table runs (
+  id uuid primary key default gen_random_uuid(),
+  event_key text not null unique,
+  conversation_id uuid not null references conversations on delete cascade,
+  team_id text not null,
+  channel_id text not null,
+  thread_ts text not null,
+  user_id text not null,
+  source_ts text not null,
+  request text not null,
+  state text not null default 'queued' check (state in ('queued', 'working', 'answered', 'done')),
+  outcome text not null default '' check (outcome in ('', 'answer', 'stopped', 'failed', 'canceled', 'withheld')),
+  model text not null default '',
+  effort text not null default '',
+  answer text not null default '',
+  steps int not null default 0,
+  worked_ms bigint not null default 0,
+  created_at timestamptz not null default now(),
+  ended_at timestamptz
+);
+create index runs_open on runs (created_at) where state <> 'done';
+create index runs_by_conversation on runs (conversation_id, created_at);
+
+create table messages (
+  conversation_id uuid not null references conversations on delete cascade,
+  seq int not null,
+  run_id uuid not null references runs on delete cascade,
+  role text not null check (role in ('user', 'assistant')),
+  blocks jsonb not null,
+  stop text not null default '',
+  created_at timestamptz not null default now(),
+  primary key (conversation_id, seq)
+);
+
+create table tool_results (
+  run_id uuid not null references runs on delete cascade,
+  call_id text not null,
+  result jsonb not null,
+  primary key (run_id, call_id)
+);
+
+create table effects (
+  key text primary key,
+  state text not null check (state in ('started', 'done', 'uncertain')),
+  result jsonb,
+  started_at timestamptz not null default now(),
+  ended_at timestamptz
+);

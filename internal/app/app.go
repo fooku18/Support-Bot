@@ -1,0 +1,163 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"lumi/internal/access"
+	"lumi/internal/bot"
+	"lumi/internal/db"
+	"lumi/internal/effect"
+	"lumi/internal/llm"
+	"lumi/internal/run"
+	"lumi/internal/secretbox"
+	"lumi/internal/settings"
+	"lumi/internal/slackapi"
+	"lumi/internal/slacktransport"
+	"lumi/internal/tool"
+)
+
+func Migrate(ctx context.Context, c Config, log *slog.Logger) error {
+	d, err := db.Open(ctx, c.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	applied, err := d.Migrate(ctx)
+	if err == nil {
+		log.Info("database is current", "applied", applied)
+	}
+	return err
+}
+
+func Serve(ctx context.Context, c Config, log *slog.Logger) error {
+	d, err := db.Open(ctx, c.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	pending, err := d.Pending(ctx)
+	if err != nil {
+		return fmt.Errorf("the database does not answer: %w", err)
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("the database lacks %s; run `lumi migrate` first", strings.Join(pending, ", "))
+	}
+	box, err := secretbox.New(c.EncryptionKey)
+	if err != nil {
+		return fmt.Errorf("ENCRYPTION_KEY: %w", err)
+	}
+	models, err := catalog(c, log)
+	if err != nil {
+		return err
+	}
+	var working, connected atomic.Bool
+	listener, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return err
+	}
+	web := &http.Server{Handler: health(d, &working, &connected, c.SlackAppToken != ""), ReadHeaderTimeout: 10 * time.Second}
+	go web.Serve(listener)
+	defer web.Close()
+	log.Info("listening", "address", listener.Addr().String())
+
+	leader, err := d.Lead(ctx, func() { log.Info("another process is working; waiting until it has gone") })
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	defer leader.Release()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go func() {
+		if err := leader.Lost(ctx); err != nil {
+			stop(err)
+		}
+	}()
+
+	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
+	store := settings.New(d, box)
+	guard := access.NewGuard(store, transport, time.Now)
+	effects := effect.New(d)
+	engine := run.New(ctx, run.Config{
+		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
+		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
+		Tools:      tools(guard),
+	})
+	intake := bot.New(ctx, d, engine, log)
+	runs, err := engine.Recover(ctx)
+	if err != nil {
+		return err
+	}
+	events, err := intake.Recover(ctx)
+	if err != nil {
+		return err
+	}
+	working.Store(true)
+	log.Info("working", "continued_runs", runs, "open_events", events)
+	if c.SlackAppToken != "" {
+		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: intake.Receive, Connected: connected.Store, Log: log}
+		socket.Run(ctx)
+	} else {
+		log.Warn("SLACK_APP_TOKEN is not set; the bot hears nothing")
+		<-ctx.Done()
+	}
+	working.Store(false)
+	log.Info("stopping after the current writes")
+	intake.Wait()
+	engine.Wait()
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	return nil
+}
+
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func httpClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 32
+	t.ResponseHeaderTimeout = 5 * time.Minute
+	return &http.Client{Transport: t}
+}
+
+func catalog(c Config, log *slog.Logger) (*llm.Catalog, error) {
+	providers := map[string]llm.Provider{}
+	if c.AnthropicKey != "" {
+		providers["anthropic"] = &llm.Anthropic{HTTP: httpClient(), Base: c.AnthropicURL, Key: c.AnthropicKey}
+	}
+	return llm.NewCatalog(c.Models, c.DefaultModel, providers, func(m llm.Model, attempt int, f *llm.Failure, wait time.Duration) {
+		log.Warn("model request failed", "model", m.Key, "attempt", attempt, "status", f.Status, "reason", f.Reason, "retry_in", wait)
+	})
+}
+
+func health(d *db.DB, working, connected *atomic.Bool, slack bool) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		state := map[string]bool{"database": d.Ping(ctx) == nil, "working": working.Load(), "slack": connected.Load() || !slack}
+		w.Header().Set("Content-Type", "application/json")
+		if !state["database"] {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		json.NewEncoder(w).Encode(state)
+	})
+	return mux
+}

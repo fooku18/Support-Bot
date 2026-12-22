@@ -29,36 +29,40 @@ enforces it from [boundaries.json](boundaries.json).
 
 | Layer | Packages | Owns |
 | --- | --- | --- |
-| 6 | `app` | wiring: the only place that knows every package |
-| 5 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 4 | `run`, `coding` | the agent loop, conversations, recovery; plans, sandboxes, publication |
-| 3 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
-| 2 | `tool`, `effect`, `access` | the only ways to call a tool, write once, and prove authority |
-| 1 | `settings`, `slackapi`, `llm`, `db` | stored settings, Slack and model clients, database |
-| 0 | `redact`, `netguard`, `secretbox`, `cron`, `spec`, ... | helpers without state |
+| 8 | `app` | configuration and wiring: the only place that knows every package |
+| 7 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
+| 6 | `coding` | plans, sandboxes, publication |
+| 5 | `run` | the agent loop, conversations, recovery, delivery |
+| 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
+| 3 | `tool` | what a tool is, and the only way to call one |
+| 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
+| 1 | `db`, `settings`, `slackapi`, `llm` | database, stored settings, Slack and model clients |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, ... | helpers without state |
 
 ## The four gates
 
 The properties that must hold everywhere have one implementation each, and the
-types leave no way around it.
+types and package boundaries leave no way around it.
 
-1. **Permit.** `access.Guard` checks the current workspace, channel, member and
-   source message, and returns a `Permit`. No other package can build one.
-   `slackapi` posts and `tool.Dispatcher` take a Permit that is a few seconds
-   old at most and names the same subject.
-2. **Dispatcher.** `tool.Dispatcher.Call` is the only caller of a tool. It takes
-   the permit, checks the assignment and the plan, latches private data against
-   later web lookups, bounds the result and redacts secrets.
-3. **Effect.** `effect.Once` records a write as started, runs it and records the
-   outcome. A write that was started and never confirmed is reported as
-   uncertain and is not run again.
+1. **Guard.** `access.Guard` checks the current workspace, channel, member and
+   request message. Its `Post` and `Update` do that before they write, and only
+   `access` may import the package that writes to Slack.
+2. **Dispatcher.** `tool.Dispatcher.Call` is the only caller of a tool, because a
+   tool's function is private to `tool`. It asks the guard, checks the input,
+   latches private data against later web lookups, bounds the result and redacts
+   secrets.
+3. **Effect.** `effect.Store.Once` records a write as started, runs it and records
+   the outcome. A write that was started and never confirmed is reported as
+   uncertain and is not run again, unless a look at the target proves that it
+   never happened. A tool with `Writes: true` always runs through it.
 4. **Vault.** `settings` decrypts a credential only for the integration that
    uses it, and `llm` never sees one from a tool.
 
 ## A request
 
-1. A Slack event is stored in `slack_events`, then acknowledged. Handling it is
-   idempotent, so an event that was cut off is handled again at the next start.
+1. A Slack event is stored in `slack_events`, then acknowledged. Events of one
+   thread are handled in order. Handling is idempotent, so an event that was cut
+   off is handled again at the next start.
 2. `bot` turns it into a command, an answer to a question, a correction or a new
    run. A run is a row with a unique event key.
 3. `run` works on it: build the request, call the model, store the step, call the

@@ -1,0 +1,103 @@
+package dbtest
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"lumi/internal/db"
+)
+
+const local = "postgres://postgres:postgres@127.0.0.1:54329/postgres?sslmode=disable"
+
+var (
+	once     sync.Once
+	template string
+	failed   error
+)
+
+func New(t testing.TB) *db.DB {
+	t.Helper()
+	d, err := db.Open(context.Background(), URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	return d
+}
+
+func URL(t testing.TB) string {
+	t.Helper()
+	server := os.Getenv("LUMI_TEST_DATABASE_URL")
+	if server == "" {
+		server = local
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, server)
+	if err != nil {
+		t.Fatalf("no test database; start it with `go run ./cmd/check test ./internal/db`: %v", err)
+	}
+	defer admin.Close(ctx)
+	once.Do(func() { template, failed = prepare(ctx, admin, server) })
+	if failed != nil {
+		t.Fatal(failed)
+	}
+	name := "test_" + strings.ToLower(rand.Text())
+	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, template)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		admin, err := pgx.Connect(ctx, server)
+		if err != nil {
+			return
+		}
+		defer admin.Close(ctx)
+		admin.Exec(ctx, fmt.Sprintf("drop database if exists %s with (force)", name))
+	})
+	return named(server, name)
+}
+
+func named(server, name string) string {
+	base, query, _ := strings.Cut(server, "?")
+	return base[:strings.LastIndex(base, "/")+1] + name + "?" + query
+}
+
+func prepare(ctx context.Context, admin *pgx.Conn, server string) (string, error) {
+	print, err := db.Fingerprint()
+	if err != nil {
+		return "", err
+	}
+	name := "template_" + print
+	if _, err := admin.Exec(ctx, "select pg_advisory_lock(7)"); err != nil {
+		return "", err
+	}
+	defer admin.Exec(ctx, "select pg_advisory_unlock(7)")
+	var exists bool
+	if err := admin.QueryRow(ctx, "select exists (select 1 from pg_database where datname = $1)", name).Scan(&exists); err != nil || exists {
+		return name, err
+	}
+	building := name + "_building"
+	if _, err := admin.Exec(ctx, fmt.Sprintf("drop database if exists %s with (force)", building)); err != nil {
+		return "", err
+	}
+	if _, err := admin.Exec(ctx, "create database "+building); err != nil {
+		return "", err
+	}
+	d, err := db.Open(ctx, named(server, building))
+	if err != nil {
+		return "", err
+	}
+	_, err = d.Migrate(ctx)
+	d.Close()
+	if err != nil {
+		return "", err
+	}
+	_, err = admin.Exec(ctx, fmt.Sprintf("alter database %s rename to %s", building, name))
+	return name, err
+}

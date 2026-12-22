@@ -1,0 +1,56 @@
+{
+  "ACC-1": {
+    "break": "anybody counts as a member",
+    "file": "internal/access/access.go",
+    "old": "if !in {",
+    "new": "if !in && false {"
+  },
+  "ACC-2": {
+    "break": "a check before a tool call is reused for an hour",
+    "file": "internal/access/access.go",
+    "old": "memberDuringRun = 60 * time.Second",
+    "new": "memberDuringRun = time.Hour"
+  },
+  "ACC-3": {
+    "break": "a post relies on the check of the run",
+    "file": "internal/access/access.go",
+    "old": "g.check(ctx, s, beforePost, beforePost)",
+    "new": "g.check(ctx, s, time.Hour, time.Hour)"
+  },
+  "ACC-4": {
+    "break": "a deleted request still counts",
+    "file": "internal/access/access.go",
+    "old": "if !found {",
+    "new": "if !found && false {"
+  },
+  "ACC-5": {
+    "break": "a confirmation counts for everybody in the channel",
+    "file": "internal/access/access.go",
+    "old": "\"member \"+s.Team+\" \"+s.Channel+\" \"+s.User",
+    "new": "\"member \"+s.Team+\" \"+s.Channel"
+  },
+  "ACC-6": {
+    "break": "the bot does not check its own membership",
+    "file": "internal/access/access.go",
+    "old": "if !info.IsMember {",
+    "new": "if !info.IsMember && false {"
+  },
+  "ACC-7": {
+    "break": "an error of Slack counts as membership",
+    "file": "internal/access/access.go",
+    "old": "\tin, err := slack.IsMember(ctx, s.Channel, s.User)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "\tin, err := slack.IsMember(ctx, s.Channel, s.User)\n\tif err != nil {\n\t\treturn nil\n\t}"
+  },
+  "ACC-8": {
+    "break": "a refused answer is tried again",
+    "file": "internal/run/deliver.go",
+    "old": "if access.IsDenied(err) {",
+    "new": "if access.IsDenied(err) && false {"
+  },
+  "ACC-9": {
+    "break": "the request message is confirmed only every minute",
+    "file": "internal/access/access.go",
+    "old": "sourceDuringRun = 10 * time.Second",
+    "new": "sourceDuringRun = 60 * time.Second"
+  }
+}

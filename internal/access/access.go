@@ -1,0 +1,190 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"lumi/internal/db"
+	"lumi/internal/settings"
+	"lumi/internal/slackapi"
+	"lumi/internal/slackapi/write"
+	"lumi/internal/slacktransport"
+)
+
+type Subject struct {
+	Team, Channel, Thread, User, Source string
+}
+
+type Denied struct {
+	Reason string
+}
+
+func (d *Denied) Error() string { return "access refused: " + d.Reason }
+
+func IsDenied(err error) bool {
+	_, ok := errors.AsType[*Denied](err)
+	return ok
+}
+
+type notPosted struct{ error }
+
+func (n notPosted) Unwrap() error { return n.error }
+
+func NothingPosted(err error) bool {
+	_, checked := errors.AsType[notPosted](err)
+	return checked || (err != nil && !slacktransport.Unknown(err))
+}
+
+const (
+	memberDuringRun = 60 * time.Second
+	sourceDuringRun = 10 * time.Second
+	beforePost      = 5 * time.Second
+)
+
+type Guard struct {
+	settings  *settings.Store
+	transport *slacktransport.Transport
+	now       func() time.Time
+	mu        sync.Mutex
+	confirmed map[string]time.Time
+}
+
+func NewGuard(s *settings.Store, t *slacktransport.Transport, now func() time.Time) *Guard {
+	return &Guard{settings: s, transport: t, now: now, confirmed: map[string]time.Time{}}
+}
+
+func (g *Guard) DuringRun(ctx context.Context, s Subject) (settings.Channel, error) {
+	channel, _, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
+	return channel, err
+}
+
+func (g *Guard) check(ctx context.Context, s Subject, member, source time.Duration) (settings.Channel, string, error) {
+	channel, err := g.settings.Channel(ctx, s.Team, s.Channel)
+	if err != nil {
+		return channel, "", err
+	}
+	if !channel.Enabled {
+		return channel, "", &Denied{"channel_not_enabled"}
+	}
+	token, err := g.settings.BotToken(ctx, s.Team)
+	if errors.Is(err, db.ErrNotFound) {
+		return channel, "", &Denied{"workspace_not_paired"}
+	}
+	if err != nil {
+		return channel, "", err
+	}
+	slack := slackapi.New(g.transport, token)
+	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return isMember(ctx, slack, s) }); err != nil {
+		return channel, "", err
+	}
+	if s.Source == "" {
+		return channel, token, nil
+	}
+	return channel, token, g.confirm("source "+s.Team+" "+s.Channel+" "+s.Source, source, func() error { return stands(ctx, slack, s) })
+}
+
+func (g *Guard) confirm(key string, reuse time.Duration, ask func() error) error {
+	g.mu.Lock()
+	at, ok := g.confirmed[key]
+	g.mu.Unlock()
+	if ok && g.now().Sub(at) < reuse {
+		return nil
+	}
+	asked := g.now()
+	err := ask()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err != nil {
+		delete(g.confirmed, key)
+		return err
+	}
+	g.confirmed[key] = asked
+	for k, t := range g.confirmed {
+		if asked.Sub(t) > memberDuringRun {
+			delete(g.confirmed, k)
+		}
+	}
+	return nil
+}
+
+func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
+	info, err := slack.Channel(ctx, s.Channel)
+	if slacktransport.Code(err) == "channel_not_found" {
+		return &Denied{"channel_not_found"}
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsArchived {
+		return &Denied{"channel_archived"}
+	}
+	if !info.IsMember {
+		return &Denied{"bot_not_in_channel"}
+	}
+	in, err := slack.IsMember(ctx, s.Channel, s.User)
+	if err != nil {
+		return err
+	}
+	if !in {
+		return &Denied{"requester_not_in_channel"}
+	}
+	return nil
+}
+
+func stands(ctx context.Context, slack *slackapi.Client, s Subject) error {
+	_, found, err := slack.Message(ctx, s.Channel, s.Thread, s.Source)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &Denied{"request_deleted"}
+	}
+	return nil
+}
+
+type Message struct {
+	Text     string
+	Blocks   []any
+	Metadata *slackapi.Metadata
+}
+
+func (m Message) params(s Subject) slacktransport.Params {
+	p := slacktransport.Params{"channel": s.Channel, "text": m.Text, "unfurl_links": false, "unfurl_media": false}
+	if len(m.Blocks) > 0 {
+		p["blocks"] = m.Blocks
+	}
+	if m.Metadata != nil {
+		p["metadata"] = m.Metadata
+	}
+	return p
+}
+
+func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) {
+	_, token, err := g.check(ctx, s, beforePost, beforePost)
+	if err != nil {
+		return "", notPosted{err}
+	}
+	p := m.params(s)
+	p["thread_ts"] = s.Thread
+	return write.New(g.transport, token).Post(ctx, p)
+}
+
+func (g *Guard) Update(ctx context.Context, s Subject, ts string, m Message) error {
+	_, token, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
+	if err != nil {
+		return err
+	}
+	p := m.params(s)
+	p["ts"] = ts
+	return write.New(g.transport, token).Update(ctx, p)
+}
+
+func (g *Guard) Slack(ctx context.Context, team string) (*slackapi.Client, error) {
+	token, err := g.settings.BotToken(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	return slackapi.New(g.transport, token), nil
+}

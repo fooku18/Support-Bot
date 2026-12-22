@@ -1,0 +1,104 @@
+{
+  "RUN-1": {
+    "break": "a mention starts nothing",
+    "file": "internal/bot/bot.go",
+    "old": "d.Event.Type == \"app_mention\"",
+    "new": "d.Event.Type == \"app_mentioned\""
+  },
+  "RUN-2": {
+    "break": "every delivery counts as a new request",
+    "file": "internal/bot/bot.go",
+    "old": "EventKey: \"message:\" +",
+    "new": "EventKey: \"message:\" + time.Now().String() +"
+  },
+  "RUN-3": {
+    "break": "an event that is not stored is acknowledged",
+    "file": "internal/bot/bot.go",
+    "old": "e.Payload); err != nil {\n\t\treturn nil, err",
+    "new": "e.Payload); err != nil {\n\t\treturn nil, nil"
+  },
+  "RUN-4": {
+    "break": "the model sees only the newest message",
+    "file": "internal/run/engine.go",
+    "old": "for _, t := range j.turns {\n\t\trequest",
+    "new": "for _, t := range j.turns[len(j.turns)-1:] {\n\t\trequest"
+  },
+  "RUN-5": {
+    "break": "the newest request goes first",
+    "file": "internal/run/store.go",
+    "old": "state <> 'done' order by created_at, id limit 1",
+    "new": "state <> 'done' order by created_at desc, id limit 1"
+  },
+  "RUN-6": {
+    "break": "the request does not name the requester",
+    "file": "internal/run/prompt.go",
+    "old": "Requester: <@%s>.",
+    "new": "Requester: %s."
+  },
+  "RUN-7": {
+    "break": "thinking is dropped from the history",
+    "file": "internal/llm/anthropic.go",
+    "old": "if b.Native != nil && b.Route == routeAnthropic {",
+    "new": "if b.Kind != Native && b.Native != nil && b.Route == routeAnthropic {"
+  },
+  "RUN-8": {
+    "break": "the footer leaves out the effort",
+    "file": "internal/render/render.go",
+    "old": "model + \" \" + efforts[effort]",
+    "new": "model + \" \""
+  },
+  "RUN-9": {
+    "break": "unfinished runs are not continued",
+    "file": "internal/run/engine.go",
+    "old": "for _, id := range open {\n\t\te.Wake(id)",
+    "new": "for _, id := range open[:0] {\n\t\te.Wake(id)"
+  },
+  "RUN-10": {
+    "break": "a write without a confirmation runs again",
+    "file": "internal/effect/effect.go",
+    "old": "if e.Look == nil {\n\t\treturn s.settle(ctx, e.Key, Uncertain, nil)",
+    "new": "if e.Look == nil {\n\t\treturn s.do(ctx, e)"
+  },
+  "RUN-11": {
+    "break": "the bot posts again without waiting",
+    "file": "internal/run/deliver.go",
+    "old": "if e.Now().Sub(started) > surelyAbsent {",
+    "new": "if e.Now().Sub(started) > 0 {"
+  },
+  "RUN-12": {
+    "break": "the lock is ignored",
+    "file": "internal/db/db.go",
+    "old": "if got {",
+    "new": "if got || !got {"
+  },
+  "RUN-13": {
+    "break": "a failed run ends silently",
+    "file": "internal/run/engine.go",
+    "old": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.store.answered(ctx, j.Run)",
+    "new": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.store.done(ctx, j.Run)"
+  },
+  "RUN-14": {
+    "break": "a run without text posts an empty answer",
+    "file": "internal/run/engine.go",
+    "old": "case last.stop != llm.StopEnd || text == \"\":",
+    "new": "case last.stop != llm.StopEnd:"
+  },
+  "RUN-15": {
+    "break": "cut off text counts as the answer",
+    "file": "internal/run/engine.go",
+    "old": "case last.stop == llm.StopLength:",
+    "new": "case last.stop == llm.StopLength && text == \"\":"
+  },
+  "RUN-16": {
+    "break": "the last step still offers tools",
+    "file": "internal/run/engine.go",
+    "old": "NoTools: j.Steps == e.Limits.Steps-1 || left",
+    "new": "NoTools: left"
+  },
+  "RUN-17": {
+    "break": "there is no limit on parallel runs",
+    "file": "internal/run/engine.go",
+    "old": "make(chan struct{}, c.Limits.Parallel)",
+    "new": "make(chan struct{}, 1000)"
+  }
+}

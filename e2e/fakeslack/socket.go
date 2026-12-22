@@ -191,6 +191,14 @@ func (s *Slack) Redeliver() {
 	}
 }
 
+func (s *Slack) RepeatMention(channel, ts string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	view := s.messageView(s.find(channel, ts), true)
+	view["type"], view["channel"], view["event_ts"] = "app_mention", channel, ts
+	s.sockets.event(channel, view)
+}
+
 func (h *socketHub) event(channel string, event reply) {
 	h.mu.Lock()
 	h.sequence++

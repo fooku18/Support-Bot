@@ -26,10 +26,12 @@ One or two sentences: who uses it and for what.
 - An ID is never reused. Add new ones at the end, whatever the section.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
-- A test proves something only if somebody saw it fail. The reviewer breaks the
-  behaviour and runs `go run ./cmd/check prove ABC-1 "what I broke"`, which runs
-  the tests of `ABC-1`, insists that one fails, and records it in
-  [proofs.json](proofs.json). Changing the test makes the proof stale.
+- A test proves something only if somebody saw it fail. `specs/proofs/ABC.json`
+  holds one break per requirement: the file, the text to replace, the broken text
+  and what that breaks in words. The gate applies each changed one and insists
+  that a test of the requirement fails; `go run ./cmd/check prove ABC-1` shows how.
+- A break changes the behaviour the requirement names, not something it happens
+  to need, and it must compile.
 
 ## Capabilities
 
@@ -37,8 +39,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 
 | Prefix | Spec | Covers | State |
 | --- | --- | --- | --- |
-| RUN | [runs](runs.md) | a request from message to answer, conversations, restart | todo |
-| ACC | [access](access.md) | who may use what, checked at every step | todo |
+| RUN | [runs](runs.md) | a request from message to answer, conversations, restart | done |
+| ACC | [access](access.md) | who may use what, checked at every step | done |
 | SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts | todo |
 | CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | todo |
 | CTX | [context](context.md) | thread context, names, linked messages | todo |
