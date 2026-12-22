@@ -31,6 +31,7 @@ type Processes struct {
 	Made   []box.Spec
 	Caches map[string]bool
 	Broken error
+	Stuck  string
 }
 
 type Process struct {
@@ -80,7 +81,7 @@ func (p *Processes) Create(_ context.Context, s box.Spec) error {
 	}
 	cmd := exec.Command(p.binary, "sandbox")
 	cmd.Env = append([]string{
-		"PATH=" + os.Getenv("PATH"), sandbox.KeyHash + "=" + s.KeyHash(), "SANDBOX_ROOT=" + root, "SANDBOX_LISTEN=127.0.0.1:0", "SANDBOX_CACHE=" + cache, "SANDBOX_DOCKER=off",
+		"PATH=" + os.Getenv("PATH"), sandbox.KeyHash + "=" + s.KeyHash(), "SANDBOX_ROOT=" + root, "SANDBOX_LISTEN=127.0.0.1:0", "SANDBOX_CACHE=" + cache, "SANDBOX_DOCKER=off", "GORACE=atexit_sleep_ms=0",
 	}, p.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	log, err := cmd.StderrPipe()
@@ -124,6 +125,11 @@ func (p *Processes) Look(_ context.Context, name string) (box.Found, error) {
 	one := p.Get(name)
 	if one == nil {
 		return box.Found{Reason: "it does not exist"}, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Stuck != "" {
+		return box.Found{State: box.Starting, Reason: p.Stuck}, nil
 	}
 	select {
 	case <-one.ended:

@@ -68,7 +68,7 @@
   "TOL-12": {
     "break": "values assigned to secret names pass",
     "file": "internal/redact/redact.go",
-    "old": "text = assignments(text)",
+    "old": "text = h.assignments(text)",
     "new": ""
   },
   "TOL-13": {

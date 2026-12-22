@@ -49,7 +49,7 @@ valid, affordable and counted whichever model reads it.
 
 ## Limits
 - **MDL-30** A reply has at most `maxOutputTokens` tokens, 32,000 if the entry does not say. `contextTokens` is 64,000 if not set, and between 8,000 and 1,000,000.
-- **MDL-31** A request holds at most 20 images and PDF documents with 20 MB together, which every provider accepts. In a conversation with more, the oldest files are left out with a note. When the current request alone has more, the bot says that this is more than it can read at once.
+- **MDL-31** A request holds at most 20 images and PDF documents with 20 MB together, which every provider accepts. In a conversation with more, the oldest files are left out with a note, and so are the oldest pictures its tools returned. When the current request alone has more, the bot says that this is more than it can read at once.
 
 ## Dropped
 - Starting a new conversation when the model or its connection changes. The conversation goes on (MDL-5), so nobody has to repeat what they said.

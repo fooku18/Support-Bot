@@ -74,10 +74,10 @@ func said(err error, given string) error {
 		return nil
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return fail(sandbox.NotFound, "%s: not found", given)
-	case errors.Is(err, fs.ErrExist):
-		return fail(sandbox.Exists, "%s exists already", given)
 	case errors.Is(err, syscall.ENOTEMPTY):
 		return fail(sandbox.Refused, "%s is not empty; pass recursive to delete it with its content", given)
+	case errors.Is(err, fs.ErrExist):
+		return fail(sandbox.Exists, "%s exists already", given)
 	case full(err):
 		return err
 	case strings.Contains(err.Error(), "escapes"):

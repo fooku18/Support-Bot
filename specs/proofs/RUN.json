@@ -92,7 +92,7 @@
   "RUN-16": {
     "break": "the last step still offers tools",
     "file": "internal/run/step.go",
-    "old": "NoTools:  j.Steps == e.Limits.Steps-1 || left",
+    "old": "NoTools:  j.Steps == j.limits.Steps-1 || left",
     "new": "NoTools:  left"
   },
   "RUN-17": {

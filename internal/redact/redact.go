@@ -9,7 +9,7 @@ import (
 
 const (
 	Mark    = "[redacted]"
-	keyMark = "[private key withheld]"
+	KeyMark = "[private key withheld]"
 
 	before  = `(^|[^A-Za-z0-9]|\\[nrt]|%[0-9A-Fa-f]{2})`
 	keyKind = `[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----`
@@ -37,38 +37,53 @@ var (
 		`LS0tLS1CRUdJTi[A-Za-z0-9+/=]{20,}`,
 		`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`,
 	}, "|") + `)|(gl(?:pat|dt|rt|rtr|cbt|ptt|ft|soat|agent|oas|imt|ffct)-[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+)*)`)
-	slackHook      = regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}`)
+	slackHook      = regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/)([A-Za-z0-9/_-]{20,})`)
 	scheme         = regexp.MustCompile(`(?i)` + before + `((?:basic|bearer)[ \t]+)([A-Za-z0-9._~+/=-]{8,})`)
 	urlCredentials = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,24}://)(?:([^\s/@:"']*:([^\s/"']+))|([a-z0-9._~%-]{16,}))@`)
+	marker         = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
 	digit          = regexp.MustCompile(`[0-9]`)
 	letter         = regexp.MustCompile(`[A-Za-z]`)
 	mixedCase      = regexp.MustCompile(`.[a-z].*[A-Z]|.[A-Z].*[a-z]`)
 	plainName      = regexp.MustCompile(`^(?:[a-z]+|[0-9]+)(?:[-_.](?:[a-z]+|[0-9]+)){2,}$|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
 )
 
-func Secrets(text string) string {
-	text = withoutHeld(text)
-	text = privateKey.ReplaceAllLiteralString(text, keyMark)
-	text = keyTail.ReplaceAllLiteralString(text, keyMark)
+type hiding struct {
+	held   func(text string) string
+	secret func(secret string) string
+	key    func(key string) string
+}
+
+var plain = hiding{withoutHeld, func(string) string { return Mark }, func(string) string { return KeyMark }}
+
+func Secrets(text string) string { return plain.secrets(text) }
+
+func Mask(text string, mark func(secret string) string) string {
+	return hiding{func(text string) string { return replaceHeld(text, mark) }, mark, mark}.secrets(text)
+}
+
+func (h hiding) secrets(text string) string {
+	text = h.held(text)
+	text = privateKey.ReplaceAllStringFunc(text, h.key)
+	text = keyTail.ReplaceAllStringFunc(text, h.key)
 	text = replace(shapes, text, func(m []string) string {
 		if plainName.MatchString(m[2] + m[3]) {
 			return m[0]
 		}
-		return m[1] + Mark
+		return m[1] + h.secret(m[2]+m[3])
 	})
-	text = slackHook.ReplaceAllString(text, "${1}"+Mark)
-	text = assignments(text)
+	text = replace(slackHook, text, func(m []string) string { return m[1] + h.secret(m[2]) })
+	text = h.assignments(text)
 	text = replace(scheme, text, func(m []string) string {
 		if !looksRandom(m[3]) && !isPair(m[3]) {
 			return m[0]
 		}
-		return m[1] + m[2] + Mark
+		return m[1] + m[2] + h.secret(m[3])
 	})
 	return replace(urlCredentials, text, func(m []string) string {
 		if names(m[3]) && !looksRandom(m[4]) {
 			return m[0]
 		}
-		return m[1] + Mark + "@"
+		return m[1] + h.secret(m[2]+m[4]) + "@"
 	})
 }
 
@@ -79,6 +94,7 @@ func replace(pattern *regexp.Regexp, text string, by func(m []string) string) st
 }
 
 func looksRandom(value string) bool {
+	value = marker.ReplaceAllLiteralString(value, Mark)
 	if len(value) < 8 || strings.ContainsAny(value, " \t\r\n") || plainName.MatchString(value) {
 		return false
 	}

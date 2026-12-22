@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"lumi/internal/access"
+	"lumi/internal/llm"
 	"lumi/internal/schema"
 )
 
@@ -17,6 +18,7 @@ type Spec struct {
 	Description string
 	Input       schema.Schema
 	Writes      bool
+	Changes     bool
 	Public      bool
 	Always      bool
 	Longest     time.Duration
@@ -29,12 +31,14 @@ type Request struct {
 	Call         string
 	Input        json.RawMessage
 	Answer       *Answer
+	Left         time.Duration
 }
 
 type Result struct {
-	Text  string    `json:"text"`
-	Error bool      `json:"error,omitempty"`
-	Ask   *Question `json:"-"`
+	Text   string      `json:"text"`
+	Error  bool        `json:"error,omitempty"`
+	Images []llm.Block `json:"images,omitempty"`
+	Ask    *Question   `json:"-"`
 }
 
 func JSON(v any) (Result, error) {
