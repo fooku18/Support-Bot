@@ -26,8 +26,8 @@ const (
 	perImage      = 1_600
 	perPDF        = 3_000
 	smallResult   = 100
-	mostFiles     = 20
-	mostFileBytes = 20_000_000
+	MostFiles     = 20
+	MostFileBytes = 20_000_000
 )
 
 func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
@@ -142,7 +142,7 @@ func limitFiles(messages []Message) error {
 				continue
 			}
 			files, bytes = files+1, bytes+len(b.Data)
-			if files <= mostFiles && bytes <= mostFileBytes {
+			if files <= MostFiles && bytes <= MostFileBytes {
 				continue
 			}
 			if messages[i].Run == messages[len(messages)-1].Run {

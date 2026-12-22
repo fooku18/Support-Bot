@@ -60,16 +60,21 @@ func (quiet) Working(context.Context, run.Run)            {}
 func (quiet) Calling(context.Context, run.Run, llm.Block) {}
 func (quiet) Ended(context.Context, run.Run)              {}
 
+func bare(_ context.Context, r run.Run, _ settings.Channel) ([]llm.Block, error) {
+	return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
+}
+
 type bench struct {
 	*rig.Rig
-	model  *model
-	tools  []tool.Tool
-	limits run.Limits
-	box    *tool.Toolbox
+	model   *model
+	tools   []tool.Tool
+	limits  run.Limits
+	compose run.Compose
+	box     *tool.Toolbox
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
-	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard}
+	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard, compose: bare}
 }
 
 func (b *bench) engine() (*run.Engine, func()) {
@@ -80,7 +85,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: quiet{},
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel, history []llm.Message) (tool.Offered, error) {
 			if b.box != nil {
 				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, history)

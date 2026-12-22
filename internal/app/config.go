@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"lumi/internal/llm"
+	"lumi/internal/pagereader"
 	"lumi/internal/redact"
 )
 
@@ -18,6 +19,9 @@ type Config struct {
 	Models        string
 	DefaultModel  string
 	Connections   llm.Connections
+	ReaderModel   string
+	ReaderURL     string
+	ReaderKey     string
 	Listen        string
 }
 
@@ -47,6 +51,9 @@ func (c *Config) variables() []variable {
 		{name: "NATIVE_VERTEX_CREDENTIALS", into: &c.Connections.Credentials, secret: true},
 		{name: "NATIVE_VERTEX_PROJECT", into: &c.Connections.Project},
 		{name: "NATIVE_VERTEX_LOCATION", into: &c.Connections.Location},
+		{name: "PAGE_READER_MODEL", into: &c.ReaderModel},
+		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
+		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
 	}
 }
@@ -71,6 +78,9 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 			problems = append(problems, fmt.Errorf("%s is not set (or %s_FILE with the path of a file that holds it)", v.name, v.name))
 		}
 		*v.into = value
+	}
+	if (c.ReaderModel == "") != (c.ReaderKey == "") {
+		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
 	return c, errors.Join(problems...)
 }

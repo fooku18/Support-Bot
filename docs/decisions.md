@@ -78,3 +78,20 @@ tool found later, a shortened history, a deleted file.
 `jsonb` reorders keys, rewrites numbers and refuses a NUL character, which a
 model or a tool can produce. A step that cannot be stored would be repeated for
 ever. Nobody searches inside these columns.
+
+## D10: A page reader with three settings
+
+Claude does not take video, so a second model watches it: a Gemini model behind
+`PAGE_READER_MODEL` and `PAGE_READER_API_KEY`, with `PAGE_READER_BASE_URL` for a
+gateway. It is on when model and key are set, and the server does not start with
+only one of them (D6). They replace the `NATIVE_WEB_FETCH_*` settings, because
+the same model is meant to read web pages.
+
+## D11: PDFs are counted by our own reader
+
+A provider refuses the whole request, and so every later one of the thread, for
+an encrypted PDF or one with too many pages. Both must be known before the file
+is stored. `internal/pdf` reads only the page tree, never content, and bounds
+what it unpacks. A PDF library would add text, fonts and pictures, all of it
+code that parses files from strangers. What the reader gets wrong is caught when
+the provider refuses the request (FIL-18).

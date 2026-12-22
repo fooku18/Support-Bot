@@ -71,6 +71,23 @@ func TestTheBotGreetsOnlyWhereItIsAMember(t *testing.T) {
 	}
 }
 
+func TestThreadWithoutItsFirstMessageIsClosed(t *testing.T) {
+	spec.Covers(t, "ACC-10")
+	r := rig.New(t)
+	root := r.Ask(rig.Colleague, "", "the question").Source
+	s := r.Ask(rig.Requester, root, "hello")
+	if _, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	r.Slack.Delete(rig.Channel, root)
+	r.Clock.Advance(time.Minute)
+	_, during := r.Guard.DuringRun(t.Context(), s)
+	_, post := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"})
+	if !access.IsDenied(during) || !access.IsDenied(post) || len(r.Own(root)) != 1 {
+		t.Fatalf("during a run: %v, before a post: %v, %d posts", during, post, len(r.Own(root)))
+	}
+}
+
 func TestUnknownMembershipIsNoAccess(t *testing.T) {
 	spec.Covers(t, "ACC-7")
 	r := rig.New(t)

@@ -182,7 +182,7 @@
   "MDL-31": {
     "break": "the 21st file of a conversation is sent too",
     "file": "internal/llm/prepare.go",
-    "old": "mostFiles     = 20",
-    "new": "mostFiles     = 200"
+    "old": "MostFiles     = 20",
+    "new": "MostFiles     = 200"
   }
 }

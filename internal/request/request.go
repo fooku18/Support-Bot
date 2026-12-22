@@ -1,0 +1,110 @@
+package request
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"lumi/internal/access"
+	"lumi/internal/db"
+	"lumi/internal/llm"
+	"lumi/internal/run"
+	"lumi/internal/settings"
+	"lumi/internal/slackapi"
+)
+
+type Composer struct {
+	DB       *db.DB
+	Guard    *access.Guard
+	Settings *settings.Store
+	Models   *llm.Catalog
+	People   *slackapi.People
+	Watch    func(ctx context.Context, video []byte, mime string) (string, error)
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+const (
+	threadMissing = "Slack did not give the thread of this request just now, so its earlier messages and all attachments are missing here. If they matter, say so."
+)
+
+func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
+	workspace, err := c.Settings.Workspace(ctx, r.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	slack, err := c.Guard.Slack(ctx, r.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := c.keptFiles(ctx, slack, r.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	after, err := c.readThrough(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
+	text := opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
+	t, err := readThread(ctx, slack, r, after, workspace.BotID)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		c.Log.Warn("thread not read; the request runs without it", "run", r.ID, "error", err)
+		return []llm.Block{{Kind: llm.Text, Text: text + "\n\n" + threadMissing}}, c.remember(ctx, r, false)
+	}
+	if len(t.Messages) > 0 {
+		t.Names = c.People.Names(ctx, slack, r.TeamID, t.Messages)
+		text += "\n\n" + t.text(after)
+	}
+	files, left := c.load(ctx, slack, r, t.files, kept)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	text += left.text()
+	return append([]llm.Block{{Kind: llm.Text, Text: text}}, files...), c.remember(ctx, r, true)
+}
+
+func (c *Composer) remember(ctx context.Context, r run.Run, read bool) error {
+	_, err := c.DB.Exec(ctx, "update runs set thread_read = $2 where id = $1", r.ID, read)
+	return err
+}
+
+func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
+	var ts string
+	err := c.DB.QueryRow(ctx, `select coalesce(max(source_ts), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
+		and exists (select 1 from messages m where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
+	return ts, err
+}
+
+func opening(channel, user string, now time.Time, zone string) string {
+	var b strings.Builder
+	if channel != "" {
+		fmt.Fprintf(&b, "Slack channel: #%s. ", channel)
+	}
+	if strings.HasPrefix(user, "U") || strings.HasPrefix(user, "W") {
+		fmt.Fprintf(&b, "Requester: <@%s>. ", user)
+	}
+	b.WriteString("Current time: " + now.UTC().Format("2006-01-02T15:04Z"))
+	if loc, err := time.LoadLocation(zone); err == nil && zone != "" {
+		fmt.Fprintf(&b, " (%s: %s)", zone, now.In(loc).Format("2006-01-02 15:04"))
+	}
+	b.WriteString(".\n\n")
+	return b.String()
+}
+
+func compact(v any) string {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		panic(err)
+	}
+	return strings.TrimSpace(b.String())
+}

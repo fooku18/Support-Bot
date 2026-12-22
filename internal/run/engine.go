@@ -157,13 +157,13 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.channel, err = e.permitted(ctx, j.subject()); err != nil {
 		return err
 	}
-	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
-		return err
-	}
 	if j.State == stateQueued {
 		if err := e.begin(ctx, j); err != nil {
 			return err
 		}
+	}
+	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
+		return err
 	}
 	j.model = e.Models.Model(j.Model)
 	for {
@@ -200,11 +200,9 @@ func (e *Engine) begin(ctx context.Context, j *job) error {
 	if err != nil {
 		return err
 	}
-	t := turn{Message: llm.Message{Role: llm.User, Blocks: blocks}, run: j.ID}
-	if err := e.store.begin(ctx, j.Run, len(j.turns), t); err != nil {
+	if err := e.store.begin(ctx, j.Run, blocks); err != nil {
 		return err
 	}
-	j.turns = append(j.turns, t)
 	j.State = stateWorking
 	return nil
 }
@@ -240,7 +238,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	}
 	start := e.Now()
 	limited, cancel := context.WithTimeout(ctx, left)
-	reply, err := e.Models.Send(limited, j.model, request)
+	reply, err := e.send(limited, j, request)
 	cancel()
 	j.worked += e.Now().Sub(start)
 	if err != nil {

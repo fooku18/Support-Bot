@@ -31,9 +31,9 @@
   },
   "RUN-6": {
     "break": "the request does not name the requester",
-    "file": "internal/run/compose.go",
-    "old": "Requester: <@%s>.",
-    "new": "Requester: %s."
+    "file": "internal/request/request.go",
+    "old": "\"Requester: <@%s>. \"",
+    "new": "\"Requester: %s. \""
   },
   "RUN-7": {
     "break": "thinking is dropped from the history",

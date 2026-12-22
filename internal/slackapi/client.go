@@ -50,19 +50,23 @@ type User struct {
 }
 
 type Message struct {
-	Type        string            `json:"type"`
-	Subtype     string            `json:"subtype"`
-	TS          string            `json:"ts"`
-	ThreadTS    string            `json:"thread_ts"`
-	User        string            `json:"user"`
-	BotID       string            `json:"bot_id"`
-	AppID       string            `json:"app_id"`
-	Text        string            `json:"text"`
-	Blocks      json.RawMessage   `json:"blocks"`
-	Attachments json.RawMessage   `json:"attachments"`
-	Files       []json.RawMessage `json:"files"`
-	Metadata    Metadata          `json:"metadata"`
+	Type        string                `json:"type"`
+	Subtype     string                `json:"subtype"`
+	TS          string                `json:"ts"`
+	ThreadTS    string                `json:"thread_ts"`
+	User        string                `json:"user"`
+	BotID       string                `json:"bot_id"`
+	AppID       string                `json:"app_id"`
+	Username    string                `json:"username"`
+	BotProfile  struct{ Name string } `json:"bot_profile"`
+	Text        string                `json:"text"`
+	Blocks      json.RawMessage       `json:"blocks"`
+	Attachments json.RawMessage       `json:"attachments"`
+	Files       []File                `json:"files"`
+	Metadata    Metadata              `json:"metadata"`
 }
+
+func (m Message) Deleted() bool { return m.Subtype == "tombstone" }
 
 type Metadata struct {
 	EventType    string          `json:"event_type"`
@@ -150,17 +154,22 @@ func (c *Client) Message(ctx context.Context, channel, thread, ts string) (Messa
 		return Message{}, false, err
 	}
 	for _, m := range out.Messages {
+		if m.TS == thread && m.Deleted() {
+			break
+		}
 		if m.TS == ts {
-			return m, m.Subtype != "tombstone", nil
+			return m, true, nil
 		}
 	}
 	return Message{}, false, nil
 }
 
-func (c *Client) Thread(ctx context.Context, channel, root, oldest string) ([]Message, error) {
-	var all []Message
+const perPage = 200
+
+func (c *Client) Replies(ctx context.Context, channel, root, oldest, latest string, pages int) (all []Message, complete bool, err error) {
+	seen := map[string]bool{}
 	cursor := ""
-	for range 20 {
+	for range pages {
 		var out struct {
 			Messages []Message
 			Next     struct {
@@ -168,14 +177,24 @@ func (c *Client) Thread(ctx context.Context, channel, root, oldest string) ([]Me
 			} `json:"response_metadata"`
 		}
 		if err := c.read(ctx, "conversations.replies", slacktransport.Params{
-			"channel": channel, "ts": root, "oldest": oldest, "limit": 200, "cursor": cursor, "include_all_metadata": true,
+			"channel": channel, "ts": root, "oldest": oldest, "latest": latest, "inclusive": true, "limit": perPage, "cursor": cursor, "include_all_metadata": true,
 		}, &out); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		all = append(all, out.Messages...)
+		for _, m := range out.Messages {
+			if !seen[m.TS] {
+				seen[m.TS] = true
+				all = append(all, m)
+			}
+		}
 		if cursor = out.Next.Cursor; cursor == "" {
-			break
+			return all, true, nil
 		}
 	}
-	return all, nil
+	return all, false, nil
+}
+
+func (c *Client) Thread(ctx context.Context, channel, root, oldest string) ([]Message, error) {
+	all, _, err := c.Replies(ctx, channel, root, oldest, "", 20)
+	return all, err
 }

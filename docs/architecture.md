@@ -31,13 +31,13 @@ enforces it from [boundaries.json](boundaries.json).
 | --- | --- | --- |
 | 8 | `app` | configuration and wiring: the only place that knows every package |
 | 7 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 6 | `coding` | plans, sandboxes, publication |
+| 6 | `coding`, `request` | plans, sandboxes, publication; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `llm` | database, stored settings, usage records and prices, Slack and model clients |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, ... | helpers without state |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, the models and the page reader |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, ... | helpers without state |
 
 ## The four gates
 
@@ -79,6 +79,23 @@ kind and its settings, so neither another one nor another host takes over in the
 middle. The model sees a list of
 names and loads the tools it needs with `search_tools`; which ones are loaded
 follows from the stored conversation, not from a state of its own.
+
+**What the model reads.** `request` builds the user message once, when a run
+begins, and it is stored with its files, so later requests and a restart read
+neither the thread nor a file again:
+
+- The first request of a conversation brings the thread; a later one only what
+  others wrote since the last request that read it.
+- Files are downloaded, checked against what the provider accepts and stored as
+  bytes. A video becomes the page reader's description. A file that is left out
+  is named with the reason.
+- Files deleted in Slack are taken out of the stored conversation first.
+- If the provider refuses the request, `run` asks again with a note in place of
+  the files, and stores the note if that helped.
+
+A stored message changes only through `run.Rewrite`. Claude's thinking after the
+changed place stays stored and is no longer sent, see [A model
+request](#a-model-request).
 
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished

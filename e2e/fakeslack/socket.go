@@ -243,9 +243,11 @@ func (h *socketHub) message(c *Channel, m *Message, subtype string) {
 type Draft struct {
 	User        string
 	BotID       string
+	BotName     string
 	Channel     string
 	Thread      string
 	Text        string
+	Blocks      json.RawMessage
 	Files       []File
 	Attachments json.RawMessage
 }
@@ -254,7 +256,7 @@ func (s *Slack) Send(d Draft) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.channels[d.Channel]
-	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: d.Thread, User: d.User, BotID: d.BotID, Text: d.Text, Attachments: d.Attachments, Reactions: map[string][]string{}, PostedAt: time.Now()}
+	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: d.Thread, User: d.User, BotID: d.BotID, BotName: d.BotName, Text: d.Text, Blocks: d.Blocks, Attachments: d.Attachments, Reactions: map[string][]string{}, PostedAt: time.Now()}
 	for _, f := range d.Files {
 		f.ID, f.User = s.nextID("F"), d.User
 		s.files[f.ID] = &f
