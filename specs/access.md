@@ -10,6 +10,7 @@ which workspaces and channels it serves; Slack decides who is a member.
 - **ACC-4** A deleted request is withdrawn: its run stops, and nothing more is called or posted for it. An edit changes nothing.
 - **ACC-5** A post never relies on a check older than 5 seconds, and a check counts only for the person and message it was made for.
 - **ACC-6** The bot posts only in channels it is a member of.
+- **ACC-10** After the first message of a thread was deleted, nothing more is called or posted in that thread.
 
 ## Failures
 - **ACC-7** When Slack cannot say whether somebody is a member, the bot treats it as unknown: nothing is called or posted, and the check is tried again.

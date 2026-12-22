@@ -1,0 +1,34 @@
+# Files
+
+Somebody attaches a screenshot, a log, a PDF or a screen recording to the
+request or to an earlier message of the thread, and asks about it.
+
+## Behaviour
+- **FIL-1** The model gets the files of the request and of the thread's messages that come with it: UTF-8 text (every `text/*` type, JSON, XML, YAML), PDF, PNG, JPEG and WebP, as uploads and as snippets.
+- **FIL-2** Each file comes with its name, type, size, author and message, marked as untrusted.
+- **FIL-3** A video (MP4, QuickTime, WebM) is watched once by the Gemini model of the page reader. The model gets that description, marked as untrusted and as a model's words, never the video.
+- **FIL-4** A file is loaded once and kept with the conversation. Later requests and a restart need no copy from Slack.
+- **FIL-5** The files of the request go first, then those of the thread's first message, then the newest. The bot's own files are left out.
+- **FIL-6** A file that was deleted in Slack is taken out of the conversation before the next request. The model finds a note in its place.
+- **FIL-7** No request is refused because of a file. The model gets the name, type, size and reason of each file it cannot see, and says so when it matters.
+
+## Failures
+- **FIL-8** Left out, with the reason: other types, files stored outside Slack, empty files, text that is not UTF-8, and images whose content is not of their type.
+- **FIL-9** Files come from `files.slack.com` only. A redirect elsewhere is not followed, so the bot token goes nowhere else, and a download ends at the size Slack named.
+- **FIL-10** An encrypted PDF and one whose pages cannot be read are left out, because the model provider would refuse the whole request, and every later one of the thread.
+- **FIL-11** A video is left out when the page reader is not configured, fails, says nothing or takes more than 90 seconds.
+- **FIL-12** When Slack does not say whether a kept file still exists, it stays, and the next request asks again.
+
+## Limits
+- **FIL-13** The files of one request take at most a third of the model's context, so that the conversation still fits: a token for 3 bytes of text or description, 1,600 for an image, 3,000 for a page of a PDF. A video needs 4,000 free tokens before it is watched.
+- **FIL-14** A conversation holds at most 20 files and 20 MB, because a model request takes 20 images of full size and 32 MB. Files past that need a new thread.
+- **FIL-15** One image has at most 3.5 MB and 8,000 pixels a side, one PDF at most 100 pages: the providers take no more. One video has at most 15 MB, which the reader gets in one request.
+- **FIL-16** Reading a PDF unpacks at most 64 MB, whatever the file claims, and never its pictures or metadata.
+- **FIL-17** The description of a video has at most 12,000 characters.
+
+## Dropped
+- Downloading every file again once a minute during a run, and before each answer and each look at a result. The conversation holds its own copy.
+- Refusing the whole conversation once a file was deleted or changed. Only a deleted file goes; of an edited snippet the conversation keeps the version it was asked about.
+- Leaving out files of people and bots who may not use the bot themselves. Everybody in the channel can open the file, and the text of the same message was read anyway.
+- Hash, revision and installation ID next to each file. The model never used them, and nothing is checked against them any more.
+- Counting files over the whole thread, also after a new conversation started in it. The limit protects one model request, and that holds one conversation.
