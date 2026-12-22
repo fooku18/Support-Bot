@@ -7,13 +7,13 @@ thrown away at any time.
 
 ## Tools
 - SBX-1 (open) A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet, gets those that read. Any other run gets none, and a call from it is refused.
-- SBX-2 (open) `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused.
-- SBX-3 (open) The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
-- SBX-4 (open) No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
-- SBX-5 (open) `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
-- SBX-6 (open) When a command ends, is stopped or runs out of time, every process it started ends too, however it was detached.
+- **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused.
+- **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
+- **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
+- **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
+- **SBX-6** When a command ends, is stopped or runs out of time, every process it started ends too, however it was detached.
 - SBX-7 (open) `verify` runs a check and records the result with the exact state of the files. The same check on the same files is not run again: the model gets the recorded result.
-- SBX-8 (open) `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
+- **SBX-8** `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
 - SBX-9 (open) `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
 - SBX-10 (open) `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address.
 - SBX-11 (open) `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
@@ -21,14 +21,14 @@ thrown away at any time.
 - SBX-13 (open) The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once.
 
 ## Secrets
-- SBX-14 (open) The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.
+- **SBX-14** The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.
 - SBX-15 (open) A secret in a file is shown to the model as `[secret-…]`, the same way each time. An edit of the text around it works, and a write that contains the marker puts the secret back. The model never sees the secret, and `[redacted]` never gets into a file.
 
 ## Keeping the work
 - SBX-16 (open) After every run, and during a long one every five minutes, the changes of every checkout are stored in the database, with new files and deletions.
 - SBX-17 (open) When a sandbox is gone, whatever the reason, the next tool that needs one gets a new one with the checkouts and their changes as last stored. The model is told that it is new and what it lacks.
-- SBX-18 (open) What a sandbox hands back is checked before it is stored or used. Anything but a change of files on the known base is refused: other refs, submodules, links out of the tree, forbidden names, damaged data.
-- SBX-19 (open) A file over 16 MiB, or a repository inside a checkout, is left out, and the model is told. A change over 32 MiB or 10,000 files is not stored, and the model is told that too.
+- **SBX-18** What a sandbox hands back is checked before it is stored or used. Anything but a change of files on the known base is refused: other refs, submodules, links out of the tree, forbidden names, damaged data.
+- **SBX-19** A file over 16 MiB, or a repository inside a checkout, is left out, and the model is told. A change over 32 MiB or 10,000 files is not stored, and the model is told that too.
 
 ## Restart and loss
 - SBX-20 (open) A command goes on while the server restarts. The run gets its result afterwards; it is not run a second time. The same holds for a write to a file.
@@ -40,7 +40,7 @@ thrown away at any time.
 ## Limits
 - SBX-25 (open) A sandbox that was not used for an hour is stored and deleted. The stored changes are kept for 30 days after the last use.
 - SBX-26 (open) At most 5 sandboxes exist (`SANDBOX_MAX`). A new one takes the place of the one that is idle for longest; one with a running request is never taken.
-- SBX-27 (open) A command of `exec` gets 10 minutes, one of `verify` the time the run has left. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
+- **SBX-27** A command of `exec` gets 10 minutes, one of `verify` the time the run has left. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
 - SBX-28 (open) A run that works on code has 150 steps and 60 minutes.
 - SBX-29 (open) When the disk of a sandbox is full, the model reads so. The changes made until then are still stored.
 - SBX-30 (open) Downloaded packages are kept for the next sandbox of the same project, and only for it. One sandbox at a time uses such a cache; it goes after 7 days without use.

@@ -1,0 +1,62 @@
+{
+  "SBX-2": {
+    "break": "the bundle for the sandbox holds the login's branch tip instead of the known base",
+    "file": "internal/coding/depot/depot.go",
+    "old": "b := Base{Branch: branch, Commit: commit}",
+    "new": "b := Base{Branch: branch}"
+  },
+  "SBX-3": {
+    "break": "a write over a file that changed meanwhile replaces it",
+    "file": "internal/sandbox/daemon/files.go",
+    "old": "sum(now) != in.Sum {",
+    "new": "len(now) < 0 {"
+  },
+  "SBX-4": {
+    "break": "the file tools reach the directory of Git",
+    "file": "internal/sandbox/daemon/files.go",
+    "old": "if strings.EqualFold(part, \".git\") {",
+    "new": "if part == \".git/\" {"
+  },
+  "SBX-5": {
+    "break": "a command that failed counts as successful",
+    "file": "internal/sandbox/daemon/supervise.go",
+    "old": "v := verdict{Exit: status.ExitStatus()}",
+    "new": "v := verdict{Exit: 0}"
+  },
+  "SBX-6": {
+    "break": "processes that left the group of the command live on",
+    "file": "internal/sandbox/daemon/supervise.go",
+    "old": "setSubreaper  = 36",
+    "new": "setSubreaper  = 8"
+  },
+  "SBX-8": {
+    "break": "the end of the run stops the processes in the background",
+    "file": "internal/sandbox/daemon/command.go",
+    "old": "return c.name == \"\" && strings.HasPrefix",
+    "new": "return strings.HasPrefix"
+  },
+  "SBX-14": {
+    "break": "any key opens the sandbox",
+    "file": "internal/sandbox/daemon/daemon.go",
+    "old": "return bearer && subtle.ConstantTimeCompare(sum[:], d.keyHash) == 1",
+    "new": "return bearer || subtle.ConstantTimeCompare(sum[:], d.keyHash) == 1"
+  },
+  "SBX-18": {
+    "break": "links out of the project are taken",
+    "file": "internal/coding/depot/check.go",
+    "old": "for _, i := range links {",
+    "new": "for _, i := range links[:0] {"
+  },
+  "SBX-19": {
+    "break": "a file of any size is taken",
+    "file": "internal/coding/depot/check.go",
+    "old": "if n > LargestFile {",
+    "new": "if n > 64*LargestFile {"
+  },
+  "SBX-27": {
+    "break": "the output of a command is kept without a bound",
+    "file": "internal/sandbox/daemon/command.go",
+    "old": "extra > keptOutput {",
+    "new": "extra > keptOutput<<10 {"
+  }
+}

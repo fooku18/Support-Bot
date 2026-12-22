@@ -1,0 +1,139 @@
+//go:build linux
+
+package depot_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"lumi/e2e/fakegit"
+	"lumi/internal/coding/depot"
+	"lumi/internal/spec"
+)
+
+func login(context.Context) (string, string, error) { return fakegit.User, fakegit.Password, nil }
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheServerClonesWithItsLogin(t *testing.T) {
+	spec.Covers(t, "SBX-2")
+	git := fakegit.New(t)
+	first := git.Project("group/app", map[string]string{"a.txt": "one"})
+	d := &depot.Depot{Dir: t.TempDir()}
+	remote := depot.Remote{URL: git.Address("group/app"), Login: login}
+	base, err := d.Clone(t.Context(), remote, "main")
+	must(t, err)
+	if base.Commit != first || base.Branch != "main" {
+		t.Fatalf("got %+v, want %s", base, first)
+	}
+	open, drop, err := d.Bundle(t.Context(), base)
+	must(t, err)
+	defer drop()
+	r, err := open()
+	must(t, err)
+	raw, _ := io.ReadAll(r)
+	r.Close()
+	if !strings.HasPrefix(string(raw), "# v2 git bundle\n"+first+" refs/lumi/base\n") || strings.Contains(string(raw), fakegit.Password) {
+		t.Errorf("the bundle starts with %q", raw[:min(len(raw), 120)])
+	}
+	if out, _ := exec.Command("grep", "-rl", "Authorization", d.Dir).Output(); len(out) > 0 {
+		t.Errorf("the login is stored in %s", out)
+	}
+	second := git.Commit("group/app", "main", map[string]string{"a.txt": "two"})
+	lost := &depot.Depot{Dir: t.TempDir()}
+	if again, err := lost.Again(t.Context(), remote, "main", first); err != nil || again.Commit != first {
+		t.Errorf("after the disk was lost the base is %+v, %v", again, err)
+	}
+	if now, err := d.Clone(t.Context(), remote, "main"); err != nil || now.Commit != second {
+		t.Errorf("a later clone gives %+v, %v", now, err)
+	}
+	if _, err := d.Clone(t.Context(), remote, "none"); err == nil || !strings.Contains(err.Error(), `there is no branch "none"`) {
+		t.Errorf("a missing branch gives %v", err)
+	}
+	git.Refuse(true)
+	if _, err := d.Clone(t.Context(), remote, "main"); err == nil || strings.Contains(err.Error(), fakegit.Password) {
+		t.Errorf("a refused login gives %v", err)
+	}
+}
+
+type forge struct {
+	t      *testing.T
+	git    *fakegit.Server
+	depot  *depot.Depot
+	base   depot.Base
+	remote depot.Remote
+}
+
+func (f *forge) check(build string) (*depot.Work, error) {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	commit := f.git.Run(dir, "git clone -q http://"+fakegit.User+":"+fakegit.Password+"@"+strings.TrimPrefix(f.remote.URL, "http://")+" . ; base=$(git rev-parse HEAD)\n"+build+`
+if [ -z "$commit" ]; then git add -A; commit=$(git commit-tree $(git write-tree) -p $base -m work); fi
+ref=${ref:-refs/lumi/work}
+git update-ref $ref $commit
+if [ -z "$raw" ]; then
+(printf '# v2 git bundle\n-%s \n%s %s\n\n' $base $commit $ref; printf '%s\n^%s\n' $commit $base | git pack-objects --revs --stdout -q) > ../work.bundle
+fi
+echo $commit`)
+	commit = commit[strings.LastIndex(commit, "\n")+1:]
+	bundle, err := os.ReadFile(filepath.Join(dir, "..", "work.bundle"))
+	must(f.t, err)
+	os.Remove(filepath.Join(dir, "..", "work.bundle"))
+	w, err := f.depot.Check(f.t.Context(), f.base, bundle, commit)
+	if err == nil {
+		f.t.Cleanup(func() { w.Close() })
+	}
+	return w, err
+}
+
+func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
+	spec.Covers(t, "SBX-18", "SBX-19")
+	git := fakegit.New(t)
+	git.Project("group/app", map[string]string{"a.txt": "one", "dir/b.txt": "two", "old": "x"})
+	f := &forge{t: t, git: git, depot: &depot.Depot{Dir: t.TempDir()}, remote: depot.Remote{URL: git.Address("group/app"), Login: login}}
+	var err error
+	f.base, err = f.depot.Clone(t.Context(), f.remote, "main")
+	must(t, err)
+	w, err := f.check("echo two > a.txt; rm old; echo new > 'dir/ü n.sh'; chmod +x dir/*.sh; ln -s ../a.txt dir/link")
+	must(t, err)
+	got := ""
+	for _, c := range w.Changes {
+		got += fmt.Sprintf("%s %s %s\n", c.Kind, c.Mode, c.Path)
+	}
+	if want := "changed 100644 a.txt\nadded 120000 dir/link\nadded 100755 dir/ü n.sh\ndeleted 000000 old\n"; got != want {
+		t.Errorf("the change is\n%swant\n%s", got, want)
+	}
+	if out, err := exec.Command("git", "--git-dir="+w.Dir, "show", w.Commit+":a.txt").Output(); err != nil || string(out) != "two\n" {
+		t.Errorf("the work holds %q, %v", out, err)
+	}
+	for name, c := range map[string]struct{ build, reason string }{
+		"absolute link":     {"ln -s /etc/passwd dir/link", "leads out of the project"},
+		"link upwards":      {"ln -s ../../x dir/link", "leads out of the project"},
+		"link into git":     {"ln -s ../.git/config dir/link", "leads out of the project"},
+		"submodule":         {"git init -q sub; git -C sub commit -q --allow-empty -m x; git add sub 2>/dev/null", "a submodule"},
+		"git directory":     {`blob=$(echo hook | git hash-object -w --stdin); git config core.protectHFS false; tree=$(printf '100644 blob %s\tconfig\n' $blob | git mktree); all=$(printf '040000 tree %s\t.GIT\n' $tree | git mktree); commit=$(git commit-tree $all -p $base -m work)`, "not allowed"},
+		"newline in a name": {`echo x > $'a\nb'`, "control characters"},
+		"another base":      {"git commit -q --allow-empty -m between; git add -A; commit=$(git commit-tree HEAD^{tree} -p HEAD -m work)", "not one step on the known base"},
+		"another ref":       {"echo x > y; ref=refs/heads/main2", "more than one change"},
+		"huge file":         {"head -c 17000000 /dev/zero > zero", "zero has 16 MiB"},
+		"many files":        {"mkdir many; cd many; seq 10001 | xargs touch; cd ..", "10001 files"},
+		"cut data":          {`raw=1; echo x > y; git add -A; commit=$(git commit-tree $(git write-tree) -p $base -m work); (printf '# v2 git bundle\n-%s \n%s refs/lumi/work\n\n' $base $commit; printf '%s\n^%s\n' $commit $base | git pack-objects --revs --stdout -q | head -c 80) > ../work.bundle`, "damaged"},
+	} {
+		_, err := f.check(c.build)
+		if no, ok := errors.AsType[*depot.Refused](err); !ok || !strings.Contains(no.Reason, c.reason) {
+			t.Errorf("%s: got %v, want %q", name, err, c.reason)
+		}
+	}
+}

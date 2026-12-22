@@ -12,7 +12,7 @@
       "internal/slacktransport",
       "internal/render"
     ],
-    ["internal/db/...", "internal/slackapi/...", "internal/llm/...", "internal/pagereader"],
+    ["internal/db/...", "internal/slackapi/...", "internal/llm/...", "internal/pagereader", "internal/sandbox/..."],
     ["internal/settings/...", "internal/usage"],
     ["internal/access", "internal/effect"],
     ["internal/tool"],

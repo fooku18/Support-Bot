@@ -18,6 +18,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/mitm"
 	"lumi/e2e/patience"
+	"lumi/e2e/program"
 	"lumi/e2e/rig"
 	"lumi/internal/db"
 	"lumi/internal/db/dbtest"
@@ -27,36 +28,6 @@ import (
 )
 
 const encryptionKey = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
-
-var (
-	build  sync.Once
-	binary string
-	broken error
-)
-
-func compile() (string, error) {
-	build.Do(func() {
-		dir, err := os.MkdirTemp("", "lumi-e2e-")
-		if err != nil {
-			broken = err
-			return
-		}
-		binary = filepath.Join(dir, "lumi")
-		out, err := exec.Command("go", buildArgs(binary)...).CombinedOutput()
-		if err != nil {
-			broken = fmt.Errorf("build: %w\n%s", err, out)
-		}
-	})
-	return binary, broken
-}
-
-func buildArgs(binary string) []string {
-	args := []string{"build", "-ldflags=-w", "-o", binary}
-	if os.Getenv("LUMI_E2E_RACE") != "off" {
-		args = append(args, "-race")
-	}
-	return append(args, "lumi/cmd/lumi")
-}
 
 type World struct {
 	T        testing.TB
@@ -98,10 +69,7 @@ func (s *safeBuffer) String() string {
 
 func New(t testing.TB) *World {
 	t.Helper()
-	bin, err := compile()
-	if err != nil {
-		t.Fatal(err)
-	}
+	bin := program.Build(t)
 	proxy, err := mitm.Start("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
