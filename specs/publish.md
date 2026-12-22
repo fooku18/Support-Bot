@@ -1,0 +1,60 @@
+# Publishing
+
+How a change from the [sandbox](sandbox.md) becomes a merge request. A thread has one
+merge request for each project of its confirmed [plan](plans.md): "its" merge request
+below. The bot works on that one only and never merges it.
+
+## The merge request
+- **PUB-1** `publish` commits the files of a checkout as they stand, pushes them to a branch of the thread and opens a merge request into the branch the checkout was cloned from. Published again, in the same request or a later one, the change is one more commit and the same merge request is updated. With nothing changed, no commit is added.
+- **PUB-2** The commit holds exactly the files the server checked (SBX-18). The server makes it from its own copy, in the name of the user the access token belongs to. Commits made inside the sandbox do not show up.
+- **PUB-3** Only a project of the confirmed plan is published, and only if the plan says so: a plan for the sandbox alone publishes nothing. The target is always the branch the plan showed.
+- **PUB-4** The branch is `support-agent/` and 16 digits that belong to the thread. The commit has the title of the merge request and a line `[task:<id>] run-<n> tree:<tree>`. The title is the first line the model gives, without a draft mark, at most 120 characters. The merge request is ready for review, and stays a draft if a person made it one.
+- **PUB-5** Before each write to GitLab the bot asks again: may the requester still use it in this channel, does the channel still have this GitLab connection, does the project still exist for it? If not, nothing more is written, also after a wait.
+- **PUB-6** No secret gets into a branch name, title, description, commit message, log line or error. Secrets are replaced in everything the model wrote, also in the commands it ran.
+
+## The description
+- **PUB-7** The bot writes one marked section of the description. What a person writes around it stays, and so does a title a person changed. Nothing the model writes can end the section early or start another one. If somebody doubled or broke the markers, nothing is updated and the model reads why.
+- **PUB-8** If a person saves the merge request while it is being updated, their text is not lost: GitLab refuses the update, and the bot reads and writes once more. This needs GitLab 19.7.
+- **PUB-9** The section says what changed and why, shows up to four pictures and videos from the sandbox under their captions, and names the run, the commit and the tree.
+- **PUB-10** **How I verified** lists every check the thread ran on the project with its last result, and, if it also ran before the change, the result from then. It says when files were changed after the check. A check that the plan names and nobody ran is listed as not run. Failures come first.
+- **PUB-11** **Changes beyond the plan** lists each changed file that no confirmed plan of the thread names, and each file the plan names that was not changed, with the reason the model gives or "no reason given". Lockfiles, minified files and source maps do not count.
+- **PUB-12** A check that failed when it last ran holds the publication back until it passes. It does not when it failed before the change too, or when the model says why it fails without the change; the merge request shows that. No check has to be run again only because a file changed since.
+
+## What the thread learns
+- **PUB-13** After a publication the model knows, and is asked to report, the number, the address and the target of the merge request, what was not verified, and which projects of the plan have no merge request yet.
+- **PUB-14** If the change conflicts with what is on the target branch by now, the merge request is opened all the same, and the model reads which files conflict, because a person has to resolve that.
+- **PUB-15** A run that published and then ends without an answer says so in its notice, with a link to the merge request. If it is not known whether the change arrived, the notice says that.
+
+## When others changed something
+- **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there.
+- **PUB-17** If the merge request was merged, closed, deleted or given another target, or its branch was deleted, nothing is published, and the model reads what a person has to decide.
+- **PUB-18** A project that was renamed or moved is found again, and published where it is now.
+- **PUB-19** If the target branch is gone, nothing is pushed.
+- **PUB-20** When GitLab refuses the push or the merge request, because of a protected branch or a push rule for example, the model reads GitLab's reason. If the branch had already been pushed, it reads that too.
+
+## Interruptions
+- **PUB-21** After a crash or restart at any moment of a publication, the same run finishes it. In the end there is one branch with one commit for it and one merge request. What reached GitLab is asked there, before anything is sent again.
+- **PUB-22** When GitLab does not answer a write, the bot looks whether it took effect. If that cannot be told, it says so and claims neither, and the next `publish` looks first.
+
+## Closing
+- **PUB-23** `close_merge_request` and `reopen_merge_request` change the merge requests of the thread when somebody there asks for it: one, or all. Any other merge request is refused. One that a person closed is left for a person to reopen, and a merged one stays as it is.
+
+## Rights
+- **PUB-24** The access token needs the scope `api` and at least the role Developer in the project. If something is missing, the model reads what. A project of the confirmed plan that was archived meanwhile is named as such.
+
+## Limits
+- **PUB-25** The effort depends on the change, not on the size of the project: only new files, folders and the commit are sent.
+- **PUB-26** The description takes 8,000 characters from the model, 8,000 of checks and 4,000 of files beyond the plan; what is left out is counted. A caption has 80 characters.
+
+## Dropped
+- Holding a publication back until every check ran again on exactly the final files, and `replaces`, which retired an older record. After an edit of one line whole suites ran again, for up to 20 minutes, and found nothing the pipeline would not find. The merge request now says what was checked and when, and the pipeline checks the rest.
+- Holding it back when a command failed in `exec`. Such a command is no check, and people wondered which one was meant.
+- Refusing twice to publish until each file beyond the plan has a reason. The merge request shows "no reason given", and the model is asked to add it.
+- A journal of the steps of a publication, with an uncertain state that only an operator could end. GitLab knows what arrived. The bot asks there and goes on.
+- Refusing every later publication in a thread after an uncertain one, for the same reason.
+- "Verified publication" below the answer. The answer names the merge request.
+- Labels **Before** and **After** set by the server. The caption is the model's.
+- The invisible publication ID in the description. It connected the description with the journal.
+- Opening the merge request as a draft that the pipeline watch marks as ready (`CODING_MR_DRAFT`), and asking reviewers then. This belongs to [the pipeline watch](pipeline-watch.md), because without it nobody would end the draft.
+- `CODING_PUBLISH`. A bot that can change code can publish it; a plan can still ask for the sandbox alone.
+- Continuing merge requests that the TypeScript version opened. Its record of them is not taken over; a new thread opens a new one.
