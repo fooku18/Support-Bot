@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"lumi/internal/llm"
 )
 
 type Config struct {
@@ -13,8 +15,7 @@ type Config struct {
 	SlackAppToken string
 	Models        string
 	DefaultModel  string
-	AnthropicURL  string
-	AnthropicKey  string
+	Connections   llm.Connections
 	Listen        string
 }
 
@@ -32,8 +33,17 @@ func (c *Config) variables() []variable {
 		{name: "SLACK_APP_TOKEN", into: &c.SlackAppToken},
 		{name: "MODEL_CATALOG", into: &c.Models, required: true},
 		{name: "MODEL_DEFAULT_KEY", into: &c.DefaultModel, required: true},
-		{name: "ANTHROPIC_BASE_URL", into: &c.AnthropicURL, fallback: "https://api.anthropic.com"},
-		{name: "ANTHROPIC_API_KEY", into: &c.AnthropicKey},
+		{name: "NATIVE_ANTHROPIC_BASE_URL", into: &c.Connections.Anthropic.URL},
+		{name: "NATIVE_ANTHROPIC_AUTH_MODE", into: &c.Connections.Anthropic.Auth},
+		{name: "NATIVE_ANTHROPIC_API_KEY", into: &c.Connections.Anthropic.Key},
+		{name: "NATIVE_OPENAI_BASE_URL", into: &c.Connections.OpenAI.URL},
+		{name: "NATIVE_OPENAI_API_KEY", into: &c.Connections.OpenAI.Key},
+		{name: "NATIVE_VERTEX_BASE_URL", into: &c.Connections.Vertex.URL},
+		{name: "NATIVE_VERTEX_AUTH_MODE", into: &c.Connections.Vertex.Auth},
+		{name: "NATIVE_VERTEX_API_KEY", into: &c.Connections.Vertex.Key},
+		{name: "NATIVE_VERTEX_CREDENTIALS", into: &c.Connections.Credentials},
+		{name: "NATIVE_VERTEX_PROJECT", into: &c.Connections.Project},
+		{name: "NATIVE_VERTEX_LOCATION", into: &c.Connections.Location},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
 	}
 }

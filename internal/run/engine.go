@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"lumi/internal/access"
@@ -110,11 +111,16 @@ type job struct {
 	channel settings.Channel
 	model   llm.Model
 	turns   []turn
+	cut     int
 }
 
 func (j *job) messages() []llm.Message {
 	out := make([]llm.Message, 0, len(j.turns))
 	for _, t := range j.turns {
+		if slices.ContainsFunc(j.turns, func(o turn) bool { return o.run == t.run && o.stop == llm.StopRefuse }) {
+			continue
+		}
+		t.Run = t.run
 		out = append(out, t.Message)
 	}
 	return out
@@ -215,6 +221,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		System:  instructions(e.Limits, j.channel.Instructions),
 		NoTools: j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
 		Effort:  j.Effort,
+		For:     llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
 	}
 	request.Messages = j.messages()
 	offered, err := e.Offer(ctx, j.Run, j.channel, request.Messages)
@@ -223,6 +230,9 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	}
 	for _, t := range offered {
 		request.Tools = append(request.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
+	}
+	if j.turns[len(j.turns)-1].Role == llm.User {
+		request.Messages = append(request.Messages, j.notes(request.NoTools)...)
 	}
 	if _, err := e.permitted(ctx, j.subject()); err != nil {
 		return err
@@ -236,6 +246,9 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return e.stop(ctx, j, noticeTime)
 		}
+		if errors.Is(err, llm.ErrTooLong) {
+			return e.stop(ctx, j, noticeTooLong)
+		}
 		return err
 	}
 	j.Steps++
@@ -244,13 +257,23 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	if len(calls(t)) == 0 && t.stop == llm.StopCalls {
 		t.stop = llm.StopEnd
 	}
+	if t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < e.Limits.Steps {
+		j.cut++
+		return nil
+	}
+	if t.stop == llm.StopRefuse {
+		t.Blocks = []llm.Block{}
+		if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
+			return err
+		}
+	}
 	if len(t.Blocks) == 0 || (len(calls(t)) > 0 && t.stop != llm.StopCalls) {
 		return e.conclude(ctx, j, t)
 	}
 	if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
 		return err
 	}
-	j.turns = append(j.turns, t)
+	j.turns, j.cut = append(j.turns, t), 0
 	return nil
 }
 

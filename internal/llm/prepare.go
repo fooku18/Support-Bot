@@ -34,8 +34,8 @@ func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
 	for _, s := range r.System {
 		limit -= len(s) / bytesPerToken
 	}
-	var err error
-	r.Messages, err = shorten(answered(messages), limit)
+	messages, err := shorten(messages, limit)
+	r.Messages = answered(messages)
 	return r, own, err
 }
 
@@ -66,38 +66,36 @@ func readable(m Model, r Request, neutral bool) ([]Message, bool) {
 
 func answered(messages []Message) []Message {
 	out := make([]Message, 0, len(messages))
-	for i, m := range messages {
-		out = append(out, m)
-		if m.Role != Assistant {
-			continue
-		}
-		known := map[string]Block{}
-		var others []Block
-		if i+1 < len(messages) {
-			for _, b := range messages[i+1].Blocks {
-				if b.Kind == Result {
-					known[b.ID] = b
-				} else {
-					others = append(others, b)
-				}
+	var calls []Block
+	run := ""
+	for _, m := range append(messages, Message{}) {
+		given := map[string]Block{}
+		var results, others []Block
+		for _, b := range m.Blocks {
+			if b.Kind == Result {
+				given[b.ID] = b
+			} else {
+				others = append(others, b)
 			}
 		}
-		var results []Block
-		lost := false
-		for _, call := range m.Blocks {
-			if call.Kind != Call {
-				continue
-			}
-			result, ok := known[call.ID]
+		for _, call := range calls {
+			result, ok := given[call.ID]
 			if !ok {
-				result, lost = Block{Kind: Result, ID: call.ID, Name: call.Name, Text: resultUnknown, Error: true}, true
+				result = Block{Kind: Result, ID: call.ID, Name: call.Name, Text: resultUnknown, Error: true}
 			}
 			results = append(results, result)
 		}
-		if lost && len(known) > 0 {
-			messages[i+1].Blocks = append(results, others...)
-		} else if lost {
-			out = append(out, Message{Role: User, Blocks: results, Run: m.Run})
+		if len(calls) > 0 && len(given) == 0 {
+			out, results = append(out, Message{Role: User, Blocks: results, Run: run}), nil
+		}
+		if m.Blocks = append(results, others...); len(m.Blocks) > 0 {
+			out = append(out, m)
+		}
+		calls, run = nil, m.Run
+		for _, b := range others {
+			if b.Kind == Call {
+				calls = append(calls, b)
+			}
 		}
 	}
 	return out

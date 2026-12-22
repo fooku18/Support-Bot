@@ -12,7 +12,7 @@
       "internal/render"
     ],
     ["internal/db/...", "internal/slackapi/...", "internal/llm/..."],
-    ["internal/settings/..."],
+    ["internal/settings/...", "internal/usage"],
     ["internal/access", "internal/effect"],
     ["internal/tool"],
     ["internal/integrations/...", "internal/codemode", "internal/mcp"],
