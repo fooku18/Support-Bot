@@ -46,7 +46,7 @@ func (a Account) Actor() string {
 	return a.Name
 }
 
-var name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var allowed = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func invalid(format string, args ...any) error {
 	return &settings.Invalid{Text: fmt.Sprintf(format, args...)}
@@ -57,7 +57,7 @@ func conflict(format string, args ...any) error {
 }
 
 func checkName(given string) error {
-	if !name.MatchString(given) {
+	if !allowed.MatchString(given) {
 		return invalid("A name has 1 to 64 letters, digits, dots, hyphens or underscores and starts with a letter or digit.")
 	}
 	return nil

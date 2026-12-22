@@ -127,3 +127,9 @@ script.
 
 Lost: the server must be allowed to start itself, which a container is. On other
 systems than Linux the memory of that process has no limit.
+
+## D30: `golang.org/x/crypto` for scrypt
+
+The passwords of the TypeScript version are scrypt hashes, and people keep them
+when their accounts move. Go's standard library has PBKDF2 but no scrypt. A
+second hash next to it would mean two ways to check a password for good.

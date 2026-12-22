@@ -18,8 +18,7 @@ const (
 
 type Session struct {
 	Account
-	Key    []byte `db:"key"`
-	Notice string `db:"notice"`
+	Key []byte `db:"key"`
 }
 
 func (s *Store) SignIn(ctx context.Context, name, password string) (string, error) {
@@ -58,12 +57,7 @@ func (s *Store) begin(ctx context.Context, name, hash, action string) (string, e
 }
 
 func (s *Store) Session(ctx context.Context, token string) (Session, error) {
-	return db.One[Session](ctx, s.db, "select "+columns+", s.id as key, s.notice from sessions s join accounts a on a.id = s.account_id where s.id = $1 and s.expires_at > now() and not a.disabled", digest(token))
-}
-
-func (s *Store) Notify(ctx context.Context, in Session, notice string) error {
-	_, err := s.db.Exec(ctx, "update sessions set notice = $2 where id = $1", in.Key, notice)
-	return err
+	return db.One[Session](ctx, s.db, "select "+columns+", s.id as key from sessions s join accounts a on a.id = s.account_id where s.id = $1 and s.expires_at > now() and not a.disabled", digest(token))
 }
 
 func (s *Store) SignOut(ctx context.Context, in Session, everywhere bool) error {

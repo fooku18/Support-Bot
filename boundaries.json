@@ -15,7 +15,7 @@
     ],
     ["internal/db/...", "internal/slackapi/...", "internal/gitlabapi/...", "internal/llm/...", "internal/mcp", "internal/pagereader"],
     ["internal/settings/...", "internal/usage"],
-    ["internal/access", "internal/effect"],
+    ["internal/access", "internal/accounts", "internal/effect"],
     ["internal/tool"],
     ["internal/integrations/...", "internal/codemode"],
     ["internal/run/..."],

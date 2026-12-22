@@ -11,7 +11,6 @@ create table accounts (
 create table sessions (
   id bytea primary key,
   account_id bigint not null references accounts on delete cascade,
-  notice text not null default '',
   expires_at timestamptz not null
 );
 create index sessions_by_account on sessions (account_id);

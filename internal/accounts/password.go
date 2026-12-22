@@ -105,22 +105,26 @@ func (s *Store) check(ctx context.Context, name, password string) (hash string, 
 	if err != nil {
 		return "", err
 	}
-	var usable bool
-	err = s.db.QueryRow(ctx, "select password, password <> '' and not disabled from accounts where name = $1", name).Scan(&hash, &usable)
-	exists := !errors.Is(err, db.ErrNotFound)
-	if err != nil && exists {
+	hash, err = nobodys()
+	if err != nil {
 		return "", err
 	}
-	if !usable {
-		if hash, err = nobodys(); err != nil {
-			return "", err
-		}
+	a, err := db.One[struct {
+		Password string
+		Usable   bool
+	}](ctx, s.db, "select password, password <> '' and not disabled as usable from accounts where name = $1", strings.ToValidUTF8(strings.ReplaceAll(name, "\x00", " "), " "))
+	known := !errors.Is(err, db.ErrNotFound)
+	if err != nil && known {
+		return "", err
 	}
-	if fits(password, hash) && usable {
+	if a.Usable {
+		hash = a.Password
+	}
+	if fits(password, hash) && a.Usable {
 		succeeded()
 		return hash, nil
 	}
-	if exists {
+	if known {
 		action := map[bool]string{true: "admin.login.locked", false: "admin.login.failed"}[last]
 		if err := s.db.Tx(ctx, func(tx pgx.Tx) error { return settings.Record(ctx, tx, "anonymous", action, name, nil) }); err != nil {
 			return "", err
