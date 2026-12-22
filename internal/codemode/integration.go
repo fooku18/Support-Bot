@@ -31,7 +31,7 @@ const (
 
 func Integration(log *slog.Logger) tool.Integration {
 	return tool.Integration{
-		Kind:    settings.Kind{Name: "codeMode", Title: "Code Mode"},
+		Kind:    settings.Kind{Name: "codeMode", Title: "Code Mode", Ask: "Can you compare these tool results?"},
 		Combine: func(reads tool.Reads) tool.Tool { return script(log, reads) },
 	}
 }
