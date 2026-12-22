@@ -209,12 +209,12 @@ func (o *oaiReader) event(data []byte) error {
 
 func oaiFailure(p problem) *Failure {
 	f := &Failure{Reason: p.detail(), Retry: true}
-	switch code, _ := p.Error.Code.(string); code {
-	case "rate_limit_exceeded":
+	switch code, _ := p.Error.Code.(string); {
+	case code == "rate_limit_exceeded":
 		f.Status = http.StatusTooManyRequests
-	case "server_is_overloaded", "slow_down":
+	case code == "server_is_overloaded", code == "slow_down":
 		f.Status = http.StatusServiceUnavailable
-	case "insufficient_quota", "invalid_prompt", "context_length_exceeded", "invalid_request_error":
+	case code == "insufficient_quota", code == "invalid_prompt", code == "context_length_exceeded", code == "invalid_request_error", strings.Contains(code, "image"), strings.Contains(code, "file"):
 		f.Status, f.Retry = http.StatusBadRequest, false
 	}
 	return f

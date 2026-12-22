@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,6 +22,7 @@ type Schema struct {
 	values      []string
 	pattern     *regexp.Regexp
 	low, high   *float64
+	free        bool
 }
 
 type Field struct {
@@ -42,6 +44,10 @@ func Int(description string) Schema { return Schema{kind: "integer", description
 func Number(description string) Schema { return Schema{kind: "number", description: description} }
 
 func Bool(description string) Schema { return Schema{kind: "boolean", description: description} }
+
+func Free(description string) Schema {
+	return Schema{kind: "object", description: description, free: true}
+}
 
 func List(description string, item Schema) Schema {
 	return Schema{kind: "array", description: description, item: &item}
@@ -88,7 +94,9 @@ func (s Schema) MarshalJSON() ([]byte, error) {
 	if s.item != nil {
 		put("items", *s.item)
 	}
-	if s.kind == "object" {
+	if s.free {
+		put("additionalProperties", true)
+	} else if s.kind == "object" {
 		var props bytes.Buffer
 		required := []string{}
 		for i, f := range s.fields {
@@ -109,6 +117,51 @@ func (s Schema) MarshalJSON() ([]byte, error) {
 		put("additionalProperties", false)
 	}
 	return append(append([]byte{'{'}, b.Bytes()...), '}'), nil
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+func (s Schema) TypeScript() string {
+	switch s.kind {
+	case "object":
+		if s.free {
+			return "Record<string, unknown>"
+		}
+		if len(s.fields) == 0 {
+			return "{}"
+		}
+		fields := make([]string, len(s.fields))
+		for i, f := range s.fields {
+			name := f.name
+			if !identifier.MatchString(name) {
+				name = strconv.Quote(name)
+			}
+			if f.optional {
+				name += "?"
+			}
+			fields[i] = name + ": " + f.schema.TypeScript()
+		}
+		return "{ " + strings.Join(fields, "; ") + " }"
+	case "array":
+		if s.item.values != nil {
+			return "Array<" + s.item.TypeScript() + ">"
+		}
+		return s.item.TypeScript() + "[]"
+	case "string":
+		if s.values == nil {
+			return "string"
+		}
+		values := make([]string, len(s.values))
+		for i, v := range s.values {
+			values[i] = strconv.Quote(v)
+		}
+		return strings.Join(values, " | ")
+	case "integer", "number":
+		return "number"
+	case "boolean":
+		return "boolean"
+	}
+	return "unknown"
 }
 
 func marshal(v any) ([]byte, error) {
@@ -137,6 +190,9 @@ func (s Schema) check(at string, v any) error {
 		m, ok := v.(map[string]any)
 		if !ok {
 			return wrong()
+		}
+		if s.free {
+			return nil
 		}
 		for _, f := range s.fields {
 			value, ok := m[f.name]

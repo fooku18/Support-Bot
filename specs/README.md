@@ -47,19 +47,20 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | FIL | [files](files.md) | attachments for the model | done |
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | done |
+| SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
 | SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | data done; accounts, UI and API todo |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
 | REP | [replies](replies.md) | messages without a mention | todo |
-| GLB | [gitlab](gitlab.md) | GitLab reads | todo |
-| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | todo |
-| DDG | [datadog](datadog.md) | Datadog reads | todo |
-| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | todo |
-| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | todo |
-| OPT | [optimizely](optimizely.md) | Optimizely reads | todo |
+| GLB | [gitlab](gitlab.md) | GitLab reads | done |
+| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
+| DDG | [datadog](datadog.md) | Datadog reads | done |
+| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | done |
+| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
+| OPT | [optimizely](optimizely.md) | Optimizely reads | done |
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
-| JSM | [code-mode](code-mode.md) | scripts over read tools | todo |
+| JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |

@@ -71,11 +71,11 @@ func (e *Engine) think(ctx context.Context, j *job, r llm.Request) (llm.Reply, e
 			continue
 		}
 		reply, err := e.Models.Send(ctx, j.model, r)
-		if ctx.Err() != nil {
-			return llm.Reply{}, err
+		if ctx.Err() == nil && refused(err) {
+			continue
 		}
 		if err != nil {
-			continue
+			return llm.Reply{}, err
 		}
 		e.Log.Warn("the provider accepts the conversation only without its files", "run", j.ID, "all", all, "reason", first)
 		if err := Rewrite(ctx, e.DB, j.ConversationID, fileRefused, gone); err != nil {

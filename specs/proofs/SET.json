@@ -110,7 +110,7 @@
   "SET-19": {
     "break": "a new credential keeps the old problem",
     "file": "internal/settings/connection.go",
-    "old": "version = version + 1, problem = '', checked_at = null",
+    "old": "version = version + 1, problem = '', warning = '', checked_at = null",
     "new": "version = version + 1"
   },
   "SET-20": {

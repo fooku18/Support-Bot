@@ -8,6 +8,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -95,10 +96,10 @@ func (l leftOuts) text() string {
 	return "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:\n" + compact(l) + more
 }
 
-type room struct{ tokens, files, bytes int }
+type room struct{ tokens, files, bytes, downloads int }
 
-func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, files []attached, kept map[string]int) ([]llm.Block, leftOuts) {
-	left := room{tokens: c.Models.Model(r.Model).ContextTokens / 3, files: llm.MostFiles - len(kept), bytes: llm.MostFileBytes}
+func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, model string, files []attached, kept map[string]int) ([]llm.Block, leftOuts) {
+	left := room{tokens: c.Models.Model(model).ContextTokens / 3, files: llm.MostFiles - len(kept), bytes: llm.MostFileBytes, downloads: llm.MostFiles}
 	for _, size := range kept {
 		left.bytes -= size
 	}
@@ -112,7 +113,7 @@ func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, 
 			continue
 		}
 		seen[f.ID] = true
-		loaded, err := c.loadOne(ctx, slack, f, &left)
+		loaded, err := c.loadOne(ctx, slack, &f, &left)
 		if err == nil {
 			blocks = append(blocks, loaded...)
 			continue
@@ -127,9 +128,20 @@ func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, 
 	return blocks, out
 }
 
-func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f attached, left *room) ([]llm.Block, error) {
+func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f *attached, left *room) (blocks []llm.Block, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			c.Log.Error("reading a file crashed", "mime", f.MIME, "cause", cause, "stack", string(debug.Stack()))
+			blocks, err = nil, unreadable
+		}
+	}()
+	if f.OnlyID() && left.downloads > 0 {
+		if f.File, err = slack.File(ctx, f.ID); err != nil {
+			return nil, err
+		}
+	}
 	kind := formatOf(f.MIME)
-	if err := usable(f, kind); err != nil {
+	if err := usable(*f, kind); err != nil {
 		return nil, err
 	}
 	weight := f.Size
@@ -139,19 +151,19 @@ func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f attach
 	switch {
 	case ctx.Err() != nil:
 		return nil, reason("loading the attachments took too long")
-	case left.tokens < leastTokens(kind, f.Size):
+	case left.tokens < leastTokens(kind, f.Size) || left.downloads < 1:
 		return nil, noRoom
 	case left.files < 1 || left.bytes < weight:
 		return nil, full
 	case kind == video && c.Watch == nil:
 		return nil, reason("video could not be described")
 	}
+	left.downloads--
 	data, err := slack.Fetch(ctx, f.File)
 	if err != nil {
 		return nil, err
 	}
-	from := origin(f)
-	var blocks []llm.Block
+	from := origin(*f)
 	tokens := leastTokens(kind, f.Size)
 	switch kind {
 	case text:
