@@ -118,7 +118,7 @@ func replay(ids []string, explain bool) error {
 	var script strings.Builder
 	script.WriteString("set -u\nprove() {\n" +
 		"  local from=$SECONDS\n" +
-		"  if GOFLAGS=\"$GOFLAGS -overlay=/proofs/$1/overlay.json\" LUMI_E2E_RACE=off LUMI_TEST_PATIENCE=8s go test -vet=off -ldflags=-w -count=1 -timeout 5m -run \"$3\" \"$2\" >/results/$1.log 2>&1; then echo passed >/results/$1; else echo failed >/results/$1; fi\n  echo $((SECONDS-from)) >/results/$1.seconds\n}\nexport -f prove\n" +
+		"  if GOFLAGS=\"$GOFLAGS -overlay=/proofs/$1/overlay.json\" LUMI_E2E_RACE=off LUMI_TEST_PATIENCE=8s go test -vet=off -ldflags=-w -count=1 -timeout 5m -run \"$3\" ${2//,/ } >/results/$1.log 2>&1; then echo passed >/results/$1; else echo failed >/results/$1; fi\n  echo $((SECONDS-from)) >/results/$1.seconds\n}\nexport -f prove\n" +
 		"cat /proofs/list | xargs -P \"$(( $(nproc) / 2 + 1 ))\" -L 1 bash -c 'prove \"$1\" \"$2\" \"$3\"' _\n")
 	var list strings.Builder
 	var bad []string
@@ -143,12 +143,13 @@ func replay(ids []string, explain bool) error {
 		if err := errors.Join(os.WriteFile(filepath.Join(home, "broken.go"), []byte(broken), 0o644), os.WriteFile(filepath.Join(home, "overlay.json"), overlay, 0o644)); err != nil {
 			return err
 		}
-		byPackage := map[string][]string{}
+		var pkgs, tests []string
 		for _, c := range claims[id] {
-			byPackage[c.Package] = append(byPackage[c.Package], c.Test)
+			pkgs, tests = append(pkgs, c.Package), append(tests, c.Test)
 		}
-		pkg := slices.Sorted(maps.Keys(byPackage))[0]
-		fmt.Fprintf(&list, "%s %s ^(%s)$\n", id, pkg, strings.Join(byPackage[pkg], "|"))
+		slices.Sort(pkgs)
+		slices.Sort(tests)
+		fmt.Fprintf(&list, "%s %s ^(%s)$\n", id, strings.Join(slices.Compact(pkgs), ","), strings.Join(slices.Compact(tests), "|"))
 		expected[id] = p.Break
 	}
 	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "proofs"), 0o755), os.MkdirAll(filepath.Join(dir, "results"), 0o777), os.WriteFile(filepath.Join(dir, "proofs", "list"), []byte(quoteLines(list.String())), 0o644)); err != nil {
