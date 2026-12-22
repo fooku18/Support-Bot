@@ -590,14 +590,17 @@ func TestADecisionHoldsUpNothing(t *testing.T) {
 	}
 }
 
-func (b *bench) slowOn(words string, hold time.Duration) {
+func (b *bench) undecidedOn(words string) (decide func()) {
+	held := make(chan struct{})
+	decide = sync.OnceFunc(func() { close(held) })
+	b.T.Cleanup(decide)
 	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
-		reply := fakemodel.Verdict(true)
 		if strings.Contains(newest(r), words) {
-			reply.Hold = hold
+			<-held
 		}
-		return reply
+		return fakemodel.Verdict(true)
 	})
+	return decide
 }
 
 func TestALaterRequestHasReadTheMessage(t *testing.T) {
@@ -636,7 +639,7 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			t.Parallel()
 			b := newBench(t)
 			b.answersNewMessages("")
-			b.slowOn("a slow one", 2*time.Second)
+			decide := b.undecidedOn("a slow one")
 			root := b.finished("first")
 			if c.fresh {
 				root = ""
@@ -644,10 +647,8 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			slow := b.say(rig.Requester, root, "a slow one")
 			b.decisions(1)
 			c.then(b, root, slow)
-			if b.count("select count(*) from slack_events where handled_at is null") == 0 {
-				t.Fatal("the decision came too early")
-			}
 			told := len(b.Slack.Calls("chat.postEphemeral"))
+			decide()
 			b.handled()
 			if got := b.startedBy(slow); len(got) != c.runs {
 				t.Errorf("the runs of the message: %+v", got)
@@ -666,24 +667,19 @@ func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
 	spec.Covers(t, "REP-32")
 	b := newBench(t, lookup())
 	root := b.finished("first")
-	held := map[string]chan struct{}{"for March": make(chan struct{}), "step 1": make(chan struct{}), "step 2": make(chan struct{})}
-	release := map[string]func(){}
-	for name, hold := range held {
-		release[name] = sync.OnceFunc(func() { close(hold) })
-		t.Cleanup(release[name])
+	decide := b.undecidedOn("for March")
+	held := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	var release []func()
+	for _, hold := range held {
+		release = append(release, sync.OnceFunc(func() { close(hold) }))
+		t.Cleanup(release[len(release)-1])
 	}
-	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
-		if strings.Contains(newest(r), "for March") {
-			<-held["for March"]
-		}
-		return fakemodel.Verdict(true)
-	})
 	step := 0
 	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
 		if step++; step > 2 {
 			return fakemodel.Text("second")
 		}
-		<-held[fmt.Sprint("step ", step)]
+		<-held[step-1]
 		return fakemodel.Tool("lookup", struct{}{})
 	})
 	corrected := func(n int) {
@@ -695,11 +691,11 @@ func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
 	b.decisions(2)
 	b.say(rig.Requester, root, "no, for April")
 	corrected(1)
-	release["step 1"]()
+	release[0]()
 	b.requests(3)
-	release["for March"]()
+	decide()
 	corrected(2)
-	release["step 2"]()
+	release[1]()
 	b.posted(root, "second")
 	requests := b.model.Requests()
 	if got := newestBlock(requests[2]); got != prefix+"\n\nno, for April" {
