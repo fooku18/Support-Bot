@@ -60,9 +60,21 @@ func script(log *slog.Logger, reads tool.Reads) tool.Tool {
 			result, err = tool.JSON(ended)
 		}
 		result.Error = err != nil || !ended.Success
-		log.Info("script ended", "run", r.Run, "success", !result.Error, "calls", used.calls, "read", used.names(), "ms", time.Since(began).Milliseconds())
+		log.Info("script ended", "run", r.Run, "outcome", ended.kind(), "calls", used.calls, "read", used.names(), "ms", time.Since(began).Milliseconds())
 		return result, err
 	})
+}
+
+var knownErrors = []string{"TimeoutError", "OutputLimitError", "SyntaxError", "RangeError", "TypeError", "ReferenceError"}
+
+func (o *outcome) kind() string {
+	switch {
+	case o != nil && o.Success:
+		return "success"
+	case o != nil && o.Error != nil && slices.Contains(knownErrors, o.Error.Name):
+		return o.Error.Name
+	}
+	return "Error"
 }
 
 var unnamed = regexp.MustCompile(`[^A-Za-z0-9_$]`)

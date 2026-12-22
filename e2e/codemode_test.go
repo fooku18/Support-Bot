@@ -3,9 +3,11 @@ package e2e
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
@@ -77,5 +79,39 @@ func TestARunWhoseScriptLostAccessPostsNothing(t *testing.T) {
 	})
 	if got := fmt.Sprintf("%s %d %d", outcome, len(w.Answers(channel, root)), len(w.Model.Requests())); got != "canceled 0 2" {
 		t.Errorf("outcome, answers and model requests: %s", got)
+	}
+}
+
+func TestAScriptRunsAgainAfterARestart(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "JSM-23")
+	w := withCodeMode(t, `
+		const { data } = await external_slack_get_user({ user: 'U0E2EP0002' });
+		const end = Date.now() + 5000;
+		while (Date.now() < end) {}
+		return data.name;
+	`)
+	channel, user := w.Channel("alerts")
+	w.Channel("elsewhere")
+	read := func() bool {
+		return slices.ContainsFunc(w.Slack.Calls("users.info"), func(c fakeslack.Call) bool { return c.Params.Get("user") == "U0E2EP0002" })
+	}
+	p := w.Start()
+	root := w.Say(channel, user, "", "go")
+	for _, begun := range []func() bool{func() bool { return len(w.Model.Requests()) > 1 }, read} {
+		p.Until("the script", begun)
+		time.Sleep(200 * time.Millisecond)
+		began := time.Now()
+		p.Stop()
+		if took := time.Since(began); took > 3*time.Second || len(w.Answers(channel, root)) > 0 {
+			t.Errorf("the server stopped after %s with %d answers", took, len(w.Answers(channel, root)))
+		}
+		p = w.Start()
+	}
+	if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, `the script says true,"result":"person elsewhere"}`) {
+		t.Errorf("answer: %s", text)
+	}
+	if n := len(w.Model.Requests()); n != 3 {
+		t.Errorf("the model was asked %d times", n)
 	}
 }

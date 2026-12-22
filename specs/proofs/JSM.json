@@ -32,8 +32,8 @@
   "JSM-6": {
     "break": "a read waits for the end of the one before",
     "file": "internal/codemode/bridge.go",
-    "old": "b.calls.Go(func() { b.call(f) })",
-    "new": "b.call(f)"
+    "old": "slots: make(chan struct{}, readsAtOnce)",
+    "new": "slots: make(chan struct{}, 1)"
   },
   "JSM-7": {
     "break": "what a script logs is lost",
@@ -124,5 +124,17 @@
     "file": "internal/codemode/integration.go",
     "old": "\"read\", used.names(),",
     "new": "\"read\", in.Code,"
+  },
+  "JSM-22": {
+    "break": "a script takes a question for a person as the result",
+    "file": "internal/tool/dispatch.go",
+    "old": "if result.Ask != nil {\n\t\treturn refusal(",
+    "new": "if result.Ask != nil && false {\n\t\treturn refusal("
+  },
+  "JSM-23": {
+    "break": "a server that stops waits for its scripts",
+    "file": "internal/codemode/machine.go",
+    "old": "ctx, stop := context.WithCancelCause(ctx)",
+    "new": "ctx, stop := context.WithCancelCause(context.WithoutCancel(ctx))"
   }
 }

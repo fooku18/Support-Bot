@@ -67,10 +67,28 @@ var theMachine = sync.OnceValues(func() (*machine, error) {
 	return m, err
 })
 
-func run(ctx context.Context, limit time.Duration, program string, functions map[string]string, do read) (*outcome, error) {
+func started(ctx context.Context) (*machine, error) {
+	ready := make(chan struct{})
+	go func() {
+		defer close(ready)
+		theMachine()
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-ready:
+	}
 	m, err := theMachine()
 	if err != nil {
 		return nil, fmt.Errorf("the interpreter for scripts does not start: %w", err)
+	}
+	return m, nil
+}
+
+func run(ctx context.Context, limit time.Duration, program string, functions map[string]string, do read) (*outcome, error) {
+	m, err := started(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var memory *block
 	select {

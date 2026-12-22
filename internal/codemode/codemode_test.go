@@ -388,7 +388,7 @@ func TestAScriptAsksNobody(t *testing.T) {
 func TestTheLogNamesNoContent(t *testing.T) {
 	spec.Covers(t, "JSM-21")
 	b := newBench(t, says(`"result-content"`))
-	b.script(`console.log('log-content'); await external_forge_list({}); await external_forge_read({ name: 'input' }); await external_forge_read({ name: 'not fitting' }).catch(() => 0); throw new Error('error-content')`)
+	b.script(`console.log('log-content'); await external_forge_list({}); await external_forge_read({ name: 'input' }); await external_forge_read({ name: 'not fitting' }).catch(() => 0); throw Object.assign(new Error('error-content'), { name: 'name-content' })`)
 	var line string
 	for l := range strings.Lines(b.log.String()) {
 		if strings.Contains(l, "script ended") {
@@ -398,7 +398,12 @@ func TestTheLogNamesNoContent(t *testing.T) {
 			t.Errorf("the log holds content: %s", l)
 		}
 	}
-	if !strings.Contains(line, `run=`+b.run+` success=false calls=3 read="[forge-list forge_read]" ms=`) {
+	if !strings.Contains(line, `run=`+b.run+` outcome=Error calls=3 read="[forge-list forge_read]" ms=`) {
 		t.Errorf("the log says %q", line)
+	}
+	b.script(`return 1`)
+	b.script(`return new Uint8Array(80 << 20)`)
+	if log := b.log.String(); !strings.Contains(log, " outcome=success calls=0") || !strings.Contains(log, " outcome=RangeError calls=0") {
+		t.Errorf("the log does not say how a script ended: %s", log)
 	}
 }

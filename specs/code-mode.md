@@ -17,11 +17,12 @@ merge requests touch a service with an open incident?", in fewer steps.
 - **JSM-9** A script has no files, network, processes, environment, modules or timers, not even through the modules of the interpreter itself, and finds nothing that another script left.
 - **JSM-10** A tool can tell that a script calls it, so that one which must not run there can refuse and ask for a direct call.
 - **JSM-22** A read that has a question for a person, such as an approval, is refused in a script. Nobody is asked, and the script reads that the tool must be called directly.
-- **JSM-21** The log has one line per script: whether it succeeded, which tools it read, how many calls it made and how long it took. It never holds the program, the inputs or the results.
+- **JSM-21** The log has one line per script: whether it succeeded or which kind of error ended it, such as `TimeoutError`, which tools it read, how many calls it made and how long it took. It never holds the program, the inputs, the results or a name the script chose for its error.
 
 ## Failures
 - **JSM-11** A run that is cancelled stops its script and the reads the script waits for at once, whatever the script is doing.
 - **JSM-12** When the requester loses access while a script runs, its next read is refused, the script is stopped and the run ends without a post.
+- **JSM-23** A server that stops ends its scripts at once. After the start such a script runs again from its beginning; it only reads, so nothing happens twice.
 - **JSM-13** A script that waits for something other than a read, which can never happen, ends at once, and the model reads that only reads can be waited for.
 - **JSM-14** No script harms the process or other requests: endless loops and regular expressions, unbounded memory and recursion, programs that keep the parser busy or grow without bound when their types are removed, floods of output, and scripts that tamper with their environment or forge calls. Each ends within its limits and the next one works.
 
