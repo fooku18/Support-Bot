@@ -1,7 +1,6 @@
 package depot
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -251,13 +250,25 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return output(command(ctx, dir, args...))
 }
 
+const mostSaid = 64 << 20
+
+type capped struct{ text []byte }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if len(c.text)+len(p) > mostSaid {
+		return 0, fmt.Errorf("it says more than %d MiB", mostSaid>>20)
+	}
+	c.text = append(c.text, p...)
+	return len(p), nil
+}
+
 func output(cmd *exec.Cmd) ([]byte, error) {
-	var out, errs bytes.Buffer
+	var out, errs capped
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git: %w: %s", err, tail(errs.String()))
+		return nil, fmt.Errorf("git: %w: %s", err, tail(string(errs.text)))
 	}
-	return out.Bytes(), nil
+	return out.text, nil
 }
 
 func tail(text string) string {

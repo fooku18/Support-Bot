@@ -98,6 +98,10 @@ echo $commit`)
 	return w, err
 }
 
+func named(directory string) string {
+	return `tree=$(printf '100644 blob %s\tconfig\n' $(echo hook | git hash-object -w --stdin) | git mktree); all=$(printf '040000 tree %s\t` + directory + `\n' $tree | git mktree); commit=$(git commit-tree $all -p $base -m work)`
+}
+
 func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
 	spec.Covers(t, "SBX-18", "SBX-19")
 	git := fakegit.New(t)
@@ -124,7 +128,13 @@ func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
 		"link over a link":  {"ln -s .. dir/up; ln -s dir/up/../x away", "goes back up"},
 		"link into git":     {"ln -s ../.git/config dir/link", "leads out of the project"},
 		"submodule":         {"git init -q sub; git -C sub commit -q --allow-empty -m x; git add sub 2>/dev/null", "a submodule"},
-		"git directory":     {`blob=$(echo hook | git hash-object -w --stdin); git config core.protectHFS false; tree=$(printf '100644 blob %s\tconfig\n' $blob | git mktree); all=$(printf '040000 tree %s\t.GIT\n' $tree | git mktree); commit=$(git commit-tree $all -p $base -m work)`, "not allowed"},
+		"git directory":     {named(".GIT"), "hasDotgit"},
+		"git on a Mac":      {named(".g\u200cit"), "hasDotgit"},
+		"git on Windows":    {named("git~1"), "hasDotgit"},
+		"linked submodules": {`commit=$(git commit-tree $(printf '120000 blob %s\t.gitmodules\n' $(printf a.txt | git hash-object -w --stdin) | git mktree) -p $base -m work)`, "gitmodulesSymlink"},
+		"long link":         {`commit=$(git commit-tree $(printf '120000 blob %s\tl\n' $(head -c 5000 /dev/zero | tr '\0' x | git hash-object -w --stdin) | git mktree) -p $base -m work)`, "holds 5000 bytes"},
+		"endless tree":      {`tree=$(printf '100644 blob %s\tf\n' $(echo x | git hash-object -w --stdin) | git mktree); for i in $(seq 12); do tree=$(for j in 0 1 2 3 4 5 6 7 8 9; do printf '040000 tree %s\t%s\n' $tree $j; done | git mktree); done; commit=$(git commit-tree $tree -p $base -m work)`, "damaged"},
+		"missing file":      {`raw=1; tree=$(printf '100644 blob %040d\tf\n' 7 | git mktree --missing); commit=$(git commit-tree $tree -p $base -m work); (printf '# v2 git bundle\n-%s \n%s refs/lumi/work\n\n' $base $commit; printf '%s\n%s\n' $commit $tree | git pack-objects --stdout -q) > ../work.bundle`, "damaged"},
 		"newline in a name": {`echo x > $'a\nb'`, "control characters"},
 		"another base":      {"git commit -q --allow-empty -m between; git add -A; commit=$(git commit-tree HEAD^{tree} -p HEAD -m work)", "not one step on the known base"},
 		"another ref":       {"echo x > y; ref=refs/heads/main2", "more than one change"},

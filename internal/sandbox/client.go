@@ -14,13 +14,19 @@ import (
 	"time"
 )
 
-const patience = 15 * time.Second
+const (
+	patience        = 15 * time.Second
+	longestTransfer = 10 * time.Minute
+	longestPack     = 3 * time.Minute
+	mostAnswer      = 32 << 20
+)
 
 type Client struct {
 	Base     string
 	Key      string
 	HTTP     *http.Client
 	Patience time.Duration
+	Longest  time.Duration
 }
 
 type Lost struct{ cause error }
@@ -39,10 +45,8 @@ func CallFor[Out any](ctx context.Context, c *Client, name string, in any, longe
 	if err != nil {
 		return out, err
 	}
-	return out, c.again(ctx, func() error {
-		limited, cancel := context.WithTimeout(ctx, longest)
-		defer cancel()
-		res, err := c.send(limited, "POST", "/v1/"+name, bytes.NewReader(body))
+	return out, c.again(ctx, longest, func(ctx context.Context) error {
+		res, err := c.send(ctx, "POST", "/v1/"+name, bytes.NewReader(body))
 		if err != nil {
 			return err
 		}
@@ -51,10 +55,16 @@ func CallFor[Out any](ctx context.Context, c *Client, name string, in any, longe
 	})
 }
 
-func (c *Client) again(ctx context.Context, do func() error) error {
+func (c *Client) transfer(ctx context.Context, do func(ctx context.Context) error) error {
+	return c.again(ctx, cmp.Or(c.Longest, longestTransfer), do)
+}
+
+func (c *Client) again(ctx context.Context, longest time.Duration, do func(ctx context.Context) error) error {
 	wait, until := 100*time.Millisecond, time.Now().Add(cmp.Or(c.Patience, patience))
 	for {
-		err := do()
+		limited, cancel := context.WithTimeout(ctx, longest)
+		err := do(limited)
+		cancel()
 		if _, answered := errors.AsType[*Failure](err); err == nil || answered || ctx.Err() != nil {
 			return errors.Join(err, ctx.Err())
 		}
@@ -71,9 +81,12 @@ func (c *Client) again(ctx context.Context, do func() error) error {
 }
 
 func decode(from io.Reader, into any) error {
-	raw, err := io.ReadAll(from)
+	raw, err := io.ReadAll(io.LimitReader(from, mostAnswer+1))
 	if err != nil {
 		return err
+	}
+	if len(raw) > mostAnswer {
+		return &Failure{TooLarge, fmt.Sprintf("the answer of the sandbox has more than %d MiB; ask for less", mostAnswer>>20)}
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
 		return fmt.Errorf("the answer is not what a sandbox says: %w", err)
@@ -87,7 +100,9 @@ func (c *Client) send(ctx context.Context, method, path string, body io.Reader) 
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
-	res, err := c.HTTP.Do(req)
+	direct := *c.HTTP
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := direct.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +132,7 @@ func Upload[Out any](ctx context.Context, c *Client, name string, in any, open f
 	if err != nil {
 		return out, err
 	}
-	return out, c.again(ctx, func() error {
+	return out, c.transfer(ctx, func(ctx context.Context) error {
 		body, err := open()
 		if err != nil {
 			return err
@@ -139,7 +154,7 @@ func (c *Client) Pack(ctx context.Context, in Pack, most int64) (out Packed, bun
 	if err != nil {
 		return out, nil, err
 	}
-	err = c.again(ctx, func() error {
+	err = c.again(ctx, cmp.Or(c.Longest, longestPack), func(ctx context.Context) error {
 		res, err := c.send(ctx, "GET", path, nil)
 		if err != nil {
 			return err
@@ -164,13 +179,15 @@ func (c *Client) Pack(ctx context.Context, in Pack, most int64) (out Packed, bun
 }
 
 func (c *Client) Media(ctx context.Context, name string) (data []byte, err error) {
-	err = c.again(ctx, func() error {
+	err = c.transfer(ctx, func(ctx context.Context) error {
 		res, err := c.send(ctx, "GET", MediaPath+url.PathEscape(name), nil)
 		if err != nil {
 			return err
 		}
 		defer res.Body.Close()
-		data, err = io.ReadAll(io.LimitReader(res.Body, MostMedia+1))
+		if data, err = io.ReadAll(io.LimitReader(res.Body, MostMedia+1)); err == nil && len(data) > MostMedia {
+			return &Failure{TooLarge, fmt.Sprintf("%s has more than %d MiB", name, MostMedia>>20)}
+		}
 		return err
 	})
 	return data, err

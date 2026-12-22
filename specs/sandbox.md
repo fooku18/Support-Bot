@@ -22,12 +22,13 @@ thrown away at any time.
 
 ## Secrets
 - **SBX-14** The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.
-- **SBX-15** A secret in a file is shown to the model as `[secret-…]`, the same way each time. An edit of the text around it works, and a write that contains the marker puts the secret back. The model never sees the secret, and `[redacted]` never gets into a file.
+- **SBX-15** A secret in a file is shown to the model as `[secret-…]`, the same way each time. An edit of the text around it works, one that hits only a part of the marker does not, and a write that contains the marker puts the secret back once the model has read the file that holds it. The model never sees the secret, and `[redacted]` never gets into a file.
+- **SBX-34** A sandbox that hostile code took over harms nobody else: the server follows no address it names, reads at most 32 MiB of an answer and does not wait for one without end.
 
 ## Keeping the work
 - **SBX-16** After every run, and during a long one every five minutes, the changes of every checkout are stored in the database, with new files and deletions.
 - **SBX-17** When a sandbox is gone, whatever the reason, the next tool that needs one gets a new one with the checkouts and their changes as last stored. The model is told that it is new and what it lacks.
-- **SBX-18** What a sandbox hands back is checked before it is stored or used. Anything but a change of files on the known base is refused: other refs, submodules, links out of the tree, forbidden names, damaged data.
+- **SBX-18** What a sandbox hands back is checked before it is stored or used. Anything but a change of files on the known base is refused: other refs, submodules, links out of the tree, names that are `.git` on any system, damaged data, and data that Git cannot read within 1 GiB of memory and 2 minutes.
 - **SBX-19** A file over 16 MiB, or a repository inside a checkout, is left out, and the model is told. A change over 32 MiB or 10,000 files is not stored, and the model is told that too.
 
 ## Restart and loss
