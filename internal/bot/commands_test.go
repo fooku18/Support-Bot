@@ -318,6 +318,11 @@ func TestAConfirmationOutlastsAnOutage(t *testing.T) {
 	_, err := b.DB.Exec(t.Context(), "update slack_events set attempts = 50 where handled_at is null")
 	b.Must(err)
 	rig.Eventually(t, "one more try", func() bool { return b.count("select count(*) from slack_events where attempts > 50") == 1 })
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if b.count("select count(*) from slack_events where attempts > 50 and handled_at is null") != 1 {
+			t.Fatal("the confirmation is given up")
+		}
+	}
 	b.stop()
 	b.Slack.SetFault(nil)
 	b.Clock.Advance(2 * time.Minute)
