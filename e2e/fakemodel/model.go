@@ -1,6 +1,7 @@
 package fakemodel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -84,7 +85,9 @@ type Model struct {
 	mu         sync.Mutex
 	holdScale  float64
 	script     Script
+	judge      Script
 	requests   []Request
+	decisions  []Request
 	violations []string
 	issued     []time.Time
 	account    account
@@ -96,6 +99,18 @@ func (m *Model) SetScript(s Script) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.script = s
+}
+
+func (m *Model) Judge(s Script) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.judge = s
+}
+
+func (m *Model) Decisions() []Request {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.decisions)
 }
 
 func (m *Model) Requests() []Request {
@@ -146,17 +161,7 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		shape.refuse(w, 400, "invalid_request_error", text)
 		return
 	}
-	m.mu.Lock()
-	m.requests = append(m.requests, req)
-	script := m.script
-	m.mu.Unlock()
-	var reply *Reply
-	if script != nil {
-		reply = script(req)
-	}
-	if reply == nil {
-		reply = m.respond(req)
-	}
+	reply := m.reply(req)
 	if reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
 		return
 	}
@@ -173,6 +178,35 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		reply = &thinking
 	}
 	shape.send(w, req, reply, len(body))
+}
+
+func (m *Model) reply(req Request) *Reply {
+	m.mu.Lock()
+	script, fallback := m.script, m.respond
+	if req.decides() {
+		m.decisions = append(m.decisions, req)
+		script, fallback = m.judge, func(Request) *Reply { return Verdict(true) }
+	} else {
+		m.requests = append(m.requests, req)
+	}
+	m.mu.Unlock()
+	if script != nil {
+		if reply := script(req); reply != nil {
+			return reply
+		}
+	}
+	return fallback(req)
+}
+
+func (r Request) decides() bool {
+	return bytes.Contains(r.Raw, []byte(`"enum":["reply","silent"]`))
+}
+
+func Verdict(reply bool) *Reply {
+	if reply {
+		return Text(`{"verdict":"reply"}`)
+	}
+	return Text(`{"verdict":"silent"}`)
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

@@ -61,6 +61,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	replies, err := decider(c.ReplyModel, models)
+	if err != nil {
+		return err
+	}
 	var working, connected atomic.Bool
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
@@ -97,14 +101,15 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
 	tools := toolbox(store, guard, board, log)
+	composer := composer(c, d, guard, store, models, log)
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    composer(c, d, guard, store, models, log).Compose,
+		Compose:    composer.Compose,
 		Offer:      offer(tools),
 		Observer:   board,
 	})
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, People: composer.People, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

@@ -36,6 +36,7 @@ type Run struct {
 	Retry          bool          `db:"retry"`
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
+	ReadTo         string        `db:"read_to"`
 	CreatedAt      time.Time     `db:"created_at"`
 	worked         time.Duration `db:"-"`
 	declined       bool          `db:"-"`
@@ -56,9 +57,10 @@ const (
 	outcomeFailed   = "failed"
 	outcomeCanceled = "canceled"
 	outcomeWithheld = "withheld"
+	outcomeReplaced = "replaced"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, created_at`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, read_to, created_at`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -69,6 +71,9 @@ type Start struct {
 	EventKey string
 	Kind     string
 	Text     string
+	Model    string
+	Effort   string
+	ReadTo   string
 }
 
 func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, created bool, err error) {
@@ -84,9 +89,9 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if c.Muted && !kinds[kind].Asked {
 		return conversation, false, nil
 	}
-	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (event_key) do nothing`,
-		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
+	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, read_to)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (event_key) do nothing`,
+		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text, s.Model, s.Effort, s.ReadTo)
 	if err != nil || tag.RowsAffected() == 0 {
 		return conversation, false, err
 	}
@@ -224,6 +229,25 @@ func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err err
 	return notice, err
 }
 
+func (s store) replacedBefore(ctx context.Context, r Run) (replaced bool, err error) {
+	err = s.db.QueryRow(ctx, `select outcome = $3 from runs where conversation_id = $1 and created_at < (select created_at from runs where id = $2)
+		order by created_at desc, id desc limit 1`, r.ConversationID, r.ID, outcomeReplaced).Scan(&replaced)
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	return replaced, err
+}
+
+func (s store) modelOf(ctx context.Context, conversation string) (key string, err error) {
+	err = s.db.QueryRow(ctx, "select model from conversations where id = $1", conversation).Scan(&key)
+	return key, err
+}
+
+func (s store) mentionWaits(ctx context.Context, r Run) (waits bool, err error) {
+	err = s.db.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and state = 'queued' and kind = $2)", r.ConversationID, Mention).Scan(&waits)
+	return waits, err
+}
+
 func appendTurn(ctx context.Context, tx pgx.Tx, conversation string, seq int, t turn) error {
 	raw, err := json.Marshal(t.Blocks)
 	if err != nil {
@@ -271,7 +295,7 @@ func (s store) answered(ctx context.Context, r Run) error {
 }
 
 func (s store) done(ctx context.Context, r Run) error {
-	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 <> 'withheld', ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
+	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 not in ('withheld', 'replaced'), ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
 }
 
 func (s store) ended(ctx context.Context, run string) (ended bool, err error) {

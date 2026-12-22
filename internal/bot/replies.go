@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,9 +36,7 @@ type storedReply struct {
 
 func (r Reply) payload() ([]byte, error) { return json.Marshal(storedReply{typeReply, r}) }
 
-func (r Reply) lane() string {
-	return strings.Join([]string{r.Team, r.Channel, r.Thread}, ":")
-}
+func (r Reply) lane() string { return laneOf(r.Subject) }
 
 func (r Reply) keep(ctx context.Context, tx pgx.Tx, event string) error {
 	raw, err := r.payload()

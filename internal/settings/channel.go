@@ -42,7 +42,15 @@ const selectChannels = `select c.team_id, c.channel_id, c.name, c.private, c.ena
 	from channels c join workspaces w on w.team_id = c.team_id`
 
 func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
-	c, err := db.One[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 and c.channel_id = $2", team, channel)
+	return oneChannel(ctx, s.db, "", team, channel)
+}
+
+func LockChannel(ctx context.Context, tx pgx.Tx, team, channel string) (Channel, error) {
+	return oneChannel(ctx, tx, " for no key update of c", team, channel)
+}
+
+func oneChannel(ctx context.Context, q db.Querier, lock, team, channel string) (Channel, error) {
+	c, err := db.One[Channel](ctx, q, selectChannels+" where c.team_id = $1 and c.channel_id = $2"+lock, team, channel)
 	if errors.Is(err, db.ErrNotFound) {
 		return Channel{TeamID: team, ChannelID: channel}, nil
 	}

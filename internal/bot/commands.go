@@ -86,7 +86,7 @@ func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 		}
 	}
 	b.Log.Info("command", "event", m.key, "command", c.Name)
-	do, err := c.Do(ctx, Call{Subject: m.Subject, Key: m.key, Bot: m.bot, Text: text, Files: m.files})
+	do, err := c.Do(ctx, Call{Subject: m.Subject, Key: m.key, Bot: m.bot, Text: text, Files: m.files > 0})
 	if errors.Is(err, ErrUsage) {
 		return tells(b.usage()), nil
 	}

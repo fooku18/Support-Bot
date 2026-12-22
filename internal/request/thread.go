@@ -56,11 +56,11 @@ func (rd reader) leavesOut(m slackapi.Message) bool {
 }
 
 func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, error) {
-	oldest := after
+	oldest, latest := after, cmp.Or(r.ReadTo, r.SourceTS)
 	if r.ThreadTS == r.SourceTS || after >= r.SourceTS {
 		oldest = r.SourceTS
 	}
-	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, r.SourceTS, mostPages)
+	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, latest, mostPages)
 	if err != nil {
 		return thread{}, err
 	}
@@ -71,7 +71,7 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 		switch {
 		case m.TS == r.SourceTS:
 			request = &m
-		case m.TS > r.SourceTS || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot) || rd.leavesOut(m):
+		case m.TS > latest || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	statusEvent = "support_agent_run_status"
+	StatusEvent = "support_agent_run_status"
 	hourglass   = "hourglass_flowing_sand"
 	betweenEdit = 3 * time.Second
 	surelyGone  = time.Minute
@@ -225,7 +225,7 @@ func (b *Board) show(ctx context.Context, v view, m *message) time.Duration {
 		return rest
 	}
 	payload, _ := json.Marshal(map[string]string{"run_id": v.run.ID})
-	err := b.put(ctx, v.run, m, access.Message{Text: text, Blocks: blocks, Metadata: &slackapi.Metadata{EventType: statusEvent, EventPayload: payload}})
+	err := b.put(ctx, v.run, m, access.Message{Text: text, Blocks: blocks, Metadata: &slackapi.Metadata{EventType: StatusEvent, EventPayload: payload}})
 	if err != nil && ctx.Err() == nil {
 		b.log.Warn("status message not shown", "run", v.run.ID, "error", err)
 	}
@@ -279,7 +279,7 @@ func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 			RunID string `json:"run_id"`
 		}
 		json.Unmarshal(one.Metadata.EventPayload, &payload)
-		if one.Metadata.EventType == statusEvent && payload.RunID == r.ID {
+		if one.Metadata.EventType == StatusEvent && payload.RunID == r.ID {
 			found = append(found, one.TS)
 		}
 	}

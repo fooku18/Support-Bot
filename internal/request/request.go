@@ -90,7 +90,7 @@ func (c *Composer) remember(ctx context.Context, r run.Run, read bool) error {
 
 func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
 	var ts string
-	err := c.DB.QueryRow(ctx, `select coalesce(max(source_ts), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
+	err := c.DB.QueryRow(ctx, `select coalesce(max(greatest(source_ts, read_to)), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
 		and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
 	return ts, err
 }

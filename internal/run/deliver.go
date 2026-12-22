@@ -29,6 +29,7 @@ const (
 	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
 	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
 	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
+	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
 )
 
 const RetryAction = "resume_stopped_request"
@@ -64,6 +65,10 @@ type post struct {
 }
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
+	if r.kind().Quiet && (r.Outcome == outcomeStopped || r.Outcome == outcomeFailed) {
+		e.Log.Info("run ended without an answer; nobody asked for one", "run", r.ID, "outcome", r.Outcome)
+		return e.close(ctx, r)
+	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
 		ts, err := e.send(ctx, r, try)
@@ -83,6 +88,17 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 			e.Log.Info("answer delivered", "run", r.ID, "outcome", r.Outcome)
 			r.AnswerTS = ts
 			return e.close(ctx, r)
+		}
+		if r.kind().Yields && r.State == stateAnswered && r.Outcome != outcomeCanceled {
+			waits, dberr := e.store.mentionWaits(ctx, r)
+			if dberr != nil {
+				return dberr
+			}
+			if waits {
+				e.Log.Warn("answer not posted; a mention takes its place", "run", r.ID, "error", err)
+				r.Outcome = outcomeReplaced
+				return e.close(ctx, r)
+			}
 		}
 		if e.Now().Sub(since) > keepAnswer {
 			e.Log.Error("answer given up", "run", r.ID, "error", err)

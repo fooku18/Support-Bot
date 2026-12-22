@@ -13,7 +13,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-2** That holds for everybody in the thread, not only for the person who asked first. The run belongs to whoever wrote the message.
 - **REP-3** A model decides whether a message is meant for the bot. It sees the last messages of the thread and who wrote each: the bot, the writer of the new message, colleague A, colleague B, an app. Mentions show those names, and links only their label.
 - **REP-4** A message whose effect needs no judgement is never given to that model: words that control (CTL-1), the answer to an open question (CTL-11), one in a muted thread, one that starts with `!`. A message with only files starts a run when it comes from the person whose request is the newest, and nothing otherwise.
-- **REP-5** While a run works, a message is judged first as well. What is not meant for the bot corrects nothing and gets no note. A colleague's message that is meant for the bot is a request of its own and waits its turn.
+- **REP-5** While a run works, a message is judged first as well. What is not meant for the bot corrects nothing and gets no note. A colleague's message that is meant for the bot is a request of its own and waits its turn. While a question waits for its answer, a colleague's unmentioned message starts nothing.
 - **REP-6** The answer to a question that approves something, such as a plan, is never taken from a reply that mentions another person or group and not the bot; a quoted line does not count. Any other question takes such a reply, because its answer can be a person.
 
 ## New messages in a channel
@@ -23,15 +23,15 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-10** Edits, people joining, messages of other bots and of the bot itself start nothing. A mention of the bot inside a forwarded message is no mention.
 
 ## Trusted bots
-- **REP-11** A trusted bot uses the bot like a person: its mentions, its replies and its new messages count, in the channels it is trusted in. It is known by its bot ID alone and needs no membership. Every other bot is ignored, whatever it writes.
+- **REP-11** A trusted bot uses the bot like a person: its mentions, its replies and its new messages count, in the channels it is trusted in. It is known by its bot ID alone and needs no membership. Every other bot is ignored, whatever it writes. A person for whom a trusted app posts counts as that person.
 - **REP-12** Its trust is checked wherever a person's membership is. Once it is withdrawn, its run calls and posts nothing more.
-- **REP-13** Nothing is said privately to a bot, and no message of this bot mentions it. Its mention neither ends the mute of a thread nor starts a run there.
+- **REP-13** Nothing is said privately to a bot, and no message of this bot mentions it. Its mention neither ends the mute of a thread nor starts a run there, and it cannot use `!fork`, which would open new threads for it.
 
 ## Runs nobody asked for
 - **REP-14** A run that an unmentioned message started has no tools that change something.
 - **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it, it gives way to the mention.
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person. The other places stay free for mentions.
-- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it, and posts nothing when it ends without an answer.
+- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, it posts nothing, except "Stopped" when somebody stopped it.
 
 ## While it decides
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
@@ -47,7 +47,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 
 ## Limits
 - **REP-26** The model gets 2,000 characters of the new message and 500 of each of the last 8 messages before it. Of a long thread the bot reads only the end for that, from the fourth newest request on.
-- **REP-27** In one channel at most 200 messages are judged in an hour, and at most 30 runs in an hour start from new messages without a mention. What comes on top starts nothing, so a flood of alerts does not cost more than that.
+- **REP-27** In one channel 200 messages are judged in an hour, give or take those that are being judged at the same moment, and at most 30 runs in an hour start from new messages without a mention. What comes on top starts nothing, so a flood of alerts does not cost more than that.
 - **REP-28** Messages of bots start at most 10 runs in an hour in one thread without a person's request in between, and 100 in a channel. So two bots do not answer each other for ever.
 - **REP-29** A message that is older than 15 minutes when its turn comes starts nothing, because people have gone on.
 - **REP-30** The log names every verdict with its reason, channel, message and thread, never with text.

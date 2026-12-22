@@ -32,6 +32,9 @@ func (b *Bot) addFork() {
 }
 
 func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
+	if c.IsBot() {
+		return nothing, nil
+	}
 	hint, err := b.forkHint(ctx, c)
 	if err != nil {
 		return nil, err
