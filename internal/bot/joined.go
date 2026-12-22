@@ -31,7 +31,7 @@ func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string)
 	}
 	if info.Shared() {
 		channel, err := b.Settings.Channel(ctx, d.TeamID, d.Event.Channel)
-		if err != nil || channel.Enabled {
+		if err != nil || channel.Enabled && channel.SharedConfirmed {
 			return err
 		}
 		return b.announce(ctx, id, d, sharedNote)

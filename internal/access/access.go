@@ -28,11 +28,18 @@ func IsDenied(err error) bool {
 	return ok
 }
 
-const notMember = "requester_not_in_channel"
+const (
+	notMember   = "requester_not_in_channel"
+	unconfirmed = "shared_channel_not_confirmed"
+)
 
-func NotMember(err error) bool {
+func NotMember(err error) bool { return deniedFor(err, notMember) }
+
+func SharedUnconfirmed(err error) bool { return deniedFor(err, unconfirmed) }
+
+func deniedFor(err error, reason string) bool {
 	d, ok := errors.AsType[*Denied](err)
-	return ok && d.Reason == notMember
+	return ok && d.Reason == reason
 }
 
 type notPosted struct{ error }
@@ -88,7 +95,7 @@ func (g *Guard) check(ctx context.Context, s Subject, member, source time.Durati
 		return channel, "", err
 	}
 	slack := slackapi.New(g.transport, token)
-	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return isMember(ctx, slack, s) }); err != nil {
+	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
 		return channel, "", err
 	}
 	if s.Source == "" {
@@ -138,9 +145,18 @@ func present(ctx context.Context, slack *slackapi.Client, channel string) (slack
 	return info, nil
 }
 
-func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
-	if _, err := present(ctx, slack, s.Channel); err != nil {
+func (g *Guard) isMember(ctx context.Context, slack *slackapi.Client, s Subject, channel settings.Channel) error {
+	info, err := present(ctx, slack, s.Channel)
+	if err != nil {
 		return err
+	}
+	if info.Shared() != channel.Shared {
+		if err := g.settings.SeeShared(ctx, s.Team, s.Channel, info.Shared()); err != nil {
+			return err
+		}
+	}
+	if info.Shared() && !channel.SharedConfirmed {
+		return &Denied{unconfirmed}
 	}
 	in, err := slack.IsMember(ctx, s.Channel, s.User)
 	if err != nil {

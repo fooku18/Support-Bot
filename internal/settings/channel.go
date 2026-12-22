@@ -30,9 +30,13 @@ type Channel struct {
 	AutoReplies           bool   `db:"auto_replies"`
 	NewThreads            bool   `db:"new_threads"`
 	CrossPost             bool   `db:"cross_post"`
+	Shared                bool   `db:"shared"`
+	SharedConfirmed       bool   `db:"shared_confirmed"`
 }
 
-const selectChannels = `select c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test,
+func (c Channel) Waits() bool { return c.Enabled && c.Shared && !c.SharedConfirmed }
+
+const selectChannels = `select c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test, c.shared, c.shared_confirmed,
 	coalesce(nullif(c.model, ''), w.model) as model,
 	coalesce(nullif(c.planning_model, ''), w.planning_model) as planning_model,
 	coalesce(nullif(c.coding_model, ''), w.coding_model) as coding_model,
@@ -67,13 +71,15 @@ func (s *Store) TurnOn(ctx context.Context, actor string, p Place) error {
 		if !paired {
 			return unknown("workspace")
 		}
-		tag, err := tx.Exec(ctx, "insert into channels (team_id, channel_id, name, private, enabled) values ($1, $2, $3, $4, true) on conflict do nothing", p.TeamID, p.ChannelID, p.Name, p.Private)
+		tag, err := tx.Exec(ctx, "insert into channels (team_id, channel_id, name, private, shared, shared_confirmed, enabled) values ($1, $2, $3, $4, $5, $5, true) on conflict do nothing",
+			p.TeamID, p.ChannelID, p.Name, p.Private, p.Shared)
 		if err != nil {
 			return err
 		}
 		first := tag.RowsAffected() == 1
 		if !first {
-			tag, err = tx.Exec(ctx, "update channels set enabled = true, name = $3, private = $4 where team_id = $1 and channel_id = $2 and not enabled", p.TeamID, p.ChannelID, p.Name, p.Private)
+			tag, err = tx.Exec(ctx, `update channels set enabled = true, name = $3, private = $4, shared = $5, shared_confirmed = $5
+				where team_id = $1 and channel_id = $2 and (not enabled or $5 and not shared_confirmed)`, p.TeamID, p.ChannelID, p.Name, p.Private, p.Shared)
 			if err != nil {
 				return err
 			}
@@ -81,13 +87,31 @@ func (s *Store) TurnOn(ctx context.Context, actor string, p Place) error {
 				return errUnchanged
 			}
 		}
-		if err := Record(ctx, tx, actor, "channel.enable", target(p.TeamID, p.ChannelID), map[string]any{"name": p.Name}); err != nil {
+		detail := map[string]any{"name": p.Name}
+		if p.Shared {
+			detail["shared"] = true
+		}
+		if err := Record(ctx, tx, actor, "channel.enable", target(p.TeamID, p.ChannelID), detail); err != nil {
 			return err
 		}
 		if !first || p.Shared {
 			return nil
 		}
 		return giveDefaultTools(ctx, tx, actor, p)
+	})
+	return err
+}
+
+func (s *Store) SeeShared(ctx context.Context, team, channel string, shared bool) error {
+	_, err := s.change(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "update channels set shared = $3, shared_confirmed = false where team_id = $1 and channel_id = $2 and shared <> $3", team, channel, shared)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errUnchanged
+		}
+		return Record(ctx, tx, "slack:"+team, "channel.shared", target(team, channel), map[string]any{"shared": shared})
 	})
 	return err
 }

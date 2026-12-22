@@ -158,6 +158,12 @@ func (s *Slack) SetMembers(channel string, members ...string) {
 	s.channels[channel].Members = members
 }
 
+func (s *Slack) SetShared(channel string, shared bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels[channel].Shared = shared
+}
+
 func (s *Slack) SetFault(f func(method string, params url.Values) *Fault) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
