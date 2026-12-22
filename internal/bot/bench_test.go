@@ -133,9 +133,12 @@ func (b *bench) requests(count int) []fakemodel.Request {
 func (b *bench) handled() {
 	b.T.Helper()
 	rig.Eventually(b.T, "the handling of all messages", func() bool {
+		if b.Slack.Unacknowledged() > 0 {
+			return false
+		}
 		var open int
 		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from slack_events where handled_at is null").Scan(&open))
-		return open == 0 && b.Slack.Unacknowledged() == 0
+		return open == 0
 	})
 }
 

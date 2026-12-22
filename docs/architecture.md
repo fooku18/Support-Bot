@@ -24,7 +24,7 @@ flowchart LR
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-`serve`, `migrate` and `sandbox`, and no package `ui`.
+`serve`, `migrate`, `sandbox` and `egress`, and no package `ui`.
 
 ## Packages
 
@@ -41,8 +41,8 @@ enforces it from [boundaries.json](boundaries.json).
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader`, `sandbox/...` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP, the daemon in the sandbox and its client; `settings` and `usage` stand above the others |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -64,6 +64,33 @@ types and package boundaries leave no way around it.
    uses it, and `llm` never sees one from a tool. Every stored credential and
    every secret of the process is known to `redact` from the start, and it is
    removed from results, errors and the log in any form.
+
+## Addresses somebody else chose
+
+A page, a link, an MCP server or a webhook to call can name any address, also one
+inside the operator's network. Such a request goes through the client of
+`Config.Outside` in `internal/app`, never through `httpClient`. Take one client for
+each integration and keep it, because it holds the open connections.
+
+Behind it is `netguard.Dialer`. It looks a name up, checks every address it gets
+and connects to one of those, so there is no second lookup that could answer
+differently. A redirect opens a new connection and is checked like the first one.
+It returns a `netguard.Error` whose `Reason` tells a refusal from a host that does
+not answer. In a test set `Resolver` to one of `e2e/fakedns` and `Connect` to a
+function that leads public addresses to a local server.
+
+`lumi egress` uses the same dialer for the sandboxes. `internal/egress` accepts a
+connection (`gate`, the limits), asks the list (`Proxy.admit`) and then opens a
+tunnel, passes a plain HTTP request on, or hands the connection to `registry`,
+which serves the images of the private registry under its name. A tunnel to port 443
+first shows the name in its TLS handshake (`taken.greeting`), so that it cannot be
+used for another site. Whatever works for a connection of a sandbox ends with it:
+use the context that `bound` gives a request.
+
+`TestDeveloperTools` runs every package manager it finds. The gate has Go, Git,
+curl, wget and apt; for npm, pip and Docker compile it with `go test -c
+./internal/egress` and run it in an image that has them, for Docker with
+`LUMI_TEST_DOCKER_CLIENT=1`.
 
 ## A request
 
@@ -292,6 +319,8 @@ flowchart LR
 - **Secrets in files** go through `session.mask` on the way to the model and
   `session.unmask` on the way back (D21). A tool that shows output of the sandbox
   must use them.
+- **Rule files** are shown once for each `epoch` of the conversation. The daemon
+  keeps which ones, because a new sandbox shows them again anyway.
 - **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
   tool that changes the sandbox and nothing outside. It is not an effect, because the
   daemon knows the call, and it is left out where a run may only read.

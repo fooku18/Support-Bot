@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 	"lumi/internal/redact"
 )
 
-var marker = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
+var marker = redact.Marker
 
 type secrets struct {
 	mu    sync.Mutex

@@ -3,6 +3,7 @@ package bot_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
@@ -313,7 +314,10 @@ func TestConfirmationsKeepTheirOrder(t *testing.T) {
 func TestAConfirmationOutlastsAnOutage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-43")
-	b := newBench(t)
+	log := &problems{}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
+	b.Log = slog.New(slog.NewTextHandler(log, nil))
+	b.start(run.Standard)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "chat.postMessage" {
 			return &fakeslack.Fault{Status: 503}
@@ -324,8 +328,11 @@ func TestAConfirmationOutlastsAnOutage(t *testing.T) {
 	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
 	_, err := b.DB.Exec(t.Context(), "update slack_events set attempts = 50 where handled_at is null")
 	b.Must(err)
-	rig.Eventually(t, "one more try", func() bool { return b.count("select count(*) from slack_events where attempts > 50") == 1 })
+	rig.Eventually(t, "one more try", func() bool { return strings.Contains(log.all(), "attempt=51 ") })
 	b.stop()
+	if strings.Contains(log.all(), "given up") {
+		t.Fatal("the confirmation was given up")
+	}
 	b.Slack.SetFault(nil)
 	b.Clock.Advance(2 * time.Minute)
 	b.start(run.Standard)
@@ -395,7 +402,10 @@ func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-34")
-	b := newBench(t)
+	log := &problems{}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
+	b.Log = slog.New(slog.NewTextHandler(log, nil))
+	b.start(run.Standard)
 	away := true
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "users.info" && away {
@@ -404,7 +414,7 @@ func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 		return nil
 	})
 	root := b.mention(rig.Requester, "", "!memory remember one")
-	rig.Eventually(t, "a look at the sender", func() bool { return len(b.Slack.Calls("users.info")) >= 3 })
+	rig.Eventually(t, "a try that fails", func() bool { return b.notes() != "" || strings.Contains(log.all(), "slack event failed") })
 	if b.notes() != "" {
 		t.Fatal("saved without knowing who asked")
 	}

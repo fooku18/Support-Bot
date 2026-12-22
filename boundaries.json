@@ -13,7 +13,7 @@
       "internal/slacktransport",
       "internal/render"
     ],
-    ["internal/db/...", "internal/slackapi/...", "internal/gitlabapi/...", "internal/llm/...", "internal/mcp", "internal/pagereader", "internal/sandbox/..."],
+    ["internal/db/...", "internal/slackapi/...", "internal/gitlabapi/...", "internal/llm/...", "internal/mcp", "internal/pagereader", "internal/sandbox/...", "internal/egress"],
     ["internal/settings/...", "internal/usage"],
     ["internal/access", "internal/effect"],
     ["internal/tool"],

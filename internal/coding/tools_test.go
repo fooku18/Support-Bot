@@ -343,6 +343,13 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 			t.Errorf("%s of %s gives %s", c.tool, c.path, out)
 		}
 	}
+	b.end()
+	b.exec("update conversations set epoch = epoch + 1 where id = $1", b.run.ConversationID)
+	b.again()
+	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
+	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
+		t.Errorf("after !restart the rules come twice: %s", out)
+	}
 }
 
 func TestACodingRunHasMoreTime(t *testing.T) {
