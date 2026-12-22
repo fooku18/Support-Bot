@@ -20,6 +20,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-11** A mention that invites the bot is answered, whichever of the two events Slack delivers first.
 - **SET-12** A channel answers follow-ups in its threads without a mention unless it turns that off, and new messages without a mention only if it turns that on.
 - **SET-13** Resetting a channel deletes its settings. Turned on again, it starts like a new one.
+- **SET-27** A channel can be marked as a test channel, so that its use is left out of the figures. The bot works there like anywhere else, and the mark stays when the channel is turned off and on.
 
 ## Connections
 - **SET-14** A connection belongs to one workspace and has a kind, a label, a note for the assistant, the settings of its kind and a credential. What does not fit the kind is refused with a message that says what to enter.
@@ -27,11 +28,12 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-16** Saving a connection without a credential keeps the stored one. Saving a part of its settings keeps the others.
 - **SET-17** A channel has at most one connection of each kind, an enabled one of its own workspace. Assigning another one replaces it.
 - **SET-18** A connection that a channel uses cannot be deleted; the message names the channels.
-- **SET-19** A connection shows whether its service accepted it, and why not. A changed setting or credential makes that unknown again.
+- **SET-19** A connection shows whether its service accepted it, and why not. A changed setting or credential makes that unknown again, and so does pairing the workspace again for a connection that uses its bot token. A check that began before the change does not count.
+- **SET-26** A connection whose credential is lost or no longer opens can still be turned off and renamed. It works again after its credential is entered again.
 
 ## Changes
-- **SET-20** Every change is recorded with who made it, what changed and when, together with the change itself. A save that changes nothing records nothing.
-- **SET-21** No record of a change contains a credential.
+- **SET-20** Every change is recorded with who made it, what changed from what to what, and when, together with the change itself. A save that changes nothing records nothing.
+- **SET-21** No record of a change contains a credential, also not one that somebody typed into a text. Of a changed credential it says only that it changed.
 - **SET-22** A change of a channel's settings that was made on older settings is refused and changes nothing, so nobody overwrites a colleague unseen.
 
 ## Limits
