@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +76,32 @@ func TestAddToSlack(t *testing.T) {
 	lacks(t, "the page", b.shown("/workspaces"), "Add to Slack")
 	if p := b.send(http.MethodPost, "/slack/install", nil); p.Status != http.StatusConflict {
 		t.Errorf("without a Slack app: %d", p.Status)
+	}
+}
+
+func TestTheManifestFitsTheInstallation(t *testing.T) {
+	spec.Covers(t, "UIX-13")
+	raw, err := os.ReadFile("../../deploy/slack-app-settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		OAuth struct {
+			Redirects []string `json:"redirect_urls"`
+			Scopes    struct {
+				Bot []string `json:"bot"`
+			} `json:"scopes"`
+		} `json:"oauth_config"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"https://ADMIN_HOST" + callback}; !slices.Equal(manifest.OAuth.Redirects, want) {
+		t.Errorf("the manifest leads back to %q", manifest.OAuth.Redirects)
+	}
+	asked, offered := slices.Sorted(slices.Values(scopes)), slices.Sorted(slices.Values(manifest.OAuth.Scopes.Bot))
+	if !slices.Equal(asked, offered) {
+		t.Errorf("the link asks for %q, the app has %q", asked, offered)
 	}
 }
 

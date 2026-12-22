@@ -18,13 +18,14 @@ flowchart LR
 | --- | --- | --- |
 | `lumi serve` | Slack intake, agent, tools, settings UI | yes |
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
+| `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-`serve` and `migrate`, and no package `ui` or `coding`.
+`serve`, `migrate`, `admin` and `token`, and no package `coding`.
 
 ## Packages
 
@@ -40,8 +41,8 @@ enforces it from [boundaries.json](boundaries.json).
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
-| 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP; `settings` and `usage` stand above the others |
+| 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on; `settings` and `usage` stand above the others |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
@@ -199,6 +200,28 @@ A request, a correction and a typed answer are read with the same
 | another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
 | a form | `Bot.OnForm(callback, form)`; its reply is what Slack shows, within 2.5 seconds |
+
+## Settings pages and API
+
+`ui` is one `http.Handler` and holds no state of its own except what Slack told
+it a moment ago (`directory`): lists of channels and names of bots. `app` puts the
+health checks in front of it. Every process serves pages, also one that waits for
+another one to stop working, because pages only read and write the database.
+
+- **Who.** Each address is registered with a role: `anybody`, `member` or
+  `admin`. `visit.enter` finds the account by its session, or by its token under
+  `/api/`, with every request, so a disabled account or a closed way in counts at
+  once. A page and the API route next to it call the same function of `settings`.
+- **Changes** go through `settings` or `accounts`, which check and record them. What
+  two people may edit at once carries a fingerprint of what the page showed, and
+  the write compares it under the lock of the row.
+- **From a browser** a change must come from this address
+  (`http.CrossOriginProtection`), and the cookie is bound to the host. Pages have no
+  script and the policy in `ui.go` forbids it, so text of others that slipped
+  through the escaping of `html/template` could not run either.
+- **Errors.** `explain` turns the errors of the lower packages into a status and a
+  sentence. Anything it does not know is logged, and the page says only that
+  something failed.
 
 ## A model request
 

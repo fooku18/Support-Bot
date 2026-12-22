@@ -133,3 +133,17 @@ systems than Linux the memory of that process has no limit.
 The passwords of the TypeScript version are scrypt hashes, and people keep them
 when their accounts move. Go's standard library has PBKDF2 but no scrypt. A
 second hash next to it would mean two ways to check a password for good.
+
+## D31: Settings pages without a script
+
+The pages are forms that the server renders with `html/template`. There is no
+build step, no framework and no copy of the state in the browser. The policy can
+forbid scripts altogether, which makes text from Slack or a service harmless even
+where escaping would fail. Lost: a page does not notice a colleague's change until
+it is saved or opened again.
+
+`ADMIN_PUBLIC_URL`, `ADMIN_OIDC_*`, `ADMIN_PASSWORD_LOGIN`, `SLACK_CLIENT_ID` and
+`SLACK_CLIENT_SECRET` keep their names, so an operator copies them. The pages are
+on when the address is known, single sign-on when its provider is (D6).
+`ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
+one place must be able to close the other door.

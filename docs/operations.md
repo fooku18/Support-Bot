@@ -3,6 +3,69 @@
 What an operator or administrator has to do outside the bot. What each capability
 does stands in its [spec](../specs/README.md).
 
+## Settings pages
+
+Set `ADMIN_PUBLIC_URL` to the public address of the server, such as
+`https://lumi.example.com`, without a path. Without it the pages and the API are
+off. The server speaks HTTP on `LISTEN` (`:8080`), so put a proxy with a
+certificate in front of it. The proxy must set `X-Forwarded-Proto: https` itself
+and never pass on the one of the browser: requests without it are refused. Only
+the health checks work without HTTPS:
+
+| Address | Answers 200 | For |
+| --- | --- | --- |
+| `/livez` | always | restarting a process that hangs |
+| `/healthz` | while the process can use its database | the proxy |
+| `/readyz` | the same, and says whether this process works and is connected to Slack | people and monitors |
+
+Create the first administrator with `lumi admin <name>` where the server runs, with
+its environment. It prints a password once; sign in and change it under your name.
+The same command lets an administrator in again whose password is lost, unless
+passwords are turned off.
+
+**Single sign-on.** Register a confidential OpenID Connect client with your
+provider, with the redirect address `<ADMIN_PUBLIC_URL>/login/oidc/callback` and the
+scopes `openid email`. Then set all four:
+
+| Variable | Value |
+| --- | --- |
+| `ADMIN_OIDC_ISSUER` | the address of the provider, such as `https://accounts.example.com` |
+| `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET` | the client |
+| `ADMIN_OIDC_EMAIL_DOMAINS` | the domains that may sign in, separated by commas; a subdomain needs its own entry |
+
+- The provider must send `email` and `email_verified: true`. Microsoft Entra ID
+  sends no `email_verified` and does not work.
+- With Google (`https://accounts.google.com`) the account must also belong to a
+  Workspace with one of the domains, which keeps out personal accounts that use an
+  address of the company.
+- The server needs HTTPS to the provider. For Google that is `accounts.google.com`
+  and `oauth2.googleapis.com`.
+- Everybody of these domains becomes a member with the first sign-in. Make one of
+  them an administrator under **Accounts**, then `ADMIN_PASSWORD_LOGIN=false` turns
+  passwords off. To get in without single sign-on, set it to `true` again.
+
+**API.** `lumi token <name>` or **API tokens** creates a token; send it as
+`Authorization: Bearer <token>`. It can do whatever an administrator can and does not
+expire, so give each script its own and delete it when the script goes.
+
+## Slack app
+
+1. Put the host of `ADMIN_PUBLIC_URL` into `redirect_urls` of the
+   [manifest](../deploy/slack-app-settings.json), choose a name, and create the app
+   with **Create New App → From a manifest**. It asks for the scopes and events the
+   bot uses.
+2. Create an app-level token with the scope `connections:write` and set it as
+   `SLACK_APP_TOKEN`. One app belongs to one database: Slack gives each event to
+   only one of the connections of an app.
+3. Set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`, open **Workspaces** and choose
+   **Add to Slack**. The link works for ten minutes and once, so somebody else who
+   may install apps can use it.
+4. Invite the bot to a channel, which turns the channel on.
+
+Install the app again the same way after its scopes changed; that stores the new
+token. `chat:write.public` is optional: without it the bot posts in another channel
+only where it was invited.
+
 ## Connections
 
 An administrator adds a connection in the settings and assigns it to the
