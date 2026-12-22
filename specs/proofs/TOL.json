@@ -20,8 +20,8 @@
   "TOL-4": {
     "break": "the note of the administrator is left out",
     "file": "internal/tool/offer.go",
-    "old": "if one.Note != \"\" {",
-    "new": "if one.Note != \"\" && false {"
+    "old": "if one.Note == \"\" {",
+    "new": "if one.Note == \"\" || true {"
   },
   "TOL-5": {
     "break": "the model does not see which tools it can find",
@@ -92,8 +92,8 @@
   "TOL-16": {
     "break": "the model does not read which tools are missing",
     "file": "internal/tool/offer.go",
-    "old": "missing = append(missing, kind.Title)",
-    "new": "_ = kind"
+    "old": "missing = append(missing, m.kind.Title)",
+    "new": "_ = m.kind"
   },
   "TOL-17": {
     "break": "a refused credential is not recorded",

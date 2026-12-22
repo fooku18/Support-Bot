@@ -13,11 +13,11 @@
       "internal/slacktransport",
       "internal/render"
     ],
-    ["internal/db/...", "internal/slackapi/...", "internal/gitlabapi/...", "internal/llm/...", "internal/pagereader", "internal/sandbox/..."],
+    ["internal/db/...", "internal/slackapi/...", "internal/gitlabapi/...", "internal/llm/...", "internal/mcp", "internal/pagereader", "internal/sandbox/..."],
     ["internal/settings/...", "internal/usage"],
     ["internal/access", "internal/effect"],
     ["internal/tool"],
-    ["internal/integrations/...", "internal/codemode", "internal/mcp"],
+    ["internal/integrations/...", "internal/codemode"],
     ["internal/run/..."],
     ["internal/progress", "internal/request"],
     ["internal/coding/..."],

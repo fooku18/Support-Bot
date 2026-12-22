@@ -1,0 +1,86 @@
+{
+  "CFL-1": {
+    "break": "any number of zones can be named",
+    "file": "internal/integrations/cloudflare/integration.go",
+    "old": "len(names) > mostNamed",
+    "new": "len(names) > 10*mostNamed"
+  },
+  "CFL-2": {
+    "break": "requests go to another path of the API",
+    "file": "internal/integrations/cloudflare/integration.go",
+    "old": "https://api.cloudflare.com/client/v4",
+    "new": "https://api.cloudflare.com/client"
+  },
+  "CFL-3": {
+    "break": "a named zone the token cannot see is not reported",
+    "file": "internal/integrations/cloudflare/integration.go",
+    "old": "if len(missing) > 0 {",
+    "new": "if len(missing) > 99 {"
+  },
+  "CFL-4": {
+    "break": "the parameters of a read are lost",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "return s.read(ctx, in.Path, parameters)",
+    "new": "return s.read(ctx, in.Path, nil)"
+  },
+  "CFL-5": {
+    "break": "the descriptions do not name the zones",
+    "file": "internal/integrations/cloudflare/zones.go",
+    "old": "list = append(list, z.Name+\" = \"+z.ID)",
+    "new": "list = append(list, z.Name)"
+  },
+  "CFL-6": {
+    "break": "a query may filter by the zones it does not mean",
+    "file": "internal/integrations/cloudflare/graphql.go",
+    "old": "if key != tag && key != tag+\"_in\" {",
+    "new": "if key != tag && key != tag+\"_in\" && false {"
+  },
+  "CFL-7": {
+    "break": "a query reaches any account",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "func(id string) bool { return id != s.AccountID }",
+    "new": "func(id string) bool { return id == \"\" }"
+  },
+  "CFL-8": {
+    "break": "a mutation is sent",
+    "file": "internal/integrations/cloudflare/graphql.go",
+    "old": "if q.operations[0] != \"query\" {",
+    "new": "if q.operations[0] != \"query\" && false {"
+  },
+  "CFL-9": {
+    "break": "Logpush jobs are read",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "if secrets.MatchString(path) {",
+    "new": "if secrets.MatchString(path) && false {"
+  },
+  "CFL-10": {
+    "break": "the errors of a part of the query are lost",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "{wrong, answer.Data}",
+    "new": "{nil, answer.Data}"
+  },
+  "CFL-11": {
+    "break": "the place of a mistake is lost",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "if len(m.Path) == 0 {",
+    "new": "if len(m.Path) < 99 {"
+  },
+  "CFL-12": {
+    "break": "a request has any number of parameters",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "mostParameters = 16",
+    "new": "mostParameters = 160"
+  },
+  "CFL-13": {
+    "break": "only the first page of zones is known",
+    "file": "internal/integrations/cloudflare/zones.go",
+    "old": "mostPages = 20",
+    "new": "mostPages = 1"
+  },
+  "CFL-14": {
+    "break": "a failure that comes with the status 200 passes for an empty result",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "err != nil || a.Success {",
+    "new": "err != nil || a.Success || len(a.Errors) > 0 {"
+  }
+}

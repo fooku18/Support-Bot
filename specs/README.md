@@ -53,14 +53,14 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | REP | [replies](replies.md) | messages without a mention | todo |
 | GLB | [gitlab](gitlab.md) | GitLab reads | done |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
-| DDG | [datadog](datadog.md) | Datadog reads | todo |
-| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | todo |
+| DDG | [datadog](datadog.md) | Datadog reads | done |
+| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | done |
 | OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
 | OPT | [optimizely](optimizely.md) | Optimizely reads | done |
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
-| JSM | [code-mode](code-mode.md) | scripts over read tools | todo |
+| JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | todo |
 | FRK | [fork](fork.md) | `!fork` | todo |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |

@@ -5,8 +5,11 @@ import (
 	"log/slog"
 
 	"lumi/internal/access"
+	"lumi/internal/codemode"
 	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
+	"lumi/internal/integrations/cloudflare"
+	"lumi/internal/integrations/datadog"
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/integrations/optimizely"
@@ -25,8 +28,11 @@ func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, 
 			slacktool.Integration(guard),
 			gitlabtool.Integration(httpClient()),
 			atlassian.Integration(httpClient()),
-			optimizely.Integration(httpClient()),
+			datadog.Integration(httpClient()),
+			cloudflare.Integration(httpClient()),
 			opsgenie.Integration(httpClient()),
+			optimizely.Integration(httpClient()),
+			codemode.Integration(log),
 		},
 		Own: []tool.Tool{board.Tool(), chart.Tool()},
 	}
