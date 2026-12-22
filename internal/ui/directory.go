@@ -150,12 +150,12 @@ func (d *directory) botNames(ctx context.Context, team string, ids []string) map
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			name, err := slack.BotName(ctx, id)
-			if err != nil {
+			if err != nil && slacktransport.Code(err) == "" {
 				return
 			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
-			d.names[team+" "+id] = botName{name, d.now()}
+			d.names[team+" "+id] = botName{cmp.Or(name, d.names[team+" "+id].name), d.now()}
 		})
 	}
 	all.Wait()

@@ -66,6 +66,7 @@ func New(c Config) *UI {
 	u.addChannel()
 	u.addConnections()
 	u.addDefaults()
+	u.addTrustedBots()
 	u.addAudit()
 	u.addAccounts()
 	u.addTokens()

@@ -340,7 +340,12 @@ func TestTheNamesOfBotsAreKept(t *testing.T) {
 	}
 	s.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault { return &fakeslack.Fault{Error: "bot_not_found"} })
 	s.Clock.Advance(2 * time.Hour)
-	has(t, "without an answer the page", b.shown(base+"/defaults"), "bot B0123456789")
+	for range 2 {
+		has(t, "without an answer the page", b.shown(base+"/defaults"), "bot B0123456789")
+	}
+	if got := len(s.Slack.Calls("bots.info")); got != 6 {
+		t.Errorf("for names that Slack refuses it was asked %d times, not 6", got)
+	}
 }
 
 func TestRemovingAWorkspace(t *testing.T) {

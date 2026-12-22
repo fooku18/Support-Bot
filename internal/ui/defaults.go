@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"cmp"
 	"net/http"
-	"slices"
 	"strings"
 
 	"lumi/internal/llm"
@@ -15,8 +13,6 @@ func (u *UI) addDefaults() {
 	u.link(ofWorkspace, member, "Defaults", defaults, "model")
 	u.on("GET "+defaults, member, u.defaults)
 	u.on("POST "+defaults, admin, u.saveDefaults)
-	u.on("POST "+defaults+"/trusted-bots", admin, u.trustBot)
-	u.on("POST "+defaults+"/trusted-bots/{id}/delete", admin, u.distrustBot)
 	u.on("POST "+defaults+"/cross-post", admin, u.setCrossPost)
 }
 
@@ -87,34 +83,11 @@ func (v *visit) readDefaults(d *settings.Defaults) {
 type defaultsPage struct {
 	Fingerprint, Stored string
 	Draft               choices
-	Bots                []trustedBot
 }
 
-type trustedBot struct{ ID, Name, Where string }
-
 func (u *UI) defaults(v *visit) error {
-	bots, err := u.Settings.TrustedBots(v.Context(), v.Workspace.TeamID)
-	if err != nil {
-		return err
-	}
 	stored := v.Workspace.Defaults
-	data := defaultsPage{Fingerprint: stored.Fingerprint(), Stored: stored.Instructions, Draft: u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, "")}
-	ids := make([]string, 0, len(bots))
-	for _, b := range bots {
-		ids = append(ids, b.BotID)
-	}
-	named := u.directory.botNames(v.Context(), v.Workspace.TeamID, ids)
-	known, err := u.names(v, v.Workspace.TeamID)
-	if err != nil {
-		return err
-	}
-	for _, b := range bots {
-		where := make([]string, 0, len(b.Channels))
-		for _, id := range b.Channels {
-			where = append(where, known.of(id))
-		}
-		data.Bots = append(data.Bots, trustedBot{b.BotID, named[b.BotID], cmp.Or(strings.Join(where, ", "), "all channels")})
-	}
+	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, "")}
 	return v.show("defaults", page{Title: "Defaults", Sub: "What every channel of this workspace starts from.", Data: data})
 }
 
@@ -135,26 +108,6 @@ func (u *UI) saveDefaults(v *visit) error {
 		return v.again(err, u.defaults)
 	}
 	return v.done(v.base()+"/defaults", savedOr(saved))
-}
-
-func (u *UI) trustBot(v *visit) error {
-	bot := settings.TrustedBot{BotID: strings.TrimSpace(v.PostFormValue("bot")), Everywhere: v.PostFormValue("everywhere") == "true"}
-	bot.Channels = strings.FieldsFunc(v.PostFormValue("channels"), func(r rune) bool { return strings.ContainsRune(", \t\r\n", r) })
-	_, err := u.Settings.EditTrustedBots(v.Context(), v.Actor(), v.Workspace.TeamID, func(now []settings.TrustedBot) []settings.TrustedBot { return append(now, bot) })
-	if err != nil {
-		return v.again(err, u.defaults)
-	}
-	return v.done(v.base()+"/defaults", "Trusted bot added.")
-}
-
-func (u *UI) distrustBot(v *visit) error {
-	_, err := u.Settings.EditTrustedBots(v.Context(), v.Actor(), v.Workspace.TeamID, func(now []settings.TrustedBot) []settings.TrustedBot {
-		return slices.DeleteFunc(now, func(b settings.TrustedBot) bool { return b.BotID == v.PathValue("id") })
-	})
-	if err != nil {
-		return err
-	}
-	return v.done(v.base()+"/defaults", "Trusted bot removed.")
 }
 
 func (u *UI) setCrossPost(v *visit) error {

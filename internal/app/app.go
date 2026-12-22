@@ -13,7 +13,6 @@ import (
 	"lumi/internal/bot"
 	"lumi/internal/db"
 	"lumi/internal/effect"
-	"lumi/internal/integrations/chart"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -97,7 +96,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: []tool.Tool{board.Tool(), chart.Tool()}, Log: log}
+	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},

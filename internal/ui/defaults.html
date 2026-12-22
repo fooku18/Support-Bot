@@ -20,30 +20,6 @@
 <div class="save"><button>Save changes</button></div>
 {{- end}}
 </form>
-<section class="card">
-<h2>Trusted bots</h2>
-<p class="help">Bots the assistant treats as a person in the channels listed: an alert or incident bot that opens threads in a channel that answers every new message, for example. It ignores all other bots.</p>
-<div class="rows">
-{{- range .Data.Bots}}
-<div class="row"><div class="grow"><strong>{{or .Name .ID}}</strong><p class="help">{{if .Name}}{{.ID}} · {{end}}{{.Where}}</p></div>
-{{- if $.Admin}}
-{{template "confirm" (list (printf "%s/trusted-bots/%s/delete" $base .ID) "Remove" "The assistant ignores this bot from now on.")}}
-{{- end}}</div>
-{{- else}}
-<p class="empty">No trusted bot.</p>
-{{- end}}
-</div>
-{{- if .Admin}}
-<form method="post" action="{{$base}}/trusted-bots">
-<h3>Trust a bot</h3>
-<label class="field">Bot ID <input name="bot" value="{{.Typed "bot" ""}}" placeholder="B0123456789" autocomplete="off" required></label>
-<label class="field">Channel IDs, separated by commas <input name="channels" value="{{.Typed "channels" ""}}" placeholder="C0123456789" autocomplete="off"></label>
-<label class="choice"><input type="checkbox" name="everywhere" value="true"{{if .Typed "everywhere" ""}} checked{{end}}>
-<span><strong>All channels</strong><span class="help">Leave the channel IDs empty. The bot then counts as a person in every channel.</span></span></label>
-<button>Trust this bot</button>
-</form>
-{{- end}}
-</section>
 <section class="card rows">
 <div class="row"><div class="grow"><h2>Cross-posting</h2> {{if .Workspace.CrossPost}}<span class="state good">On</span>{{else}}<span class="state idle">Off</span>{{end}}
 <p class="help">When asked in a thread of a public channel, the assistant can post a summary to another public channel of the workspace, after the person who asked presses Post. Turning it off stops that everywhere at once, also for cards already shown.</p></div>
