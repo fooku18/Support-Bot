@@ -102,8 +102,12 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 		d.Log.Warn("tool failed", "tool", t.Name, "run", r.Run, "error", redact.Secrets(err.Error()))
 		result = failure("%v", err)
 	}
-	result.Text = bound(redact.Secrets(result.Text))
-	return result, nil
+	return clean(result), nil
+}
+
+func clean(r Result) Result {
+	r.Text = bound(redact.Secrets(r.Text))
+	return r
 }
 
 func (d *Dispatcher) run(ctx context.Context, t Tool, r Request) (Result, error) {

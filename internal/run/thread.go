@@ -34,11 +34,9 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	return t, err
 }
 
-func (r Run) unfinished() bool {
-	return r.State == stateQueued || r.State == stateWorking || r.asked()
-}
-
 func (r Run) asked() bool { return r.State == stateAsking || r.State == stateWaiting }
+
+func (r Run) open() bool { return r.State != stateDone && r.Outcome != outcomeCanceled }
 
 func (t *Thread) last(match func(r Run) bool) *Run {
 	for i := len(t.Runs) - 1; i >= 0; i-- {
@@ -53,14 +51,23 @@ func (t *Thread) Newest() *Run { return t.last(func(Run) bool { return true }) }
 
 func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
-func (t *Thread) Stopped() *Run { return t.last(func(r Run) bool { return r.Retry }) }
+func (t *Thread) Stopped(user string) *Run {
+	if own := t.last(func(r Run) bool { return r.UserID == user && r.Retry }); own != nil {
+		return own
+	}
+	return t.last(func(r Run) bool { return r.Retry })
+}
+
+func (t *Thread) Concerns(user string) bool {
+	return t.last(func(r Run) bool { return r.UserID == user && (r.open() || r.Retry) }) != nil
+}
 
 func (t *Thread) Repeatable(id string) *Run {
 	return t.last(func(r Run) bool { return r.Retry && r.ID == id })
 }
 
 func (t *Thread) Others(user string) bool {
-	return t.last(func(r Run) bool { return r.UserID != user && r.unfinished() }) != nil
+	return t.last(func(r Run) bool { return r.UserID != user && (r.open() || r.Retry) }) != nil
 }
 
 func (t *Thread) Correctable(user string) *Run {
@@ -69,12 +76,14 @@ func (t *Thread) Correctable(user string) *Run {
 	})
 }
 
+func (r Run) NeedsMention() bool { return r.kind().Changes }
+
 func (t *Thread) Unfinished(user string) *Run {
-	if own := t.last(func(r Run) bool { return r.UserID == user && r.unfinished() }); own != nil {
+	if own := t.last(func(r Run) bool { return r.UserID == user && r.open() }); own != nil {
 		return own
 	}
 	for i, r := range t.Runs {
-		if r.unfinished() {
+		if r.open() {
 			return &t.Runs[i]
 		}
 	}
@@ -91,6 +100,9 @@ func (t *Thread) Status() string {
 		case stateAsking, stateWaiting:
 			return OpenQuestion
 		case stateAnswered:
+			if r.Outcome == outcomeCanceled {
+				return "I’m stopping. If I had begun a change, I finish it first."
+			}
 			return "My answer is ready. Slack has not taken it yet; I keep trying."
 		}
 	}
@@ -114,31 +126,38 @@ func (t *Thread) Answer(ctx context.Context, r *Run, call string, a tool.Answer)
 	return err == nil, err
 }
 
-func (t *Thread) Cancel(ctx context.Context, r *Run, notice string) error {
-	_, err := t.tx.Exec(ctx, "update runs set state = 'answered', outcome = 'canceled', answer = $2 where id = $1", r.ID, notice)
-	return err
+func (t *Thread) Cancel(ctx context.Context, r *Run, notice string) (public bool, err error) {
+	public = r.State != stateAnswered
+	for i := 0; t.Runs[i].ID != r.ID; i++ {
+		public = public && t.Runs[i].State == stateDone
+	}
+	if !public {
+		r.State = stateDone
+		_, err = t.tx.Exec(ctx, "update runs set state = 'done', outcome = 'canceled', retry = false, ended_at = now() where id = $1", r.ID)
+		return false, err
+	}
+	r.State, r.Outcome = stateAnswered, outcomeCanceled
+	_, err = t.tx.Exec(ctx, "update runs set state = 'answered', outcome = 'canceled', answer = $2 where id = $1", r.ID, notice)
+	return true, err
 }
 
-func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, err error) {
+func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, public bool, err error) {
 	for i := range t.Runs {
 		r := &t.Runs[i]
-		switch {
-		case r.unfinished() && len(stopped) == 0:
-			err = t.Cancel(ctx, r, notice)
-		case r.unfinished():
-			_, err = t.tx.Exec(ctx, "update runs set state = 'done', outcome = 'canceled', ended_at = now() where id = $1", r.ID)
-		case r.Retry:
-			err = t.Drop(ctx, r)
-			continue
-		default:
-			continue
+		if r.open() {
+			told, err := t.Cancel(ctx, r, notice)
+			if err != nil {
+				return nil, false, err
+			}
+			public = public || told
+			stopped = append(stopped, *r)
+		} else if r.Retry {
+			if err := t.Drop(ctx, r); err != nil {
+				return nil, false, err
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		stopped = append(stopped, *r)
 	}
-	return stopped, err
+	return stopped, public, nil
 }
 
 func (t *Thread) Drop(ctx context.Context, r *Run) error {

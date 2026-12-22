@@ -287,7 +287,7 @@ func (e *Engine) offer(ctx context.Context, j *job) ([]tool.Tool, error) {
 	if j.kind().Asks {
 		offered = append(offered, e.ask)
 	}
-	if j.before != "" {
+	if j.before != "" || !j.kind().Changes {
 		offered = slices.DeleteFunc(offered, func(t tool.Tool) bool { return t.Writes })
 	}
 	return offered, nil

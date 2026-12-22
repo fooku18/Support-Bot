@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -76,11 +77,14 @@ func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
 	second := b.mention(rig.Colleague, root, held)
 	b.until(second, "queued")
 	b.mention(rig.Colleague, root, "cancel")
-	b.never("the request of somebody else was stopped", func() bool { return b.state(root) != "working" })
+	b.told(rig.Colleague, "Stopped.")
+	b.never("the request of somebody else was stopped", func() bool { return b.state(root) != "working" || b.state(second) != "done" })
 	b.mention(rig.Colleague, root, "cancel")
 	b.posted(root, "Stopped.")
 	b.until(root, "done")
-	b.until(second, "done")
+	if n := len(b.Own(root)); n != 1 {
+		t.Fatalf("%d posts, want one for the request the bot worked on", n)
+	}
 	if n := len(b.model.Requests()); n != 1 {
 		t.Fatalf("%d model requests: the canceled request still ran", n)
 	}
@@ -147,6 +151,12 @@ func TestWhoMayControl(t *testing.T) {
 	if n := len(b.Slack.Ephemerals(rig.Colleague)); n != 0 {
 		t.Fatal("an unmentioned word of a colleague got a note")
 	}
+	second := b.mention(rig.Colleague, root, held)
+	b.until(second, "queued")
+	b.Slack.Delete(rig.Channel, second)
+	b.until(second, "done")
+	b.say(rig.Colleague, root, "cancel")
+	b.never("the word of the last requester ended somebody else's run without a mention", func() bool { return b.state(root) != "working" })
 	b.mention(rig.Colleague, root, "cancel")
 	b.posted(root, "Stopped.")
 	b.until(root, "done")
@@ -231,6 +241,28 @@ func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
 	b.requests(2)
 }
 
+func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
+	spec.Covers(t, "CTL-5", "CTL-6", "CTL-7")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_LENGTH")
+	b.until(root, "done")
+	second := b.mention(rig.Colleague, root, "STUB_LENGTH")
+	b.until(second, "done")
+	b.say(rig.Requester, root, "continue")
+	b.requests(3)
+	rig.Eventually(t, "the end of the second try", func() bool { return len(b.Own(root)) == 3 })
+	b.say(rig.Colleague, root, "cancel")
+	b.told(rig.Colleague, "Stopped.")
+	b.handled()
+	b.say(rig.Requester, root, "retry")
+	b.requests(4)
+	var users int
+	b.Must(b.DB.QueryRow(context.Background(), "select count(*) from runs where event_key like 'retry:%' and user_id = $1", rig.Requester).Scan(&users))
+	if users != 2 || len(b.Slack.Ephemerals(rig.Requester)) != 0 {
+		t.Fatalf("%d requests of the requester ran again, want 2; notes: %v", users, b.Slack.Ephemerals(rig.Requester))
+	}
+}
+
 func TestDroppedRequest(t *testing.T) {
 	spec.Covers(t, "CTL-7")
 	for name, drop := range map[string]func(b *bench, root, cut string){
@@ -276,7 +308,7 @@ func TestAfterARunWithoutAnAnswer(t *testing.T) {
 	b.told(rig.Requester, "Mention me to continue: at this point I act in this thread only on messages that mention me.")
 	b.mention(rig.Requester, root, "STUB_SYSTEM (stopped without a final answer|output limit|This turn is read-only)")
 	b.posted(root, "STUB_SYSTEM stopped without a final answer; output limit; This turn is read-only")
-	b.say(rig.Requester, root, "STUB_SYSTEM (stopped without a final answer|This turn is read-only)")
+	b.mention(rig.Requester, root, "STUB_SYSTEM (stopped without a final answer|This turn is read-only)")
 	b.posted(root, "STUB_NONE")
 	requests := b.model.Requests()
 	if len(requests) != 3 {
@@ -306,4 +338,141 @@ func TestKindsOfRuns(t *testing.T) {
 	if b.requests(2)[1].HasTool("ask_user") {
 		t.Fatal("a run of a kind that waits for nobody can ask")
 	}
+}
+
+func change(do func()) tool.Tool {
+	return tool.New(tool.Spec{Name: "change", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+		do()
+		return tool.Result{Text: "changed"}, nil
+	})
+}
+
+func TestRepeatedReadOnlyTurnStaysReadOnly(t *testing.T) {
+	spec.Covers(t, "CTL-8")
+	b := newBench(t, change(func() {}))
+	root := b.mention(rig.Requester, "", "STUB_LENGTH")
+	b.until(root, "done")
+	second := b.mention(rig.Colleague, root, "STUB_LENGTH")
+	b.until(second, "done")
+	b.press(rig.Colleague, b.Own(root)[1], "Try again")
+	requests := b.requests(3)
+	if requests[1].HasTool("change") || requests[2].HasTool("change") {
+		t.Fatal("trying again gave a read-only request tools that change something")
+	}
+	b.handled()
+	rig.Eventually(t, "the end of the second try", func() bool { return len(b.Own(root)) == 3 })
+	b.press(rig.Requester, b.Own(root)[0], "Try again")
+	if !b.requests(4)[3].HasTool("change") {
+		t.Fatal("the first request lost its tools")
+	}
+}
+
+func TestStatusWhileAChangeIsFinished(t *testing.T) {
+	spec.Covers(t, "CTL-2", "CTL-4")
+	begun, finish := make(chan struct{}), make(chan struct{})
+	b := newBench(t, change(func() {
+		close(begun)
+		<-finish
+	}))
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Tool("change", struct{}{}) })
+	root := b.mention(rig.Requester, "", "go")
+	<-begun
+	b.say(rig.Requester, root, "cancel")
+	b.say(rig.Requester, root, "status")
+	b.told(rig.Requester, "I’m stopping. If I had begun a change, I finish it first.")
+	if n := len(b.Own(root)); n != 0 {
+		t.Fatal("the thread says that the run stopped while its change is under way")
+	}
+	close(finish)
+	b.posted(root, "Stopped.")
+}
+
+func TestAnswerThatSlackDoesNotTake(t *testing.T) {
+	spec.Covers(t, "CTL-39")
+	for words, heard := range map[string]func(b *bench, root string){
+		"cancel": func(b *bench, root string) {
+			b.told(rig.Requester, "Stopped.")
+			b.posted(root, "next")
+		},
+		"stop": func(b *bench, root string) { b.posted(root, "Stopped by <@"+rig.Requester+">.") },
+	} {
+		t.Run(words, func(t *testing.T) {
+			b := newBench(t)
+			var refused atomic.Int32
+			b.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+				if method == "chat.postMessage" && strings.Contains(p.Get("text"), "refused") {
+					refused.Add(1)
+					return &fakeslack.Fault{Error: "invalid_blocks"}
+				}
+				return nil
+			})
+			root := b.mention(rig.Requester, "", "STUB_REPLY refused")
+			rig.Eventually(t, "a second try", func() bool { return refused.Load() > 1 })
+			b.mention(rig.Colleague, root, "STUB_REPLY next")
+			b.mention(rig.Requester, root, "status")
+			b.told(rig.Requester, "My answer is ready. Slack has not taken it yet")
+			b.say(rig.Requester, root, words)
+			heard(b, root)
+			b.until(root, "done")
+		})
+	}
+}
+
+func TestNobodyElsesQuestionEndsWithoutConfirmation(t *testing.T) {
+	spec.Covers(t, "CTL-30")
+	b := newBench(t)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.until(root, "waiting")
+	b.Clock.Advance(2 * time.Minute)
+	var asked atomic.Int32
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			asked.Add(1)
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	b.mention(rig.Colleague, root, "something else")
+	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
+	if state := b.state(root); state != "waiting" {
+		t.Fatalf("the question of somebody else is %s before Slack confirmed who may use the bot", state)
+	}
+}
+
+func TestMessageThatKeepsFailingIsGivenUp(t *testing.T) {
+	spec.Covers(t, "CTL-38")
+	t.Parallel()
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
+	b.posted(root, "first")
+	b.until(root, "done")
+	_, err := b.DB.Exec(context.Background(), `create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
+		create trigger refuse before insert on runs for each row when (new.request like '%broken%') execute function refuse()`)
+	b.Must(err)
+	b.mention(rig.Requester, root, "broken")
+	b.mention(rig.Requester, root, "STUB_REPLY second")
+	b.posted(root, "second")
+	b.told(rig.Requester, "I can’t take this request right now.")
+}
+
+func TestRefusingDatabaseIsNotHammered(t *testing.T) {
+	spec.Covers(t, "CTL-38")
+	b := newBench(t)
+	b.stop()
+	failures := &problems{}
+	b.Log = slog.New(slog.NewTextHandler(failures, nil))
+	b.start(run.Standard)
+	_, err := b.DB.Exec(context.Background(), `create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
+		create trigger refuse before update on slack_events for each row execute function refuse()`)
+	b.Must(err)
+	root := b.mention(rig.Requester, "", "STUB_REPLY fine")
+	rig.Eventually(t, "the first failure", func() bool { return strings.Contains(failures.all(), "slack event failed") })
+	time.Sleep(300 * time.Millisecond)
+	if n := strings.Count(failures.all(), "slack event failed"); n != 1 {
+		t.Fatalf("%d tries within 300 ms", n)
+	}
+	_, err = b.DB.Exec(context.Background(), "drop trigger refuse on slack_events")
+	b.Must(err)
+	b.posted(root, "fine")
 }

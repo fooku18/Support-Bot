@@ -87,11 +87,15 @@ stateDiagram-v2
     answered --> done: posted, or withheld
     waiting --> done: a new request took its place
     working --> done: withdrawn, or no access
+    queued --> done: stopped while another run was ahead
 ```
 
 - `run.Engine` moves a run forward, one per conversation at a time. Every
   update names the state it expects, so an engine that was overtaken by a person
   changes nothing (`errMoved`) and reads the run again.
+- Whoever changes a run together with anything else locks its conversation
+  first: people through `run.Lock`, the engine through `store.locked`. Another
+  order deadlocks.
 - People act through `run.Lock`, which locks the conversation and its runs in
   the transaction that also closes the Slack event. It holds every control:
   cancel, stop, answer, correct, try again, withdraw. After the commit
@@ -104,7 +108,8 @@ stateDiagram-v2
   function with the answer. `ask_user` is the first one; an approval is another.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections. A new kind starts with `run.Accept` in the transaction that
+  corrections, get tools with `Writes: true`. Only a mention gets those, so a new
+  kind changes nothing outside until the table says so. A new kind starts with `run.Accept` in the transaction that
   records its cause, with an event key that names the cause. A run that ends
   without a post is closed with `Engine.close`, as one without access is today.
 
@@ -113,7 +118,8 @@ stateDiagram-v2
 `bot.Receive` stores what concerns the bot and acknowledges it; `handle` works
 through a thread in order. A handler decides inside one transaction and returns
 `Then`: conversations to wake, runs to interrupt, a private note, work for
-afterwards.
+afterwards. A handler that fails is tried five times, then `giveUp` closes the
+event.
 
 | To add | Place |
 | --- | --- |

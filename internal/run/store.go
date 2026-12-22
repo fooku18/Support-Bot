@@ -85,6 +85,15 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	return conversation, true, giveUpQuestion(ctx, tx, conversation)
 }
 
+func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
+	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "select 1 from conversations where id = $1 for update", r.ConversationID); err != nil {
+			return err
+		}
+		return change(tx)
+	})
+}
+
 type store struct {
 	db *db.DB
 }
@@ -183,7 +192,9 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 
 func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err error) {
 	var retry bool
-	err = s.db.QueryRow(ctx, "select answer, retry from runs where conversation_id = $1 and id <> $2 and created_at < $3 order by created_at desc, id desc limit 1", r.ConversationID, r.ID, r.CreatedAt).Scan(&notice, &retry)
+	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1
+		and created_at < (select min(created_at) from runs where conversation_id = $1 and (id = $2 or source_ts = nullif($3, '')))
+		order by created_at desc, id desc limit 1`, r.ConversationID, r.ID, r.SourceTS).Scan(&notice, &retry)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && !retry) {
 		return "", nil
 	}
@@ -223,7 +234,7 @@ func (s store) saveResult(ctx context.Context, run, call string, r tool.Result) 
 }
 
 func (s store) answered(ctx context.Context, r Run) error {
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+	return s.locked(ctx, r, func(tx pgx.Tx) error {
 		if err := moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $2, answer = $3, retry = $4, model = $5, effort = $6 where id = $1 and state in ('queued', 'working')", r.ID, r.Outcome, r.Answer, r.Retry, r.Model, r.Effort)); err != nil {
 			return err
 		}

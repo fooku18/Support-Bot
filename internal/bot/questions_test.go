@@ -94,6 +94,20 @@ func TestQuestionAsText(t *testing.T) {
 		})
 		b.posted(b.mention(rig.Requester, "", "go"), "RESULT", "between 1 and 3000 characters")
 	})
+	t.Run("too long with its options", func(t *testing.T) {
+		b := newBench(t)
+		b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+			if len(r.Messages) > 1 {
+				return ask()(r)
+			}
+			var options []map[string]string
+			for range 13 {
+				options = append(options, map[string]string{"label": strings.Repeat("x", 1000)})
+			}
+			return fakemodel.Tool("ask_user", map[string]any{"question": "Which?", "options": options})
+		})
+		b.posted(b.mention(rig.Requester, "", "go"), "RESULT", "more than 12000 characters together")
+	})
 }
 
 func TestQuestionWaitsAcrossARestart(t *testing.T) {
@@ -158,7 +172,7 @@ func TestNewRequestEndsTheQuestion(t *testing.T) {
 	spec.Covers(t, "CTL-14")
 	for name, request := range map[string]fakeslack.Draft{
 		"mention of a colleague": {User: rig.Colleague, Text: "<@" + fakeslack.BotUser + "> something else"},
-		"reply with a file":      {User: rig.Requester, Text: "here is the log", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}},
+		"mention with a file":    {User: rig.Requester, Text: "<@" + fakeslack.BotUser + "> here is the log", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
@@ -220,4 +234,30 @@ func TestAnswerWithoutAccessContinuesNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFileIsNoAnswer(t *testing.T) {
+	spec.Covers(t, "CTL-34")
+	b := newBench(t)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.until(root, "waiting")
+	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "here is the log", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
+	b.told(rig.Requester, "A question is waiting in this thread. Answer it or reply `stop`.")
+	b.never("a file ended the question", func() bool { return b.state(root) != "waiting" || len(b.model.Requests()) != 1 })
+	b.say(rig.Requester, root, "staging")
+	b.posted(root, "User answered: staging")
+}
+
+func TestBareWordOfAColleagueIsNoAnswer(t *testing.T) {
+	spec.Covers(t, "CTL-11")
+	b := newBench(t)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "shall I go on?")
+	b.until(root, "waiting")
+	b.mention(rig.Colleague, root, "continue")
+	b.told(rig.Colleague, "A question is waiting in this thread.")
+	b.never("a colleague answered without an answer", func() bool { return b.state(root) != "waiting" })
+	b.say(rig.Requester, root, "continue")
+	b.posted(root, "User answered: continue")
 }

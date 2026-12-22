@@ -70,6 +70,15 @@ func (s *Socket) session(ctx context.Context) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	go s.watch(ctx, conn, stop)
+	events := make(chan Envelope, 1000)
+	defer close(events)
+	go func() {
+		for e := range events {
+			if ctx.Err() == nil {
+				s.answer(ctx, conn, e)
+			}
+		}
+	}()
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -89,6 +98,8 @@ func (s *Socket) session(ctx context.Context) error {
 		case "disconnect":
 			conn.Close(websocket.StatusNormalClosure, "")
 			return nil
+		case "events_api":
+			events <- e
 		default:
 			if e.ID != "" {
 				go s.answer(ctx, conn, e)

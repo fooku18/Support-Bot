@@ -16,6 +16,7 @@ import (
 const (
 	noticeRefused   = "I can’t take this request right now."
 	noticeMention   = "Mention me to continue: at this point I act in this thread only on messages that mention me."
+	noticeActive    = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it."
 	noticeNotToStop = "There’s nothing here to stop."
 	noticeNoRetry   = "There’s nothing here to try again."
 	noticeCancel    = "Only the person who asked can cancel this."
@@ -51,10 +52,13 @@ func (b *Bot) message(ctx context.Context, m message) (work, error) {
 			return Then{}, err
 		}
 		if t != nil {
-			if then, done, err := b.controlled(ctx, t, m, unsure); done || err != nil {
+			if unsure != nil && m.endsOthers(t) {
+				return Then{}, fmt.Errorf("slack does not confirm who may use the bot: %w", unsure)
+			}
+			if then, done, err := b.controlled(ctx, t, m); done || err != nil {
 				return then, err
 			}
-			if r := t.Correctable(m.User); r != nil && !m.files && m.text != "" {
+			if r := t.Correctable(m.User); r != nil && r.SourceTS != m.Source && !m.files && m.text != "" {
 				return Then{Seen: true}, t.Correct(ctx, r, m.Source, m.text)
 			}
 		}
@@ -63,6 +67,13 @@ func (b *Bot) message(ctx context.Context, m message) (work, error) {
 		}
 		return b.accept(ctx, tx, t, m, run.Mention)
 	}, nil
+}
+
+func (m message) endsOthers(t *run.Thread) bool {
+	if m.control == "" {
+		return t.Asked() != nil && t.Asked().UserID != m.User
+	}
+	return m.control != controlStatus && t.Others(m.User)
 }
 
 func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, kind string) (Then, error) {
@@ -78,32 +89,34 @@ func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, k
 	return then, nil
 }
 
-func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message, unsure error) (then Then, done bool, err error) {
+func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message) (then Then, done bool, err error) {
 	if m.control == "" {
 		return Then{}, false, nil
 	}
-	if unsure != nil && m.control != controlStatus && t.Others(m.User) {
-		return Then{}, true, fmt.Errorf("slack does not confirm who may use the bot: %w", unsure)
-	}
-	asked, stopped := t.Asked(), t.Stopped()
+	asked, stopped := t.Asked(), t.Stopped(m.User)
 	switch m.control {
 	case controlStatus:
 		then, err = says(t.Status())
 		return then, true, err
 	case controlStop:
-		ended, err := t.Stop(ctx, fmt.Sprintf(textStoppedBy, m.User))
+		ended, public, err := t.Stop(ctx, fmt.Sprintf(textStoppedBy, m.User))
 		switch {
-		case len(ended) > 0:
+		case public:
 			return Then{Interrupt: ended}, true, err
-		case stopped != nil:
-			return Then{Tell: textStopped}, true, err
+		case len(ended) > 0 || stopped != nil:
+			return Then{Interrupt: ended, Tell: textStopped}, true, err
 		case m.mentioned || t.Newest().UserID == m.User:
 			return Then{Tell: noticeNotToStop}, true, err
 		}
 		return Then{}, true, err
 	case controlCancel:
-		if r := t.Unfinished(m.User); r != nil {
-			return Then{Interrupt: []run.Run{*r}}, true, t.Cancel(ctx, r, textStopped)
+		if r := t.Unfinished(m.User); r != nil && (m.mentioned || r.UserID == m.User) {
+			public, err := t.Cancel(ctx, r, textStopped)
+			then := Then{Interrupt: []run.Run{*r}}
+			if !public {
+				then.Tell = textStopped
+			}
+			return then, true, err
 		}
 		switch {
 		case stopped == nil:
@@ -113,8 +126,12 @@ func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message, unsure e
 		}
 		return Then{Tell: textStopped}, true, t.Drop(ctx, stopped)
 	}
+	if asked != nil && asked.UserID != m.User && (m.argument == "" || !m.mentioned) {
+		return Then{Tell: run.OpenQuestion}, true, nil
+	}
 	if asked != nil {
-		return Then{Wake: []string{asked.ConversationID}}, true, b.answer(ctx, t, m, cmp.Or(m.argument, m.text))
+		then, err = b.answer(ctx, t, m, cmp.Or(m.argument, m.text))
+		return then, true, err
 	}
 	if stopped != nil && m.control != controlAnswer {
 		then, err = b.again(ctx, t, stopped, m.User)
@@ -123,9 +140,9 @@ func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message, unsure e
 	return Then{}, false, nil
 }
 
-func (b *Bot) answer(ctx context.Context, t *run.Thread, m message, text string) error {
+func (b *Bot) answer(ctx context.Context, t *run.Thread, m message, text string) (Then, error) {
 	_, err := t.Answer(ctx, t.Asked(), "", tool.Answer{By: m.User, Text: text})
-	return err
+	return Then{Interrupt: []run.Run{*t.Asked()}}, err
 }
 
 func (b *Bot) again(ctx context.Context, t *run.Thread, r *run.Run, user string) (Then, error) {
@@ -144,18 +161,25 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 		return Then{}, nil
 	}
 	correctable := t.Correctable(m.User)
-	if t.Newest().UserID != m.User && correctable == nil {
+	mine := t.Newest().UserID == m.User || correctable != nil
+	if mine || t.Concerns(m.User) {
+		if then, done, err := b.controlled(ctx, t, m); done || err != nil {
+			return then, err
+		}
+	}
+	if !mine {
 		return Then{}, nil
 	}
-	if then, done, err := b.controlled(ctx, t, m, nil); done || err != nil {
-		return then, err
-	}
 	if t.Asked() != nil && !m.files {
-		return Then{Wake: []string{t.Asked().ConversationID}}, b.answer(ctx, t, m, m.text)
+		return b.answer(ctx, t, m, m.text)
 	}
 	switch {
 	case !automatic:
 		return Then{}, nil
+	case t.Asked() != nil:
+		return says(run.OpenQuestion)
+	case correctable != nil && !m.files && correctable.NeedsMention():
+		return says(noticeActive)
 	case correctable != nil && !m.files:
 		return Then{Seen: true}, t.Correct(ctx, correctable, m.Source, m.text)
 	case t.Newest().Retry:

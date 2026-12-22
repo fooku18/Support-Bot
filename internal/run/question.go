@@ -27,6 +27,7 @@ const (
 	mostChoices   = 25
 	longestChoice = 75
 	mostQuestion  = 3000
+	mostShown     = 12000
 )
 
 const (
@@ -69,7 +70,11 @@ func AskUser(now func() time.Time) tool.Tool {
 		}
 		tooLong := func(label string) bool { return utf8.RuneCountInString(label) > longestChoice }
 		if in.SelectionMode == "multi_select" || len(labels) > mostChoices || slices.ContainsFunc(labels, tooLong) {
-			return &tool.Question{Text: in.Question + "\n\n- " + strings.Join(labels, "\n- ")}, nil
+			text := in.Question + "\n\n- " + strings.Join(labels, "\n- ")
+			if utf8.RuneCountInString(text) > mostShown {
+				return nil, fmt.Errorf("the question and its options have more than %d characters together; shorten the options", mostShown)
+			}
+			return &tool.Question{Text: text}, nil
 		}
 		return &tool.Question{Text: in.Question, Choices: labels}, nil
 	}, func(_ context.Context, r tool.Request, _ input) (tool.Result, error) {
@@ -105,11 +110,8 @@ func (s store) unanswered(ctx context.Context, run string) (question, error) {
 }
 
 func (s store) ask(ctx context.Context, r Run, call string, q tool.Question) (asked bool, err error) {
-	err = s.db.Tx(ctx, func(tx pgx.Tx) error {
+	err = s.locked(ctx, r, func(tx pgx.Tx) error {
 		var others bool
-		if _, err := tx.Exec(ctx, "select 1 from conversations where id = $1 for update", r.ConversationID); err != nil {
-			return err
-		}
 		if err := tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and id <> $2 and state <> 'done')", r.ConversationID, r.ID).Scan(&others); err != nil || others {
 			return err
 		}
@@ -123,7 +125,7 @@ func (s store) ask(ctx context.Context, r Run, call string, q tool.Question) (as
 }
 
 func (s store) asked(ctx context.Context, r Run, call, ts string) error {
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+	return s.locked(ctx, r, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "update questions set message_ts = $3 where run_id = $1 and call_id = $2", r.ID, call, ts); err != nil {
 			return err
 		}
@@ -178,7 +180,7 @@ func (e *Engine) sendQuestion(ctx context.Context, r Run) error {
 	if err != nil {
 		return err
 	}
-	return e.store.asked(ctx, r, q.CallID, sent.TS)
+	return e.store.asked(context.WithoutCancel(ctx), r, q.CallID, sent.TS)
 }
 
 func (e *Engine) showAnswer(ctx context.Context, r Run, q question) {

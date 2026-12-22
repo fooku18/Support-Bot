@@ -45,7 +45,7 @@ func TestCorrectionReachesTheNextStep(t *testing.T) {
 	root := b.mention(rig.Requester, "", "count the orders")
 	b.requests(1)
 	mention := b.mention(rig.Requester, root, "only those of May")
-	reply := b.say(rig.Requester, root, "and in euros")
+	reply := b.mention(rig.Requester, root, "and in euros")
 	b.Slack.RepeatMention(rig.Channel, mention)
 	b.posted(root, "corrected")
 	b.until(root, "done")
@@ -71,6 +71,55 @@ func TestCorrectionReachesTheNextStep(t *testing.T) {
 	}
 }
 
+func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
+	spec.Covers(t, "CTL-16", "CTL-35")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
+	b.requests(1)
+	remark := b.say(rig.Requester, root, "yes, let us do that")
+	b.told(rig.Requester, "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it.")
+	if text := b.posted(root, "first").Plain(); strings.Contains(text, "arrived after I finished") {
+		t.Fatalf("a remark corrected the run: %s", text)
+	}
+	b.until(root, "done")
+	second := b.say(rig.Requester, root, "STUB_HOLD 1\nSTUB_REPLY second")
+	b.requests(2)
+	correction := b.say(rig.Requester, root, "and in euros")
+	b.posted(root, "second", "arrived after I finished")
+	b.until(second, "done")
+	for ts, want := range map[string]int{remark: 0, correction: 1} {
+		if m, _ := b.Slack.Message(rig.Channel, ts); len(m.Reactions["eyes"]) != want {
+			t.Fatalf("%q has %d 👀, want %d", m.Text, len(m.Reactions["eyes"]), want)
+		}
+	}
+	if n := len(b.model.Requests()); n != 2 {
+		t.Fatalf("%d model requests", n)
+	}
+}
+
+func TestReplyChangesNothing(t *testing.T) {
+	spec.Covers(t, "CTL-36")
+	b := newBench(t, lookup(), change(func() {}))
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
+	b.posted(root, "first")
+	b.until(root, "done")
+	second := b.say(rig.Requester, root, "STUB_LENGTH")
+	b.until(second, "done")
+	b.say(rig.Requester, root, "continue")
+	b.requests(3)
+	b.until(second, "done")
+	rig.Eventually(t, "the end of the second try", func() bool { return len(b.Own(root)) == 3 })
+	b.say(rig.Requester, root, "cancel")
+	b.handled()
+	b.mention(rig.Requester, root, "STUB_REPLY last")
+	requests := b.requests(4)
+	for i, want := range []bool{true, false, false, true} {
+		if requests[i].HasTool("change") != want || !requests[i].HasTool("lookup") {
+			t.Fatalf("request %d offers the changing tool: %v, want %v", i, !want, want)
+		}
+	}
+}
+
 func TestLateCorrectionIsNamed(t *testing.T) {
 	spec.Covers(t, "CTL-17")
 	b := newBench(t)
@@ -89,7 +138,7 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 		b := newBench(t)
 		root := b.mention(rig.Requester, "", "STUB_HOLD 5\nSTUB_REPLY first")
 		b.requests(1)
-		b.say(rig.Requester, root, "STUB_REPLY corrected")
+		b.mention(rig.Requester, root, "STUB_REPLY corrected")
 		b.handled()
 		b.stop()
 		b.start(run.Standard)
@@ -108,7 +157,7 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 		})
 		root := b.mention(rig.Requester, "", "deploy?")
 		b.requests(1)
-		b.say(rig.Requester, root, "after five")
+		b.mention(rig.Requester, root, "after five")
 		b.until(root, "waiting")
 		b.say(rig.Requester, root, "staging")
 		b.posted(root, "READ", "User answered: staging", prefix, "after five")
@@ -122,13 +171,14 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	b.requests(1)
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY second", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.mention(rig.Colleague, root, "STUB_REPLY third")
-	b.posted(root, "third")
+	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY fourth", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
+	b.posted(root, "fourth")
 	var order []string
 	for _, m := range b.Own(root) {
 		words := strings.Fields(m.Text)
 		order = append(order, words[len(words)-1])
 	}
-	if strings.Join(order, " ") != "first second third" {
+	if strings.Join(order, " ") != "first second third fourth" {
 		t.Fatalf("answers: %v", order)
 	}
 }
@@ -244,6 +294,9 @@ func TestMessageCountsOnce(t *testing.T) {
 	b.Slack.Redeliver()
 	b.Slack.RepeatMention(rig.Channel, second)
 	b.never("a message counted twice", func() bool { return len(b.model.Requests()) != 3 })
+	b.Slack.Edit(rig.Channel, third, "<@"+fakeslack.BotUser+"> STUB_REPLY third")
+	b.Slack.RepeatMention(rig.Channel, third)
+	b.never("an edit that adds a mention started a second run", func() bool { return len(b.model.Requests()) != 3 })
 	for _, ts := range []string{root, second, third} {
 		if m, _ := b.Slack.Message(rig.Channel, ts); len(m.Reactions["eyes"]) != 0 {
 			t.Fatalf("the repeated message corrected a run: %s", m.Text)
@@ -268,9 +321,11 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 		want  string
 	}{
 		"finished": {func() (tool.Result, error) { return tool.Result{Text: "issue 42 created"}, nil }, "issue 42 created"},
+		"secret":   {func() (tool.Result, error) { return tool.Result{Text: "token glpat-" + strings.Repeat("x", 20)}, nil }, `token \[redacted\]`},
 		"cut off":  {func() (tool.Result, error) { return tool.Result{}, io.ErrUnexpectedEOF }, "unknown whether this took effect"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			started := make(chan struct{})
 			b := newBench(t, lookup(), tool.New(tool.Spec{Name: "create", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 				close(started)
@@ -287,7 +342,7 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 			b.posted(root, "Stopped.")
 			never := "There is no result: the run ended before this call did"
 			b.mention(rig.Requester, root, "STUB_RECALL ("+c.want+"|"+never+")")
-			b.posted(root, "STUB_RECALL "+c.want+"; "+never)
+			b.posted(root, "STUB_RECALL "+strings.ReplaceAll(c.want, `\`, "")+"; "+never)
 		})
 	}
 }

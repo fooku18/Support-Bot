@@ -123,16 +123,32 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	}
 	b.Log.Error("slack event failed", "event", id, "attempt", attempts, "error", err)
 	if attempts >= maxAttempts {
-		if _, err := b.DB.Exec(ctx, closeEvent, id); err != nil {
+		if err := b.giveUp(ctx, id, payload); err != nil {
 			b.Log.Error("slack event not closed", "event", id, "error", err)
 		}
 		return true
 	}
 	select {
 	case <-ctx.Done():
-	case <-time.After(time.Duration(attempts) * time.Second):
+	case <-time.After(time.Duration(max(attempts, 1)) * time.Second):
 	}
 	return true
+}
+
+func (b *Bot) giveUp(ctx context.Context, id string, payload []byte) error {
+	var d delivery
+	var i interaction
+	json.Unmarshal(payload, &d)
+	json.Unmarshal(payload, &i)
+	s, then := d.subject(), Then{}
+	c, clicked := i.click()
+	if clicked {
+		s = c.Subject
+	}
+	if clicked || d.Event.Type == "app_mention" {
+		then.Tell = noticeRefused
+	}
+	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return then, nil })
 }
 
 const closeEvent = "update slack_events set handled_at = now(), payload = '{}' where id = $1"

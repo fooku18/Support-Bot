@@ -31,5 +31,6 @@ func (d *Dispatcher) Outcome(ctx context.Context, run, call string) (Result, err
 	if errors.Is(err, never) {
 		return failure("There is no result: the run ended before this call did."), nil
 	}
-	return settled(outcome, err)
+	result, err := settled(outcome, err)
+	return clean(result), err
 }

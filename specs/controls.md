@@ -9,11 +9,11 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-2** `cancel` ends the sender's own unfinished request, otherwise the one the bot works on. The model and lookups stop at once; a change that has begun is finished first, so that its outcome is known. The answer is never posted, and the thread says "Stopped." When the request still waited behind another one, only its sender is told.
 - **CTL-3** `stop` ends everything unfinished in the thread, also what waits for its turn. The thread says once: "Stopped by <@U0123456789>."
 - **CTL-4** `status` tells only the person who sent it what the bot does in the thread: works, waits for its turn, waits for an answer, finishes a change after a stop, stopped without an answer, or nothing.
-- **CTL-5** With a mention everybody who may use the bot in the channel can use these words. Without one the requester can, for their own request only, and `stop` works for everyone in the thread. Who may not gets the reason privately; without a mention nobody but the requester hears anything.
+- **CTL-5** With a mention everybody who may use the bot in the channel can use these words. Without one the requester can, for their own request only and also when a colleague has asked something since, and `stop` works for everyone in the thread. Who may not gets the reason privately; without a mention nobody but the requester hears anything.
 
 ## Trying again
 - **CTL-6** A run that ended without an answer has the button **Try again** below its notice. The button, `continue`, `retry` and `try again` run the request again, once: with its original text, as its requester.
-- **CTL-7** Only the requester can try a request again or drop it with `cancel`. `stop` and the deletion of the message drop it too.
+- **CTL-7** Only the requester can try a request again or drop it with `cancel`. When several stopped, the words mean the sender's own. `stop` and the deletion of the message drop it too.
 - **CTL-8** After such a run an unmentioned message starts nothing. The requester is told privately to mention the bot. A mention is answered; the model knows that the earlier request ended without an answer, and has no tools that change something. That stays so when this mention is tried again.
 
 ## Questions
@@ -54,8 +54,8 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted.
 - **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a change nobody confirmed it reads that the outcome is unknown. Secrets are removed from these results as from all others.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
-- **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now."
-- **CTL-39** An answer that Slack does not take holds up the thread for six hours at most. `cancel` and `stop` drop it at once; who sent them is told privately.
+- **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.
+- **CTL-39** An answer that Slack does not take holds up the thread for six hours at most. `cancel` and `stop` drop it at once; when they end nothing else, only who sent them is told. An answer that is on its way at that moment may still appear.
 
 ## Limits
 - **CTL-31** A question has at most 3,000 characters, and 12,000 together with options that are listed as text, so that Slack shows it whole. A longer one goes back to the model.

@@ -143,7 +143,7 @@ func (b *Bot) choose(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 	if err != nil || !taken {
 		return Then{Tell: noticeOld}, err
 	}
-	return Then{Wake: []string{t.Asked().ConversationID}}, nil
+	return Then{Interrupt: []run.Run{*t.Asked()}}, nil
 }
 
 func (b *Bot) tryAgain(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {

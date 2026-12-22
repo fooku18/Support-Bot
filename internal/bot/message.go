@@ -108,8 +108,9 @@ func botMention(user string) *regexp.Regexp {
 	return regexp.MustCompile(`<@` + regexp.QuoteMeta(user) + `(?:\|[^<>\r\n]*)?>`)
 }
 
-func read(d delivery, key, botUser string) message {
-	m := message{Subject: d.subject(), key: key, mentioned: d.Event.Type == "app_mention", raw: strings.TrimSpace(d.Event.Text), files: len(d.Event.Files) > 0}
+func read(d delivery, event, botUser string) message {
+	_, place, _ := strings.Cut(event, ":")
+	m := message{Subject: d.subject(), key: "message:" + place, mentioned: d.Event.Type == "app_mention", raw: strings.TrimSpace(d.Event.Text), files: len(d.Event.Files) > 0}
 	plain := attribution.ReplaceAllString(botMention(botUser).ReplaceAllString(d.Event.Text, ""), "")
 	m.text = strings.TrimSpace(html.UnescapeString(plain))
 	if m.files {

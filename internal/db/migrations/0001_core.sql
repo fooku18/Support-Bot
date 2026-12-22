@@ -60,7 +60,7 @@ create table runs (
   retry boolean not null default false,
   steps int not null default 0,
   worked_ms bigint not null default 0,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default clock_timestamp(),
   ended_at timestamptz
 );
 create index runs_open on runs (created_at) where state <> 'done';

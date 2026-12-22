@@ -293,12 +293,41 @@ func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
 	}
 }
 
+func TestRequestsKeepTheirOrderWhateverStartedFirst(t *testing.T) {
+	spec.Covers(t, "RUN-5")
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		last := r.Messages[len(r.Messages)-1].Blocks
+		_, asked, _ := strings.Cut(last[len(last)-1].Text, "\n\n")
+		return text("answer to " + asked)
+	})
+	ctx := context.Background()
+	early, err := b.DB.Begin(ctx)
+	b.Must(err)
+	defer early.Rollback(ctx)
+	_, err = early.Exec(ctx, "select now()")
+	b.Must(err)
+	first := b.Ask(rig.Requester, "", "first")
+	b.accept(first, "first")
+	second := b.Ask(rig.Colleague, first.Thread, "second")
+	conversation, _, err := run.Accept(ctx, early, run.Start{Subject: second, EventKey: second.Source, Text: "second"})
+	b.Must(err)
+	b.Must(early.Commit(ctx))
+	e, _ := b.engine()
+	e.Wake(conversation)
+	got := b.answers(first, 2)
+	contains(t, got[0], "answer to first")
+	contains(t, got[1], "answer to second")
+}
+
 func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {
 	spec.Covers(t, "RUN-17")
 	var working, most atomic.Int32
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		n := working.Add(1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		for end := time.Now().Add(3 * time.Second); most.Load() < 16 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
 		}
 		time.Sleep(60 * time.Millisecond)
 		working.Add(-1)
