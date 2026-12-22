@@ -61,6 +61,17 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 	if s.fault != nil {
 		fault = s.fault(method, p)
 	}
+	if fault != nil && fault.Hold != nil {
+		s.mu.Unlock()
+		select {
+		case <-fault.Hold:
+		case <-r.Context().Done():
+		}
+		s.mu.Lock()
+		if *fault == (Fault{Hold: fault.Hold}) {
+			fault = nil
+		}
+	}
 	if fault != nil && !fault.AfterEffect {
 		writeFault(w, fault)
 		return
@@ -251,40 +262,6 @@ func raw(p url.Values, key string) json.RawMessage {
 		return json.RawMessage(v)
 	}
 	return nil
-}
-
-func validBlocks(p url.Values) string {
-	if !p.Has("blocks") {
-		if len(p.Get("text")) == 0 {
-			return "no_text"
-		}
-		return ""
-	}
-	var blocks []map[string]any
-	if json.Unmarshal([]byte(p.Get("blocks")), &blocks) != nil {
-		return "invalid_blocks_format"
-	}
-	if len(blocks) > 50 {
-		return "invalid_blocks"
-	}
-	total := 0
-	for _, b := range blocks {
-		if b["type"] == "markdown" {
-			text, _ := b["text"].(string)
-			total += len([]rune(text))
-		}
-		if b["type"] == "section" {
-			if t, ok := b["text"].(map[string]any); ok {
-				if text, _ := t["text"].(string); len([]rune(text)) > 3000 {
-					return "invalid_blocks"
-				}
-			}
-		}
-	}
-	if total > 12000 {
-		return "msg_blocks_too_long"
-	}
-	return ""
 }
 
 func (s *Slack) post(c *Channel, p url.Values) reply {

@@ -65,6 +65,7 @@ type bench struct {
 	model  *model
 	tools  []tool.Tool
 	limits run.Limits
+	below  func(r run.Run) []any
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
@@ -79,7 +80,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{}, Buttons: b.below,
 		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) ([]tool.Tool, error) {
 			return b.tools, nil
 		},

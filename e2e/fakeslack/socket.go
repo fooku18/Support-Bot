@@ -21,6 +21,7 @@ type envelope struct {
 	sent    time.Time
 	retries int
 	acked   bool
+	written bool
 	ack     json.RawMessage
 }
 
@@ -153,13 +154,50 @@ func (h *socketHub) deliver(e *envelope) {
 		})
 	}
 	h.mu.Unlock()
-	h.write(ctx, conn, frame)
+	if h.write(ctx, conn, frame) == nil {
+		h.mu.Lock()
+		e.written = true
+		h.mu.Unlock()
+	}
 }
 
 func (s *Slack) Connected() bool {
 	s.sockets.mu.Lock()
 	defer s.sockets.mu.Unlock()
 	return len(s.sockets.conns) > 0
+}
+
+func (s *Slack) Delivered() int {
+	s.sockets.mu.Lock()
+	defer s.sockets.mu.Unlock()
+	n := 0
+	for _, e := range s.sockets.envelopes {
+		if e.written {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Slack) Cut() {
+	s.sockets.mu.Lock()
+	defer s.sockets.mu.Unlock()
+	for conn := range s.sockets.conns {
+		delete(s.sockets.conns, conn)
+		go conn.CloseNow()
+	}
+}
+
+func (s *Slack) Refresh() {
+	s.sockets.mu.Lock()
+	defer s.sockets.mu.Unlock()
+	for conn, ctx := range s.sockets.conns {
+		delete(s.sockets.conns, conn)
+		go func() {
+			s.sockets.write(ctx, conn, reply{"type": "disconnect", "reason": "refresh_requested", "debug_info": reply{"host": "e2e"}})
+			time.AfterFunc(10*time.Second, func() { conn.CloseNow() })
+		}()
+	}
 }
 
 func (s *Slack) Unacknowledged() int {

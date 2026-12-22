@@ -86,6 +86,7 @@ type Fault struct {
 	Status      int
 	RetryAfter  int
 	AfterEffect bool
+	Hold        <-chan struct{}
 }
 
 type Slack struct {

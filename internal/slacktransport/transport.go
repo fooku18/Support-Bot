@@ -1,6 +1,7 @@
 package slacktransport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,11 @@ func Code(err error) string {
 func Unknown(err error) bool {
 	e, ok := errors.AsType[*Error](err)
 	return !ok || e.Unknown
+}
+
+func Refused(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && !e.Unknown && e.RetryAfter == 0
 }
 
 func (t *Transport) Call(ctx context.Context, token, method string, params Params, out any) error {
@@ -94,6 +100,24 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return &Error{Method: method, Code: "body", Unknown: true}
+	}
+	return nil
+}
+
+func (t *Transport) Upload(ctx context.Context, address string, data []byte) error {
+	const method = "upload"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(data))
+	if err != nil {
+		return &Error{Method: method, Code: "request"}
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := t.HTTP.Do(req)
+	if err != nil {
+		return &Error{Method: method, Code: "network", Unknown: true}
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return &Error{Method: method, Code: "http_" + strconv.Itoa(res.StatusCode), Unknown: res.StatusCode >= 500}
 	}
 	return nil
 }

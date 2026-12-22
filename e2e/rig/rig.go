@@ -4,8 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -72,13 +70,11 @@ func New(t testing.TB) *Rig {
 	slack.AddUser(fakeslack.User{ID: Colleague, Name: "colleague"})
 	slack.AddUser(fakeslack.User{ID: Outsider, Name: "outsider"})
 	slack.AddChannel(fakeslack.Channel{ID: Channel, Name: "alerts", Members: []string{fakeslack.BotUser, Requester, Colleague}})
-	server := httptest.NewServer(slack.API())
-	t.Cleanup(server.Close)
 	box, err := secretbox.New(strings.Repeat("0a", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{HTTP: &http.Client{Timeout: 30 * time.Second}, Base: server.URL + "/api/"}}
+	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{HTTP: slack.Client(t), Base: slacktransport.DefaultBase}}
 	r.Settings = settings.New(r.DB, box)
 	r.Guard = access.NewGuard(r.Settings, r.Transport, r.Clock.Now)
 	var out io.Writer = io.Discard

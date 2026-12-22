@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"lumi/internal/slacktransport"
@@ -67,6 +68,13 @@ type Message struct {
 type Metadata struct {
 	EventType    string          `json:"event_type"`
 	EventPayload json.RawMessage `json:"event_payload"`
+}
+
+func (m Message) HasFile(id string) bool {
+	return slices.ContainsFunc(m.Files, func(raw json.RawMessage) bool {
+		var f struct{ ID string }
+		return json.Unmarshal(raw, &f) == nil && f.ID == id
+	})
 }
 
 const readDeadline = 20 * time.Second

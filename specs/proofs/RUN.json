@@ -80,7 +80,7 @@
   "RUN-14": {
     "break": "a run without text posts an empty answer",
     "file": "internal/run/engine.go",
-    "old": "case last.stop != llm.StopEnd || text == \"\":",
+    "old": "case last.stop != llm.StopEnd || strings.TrimSpace(text) == \"\":",
     "new": "case last.stop != llm.StopEnd:"
   },
   "RUN-15": {

@@ -17,6 +17,7 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
+	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/secretbox"
 	"lumi/internal/settings"
@@ -89,14 +90,18 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store := settings.New(d, box)
 	guard := access.NewGuard(store, transport, time.Now)
 	effects := effect.New(d)
+	board := progress.New(ctx, d, guard, log)
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    run.Request(guard, time.Now),
-		Offer:      offer(guard),
-		Observer:   reaction{guard, log},
+		Offer:      offer(guard, board),
+		Observer:   board,
 	})
 	intake := bot.New(ctx, d, engine, log)
+	if err := board.Recover(ctx); err != nil {
+		return err
+	}
 	runs, err := engine.Recover(ctx)
 	if err != nil {
 		return err
@@ -118,6 +123,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	log.Info("stopping after the current writes")
 	intake.Wait()
 	engine.Wait()
+	board.Wait()
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause
 	}

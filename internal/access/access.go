@@ -161,14 +161,42 @@ func (m Message) params(s Subject) slacktransport.Params {
 	return p
 }
 
-func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) {
+func (g *Guard) forPost(ctx context.Context, s Subject) (*write.Writer, error) {
 	_, token, err := g.check(ctx, s, beforePost, beforePost)
 	if err != nil {
-		return "", notPosted{err}
+		return nil, notPosted{err}
+	}
+	return write.New(g.transport, token), nil
+}
+
+func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) {
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return "", err
 	}
 	p := m.params(s)
 	p["thread_ts"] = s.Thread
-	return write.New(g.transport, token).Post(ctx, p)
+	return w.Post(ctx, p)
+}
+
+func (g *Guard) Upload(ctx context.Context, s Subject, name string, data []byte) (string, error) {
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	file, err := w.Upload(ctx, name, data)
+	if err != nil {
+		return "", notPosted{err}
+	}
+	return file, nil
+}
+
+func (g *Guard) Share(ctx context.Context, s Subject, file, title string) error {
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return err
+	}
+	return w.Share(ctx, s.Channel, s.Thread, file, title)
 }
 
 func (g *Guard) Update(ctx context.Context, s Subject, ts string, m Message) error {

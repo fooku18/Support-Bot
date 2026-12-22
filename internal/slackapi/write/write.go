@@ -59,6 +59,25 @@ func (w *Writer) Delete(ctx context.Context, channel, ts string) error {
 	return err
 }
 
+func (w *Writer) Upload(ctx context.Context, name string, data []byte) (string, error) {
+	var place struct {
+		URL string `json:"upload_url"`
+		ID  string `json:"file_id"`
+	}
+	if err := w.call(ctx, "files.getUploadURLExternal", slacktransport.Params{"filename": name, "length": len(data)}, &place); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return place.ID, w.transport.Upload(ctx, place.URL, data)
+}
+
+func (w *Writer) Share(ctx context.Context, channel, thread, file, title string) error {
+	return w.call(ctx, "files.completeUploadExternal", slacktransport.Params{
+		"files": []any{map[string]string{"id": file, "title": title}}, "channel_id": channel, "thread_ts": thread,
+	}, nil)
+}
+
 func (w *Writer) React(ctx context.Context, channel, ts, name string, on bool) error {
 	method := "reactions.add"
 	if !on {
