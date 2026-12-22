@@ -28,7 +28,7 @@ var forge = settings.Kind{
 		{Name: "host", Label: "Host", Must: "a host name such as forge.example.com", Like: `^[a-z0-9.-]+\.[a-z]+$`, Lower: true},
 		{Name: "projects", Label: "Projects", Must: "a list of projects such as group/project", Like: `^[^/]+/.+$`, List: true, Optional: true},
 		{Name: "token", Label: "Access token", Secret: true},
-		{Name: "second", Label: "Second token", Secret: true, Optional: true},
+		{Name: "second", Label: "Second token", Must: "a token that starts with synthetic-", Like: "^synthetic-", Secret: true, Optional: true},
 	},
 }
 

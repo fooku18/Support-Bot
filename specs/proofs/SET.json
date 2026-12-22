@@ -80,8 +80,8 @@
   "SET-14": {
     "break": "a setting that does not fit its kind is stored",
     "file": "internal/settings/kind.go",
-    "old": "if !like.MatchString(word) {",
-    "new": "if !like.MatchString(word) && false {"
+    "old": "if !f.fits(word) {",
+    "new": "if !f.fits(word) && false {"
   },
   "SET-15": {
     "break": "a credential is stored as it is",

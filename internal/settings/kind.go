@@ -18,10 +18,10 @@ type Field struct {
 }
 
 type Kind struct {
-	Name    string
-	Title   string
-	Fields  []Field
-	Check   func(settings map[string]any, credential Credential) error
+	Name   string
+	Title  string
+	Fields []Field
+	Check  func(settings map[string]any, credential Credential) error
 }
 
 type Credential map[string]string
@@ -31,6 +31,10 @@ func (f Field) wrong() error {
 		return invalid("%s must be a token of 8 to 4096 characters without spaces.", f.Label)
 	}
 	return invalid("%s must be %s.", f.Label, f.Must)
+}
+
+func (f Field) fits(value string) bool {
+	return f.Like == "" || regexp.MustCompile(f.Like).MatchString(value)
 }
 
 func (f Field) clean(given any) (any, error) {
@@ -44,12 +48,9 @@ func (f Field) clean(given any) (any, error) {
 		}
 		return nil, f.wrong()
 	}
-	if f.Like != "" {
-		like := regexp.MustCompile(f.Like)
-		for _, word := range list {
-			if !like.MatchString(word) {
-				return nil, f.wrong()
-			}
+	for _, word := range list {
+		if !f.fits(word) {
+			return nil, f.wrong()
 		}
 	}
 	if f.List {
@@ -135,7 +136,7 @@ func (k Kind) mergeCredential(was, given Credential) (Credential, error) {
 			continue
 		}
 		value := strings.TrimSpace(given[f.Name])
-		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1) {
+		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1 || !f.fits(value)) {
 			return nil, f.wrong()
 		}
 		if value == "" {

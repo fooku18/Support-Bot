@@ -38,6 +38,7 @@ func TestAConnectionIsCheckedAgainstItsKind(t *testing.T) {
 		{map[string]any{"host": "forge.example.com"}, nil, "Access token is missing."},
 		{map[string]any{"host": "forge.example.com"}, settings.Credential{"token": "two words"}, "Access token must be a token"},
 		{map[string]any{"host": "forge.example.com"}, settings.Credential{"token": "synthetic-token", "x": "y"}, `no credential "x"`},
+		{map[string]any{"host": "forge.example.com"}, settings.Credential{"token": "synthetic-token", "second": "something-else"}, "Second token must be a token that starts with synthetic-."},
 		{map[string]any{"host": "old.example.com"}, good, "Old hosts need a second token."},
 	} {
 		_, err := b.SaveConnection(t.Context(), admin, team, "", picky, settings.Edit{Label: &label, Settings: c.settings, Credential: c.credential})
