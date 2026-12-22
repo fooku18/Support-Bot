@@ -66,7 +66,7 @@ func (s *service) probe(ctx context.Context) error {
 		return refusal(err)
 	}
 	if s.AccountID != "" {
-		err := s.api.Get(ctx, "/accounts/"+s.AccountID, nil, nil)
+		_, err := s.fetch(ctx, "/accounts/"+s.AccountID, nil)
 		if status := rest.Status(err); status == http.StatusForbidden || status == http.StatusNotFound {
 			return tool.Refused("The token does not see the account %s. Correct the account ID, or give the token Account Settings: Read. %s", s.AccountID, said(err))
 		}

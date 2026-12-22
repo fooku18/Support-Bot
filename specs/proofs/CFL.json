@@ -76,5 +76,11 @@
     "file": "internal/integrations/cloudflare/zones.go",
     "old": "mostPages = 20",
     "new": "mostPages = 1"
+  },
+  "CFL-14": {
+    "break": "a failure that comes with the status 200 passes for an empty result",
+    "file": "internal/integrations/cloudflare/tools.go",
+    "old": "err != nil || a.Success {",
+    "new": "err != nil || a.Success || len(a.Errors) > 0 {"
   }
 }

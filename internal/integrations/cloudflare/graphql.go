@@ -18,6 +18,7 @@ type field struct {
 
 type query struct {
 	operations []string
+	defaults   map[string]any
 	fields     []field
 }
 
@@ -41,13 +42,14 @@ type token struct {
 }
 
 type parser struct {
-	tokens []token
-	query  query
-	err    error
+	tokens   []token
+	query    query
+	constant bool
+	err      error
 }
 
 func parse(source string) (query, error) {
-	var p parser
+	p := parser{query: query{defaults: map[string]any{}}}
 	for {
 		source = source[len(ignored.FindString(source)):]
 		if source == "" {
@@ -146,15 +148,20 @@ func (p *parser) definition() {
 }
 
 func (p *parser) variables() {
-	for depth := 0; p.err == nil; {
-		if p.is("(") {
-			depth++
-		} else if p.is(")") {
-			depth--
+	p.must("(")
+	for p.err == nil && !p.skip(")") {
+		p.must("$")
+		called := p.name()
+		p.must(":")
+		for p.is("[", "]", "!") || p.peek().kind == name {
+			p.next()
 		}
-		if p.next(); depth == 0 {
-			return
+		if p.skip("=") {
+			p.constant = true
+			p.query.defaults[called] = p.value()
+			p.constant = false
 		}
+		p.directives()
 	}
 }
 
@@ -217,7 +224,7 @@ func (p *parser) pairs(until string) map[string]any {
 
 func (p *parser) value() any {
 	switch {
-	case p.skip("$"):
+	case !p.constant && p.skip("$"):
 		return variable(p.name())
 	case p.skip("{"):
 		return p.pairs("}")
@@ -255,15 +262,12 @@ func (q query) readsOnly() error {
 	return nil
 }
 
-func filtered(filter any, tag string, given map[string]any) ([]string, error) {
-	object, ok := filled(filter, given).(map[string]any)
-	if !ok || len(object) == 0 {
-		return nil, fmt.Errorf("a filter by %s is missing", tag)
-	}
-	var out []string
+func filtered(filter any, tag string, given map[string]any) error {
+	object, _ := filled(filter, given).(map[string]any)
+	named := false
 	for key, value := range object {
 		if key != tag && key != tag+"_in" {
-			return nil, fmt.Errorf("the filter may only name %s or %s_in", tag, tag)
+			return fmt.Errorf("the filter may only name %s or %s_in", tag, tag)
 		}
 		value = filled(value, given)
 		list, ok := value.([]any)
@@ -271,14 +275,34 @@ func filtered(filter any, tag string, given map[string]any) ([]string, error) {
 			list = []any{value}
 		}
 		for _, one := range list {
-			id, ok := filled(one, given).(string)
-			if !ok {
-				return nil, fmt.Errorf("%s must be a string, a list of strings or a variable with one", tag)
+			if _, named = filled(one, given).(string); !named {
+				return fmt.Errorf("%s must be a string, a list of strings or a variable with one", tag)
 			}
-			out = append(out, id)
 		}
 	}
-	return out, nil
+	if !named {
+		return fmt.Errorf("a filter by %s is missing", tag)
+	}
+	return nil
+}
+
+func tagged(value any, tag string, given map[string]any, below bool) []string {
+	var out []string
+	switch v := filled(value, given).(type) {
+	case map[string]any:
+		for key, one := range v {
+			out = append(out, tagged(one, tag, given, below || key == tag || key == tag+"_in")...)
+		}
+	case []any:
+		for _, one := range v {
+			out = append(out, tagged(one, tag, given, below)...)
+		}
+	default:
+		if below {
+			out = append(out, fmt.Sprint(v))
+		}
+	}
+	return out
 }
 
 func filled(value any, given map[string]any) any {

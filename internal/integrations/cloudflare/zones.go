@@ -3,6 +3,7 @@ package cloudflare
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"slices"
@@ -62,14 +63,16 @@ func (s *service) refresh(ctx context.Context) (zones, error) {
 		if s.AccountID != "" {
 			query.Set("account.id", s.AccountID)
 		}
-		var answer struct {
-			Result []zone `json:"result"`
-		}
-		if err := s.api.Get(ctx, "/zones", query, &answer); err != nil {
+		found, err := s.fetch(ctx, "/zones", query)
+		if err != nil {
 			return nil, err
 		}
-		all = append(all, answer.Result...)
-		if len(answer.Result) < pageSize {
+		var some []zone
+		if json.Unmarshal(found.Result, &some) != nil || some == nil {
+			return nil, fmt.Errorf("%s gave a list of zones that cannot be read", s.api.Service)
+		}
+		all = append(all, some...)
+		if len(some) < pageSize {
 			break
 		}
 	}

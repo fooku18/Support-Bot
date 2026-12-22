@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,6 +27,8 @@ const (
 	mostValue      = 512
 	mostPerPage    = 100
 	mostErrors     = 3
+	longestSaying  = 300
+	longestPlace   = 120
 )
 
 var (
@@ -68,7 +71,9 @@ func graphql(s *service) tool.Tool {
 		if err != nil {
 			return tool.Result{}, err
 		}
-		if err := s.within(q, in.Variables, own); err != nil {
+		given := q.defaults
+		maps.Copy(given, in.Variables)
+		if err := s.within(q, given, own); err != nil {
 			return refuse("%v", err)
 		}
 		var answer struct {
@@ -98,40 +103,37 @@ type mistake struct {
 }
 
 func (m mistake) String() string {
+	says := rest.Short(m.Message, longestSaying)
 	if len(m.Path) == 0 {
-		return m.Message
+		return says
 	}
 	var path []string
 	for _, step := range m.Path {
 		path = append(path, fmt.Sprint(step))
 	}
-	return fmt.Sprintf("%s (at %s)", m.Message, strings.Join(path, "."))
+	return fmt.Sprintf("%s (at %s)", says, rest.Short(strings.Join(path, "."), longestPlace))
 }
 
-func (s *service) within(q query, variables map[string]any, own zones) error {
+func (s *service) within(q query, given map[string]any, own zones) error {
 	for _, f := range q.fields {
 		switch f.name {
 		case "zones":
-			ids, err := filtered(f.arguments["filter"], "zoneTag", variables)
-			if err != nil {
+			if err := filtered(f.arguments["filter"], "zoneTag", given); err != nil {
 				return fmt.Errorf(`filter zones by zoneTag, as in zones(filter: {zoneTag: "<zone ID>"}): %w`, err)
-			}
-			for _, id := range ids {
-				if !own.has(id) {
-					return errors.New("zoneTag is not one of the zones this channel exposes")
-				}
 			}
 		case "accounts":
 			if s.AccountID == "" {
 				return errors.New("this channel exposes zone-level Cloudflare data only (no account is configured)")
 			}
-			ids, err := filtered(f.arguments["filter"], "accountTag", variables)
-			if err != nil {
+			if err := filtered(f.arguments["filter"], "accountTag", given); err != nil {
 				return fmt.Errorf(`filter accounts by accountTag, as in accounts(filter: {accountTag: "<account ID>"}): %w`, err)
 			}
-			if slices.ContainsFunc(ids, func(id string) bool { return id != s.AccountID }) {
-				return errors.New("accountTag is not the account this channel exposes")
-			}
+		}
+		if slices.ContainsFunc(tagged(f.arguments, "zoneTag", given, false), func(id string) bool { return !own.has(id) }) {
+			return errors.New("zoneTag is not one of the zones this channel exposes")
+		}
+		if slices.ContainsFunc(tagged(f.arguments, "accountTag", given, false), func(id string) bool { return id != s.AccountID }) {
+			return errors.New("accountTag is not the account this channel exposes")
 		}
 	}
 	return nil
@@ -179,14 +181,33 @@ func (s *service) list(ctx context.Context, parameters url.Values) (tool.Result,
 }
 
 func (s *service) read(ctx context.Context, path string, parameters url.Values) (tool.Result, error) {
-	var answer struct {
-		Info   json.RawMessage `json:"result_info,omitempty"`
-		Result json.RawMessage `json:"result"`
-	}
-	if err := s.api.Get(ctx, path, parameters, &answer); err != nil {
+	found, err := s.fetch(ctx, path, parameters)
+	if err != nil {
 		return tool.Result{}, err
 	}
-	return tool.JSON(answer)
+	return tool.JSON(struct {
+		Info   json.RawMessage `json:"result_info,omitempty"`
+		Result json.RawMessage `json:"result"`
+	}{found.Info, found.Result})
+}
+
+type answer struct {
+	Success bool            `json:"success"`
+	Errors  []mistake       `json:"errors"`
+	Info    json.RawMessage `json:"result_info"`
+	Result  json.RawMessage `json:"result"`
+}
+
+func (s *service) fetch(ctx context.Context, path string, parameters url.Values) (answer, error) {
+	var a answer
+	if err := s.api.Get(ctx, path, parameters, &a); err != nil || a.Success {
+		return a, err
+	}
+	why := "it does not say why"
+	if len(a.Errors) > 0 {
+		why = a.Errors[0].String()
+	}
+	return a, fmt.Errorf("%s reports a failure: %s", s.api.Service, why)
 }
 
 func (s *service) allowed(ctx context.Context, path string) error {

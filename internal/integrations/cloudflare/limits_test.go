@@ -9,7 +9,7 @@ import (
 )
 
 func zonesBy(filter string) string {
-	return "query Traffic($id: string, $f: ZoneFilter) { viewer { zones(filter: " + filter + ", limit: 1) { httpRequestsAdaptiveGroups(limit: 1, filter: {datetime_geq: \"2026-12-01T00:00:00Z\"}) { count } } } }"
+	return "query Traffic($id: string, $f: ZoneFilter, $own: ZoneFilter = " + literal(shop) + ") { viewer { zones(filter: " + filter + ", limit: 1) { httpRequestsAdaptiveGroups(limit: 1, filter: {datetime_geq: \"2026-12-01T00:00:00Z\"}) { count } } } }"
 }
 
 func literal(id string) string { return fmt.Sprintf("{zoneTag: %q}", id) }
@@ -46,19 +46,23 @@ func TestOnlyTheConnectionsZonesAreRead(t *testing.T) {
 				"{zoneTag_neq: \"x\"}": "the filter may only name zoneTag or zoneTag_in",
 				"{OR: [" + literal(shop) + ", {zoneTag_neq: \"" + shop + "\"}]}": "the filter may only name zoneTag or zoneTag_in",
 				"{}":                              "a filter by zoneTag is missing",
+				"{zoneTag_in: []}":                "a filter by zoneTag is missing",
 				"{zoneTag: $missing}":             "zoneTag must be a string",
 				"{zoneTag: [[\"" + shop + "\"]]}": "zoneTag must be a string",
 			} {
 				d.refused(d.query(zonesBy(filter), nil), why)
 			}
 			d.refused(d.query(zonesBy("$f"), map[string]any{"f": map[string]any{"zoneTag": shop, "zoneTag_gt": "0"}}), "the filter may only name")
+			d.refused(d.query("query ($f: F = "+literal(foreign)+") { viewer { zones(filter: $f) { zoneTag } } }", nil), no)
+			d.refused(d.query("query ($z: [string!]! = [\""+foreign+"\"]) { viewer { zones(filter: {zoneTag_in: $z}) { zoneTag } } }", nil), no)
+			d.refused(d.query("query ($a: F = {x: $a}) { viewer { zones(filter: $a) { zoneTag } } }", nil), `query is not valid GraphQL (unexpected "$")`)
 			d.refused(d.query("{ viewer { zones { zoneTag } } }", nil), "a filter by zoneTag is missing")
 			d.refused(d.query("{ viewer { ...Mine } } fragment Mine on viewer { shop: zones(filter: "+literal(foreign)+") { zoneTag } }", nil), no)
 			d.refused(d.query("{ viewer { ... on viewer @include(if: true) { accounts: zones(limit: 1) { zoneTag } } } }", nil), "a filter by zoneTag is missing")
 			for _, fine := range []struct {
 				filter    string
 				variables map[string]any
-			}{{literal(shop), nil}, {"{zoneTag: $id}", map[string]any{"id": shop}}, {"{zoneTag_in: [$id]}", map[string]any{"id": shop}}, {"$f", map[string]any{"f": map[string]any{"zoneTag_in": []string{shop}}}}} {
+			}{{literal(shop), nil}, {"$own", nil}, {"{zoneTag: $id}", map[string]any{"id": shop}}, {"{zoneTag_in: [$id]}", map[string]any{"id": shop}}, {"$f", map[string]any{"f": map[string]any{"zoneTag_in": []string{shop}}}}} {
 				if got := d.query(zonesBy(fine.filter), fine.variables); got.Error || len(f.take()) != 1 {
 					t.Errorf("%s: %+v", fine.filter, got)
 				}
@@ -91,6 +95,16 @@ func TestAccountDataNeedsTheAccount(t *testing.T) {
 	d.refused(d.query(accounts(`(filter: {accountTag: "`+other+`"})`), nil), "accountTag is not the account this channel exposes")
 	d.refused(d.query(accounts(`(filter: {accountTag_in: $a})`), map[string]any{"a": []string{account, other}}), "accountTag is not the account this channel exposes")
 	d.refused(d.query(accounts(""), nil), "a filter by accountTag is missing")
+	inside := func(filter string) string {
+		return `query ($f: F = {OR: [` + literal(foreign) + `]}) { viewer { accounts(filter: {accountTag: "` + account + `"}) { requests(filter: ` + filter + `) { count } } } }`
+	}
+	for _, filter := range []string{literal(foreign), "{AND: [{datetime_geq: \"x\"}, {zoneTag_in: [\"" + shop + "\", \"" + foreign + "\"]}]}", "$f"} {
+		d.refused(d.query(inside(filter), nil), "zoneTag is not one of the zones this channel exposes")
+	}
+	d.refused(d.query(inside("$f"), map[string]any{"f": map[string]any{"accountTag": other}}), "accountTag is not the account this channel exposes")
+	if got := d.query(inside(literal(shop)), nil); got.Error {
+		t.Errorf("one of its zones: %+v", got)
+	}
 	if got := d.query(accounts(`(filter: {accountTag: "`+account+`"})`), nil); got.Error {
 		t.Errorf("its own account: %+v", got)
 	}
@@ -116,7 +130,7 @@ func TestOnlyOneQueryIsSent(t *testing.T) {
 		"{ a } }":                                                 `query is not valid GraphQL (unexpected "}")`,
 		"purge { a }":                                             `query is not valid GraphQL (unexpected "purge")`,
 		"{ a(x: 1, x: 2) }":                                       `query is not valid GraphQL (unexpected "x")`,
-		"query ($a: Int { a }":                                    "query is not valid GraphQL (an early end)",
+		"query ($a: Int { a }":                                    "query is not valid GraphQL (unexpected \"{\")",
 		"{ a(x: [1, {y: ) }":                                      `query is not valid GraphQL (unexpected ")")`,
 		"   ":                                                     "query must contain exactly one operation",
 	} {
@@ -153,11 +167,33 @@ func TestCloudflaresReasonReachesTheModel(t *testing.T) {
 	if got := d.query("{ viewer { counts } }", nil); got.Text != "Cloudflare rejected the query.\nunknown field \"counts\" (at viewer.zones.0)\ntwo\nthree" || !got.Error {
 		t.Errorf("got %+v", got)
 	}
+	f.graphql = `{"data":null,"errors":[{"message":"` + strings.Repeat("x", 301) + `"}]}`
+	if got := d.query("{ a }", nil); got.Text != "Cloudflare rejected the query.\n"+strings.Repeat("x", 299)+"…" {
+		t.Errorf("a long reason: %+v", got)
+	}
 	f.set(func(f *fake) { f.refusal, f.says = 403, "zone analytics are not in the scope of the token" })
 	for _, got := range []string{d.query("{ a }", nil).Text, d.get("/user/tokens/verify").Text} {
 		if got != "Cloudflare does not allow this to the account of this connection (403). It says: zone analytics are not in the scope of the token" {
 			t.Errorf("got %s", got)
 		}
+	}
+}
+
+func TestAFailureWithTheStatusOfASuccess(t *testing.T) {
+	spec.Covers(t, "CFL-14")
+	f := newFake()
+	d := connect(t, f, nil)
+	f.set(func(f *fake) { f.refusal, f.says = 200, "Internal authentication error" })
+	const want = "Cloudflare reports a failure: Internal authentication error"
+	if got := d.get("/zones/" + shop + "/dns_records"); got.Text != want || !got.Error {
+		t.Errorf("got %+v", got)
+	}
+	if err := d.Box.Check(t.Context(), d.Connection); err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the check says %v", err)
+	}
+	f.set(func(f *fake) { f.refusal = 0 })
+	if got := d.get("/zones/" + shop); got.Error || d.Check().Problem != "" {
+		t.Errorf("afterwards its zones are gone: %+v", got)
 	}
 }
 

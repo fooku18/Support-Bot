@@ -13,14 +13,15 @@ is asked too often, holds here too.
 ## Reading
 - **CFL-4** `cloudflare_graphql` runs one query of the analytics, and `cloudflare_get` reads one resource of a zone or the account, or the status of the token.
 - **CFL-5** The descriptions of both tools list the zones of the connection with their IDs, and its account ID, so that the model does not have to look them up. Above 50 zones the rest is found with the path `/zones`.
-- **CFL-6** A connection reaches its own zones only: those an administrator named, otherwise all that the token sees, in the given account if there is one. The ID of another zone is refused before anything is sent, in a path, in a query and in its variables, and every `zones` selection of a query has to say which zones it means. The path `/zones` lists no others.
+- **CFL-6** A connection reaches its own zones only: those an administrator named, otherwise all that the token sees, in the given account if there is one. The ID of another zone is refused before anything is sent, in a path and in every filter of a query, also where a variable or its default holds it, and every `zones` selection of a query has to say which zones it means. The path `/zones` lists no others.
 - **CFL-7** Data of a whole account needs the account ID in the connection, and is limited to that account. It covers all zones of the account, also for a connection that names only some. Accounts cannot be listed.
 - **CFL-8** The bot only reads. A query with a mutation, a subscription or a second operation is refused before anything is sent. Words in comments and texts do not count as one.
 - **CFL-9** Resources that hold credentials are refused: Logpush jobs with those of their destination, and the tokens of tunnels.
 - **CFL-10** The model reads the data as Cloudflare returns it. If a part of a query failed, it reads the errors with the data. Errors and page numbers come first, so that a cut answer still has them.
 
 ## Failures
-- **CFL-11** Cloudflare's reason for a failed call reaches the model, for a query with the place of the mistake, so that it can correct it.
+- **CFL-11** Cloudflare's reason for a failed call reaches the model, for a query with the place of the mistake, so that it can correct it. Of each mistake it reads at most 300 characters.
+- **CFL-14** An answer that reports a failure is an error, also when its HTTP status says 200. It never passes for an empty result, and the zones of the connection stay as they were.
 
 ## Limits
 - **CFL-12** A query has at most 16,384 bytes, its variables 8,192, a path 512 characters and 16 parameters, and a page 100 entries. One answer has at most 2 MB; a larger one is refused with the advice to ask for less.
