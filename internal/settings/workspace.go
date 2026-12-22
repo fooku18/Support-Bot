@@ -125,8 +125,12 @@ var (
 	Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 )
 
+func tidy(text string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text))
+}
+
 func (s *Store) check(was Defaults, now *Defaults) error {
-	now.Instructions = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(now.Instructions))
+	now.Instructions = tidy(now.Instructions)
 	if n := utf8.RuneCountInString(now.Instructions); n > LongestText {
 		return invalid("The instructions have %d characters; at most %d are possible.", n, LongestText)
 	}
