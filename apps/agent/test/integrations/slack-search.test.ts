@@ -493,6 +493,23 @@ describe('Slack channel search', () => {
     expect(result.output).toBe('{"channels":["C0FOUND008"]}');
   });
 
+  it('searches no channels while the workspace host is unknown; message search still runs', async () => {
+    const { provider, api } = await searchProvider({
+      workspaceUrl: null,
+      channels: [
+        foundChannel('C0FOUND001', {
+          permalink: 'https://other-team.slack.com/archives/C0FOUND001',
+        }),
+      ],
+    });
+    expect(provider.state.ready).toBe(true);
+    const result = await provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS);
+    expect(result).toMatchObject({ status: 'not_run', refused: 'workspace host unknown' });
+    expect(searches(api)).toHaveLength(0);
+    expect((await provider.search({ query: 'x' }, ACTION_TOKEN, BOUNDS)).status).toBe('completed');
+    expect(searches(api)).toHaveLength(1);
+  });
+
   it('returns at most ten channels, and none for an empty result', async () => {
     const many = await searchProvider({
       channels: Array.from({ length: 12 }, (_, i) => foundChannel(`C0FOUND${100 + i}`)),

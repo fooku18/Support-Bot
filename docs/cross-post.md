@@ -72,8 +72,9 @@ an unjoined channel without the scope is refused with these instructions.
 The assistant searches Slack for public channels matching the words and asks
 which one is meant, with a button for each of up to three channels, also when
 only one matches. Its question names the channels as references, so the choice
-counts as named in the thread. Pressing a button posts nothing: it leads to
-the card of step 2 for that channel.
+counts as named in the thread. Pressing a button posts nothing: the
+assistant then prepares the card of step 2 for the chosen channel, and the
+requester checks the destination on it before pressing **Post**.
 
 - The search needs a Slack instance assigned to the channel and the same
   `search:read.public` scope and `action_token` as

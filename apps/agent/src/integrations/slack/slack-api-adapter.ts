@@ -724,7 +724,7 @@ export function normalizeSlackSearchResult(
  */
 export function normalizeSlackChannelSearch(
   http: SlackHttpResult,
-  workspaceHost: string | null,
+  workspaceHost: string,
 ): string[] | null {
   const results = http.body?.results;
   if (results === null || typeof results !== 'object' || Array.isArray(results)) return null;

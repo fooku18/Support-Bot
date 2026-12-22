@@ -339,7 +339,8 @@ export class SlackApiProvider {
 
   /**
    * One search for public channels by the words of a name, with the same
-   * token pair as a message search. The output holds channel IDs only.
+   * token pair as a message search. The output holds channel IDs only. They
+   * come from permalinks, so without the workspace's host nothing is sent.
    */
   async searchChannels(
     input: unknown,
@@ -349,6 +350,13 @@ export class SlackApiProvider {
     if (!this.state.ready)
       return { status: 'not_run', output: 'Slack is not ready', refused: 'not ready' };
     if (!this.state.searchScope) return slackFailure('searchChannels', 'forbidden_scope');
+    const { workspaceHost } = this;
+    if (workspaceHost === null)
+      return {
+        status: 'not_run',
+        output: 'the Slack workspace host is unknown',
+        refused: 'workspace host unknown',
+      };
     let validated;
     try {
       validated = validateSlackRequest('searchChannels', input);
@@ -370,7 +378,7 @@ export class SlackApiProvider {
         this.checkedAtMs = 0;
       return slackFailure('searchChannels', http.errorCategory, { pages: 1 });
     }
-    const channels = normalizeSlackChannelSearch(http, this.workspaceHost);
+    const channels = normalizeSlackChannelSearch(http, workspaceHost);
     if (channels === null) return slackFailure('searchChannels', 'invalid_shape', { pages: 1 });
     const output = JSON.stringify({ channels });
     return {
