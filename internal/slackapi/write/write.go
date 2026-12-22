@@ -17,8 +17,16 @@ func New(t *slacktransport.Transport, token string) *Writer {
 	return &Writer{transport: t, token: token}
 }
 
-func (w *Writer) call(ctx context.Context, method string, params slacktransport.Params, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+const writeDeadline = 30 * time.Second
+
+func (w *Writer) now(ctx context.Context, method string, params slacktransport.Params, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, writeDeadline)
+	defer cancel()
+	return w.transport.Call(ctx, w.token, method, params, out)
+}
+
+func (w *Writer) patiently(ctx context.Context, method string, params slacktransport.Params, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, writeDeadline)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
 		err := w.transport.Call(ctx, w.token, method, params, out)
@@ -38,25 +46,45 @@ func (w *Writer) call(ctx context.Context, method string, params slacktransport.
 }
 
 func (w *Writer) Post(ctx context.Context, params slacktransport.Params) (string, error) {
+	params["unfurl_links"], params["unfurl_media"] = false, false
 	var out struct{ TS string }
-	err := w.call(ctx, "chat.postMessage", params, &out)
+	err := w.now(ctx, "chat.postMessage", params, &out)
 	return out.TS, err
 }
 
 func (w *Writer) Private(ctx context.Context, params slacktransport.Params) error {
-	return w.call(ctx, "chat.postEphemeral", params, nil)
+	return w.patiently(ctx, "chat.postEphemeral", params, nil)
 }
 
 func (w *Writer) Update(ctx context.Context, params slacktransport.Params) error {
-	return w.call(ctx, "chat.update", params, nil)
+	return w.now(ctx, "chat.update", params, nil)
 }
 
 func (w *Writer) Delete(ctx context.Context, channel, ts string) error {
-	err := w.call(ctx, "chat.delete", slacktransport.Params{"channel": channel, "ts": ts}, nil)
+	err := w.patiently(ctx, "chat.delete", slacktransport.Params{"channel": channel, "ts": ts}, nil)
 	if slacktransport.Code(err) == "message_not_found" {
 		return nil
 	}
 	return err
+}
+
+func (w *Writer) Upload(ctx context.Context, name string, data []byte) (string, error) {
+	var place struct {
+		URL string `json:"upload_url"`
+		ID  string `json:"file_id"`
+	}
+	if err := w.patiently(ctx, "files.getUploadURLExternal", slacktransport.Params{"filename": name, "length": len(data)}, &place); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, writeDeadline)
+	defer cancel()
+	return place.ID, w.transport.Upload(ctx, place.URL, data)
+}
+
+func (w *Writer) Share(ctx context.Context, channel, thread, file, title string) error {
+	return w.now(ctx, "files.completeUploadExternal", slacktransport.Params{
+		"files": []any{map[string]string{"id": file, "title": title}}, "channel_id": channel, "thread_ts": thread,
+	}, nil)
 }
 
 func (w *Writer) React(ctx context.Context, channel, ts, name string, on bool) error {
@@ -64,7 +92,7 @@ func (w *Writer) React(ctx context.Context, channel, ts, name string, on bool) e
 	if !on {
 		method = "reactions.remove"
 	}
-	err := w.call(ctx, method, slacktransport.Params{"channel": channel, "timestamp": ts, "name": name}, nil)
+	err := w.patiently(ctx, method, slacktransport.Params{"channel": channel, "timestamp": ts, "name": name}, nil)
 	switch slacktransport.Code(err) {
 	case "already_reacted", "no_reaction", "message_not_found":
 		return nil

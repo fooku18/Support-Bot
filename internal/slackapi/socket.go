@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -27,47 +28,64 @@ type Socket struct {
 	Log       *slog.Logger
 }
 
+const (
+	shortSession = 10 * time.Second
+	longestWait  = 30 * time.Second
+	waiting      = 1000
+)
+
+type arrival struct {
+	Envelope
+	conn *websocket.Conn
+}
+
 func (s *Socket) Run(ctx context.Context) {
+	var handling sync.WaitGroup
+	defer handling.Wait()
+	events := make(chan arrival, waiting)
+	defer close(events)
+	handling.Go(func() {
+		for e := range events {
+			s.answer(ctx, e.conn, e.Envelope)
+		}
+	})
 	wait := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := s.session(ctx)
+		err := s.session(ctx, events, &handling)
 		s.Connected(false)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(start) > time.Minute {
+		if time.Since(start) > shortSession {
 			wait = time.Second
+			if err == nil {
+				continue
+			}
 		}
-		if err != nil {
-			s.Log.Warn("slack connection ended", "error", err, "retry_in", wait)
-		} else {
-			wait = 0
-		}
+		s.Log.Warn("slack connection ended", "error", err, "retry_in", wait)
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
 		}
-		wait = min(max(wait*2, time.Second), 30*time.Second)
+		wait = min(wait*2, longestWait)
 	}
 }
 
-func (s *Socket) session(ctx context.Context) error {
-	open, cancel := context.WithTimeout(ctx, 30*time.Second)
+func (s *Socket) session(outer context.Context, events chan<- arrival, handling *sync.WaitGroup) error {
+	open, cancel := context.WithTimeout(outer, 30*time.Second)
 	defer cancel()
 	var link struct{ URL string }
 	if err := s.Transport.Call(open, s.AppToken, "apps.connections.open", nil, &link); err != nil {
 		return err
 	}
-	client := *s.Transport.HTTP
-	client.Timeout = 0
-	conn, _, err := websocket.Dial(open, link.URL, &websocket.DialOptions{HTTPClient: &http.Client{Transport: client.Transport}})
+	conn, _, err := websocket.Dial(open, link.URL, &websocket.DialOptions{HTTPClient: &http.Client{Transport: s.Transport.HTTP.Transport}})
 	if err != nil {
 		return errors.New("the websocket did not open")
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(16 << 20)
-	ctx, stop := context.WithCancelCause(ctx)
+	ctx, stop := context.WithCancelCause(outer)
 	defer stop(nil)
 	go s.watch(ctx, conn, stop)
 	for {
@@ -83,16 +101,15 @@ func (s *Socket) session(ctx context.Context) error {
 			s.Log.Warn("slack sent an unreadable frame")
 			continue
 		}
-		switch e.Type {
-		case "hello":
+		switch {
+		case e.Type == "hello":
 			s.Connected(true)
-		case "disconnect":
-			conn.Close(websocket.StatusNormalClosure, "")
+		case e.Type == "disconnect":
 			return nil
-		default:
-			if e.ID != "" {
-				go s.answer(ctx, conn, e)
-			}
+		case e.Type == "events_api":
+			events <- arrival{e, conn}
+		case e.ID != "":
+			handling.Go(func() { s.answer(outer, conn, e) })
 		}
 	}
 }
@@ -100,7 +117,9 @@ func (s *Socket) session(ctx context.Context) error {
 func (s *Socket) answer(ctx context.Context, conn *websocket.Conn, e Envelope) {
 	reply, err := s.Handle(ctx, e)
 	if err != nil {
-		s.Log.Error("slack event not accepted; slack delivers it again", "type", e.Type, "error", err)
+		if ctx.Err() == nil {
+			s.Log.Error("slack event not accepted; slack delivers it again", "type", e.Type, "error", err)
+		}
 		return
 	}
 	response := map[string]any{"envelope_id": e.ID}
@@ -112,8 +131,10 @@ func (s *Socket) answer(ctx context.Context, conn *websocket.Conn, e Envelope) {
 		s.Log.Error("slack reply not encodable", "type", e.Type, "error", err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	if err := conn.Write(ctx, websocket.MessageText, ack); err != nil {
-		s.Log.Warn("slack acknowledgement not sent; slack delivers the event again")
+		s.Log.Warn("slack acknowledgement not sent", "type", e.Type)
 	}
 }
 

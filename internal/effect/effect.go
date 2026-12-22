@@ -40,7 +40,7 @@ const (
 type Effect struct {
 	Key  string
 	Do   func(ctx context.Context) (any, error)
-	Look func(ctx context.Context, started time.Time) (Finding, any, error)
+	Look func(ctx context.Context, last time.Time) (Finding, any, error)
 }
 
 type Store struct {
@@ -50,9 +50,9 @@ type Store struct {
 func New(d *db.DB) *Store { return &Store{d} }
 
 type row struct {
-	State     string          `db:"state"`
-	Result    json.RawMessage `db:"result"`
-	StartedAt time.Time       `db:"started_at"`
+	State   string          `db:"state"`
+	Result  json.RawMessage `db:"result"`
+	EndedAt time.Time       `db:"ended_at"`
 }
 
 func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
@@ -73,7 +73,7 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 	if e.Look == nil {
 		return s.settle(ctx, e.Key, Uncertain, nil)
 	}
-	finding, result, err := e.Look(ctx, known.StartedAt)
+	finding, result, err := e.Look(ctx, known.EndedAt)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("look for the outcome of %s: %w", e.Key, err)
 	}
@@ -86,7 +86,7 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 		}
 		return s.do(ctx, e)
 	}
-	return s.settle(ctx, e.Key, Uncertain, nil)
+	return Outcome{State: Uncertain}, nil
 }
 
 func (s *Store) Recall(ctx context.Context, key string) (out Outcome, begun bool, err error) {
@@ -100,12 +100,14 @@ func (s *Store) Recall(ctx context.Context, key string) (out Outcome, begun bool
 	if known.State == string(Done) {
 		return Outcome{State: Done, Result: known.Result, Reused: true}, true, nil
 	}
-	out, err = s.settle(ctx, key, Uncertain, nil)
-	return out, true, err
+	return Outcome{State: Uncertain}, true, nil
 }
 
 func (s *Store) known(ctx context.Context, key string) (row, error) {
-	return db.One[row](ctx, s.db, "select state, result, started_at from effects where key = $1", key)
+	if _, err := s.db.Exec(ctx, "update effects set state = 'uncertain', ended_at = now() where key = $1 and state = 'started'", key); err != nil {
+		return row{}, err
+	}
+	return db.One[row](ctx, s.db, "select state, result, ended_at from effects where key = $1", key)
 }
 
 func (s *Store) do(ctx context.Context, e Effect) (Outcome, error) {

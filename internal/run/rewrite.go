@@ -55,7 +55,7 @@ func refused(err error) bool {
 
 func isFile(b llm.Block) bool { return b.Kind == llm.Image || b.Kind == llm.Document }
 
-func (e *Engine) send(ctx context.Context, j *job, r llm.Request) (llm.Reply, error) {
+func (e *Engine) ask(ctx context.Context, j *job, r llm.Request) (llm.Reply, error) {
 	reply, first := e.Models.Send(ctx, j.model, r)
 	if !refused(first) || j.Steps > 0 {
 		return reply, first

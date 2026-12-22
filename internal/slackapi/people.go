@@ -2,7 +2,6 @@ package slackapi
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -82,8 +81,8 @@ func (p *People) look(ctx context.Context, c *Client, team, id string) {
 	err := c.transport.Call(ctx, c.token, "users.info", slacktransport.Params{"user": id}, &out)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e, ok := errors.AsType[*slacktransport.Error](err); ok && e.RetryAfter > 0 {
-		if until := p.now().Add(e.RetryAfter); until.After(p.paused[team]) {
+	if wait := slacktransport.RetryAfter(err); wait > 0 {
+		if until := p.now().Add(wait); until.After(p.paused[team]) {
 			p.paused[team] = until
 		}
 	}

@@ -29,9 +29,10 @@ enforces it from [boundaries.json](boundaries.json).
 
 | Layer | Packages | Owns |
 | --- | --- | --- |
-| 8 | `app` | configuration and wiring: the only place that knows every package |
-| 7 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 6 | `coding`, `request` | plans, sandboxes, publication; what the model reads of a request: thread, names, files |
+| 9 | `app` | configuration and wiring: the only place that knows every package |
+| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
+| 7 | `coding` | plans, sandboxes, publication |
+| 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
@@ -69,7 +70,15 @@ types and package boundaries leave no way around it.
    run. A run is a row with a unique event key.
 3. `run` works on it: build the request, call the model, store the step, call the
    tools, store each result. State changes and messages commit together.
-4. The answer is stored, then posted once through `effect`.
+4. The answer is stored, then posted once through `effect`: `render` turns its
+   Markdown into Slack's blocks, simplest form last; one that is too long goes
+   ahead as a file. `Buttons` of `run.Config` adds what stands below the footer.
+   The run keeps the message's timestamp, the message's metadata names the run.
+
+What a thread shows meanwhile is `progress`, an observer of `run`. It has one
+worker for each run, so Slack never holds the run up, and a row in `progress`
+for as long as something is shown, so that a restart finds and removes it. A
+run that pauses for a person counts as ended until it goes on.
 
 **Tools of a run.** `tool.Toolbox` knows the kinds of connections. Before every
 model step and every call it reads the connections assigned to the channel and

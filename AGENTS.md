@@ -42,7 +42,7 @@ not change it; port from it or drop it.
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
-| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process; `e2e/scenarios` holds conversations that pass on the TypeScript version, `ready` in `e2e/scenarios_test.go` names those that pass |
 
 # How to
 
@@ -52,8 +52,8 @@ applies the edit to a copy and insists that the requirement's test fails.
 
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something
-outside; `Public: true` only when neither its input nor its output can hold
-private data; `Always: true` when the model must have it without searching;
+outside; `Public: true` only when it cannot bring private data into the
+conversation; `Always: true` when the model must have it without searching;
 `Longest` when it needs more than a minute to read or two to write. Return data
 with `tool.JSON`, and `tool.NotDone` when a write certainly did not happen. A tool
 of a service belongs to the `Tools` of its integration, one of the bot itself to

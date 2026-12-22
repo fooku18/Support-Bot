@@ -62,8 +62,8 @@
   "RUN-11": {
     "break": "the bot posts again without waiting",
     "file": "internal/run/deliver.go",
-    "old": "if e.Now().Sub(started) > surelyAbsent {",
-    "new": "if e.Now().Sub(started) > 0 {"
+    "old": "if e.Now().Sub(last) > surelyAbsent {",
+    "new": "if e.Now().Sub(last) > 0 {"
   },
   "RUN-12": {
     "break": "the lock is ignored",
@@ -80,8 +80,8 @@
   "RUN-14": {
     "break": "a run without text posts an empty answer",
     "file": "internal/run/engine.go",
-    "old": "case last.stop != llm.StopEnd || text == \"\":",
-    "new": "case last.stop != llm.StopEnd:"
+    "old": "case last.stop != llm.StopEnd || strings.TrimSpace(text) == \"\":",
+    "new": "case last.stop != llm.StopEnd || strings.TrimSpace(text) == \"never\":"
   },
   "RUN-15": {
     "break": "cut off text counts as the answer",

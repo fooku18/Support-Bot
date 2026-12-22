@@ -71,6 +71,7 @@ type bench struct {
 	limits  run.Limits
 	compose run.Compose
 	box     *tool.Toolbox
+	below   func(r run.Run) []any
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
@@ -85,7 +86,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: quiet{}, Buttons: b.below,
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel, history []llm.Message) (tool.Offered, error) {
 			if b.box != nil {
 				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, history)
@@ -351,6 +352,46 @@ func TestAnswerIsPostedOnceWhenThePostIsUncertain(t *testing.T) {
 			}
 			if waited := b.Clock.Now().Sub(start); !reached && waited < time.Minute {
 				t.Fatalf("posted again after %s, before the first post was certainly lost", waited)
+			}
+		})
+	}
+}
+
+func TestTheWaitForALostPostStartsWhenItWasSent(t *testing.T) {
+	spec.Covers(t, "RUN-11")
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%v", crash), func(t *testing.T) {
+			b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("the answer") })
+			lost := make(chan struct{})
+			hold := make(chan struct{})
+			defer close(hold)
+			var posts atomic.Int32
+			b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+				if method != "chat.postMessage" || posts.Add(1) > 1 {
+					return nil
+				}
+				_, err := b.DB.Exec(context.Background(), "update effects set started_at = now() - interval '5 minutes'")
+				b.Must(err)
+				close(lost)
+				if crash {
+					return &fakeslack.Fault{Hold: hold, Status: 503}
+				}
+				return &fakeslack.Fault{Status: 503}
+			})
+			e, stop := b.engine()
+			s := b.ask(e, "go")
+			<-lost
+			if crash {
+				stop()
+				e, _ = b.engine()
+				if _, err := e.Recover(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := b.Clock.Now()
+			b.ended(s)
+			if n, waited := len(b.Own(s.Thread)), b.Clock.Now().Sub(start); n != 1 || waited < time.Minute {
+				t.Fatalf("%d answers, the second post came after %s", n, waited)
 			}
 		})
 	}

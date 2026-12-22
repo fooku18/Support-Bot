@@ -8,6 +8,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
+	"lumi/internal/slacktransport"
 	"lumi/internal/spec"
 )
 
@@ -108,6 +109,32 @@ func TestUnknownMembershipIsNoAccess(t *testing.T) {
 	r.Slack.SetFault(nil)
 	if _, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAccessIsCheckedAgainAfterSlackAskedToWait(t *testing.T) {
+	spec.Covers(t, "ACC-5")
+	r := rig.New(t)
+	s := r.Ask(rig.Requester, "", "hello")
+	r.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" {
+			return &fakeslack.Fault{RetryAfter: 1}
+		}
+		return nil
+	})
+	go func() {
+		for len(r.Slack.Calls("chat.postMessage")) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		r.Slack.SetMembers(rig.Channel, fakeslack.BotUser)
+		r.Slack.SetFault(nil)
+	}()
+	_, err := r.Guard.Post(t.Context(), s, access.Message{Text: "hi"})
+	if slacktransport.RetryAfter(err) != time.Second || !access.NothingPosted(err) {
+		t.Fatalf("got %v; want the time to wait, and that nothing was posted", err)
+	}
+	if len(r.Own(s.Thread)) != 0 {
+		t.Fatal("posted on a check from before the wait")
 	}
 }
 

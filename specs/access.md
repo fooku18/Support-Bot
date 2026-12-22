@@ -8,7 +8,7 @@ which workspaces and channels it serves; Slack decides who is a member.
 - **ACC-2** Access is checked again before every tool call. After the channel is disabled or the requester has left it, the next call is refused and the run ends without posting.
 - **ACC-3** Access is checked again before every Slack post.
 - **ACC-4** A deleted request is withdrawn: its run stops, and nothing more is called or posted for it. An edit changes nothing.
-- **ACC-5** A post never relies on a check older than 5 seconds, and a check counts only for the person and message it was made for.
+- **ACC-5** A post never relies on a check older than 5 seconds, also when Slack asks to wait before it takes the post, and a check counts only for the person and message it was made for.
 - **ACC-6** The bot posts only in channels it is a member of, also when it posts for nobody, such as its greeting.
 - **ACC-10** After the first message of a thread was deleted, nothing more is called or posted in that thread.
 

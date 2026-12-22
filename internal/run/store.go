@@ -28,6 +28,7 @@ type Run struct {
 	Model          string        `db:"model"`
 	Effort         string        `db:"effort"`
 	Answer         string        `db:"answer"`
+	AnswerTS       string        `db:"answer_ts"`
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
 	CreatedAt      time.Time     `db:"created_at"`
@@ -49,9 +50,9 @@ const (
 	outcomeWithheld = "withheld"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state, outcome, model, effort, answer, steps, worked_ms, created_at`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state, outcome, model, effort, answer, answer_ts, steps, worked_ms, created_at`
 
-func (r Run) subject() access.Subject {
+func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
 }
 
@@ -185,7 +186,7 @@ func (s store) answered(ctx context.Context, r Run) error {
 }
 
 func (s store) done(ctx context.Context, r Run) error {
-	_, err := s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, ended_at = now() where id = $1", r.ID, r.Outcome)
+	_, err := s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, ended_at = now() where id = $1", r.ID, r.Outcome, r.AnswerTS)
 	return err
 }
 

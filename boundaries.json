@@ -18,7 +18,8 @@
     ["internal/tool"],
     ["internal/integrations/...", "internal/codemode", "internal/mcp"],
     ["internal/run/..."],
-    ["internal/coding/...", "internal/request"],
+    ["internal/progress", "internal/request"],
+    ["internal/coding/..."],
     ["internal/bot/...", "internal/ui/..."],
     ["internal/app/..."]
   ],

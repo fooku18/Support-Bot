@@ -61,6 +61,17 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 	if s.fault != nil {
 		fault = s.fault(method, p)
 	}
+	if fault != nil && fault.Hold != nil {
+		s.mu.Unlock()
+		select {
+		case <-fault.Hold:
+		case <-r.Context().Done():
+		}
+		s.mu.Lock()
+		if *fault == (Fault{Hold: fault.Hold}) {
+			fault = nil
+		}
+	}
 	if fault != nil && !fault.AfterEffect {
 		writeFault(w, fault)
 		return
@@ -258,40 +269,6 @@ func raw(p url.Values, key string) json.RawMessage {
 	return nil
 }
 
-func validBlocks(p url.Values) string {
-	if !p.Has("blocks") {
-		if len(p.Get("text")) == 0 {
-			return "no_text"
-		}
-		return ""
-	}
-	var blocks []map[string]any
-	if json.Unmarshal([]byte(p.Get("blocks")), &blocks) != nil {
-		return "invalid_blocks_format"
-	}
-	if len(blocks) > 50 {
-		return "invalid_blocks"
-	}
-	total := 0
-	for _, b := range blocks {
-		if b["type"] == "markdown" {
-			text, _ := b["text"].(string)
-			total += len([]rune(text))
-		}
-		if b["type"] == "section" {
-			if t, ok := b["text"].(map[string]any); ok {
-				if text, _ := t["text"].(string); len([]rune(text)) > 3000 {
-					return "invalid_blocks"
-				}
-			}
-		}
-	}
-	if total > 12000 {
-		return "msg_blocks_too_long"
-	}
-	return ""
-}
-
 func (s *Slack) post(c *Channel, p url.Values) reply {
 	if code := validBlocks(p); code != "" {
 		return failure(code)
@@ -326,22 +303,44 @@ func (s *Slack) completeUpload(p url.Values) reply {
 	if c == nil {
 		return failure("channel_not_found")
 	}
-	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: p.Get("thread_ts"), User: BotUser, BotID: BotID, Text: p.Get("initial_comment"), Reactions: map[string][]string{}, PostedAt: time.Now()}
+	m := &Message{Channel: c.ID, ThreadTS: p.Get("thread_ts"), User: BotUser, BotID: BotID, Text: p.Get("initial_comment"), Reactions: map[string][]string{}}
 	views := []reply{}
 	for _, ref := range files {
 		f := s.uploads[ref.ID]
 		if f == nil || f.Data == nil {
 			return failure("file_not_found")
 		}
-		s.files[f.ID] = f
 		m.Files = append(m.Files, f)
 	}
-	c.messages = append(c.messages, m)
+	if s.lateReads > 0 {
+		s.lateShares = append(s.lateShares, lateShare{c, m, s.lateReads})
+	} else {
+		s.share(c, m)
+	}
 	for _, f := range m.Files {
+		s.files[f.ID] = f
+		delete(s.uploads, f.ID)
 		views = append(views, s.fileView(f))
 	}
-	s.touched()
 	return reply{"ok": true, "files": views}
+}
+
+func (s *Slack) share(c *Channel, m *Message) {
+	m.TS, m.PostedAt = s.nextTS(), time.Now()
+	c.messages = append(c.messages, m)
+	s.touched()
+}
+
+func (s *Slack) shareLate() {
+	waiting := s.lateShares[:0]
+	for _, l := range s.lateShares {
+		if l.reads--; l.reads > 0 {
+			waiting = append(waiting, l)
+		} else {
+			s.share(l.channel, l.message)
+		}
+	}
+	s.lateShares = waiting
 }
 
 func (s *Slack) oauth(p url.Values, r *http.Request) reply {
@@ -377,6 +376,7 @@ func (s *Slack) search(p url.Values) reply {
 }
 
 func (s *Slack) replies(c *Channel, p url.Values) reply {
+	s.shareLate()
 	root := s.find(c.ID, p.Get("ts"))
 	if root == nil {
 		return failure("thread_not_found")

@@ -205,8 +205,8 @@ func TestDownloadStaysOnSlacksFileHost(t *testing.T) {
 			_, seen := b.ask("", "go", fakeslack.File{Name: "log.txt", MIME: "text/plain", Data: []byte("a log"), Size: c.size})
 			want := map[bool]string{true: "log.txt document text/plain", false: "log.txt: could not be read"}[c.loaded]
 			check(t, "outcome", seen.files()+seen.skipped(), want)
-			if n := len(b.Slack.Calls("download")); n != c.downloads || len(b.Elsewhere) != 0 {
-				t.Fatalf("%d downloads, and requests to %q", n, b.Elsewhere)
+			if n := len(b.Slack.Calls("download")); n != c.downloads || len(b.Slack.Elsewhere()) != 0 {
+				t.Fatalf("%d downloads, and requests to %q", n, b.Slack.Elsewhere())
 			}
 		})
 	}

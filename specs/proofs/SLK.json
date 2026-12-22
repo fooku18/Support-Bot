@@ -1,0 +1,182 @@
+{
+  "SLK-1": {
+    "break": "the bot gives up when the connection ends",
+    "file": "internal/slackapi/socket.go",
+    "old": "s.Connected(false)\n\t\tif ctx.Err() != nil {",
+    "new": "s.Connected(false)\n\t\tif ctx.Err() == nil {"
+  },
+  "SLK-2": {
+    "break": "events are handled side by side",
+    "file": "internal/slackapi/socket.go",
+    "old": "events <- arrival{e, conn}",
+    "new": "handling.Go(func() { s.answer(outer, conn, e) })"
+  },
+  "SLK-3": {
+    "break": "a click is dropped with its connection",
+    "file": "internal/slackapi/socket.go",
+    "old": "case e.ID != \"\":\n\t\t\thandling.Go(func() { s.answer(outer, conn, e) })",
+    "new": "case e.ID != \"\":\n\t\t\thandling.Go(func() { s.answer(ctx, conn, e) })"
+  },
+  "SLK-4": {
+    "break": "the status never says what the run does",
+    "file": "internal/progress/board.go",
+    "old": "line != \"\" {",
+    "new": "line != \"\" && false {"
+  },
+  "SLK-5": {
+    "break": "every line is an edit",
+    "file": "internal/progress/board.go",
+    "old": "betweenEdit = 3 * time.Second",
+    "new": "betweenEdit = 0 * time.Second"
+  },
+  "SLK-6": {
+    "break": "the signs stay after the end",
+    "file": "internal/progress/board.go",
+    "old": "func(v *view) { v.working = false }",
+    "new": "func(v *view) {}"
+  },
+  "SLK-7": {
+    "break": "a status message nobody confirmed is forgotten",
+    "file": "internal/progress/board.go",
+    "old": "select posting and message_ts = ''",
+    "new": "select false"
+  },
+  "SLK-8": {
+    "break": "the checklist never appears",
+    "file": "internal/progress/steps.go",
+    "old": "b.change(r.Run, func(v *view) { v.steps = steps })\n",
+    "new": ""
+  },
+  "SLK-9": {
+    "break": "titles can link and mention",
+    "file": "internal/progress/steps.go",
+    "old": "strings.NewReplacer(\"&\", \"&amp;\", \"<\", \"&lt;\", \">\", \"&gt;\")",
+    "new": "strings.NewReplacer()"
+  },
+  "SLK-10": {
+    "break": "the run waits until its reaction is set",
+    "file": "internal/progress/board.go",
+    "old": "\tb.group.Wake(r.ID)\n",
+    "new": "\tb.group.Wake(r.ID)\n\tctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)\n\tdefer cancel()\n\tb.guard.Mark(ctx, r.Subject(), hourglass, true)\n"
+  },
+  "SLK-11": {
+    "break": "a reaction needs no access",
+    "file": "internal/access/tidy.go",
+    "old": "if on {",
+    "new": "if on && false {"
+  },
+  "SLK-12": {
+    "break": "the footer is missing",
+    "file": "internal/run/deliver.go",
+    "old": "m.Blocks = append(form.Blocks, below...)",
+    "new": "m.Blocks = form.Blocks"
+  },
+  "SLK-13": {
+    "break": "cells show their Markdown",
+    "file": "internal/render/table.go",
+    "old": "if len(elements) == 1 {",
+    "new": "if len(elements) > 1 {\n\t\treturn Block{\"type\": \"raw_text\", \"text\": source}\n\t}\n\tif len(elements) == 1 {"
+  },
+  "SLK-14": {
+    "break": "no chart is drawn",
+    "file": "internal/render/answer.go",
+    "old": "invalid != nil || charts == MostCharts {",
+    "new": "invalid != nil || charts <= MostCharts {"
+  },
+  "SLK-15": {
+    "break": "a notification shows the source of a chart",
+    "file": "internal/render/answer.go",
+    "old": "text: \"[Chart: \" + spec.Title + \"]\"",
+    "new": "text: strings.Join(lines[i:end+1], \"\\n\")"
+  },
+  "SLK-16": {
+    "break": "a long answer is cut and the rest is lost",
+    "file": "internal/run/deliver.go",
+    "old": "if long {",
+    "new": "if long && false {"
+  },
+  "SLK-17": {
+    "break": "the bot does not see that the file arrived",
+    "file": "internal/run/deliver.go",
+    "old": "return uploaded, m.HasFile(uploaded.File)",
+    "new": "return uploaded, false"
+  },
+  "SLK-18": {
+    "break": "@here reaches the channel",
+    "file": "internal/render/answer.go",
+    "old": "(?i)<!\\s*(here|channel|",
+    "new": "(?i)<!\\s*(channel|"
+  },
+  "SLK-19": {
+    "break": "images and videos get a preview",
+    "file": "internal/slackapi/write/write.go",
+    "old": "= false, false",
+    "new": "= false, true"
+  },
+  "SLK-20": {
+    "break": "the buttons stand above the footer",
+    "file": "internal/run/deliver.go",
+    "old": "below = append(below, e.Buttons(r)...)",
+    "new": "below = append(e.Buttons(r), below...)"
+  },
+  "SLK-21": {
+    "break": "the run forgets its message",
+    "file": "internal/run/deliver.go",
+    "old": "r.AnswerTS = ts",
+    "new": "_ = ts"
+  },
+  "SLK-22": {
+    "break": "a rejected answer is sent again as it was",
+    "file": "internal/run/deliver.go",
+    "old": "!access.PostRefused(err) {",
+    "new": "!access.PostRefused(err) || true {"
+  },
+  "SLK-23": {
+    "break": "the message names a file that is not there",
+    "file": "internal/run/deliver.go",
+    "old": "if file == \"\" {",
+    "new": "if file == \"\" && false {"
+  },
+  "SLK-24": {
+    "break": "a wrong chart disappears silently",
+    "file": "internal/render/answer.go",
+    "old": "pending = append(pending, chartNotShown, \"\")",
+    "new": "pending = append(pending, \"\")"
+  },
+  "SLK-25": {
+    "break": "a message may be a character too long",
+    "file": "internal/render/answer.go",
+    "old": "mostMarkdown     = 12_000",
+    "new": "mostMarkdown     = 12_001"
+  },
+  "SLK-26": {
+    "break": "a native table may have a row too many",
+    "file": "internal/render/table.go",
+    "old": "mostRows       = 100",
+    "new": "mostRows       = 101"
+  },
+  "SLK-27": {
+    "break": "a chart may have a category too many",
+    "file": "internal/render/chart.go",
+    "old": "MostCategories = 20",
+    "new": "MostCategories = 21"
+  },
+  "SLK-28": {
+    "break": "a run may update its checklist once more",
+    "file": "internal/progress/steps.go",
+    "old": "mostUpdates  = 6",
+    "new": "mostUpdates  = 7"
+  },
+  "SLK-29": {
+    "break": "a run that ended while Slack was slow still gets its status message",
+    "file": "internal/progress/board.go",
+    "old": "known, err = b.open(ctx, v, &m); known {",
+    "new": "known, err = b.open(ctx, v, &m); known && !v.working {"
+  },
+  "SLK-30": {
+    "break": "the message does not wait for the file",
+    "file": "internal/run/deliver.go",
+    "old": "for range int(fileShown / time.Second) {",
+    "new": "for range int(fileShown / time.Hour) {"
+  }
+}

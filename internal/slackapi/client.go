@@ -3,7 +3,7 @@ package slackapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"slices"
 	"time"
 
 	"lumi/internal/slacktransport"
@@ -73,6 +73,10 @@ type Metadata struct {
 	EventPayload json.RawMessage `json:"event_payload"`
 }
 
+func (m Message) HasFile(id string) bool {
+	return slices.ContainsFunc(m.Files, func(f File) bool { return f.ID == id })
+}
+
 const readDeadline = 20 * time.Second
 
 func (c *Client) read(ctx context.Context, method string, params slacktransport.Params, out any) error {
@@ -84,8 +88,8 @@ func (c *Client) read(ctx context.Context, method string, params slacktransport.
 			return err
 		}
 		wait := time.Duration(attempt+1) * 300 * time.Millisecond
-		if e, ok := errors.AsType[*slacktransport.Error](err); ok && e.RetryAfter > 0 {
-			wait = e.RetryAfter
+		if asked := slacktransport.RetryAfter(err); asked > 0 {
+			wait = asked
 		} else if !slacktransport.Unknown(err) {
 			return err
 		}

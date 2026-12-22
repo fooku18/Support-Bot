@@ -16,7 +16,7 @@ and answers in the thread. A run is that work, from the message to the answer.
 ## Restart
 - **RUN-9** Every step is stored before the next one starts. After a restart, or a crash at any point, an unfinished run continues from its last stored step.
 - **RUN-10** A read that was cut off runs again. A write that was started and not confirmed does not: the model is told that its outcome is unknown.
-- **RUN-11** An answer is posted once. When a crash hides whether the post reached Slack, the bot looks for it in the thread and posts only if it is certainly absent.
+- **RUN-11** An answer is posted once. When a crash hides whether the post reached Slack, the bot looks for it in the thread and posts only if it is certainly absent: a minute after the last moment at which the first post could have been sent.
 - **RUN-12** One process works at a time. A second one waits until the first has gone.
 
 ## Failures

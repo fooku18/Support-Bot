@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"lumi/internal/access"
@@ -47,6 +48,7 @@ type Config struct {
 	Compose    Compose
 	Offer      Offer
 	Observer   Observer
+	Buttons    func(r Run) []any
 	Limits     Limits
 	Log        *slog.Logger
 	Now        func() time.Time
@@ -128,7 +130,6 @@ func (j *job) messages() []llm.Message {
 
 func (e *Engine) work(ctx context.Context, r Run) error {
 	j := &job{Run: r}
-	e.Observer.Working(ctx, r)
 	err := e.loop(ctx, j)
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -154,9 +155,10 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 
 func (e *Engine) loop(ctx context.Context, j *job) error {
 	var err error
-	if j.channel, err = e.permitted(ctx, j.subject()); err != nil {
+	if j.channel, err = e.permitted(ctx, j.Subject()); err != nil {
 		return err
 	}
+	e.Observer.Working(ctx, j.Run)
 	if j.State == stateQueued {
 		if err := e.begin(ctx, j); err != nil {
 			return err
@@ -233,12 +235,12 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	if j.turns[len(j.turns)-1].Role == llm.User {
 		request.Messages = append(request.Messages, j.notes(request.NoTools)...)
 	}
-	if _, err := e.permitted(ctx, j.subject()); err != nil {
+	if _, err := e.permitted(ctx, j.Subject()); err != nil {
 		return err
 	}
 	start := e.Now()
 	limited, cancel := context.WithTimeout(ctx, left)
-	reply, err := e.send(limited, j, request)
+	reply, err := e.ask(limited, j, request)
 	cancel()
 	j.worked += e.Now().Sub(start)
 	if err != nil {
@@ -317,7 +319,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block) (tool.Res
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
-	if _, err := e.permitted(ctx, j.subject()); err != nil {
+	if _, err := e.permitted(ctx, j.Subject()); err != nil {
 		return tool.Result{}, err
 	}
 	offered, err := e.Offer(ctx, j.Run, j.channel, j.messages())
@@ -326,7 +328,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block) (tool.Res
 	}
 	e.Observer.Calling(ctx, j.Run, call)
 	return e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.subject(), Run: j.ID, Conversation: j.ConversationID, Call: call.ID, Input: call.Input,
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: call.ID, Input: call.Input,
 	})
 }
 
@@ -337,7 +339,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 		return e.stop(ctx, j, noticeLength)
 	case last.stop == llm.StopRefuse:
 		return e.stop(ctx, j, noticeRefused)
-	case last.stop != llm.StopEnd || text == "":
+	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
 		return e.stop(ctx, j, noticeEmpty)
 	}
 	j.Outcome, j.Answer = outcomeAnswer, text

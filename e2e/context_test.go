@@ -7,40 +7,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
-	"lumi/e2e/patience"
-	"lumi/e2e/scenario"
 	"lumi/e2e/world"
 	"lumi/internal/spec"
 )
-
-type oneModel struct{ scenario.Admin }
-
-func (oneModel) DefaultModel() string { return "sonnet" }
-
-func (oneModel) ModelID(string) string { return "claude-sonnet-5-5" }
-
-func TestScenariosOfAMessageAndItsFiles(t *testing.T) {
-	t.Parallel()
-	w := world.New(t)
-	w.Model = fakemodel.New(0.5)
-	w.Proxy.Handle("api.anthropic.com", w.Model.Handler())
-	w.Start()
-	runner := &scenario.Runner{Slack: w.Slack, Admin: oneModel{}, Settle: 0.35, Wait: patience.For(60 * time.Second)}
-	scenarios := scenario.Load(t, "scenarios")
-	t.Run("scenarios", func(t *testing.T) {
-		for _, name := range []string{"files", "message-lifecycle"} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				channel, user := w.Channel(name)
-				runner.Run(t, channel, user, scenarios[name])
-			})
-		}
-	})
-}
 
 func TestThreadAndFilesReachTheModel(t *testing.T) {
 	t.Parallel()

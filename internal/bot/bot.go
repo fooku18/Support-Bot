@@ -16,6 +16,7 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
+	"lumi/internal/slacktransport"
 )
 
 type Config struct {
@@ -113,7 +114,7 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	}
 	select {
 	case <-ctx.Done():
-	case <-time.After(time.Duration(attempts) * time.Second):
+	case <-time.After(max(time.Duration(attempts)*time.Second, slacktransport.RetryAfter(err))):
 	}
 	return true
 }

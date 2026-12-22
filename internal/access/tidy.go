@@ -23,6 +23,11 @@ func (g *Guard) RemoveOwn(ctx context.Context, s Subject, ts string) error {
 }
 
 func (g *Guard) Mark(ctx context.Context, s Subject, emoji string, on bool) error {
+	if on {
+		if _, err := g.DuringRun(ctx, s); err != nil {
+			return err
+		}
+	}
 	w, err := g.writer(ctx, s.Team)
 	if err != nil {
 		return err

@@ -2,11 +2,8 @@ package rig
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -64,27 +61,6 @@ type Rig struct {
 	Guard     *access.Guard
 	Clock     *Clock
 	Log       *slog.Logger
-	Elsewhere []string
-}
-
-type hosts struct{ r *Rig }
-
-func (h hosts) RoundTrip(req *http.Request) (res *http.Response, err error) {
-	defer func() {
-		if recover() != nil {
-			err = errors.New("the connection broke")
-		}
-	}()
-	switch {
-	case req.URL.Host == "files.slack.com":
-		out := httptest.NewRecorder()
-		h.r.Slack.Files().ServeHTTP(out, req)
-		return out.Result(), nil
-	case strings.HasPrefix(h.r.Transport.Base, "http://"+req.URL.Host+"/"):
-		return http.DefaultTransport.RoundTrip(req)
-	}
-	h.r.Elsewhere = append(h.r.Elsewhere, req.URL.String())
-	return nil, errors.New("no such host: " + req.URL.Host)
 }
 
 func New(t testing.TB) *Rig {
@@ -94,14 +70,11 @@ func New(t testing.TB) *Rig {
 	slack.AddUser(fakeslack.User{ID: Colleague, Name: "colleague"})
 	slack.AddUser(fakeslack.User{ID: Outsider, Name: "outsider"})
 	slack.AddChannel(fakeslack.Channel{ID: Channel, Name: "alerts", Members: []string{fakeslack.BotUser, Requester, Colleague}})
-	server := httptest.NewServer(slack.API())
-	t.Cleanup(server.Close)
 	box, err := secretbox.New(strings.Repeat("0a", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{Base: server.URL + "/api/"}}
-	r.Transport.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: hosts{r}}
+	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{HTTP: slack.Client(t), Base: slacktransport.DefaultBase}}
 	r.Settings = settings.New(r.DB, box)
 	r.Guard = access.NewGuard(r.Settings, r.Transport, r.Clock.Now)
 	var out io.Writer = io.Discard
