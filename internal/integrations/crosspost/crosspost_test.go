@@ -73,7 +73,8 @@ func TestASummaryGoesToAnotherChannel(t *testing.T) {
 	spec.Covers(t, "XPO-1", "XPO-2", "XPO-3", "XPO-5", "XPO-6", "XPO-16")
 	h := newHouse(t)
 	const start = "Orders *fail* since <!date^1797930000^{time}|9:00>, see <https://example.com/x|the graph> and <#C0E2EC0009>.\n```\ncode\n```\n"
-	const written = start + "<@U0E2EP0002|@colleague>, <@U0E2EP0003>, <!subteam^S0E2EG0001|@ops><!subteam^S0E2EG0001> and <@U0E2EP0001|<@U0E2EP0002>>: @herenow <!here><!channel|x>, @here, a@here.example, key xoxb-" + "0123456789-SYNTHETIC0"
+	const written = "Orders *fail* since <!date^1797930000^{time}|9:00>, see <https://example.com/x|the graph> and <#C0E2EC0009>.\r\n```\r\ncode\n```\n" +
+		"<@U0E2EP0002|@colleague>, <@U0E2EP0003>, <!subteam^S0E2EG0001|@ops><!subteam^S0E2EG0001> and <@U0E2EP0001|<@U0E2EP0002>>: @herenow <!here><!channel|x><!group><! everyone\\|x><! subteam^S0E2EG0001>, @@here, a@here.example, key xoxb-" + "0123456789-SYNTHETIC0"
 	const want = start + "colleague, U0E2EP0003, ops and U0E2EP0002: @herenow , here, a@here.example, key [redacted]"
 	root, card := carded(h, written)
 	if !house.Has(card.Plain(), "````\n"+want+"\n\n"+attribution(root)+"\n````", "Everyone who can see that public channel can read it.", "Requested by <@"+rig.Requester+">. Source thread: "+fakeslack.Permalink(rig.Channel, root, "")) {

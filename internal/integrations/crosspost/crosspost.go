@@ -179,12 +179,14 @@ func names(m slackapi.Message, channel string) bool {
 
 var (
 	person    = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|([^<>]*))?>`)
-	group     = regexp.MustCompile(`(?i)<!subteam\^[A-Z0-9]+(?:\|([^<>]*))?>`)
-	everybody = regexp.MustCompile(`(?i)<!\s*(?:here|channel|everyone)(?:[\s|^][^<>]*)?>`)
-	at        = regexp.MustCompile(`(?i)(^|[^\w@])@(here|channel|everyone)\b`)
+	group     = regexp.MustCompile(`(?i)<!\s*subteam(?:[\s^\\][^<>|]*)?(?:\|([^<>]*))?>`)
+	everybody = regexp.MustCompile(`(?i)<!\s*(?:here|channel|everyone|group)(?:[\s|^\\][^<>]*)?>`)
+	at        = regexp.MustCompile(`(?i)(^|[^\w@])@+(here|channel|everyone)\b`)
+	asShown   = strings.NewReplacer("\r\n", "\n", "\x00", "\uFFFD")
 )
 
 func silent(text string) string {
+	text = asShown.Replace(text)
 	for {
 		next := person.ReplaceAllStringFunc(text, func(token string) string {
 			m := person.FindStringSubmatch(token)

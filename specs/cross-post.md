@@ -12,7 +12,7 @@ first. "The source" is the channel of the thread, "the destination" the other on
 - **XPO-2** After the requester pressed Post, the message goes out as a new message in the destination, and the model gets a link to it for its answer.
 - **XPO-3** What is posted is what the card showed, whatever the model writes later.
 - **XPO-4** Cancel, a typed answer and somebody else's click post nothing. Neither does a button of an earlier card.
-- **XPO-5** The message ends with "Shared at the request of @requester from a thread in #source", where "a thread" is a link. It notifies nobody else: mentions of people and groups become plain names, and `@here`, `@channel` and `@everyone` call nobody, also when they are nested.
+- **XPO-5** The message ends with "Shared at the request of @requester from a thread in #source", where "a thread" is a link. It notifies nobody else: mentions of people and groups become plain names, and `@here`, `@channel` and `@everyone` call nobody, however they are written or nested.
 - **XPO-6** The destination is a channel that somebody referred to with `#` in the thread. The bot does not guess from a name.
 - **XPO-7** The switch, the source, the requester and the destination are checked before the card and again right before the post.
 - **XPO-8** A destination is a public channel of this workspace alone. A private channel, a direct message, an unknown, an archived and a read-only channel get the same refusal, so that a refusal names no private channel. A channel shared with another organization, the general channel and the source itself are refused as well.
