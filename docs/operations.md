@@ -71,13 +71,43 @@ sandbox of the same project. The server fills in name, labels, image and key, an
 adds `SANDBOX_PROXY`. Its service account needs, in that namespace, `create`, `get`,
 `list` and `delete` on `pods` and `create` and `delete` on `persistentvolumeclaims`.
 
+Nothing in a pod keeps its code away from the cluster network, the metadata service of the
+cloud or the other sandboxes. A network policy does, and the cluster's network plugin has
+to enforce it. The names of the proxy and the server are examples:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sandboxes, namespace: sandboxes }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: lumi } }
+      ports: [{ port: 17080 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: egress } }
+      ports: [{ port: 3128 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+```
+
+The rule for DNS lets a sandbox send data out in the names it asks for. Leave it out when
+`SANDBOX_PROXY` is an IP address.
+
 ### Docker
 
-For development, or a machine that serves nothing else. Two things are weaker than in
-Kubernetes: the sandboxes share the kernel of the machine and hold `SYS_ADMIN`, and
-the server needs the Docker socket, which makes it root on the machine. The network
-should be internal, so that the proxy is the only way out. The server has to be in it
-too.
+For development, on a machine that holds nothing else of value. It is no wall: a command
+in a sandbox can take over the machine ([D22](decisions.md)), and the server needs the
+Docker socket, which makes it root there too. The sandboxes share the network and reach
+each other's ports; the daemon in each accepts only the server. Make the network internal,
+so that the proxy is the only way out. The server has to be in it too.
 
 ### When something fails
 

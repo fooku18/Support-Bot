@@ -116,8 +116,11 @@ that reads the secret has it. So a file is shown with `[secret-…]` in place of
 secret, ten hex digits of a keyed hash of it: the same secret has the same marker
 everywhere, which also shows that two files hold the same one. An edit works on the
 text the model saw, and the server puts the secrets back before it writes. The markers
-of a thread are kept in memory and found again by reading the file. A marker nobody
-knows is refused, and so are a command with a marker and a new `[redacted]`.
+of a thread are kept in memory and found again by reading the file. Only files count, not
+output, where a secret can be cut off. A marker nobody knows is refused, and so are a
+command with a marker and a new `[redacted]`. A random-looking secret read once is hidden
+in everything the thread shows afterwards, also where nothing around it says what it is,
+until the server restarts.
 
 A command can still print a secret in a form nobody recognizes, encoded for example.
 That is why no credential of the operator is in a sandbox at all: what can leak is what
@@ -130,9 +133,10 @@ Sandboxes are pods when `SANDBOX_POD_TEMPLATE` is set and Docker containers when
 runtime class are theirs; the server refuses one that would open the host. It speaks
 the API directly, four calls on two kinds of objects.
 
-Docker is for development. Hostile code there faces the kernel of the machine, and the
-server needs the Docker socket. Docker inside the sandbox needs `SYS_ADMIN` under both,
-which gVisor contains and runc does not.
+Docker is for development. Docker inside the sandbox needs `SYS_ADMIN` under both, which
+gVisor contains and runc does not. With runc every command of a sandbox can become root in
+it through its own Docker, mount `/proc` once more and write the settings of the machine's
+kernel: it can take over the machine. The server needs the Docker socket as well.
 
 The daemon listens on port 17080, not on 8080 as before, because every service of a
 repository shares the network of the sandbox and 8080 is what many of them want.

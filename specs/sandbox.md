@@ -47,7 +47,7 @@ thrown away at any time.
 - **SBX-30** Downloaded packages are kept for the next sandbox of the same project. A thread gets them only if its channel may read every project they were used for. One sandbox at a time uses such a cache; it goes after 7 days without use.
 
 ## Where it runs
-- **SBX-31** With Docker, a sandbox is a container on a network of its own, without access to the host, with limits for memory and processes.
+- **SBX-31** With Docker, which is for development, a sandbox is a container that gets nothing of the host mounted, with limits for memory and processes, on the network the operator names. It is no wall against hostile code (D22).
 - **SBX-32** With Kubernetes, a sandbox is a pod from the operator's template, reached through the API with the service account. A template that would give it host access, a privileged container, a service account token or the default runtime is refused at the start.
 - **SBX-33** A sandbox that does not start within 5 minutes is removed, and the model reads the reason the runtime gives, such as an image that cannot be pulled. The next one does not get its package cache.
 
@@ -55,6 +55,8 @@ thrown away at any time.
 - Keeping the disk of an idle sandbox for two days. A later message gets a new sandbox with the same files in about the time the old one took to wake up; packages come from the cache.
 - Suspending, adopting, reaping by record files, and repairing Docker's store. They served disks that outlived their container; now nothing does.
 - The second copy of every checkout on the server, compared and synchronized after every command. On a repository of 40,000 files it cost 20 seconds for each command and four minutes for the first one.
+- Refusing the first write in a directory until its rules were shown. They come with the result of that write, and the model corrects it if they ask for something else.
+- "Starting the sandbox (up to 2 min)…" in the status line. A new sandbox is ready after about 6 seconds.
 - `ci_job`, which was to run the jobs of `.gitlab-ci.yml` in the sandbox. In two weeks of use it never ran one, because real pipelines include shared files and need their runners. The pipeline itself checks the change.
 - `replaces` of `verify`. It asked for a check to be run again only to retire an older record, up to five minutes each time.
 - `preexisting` of `verify`, which marked a failure as older than the change. Only the check before a merge request read it, so it belongs there.

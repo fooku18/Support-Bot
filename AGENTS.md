@@ -82,7 +82,9 @@ It runs inside a transaction, before the new version starts.
 
 **Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
 that need no container also run with plain `go test` once the gate has started
-its database.
+its database. Tests and proofs run in a container that holds the Docker socket,
+because `internal/coding/docker_test.go` starts real sandboxes. So a test can do on
+this machine whatever its user can do with Docker; no other test may use the socket.
 
 # Public content
 
