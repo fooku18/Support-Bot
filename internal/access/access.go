@@ -151,7 +151,7 @@ type Message struct {
 }
 
 func (m Message) params(s Subject) slacktransport.Params {
-	p := slacktransport.Params{"channel": s.Channel, "text": m.Text, "unfurl_links": false, "unfurl_media": false}
+	p := slacktransport.Params{"channel": s.Channel, "text": m.Text}
 	if len(m.Blocks) > 0 {
 		p["blocks"] = m.Blocks
 	}
@@ -175,7 +175,7 @@ func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) 
 		return "", err
 	}
 	p := m.params(s)
-	p["thread_ts"] = s.Thread
+	p["thread_ts"], p["unfurl_links"], p["unfurl_media"] = s.Thread, false, false
 	return w.Post(ctx, p)
 }
 

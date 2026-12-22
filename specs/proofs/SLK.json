@@ -110,8 +110,8 @@
   "SLK-19": {
     "break": "images and videos get a preview",
     "file": "internal/access/access.go",
-    "old": "\"unfurl_media\": false",
-    "new": "\"unfurl_media\": true"
+    "old": "= s.Thread, false, false",
+    "new": "= s.Thread, false, true"
   },
   "SLK-20": {
     "break": "the buttons stand above the footer",

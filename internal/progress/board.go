@@ -157,7 +157,7 @@ func (b *Board) tend(ctx context.Context, id string) (again bool) {
 			continue
 		}
 		if err == nil && known {
-			err = b.remove(ctx, v, &m)
+			err = b.remove(ctx, v.run, &m)
 		}
 		if err == nil || (!v.working && tries == len(retryWaits)) {
 			return b.forget(id)
@@ -222,20 +222,29 @@ func (b *Board) show(ctx context.Context, v view, m *message) time.Duration {
 	if err != nil && ctx.Err() == nil {
 		b.log.Warn("status message not shown", "run", v.run.ID, "error", err)
 	}
-	m.last, m.at, m.checklist = string(raw), time.Now(), v.steps != nil
+	if err == nil || access.IsDenied(err) || slacktransport.Refused(err) {
+		m.last, m.checklist = string(raw), v.steps != nil
+	}
+	m.at = time.Now()
 	return betweenEdit
 }
 
 func (b *Board) put(ctx context.Context, r run.Run, m *message, content access.Message) error {
-	if err := b.find(ctx, r, m); err != nil {
-		return err
+	if m.ts == "" && m.unsure {
+		found, err := b.find(ctx, r)
+		if err != nil {
+			return err
+		}
+		if len(found) > 0 {
+			m.ts = found[0]
+		}
 	}
 	if m.ts != "" {
 		return b.guard.Update(ctx, r.Subject(), m.ts, content)
 	}
 	ts, err := b.guard.Post(ctx, r.Subject(), content)
 	if err != nil {
-		m.unsure = !access.NothingPosted(err)
+		m.unsure = m.unsure || !access.NothingPosted(err)
 		return err
 	}
 	m.ts = ts
@@ -243,48 +252,52 @@ func (b *Board) put(ctx context.Context, r run.Run, m *message, content access.M
 	return err
 }
 
-func (b *Board) find(ctx context.Context, r run.Run, m *message) error {
-	if !m.unsure {
-		return nil
-	}
+func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 	slack, err := b.guard.Slack(ctx, r.TeamID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	messages, err := slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
-	if err != nil && slacktransport.Code(err) != "thread_not_found" {
-		return fmt.Errorf("look for the status message: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("look for the status message: %w", err)
 	}
+	var found []string
 	for _, one := range messages {
 		var payload struct {
 			RunID string `json:"run_id"`
 		}
 		json.Unmarshal(one.Metadata.EventPayload, &payload)
 		if one.Metadata.EventType == statusEvent && payload.RunID == r.ID {
-			m.ts = one.TS
+			found = append(found, one.TS)
 		}
 	}
-	m.unsure = false
-	return nil
+	return found, nil
 }
 
-func (b *Board) remove(ctx context.Context, v view, m *message) error {
-	s := v.run.Subject()
-	err := b.find(ctx, v.run, m)
-	if err == nil && m.ts != "" {
-		err = b.guard.RemoveOwn(ctx, s, m.ts)
+func (b *Board) remove(ctx context.Context, r run.Run, m *message) error {
+	var problems []error
+	try := func(err error) {
+		if slacktransport.Refused(err) {
+			b.log.Warn("slack does not let the progress of a run be removed", "run", r.ID, "error", err)
+		} else if err != nil {
+			problems = append(problems, err)
+		}
 	}
-	err = errors.Join(b.final(v, err), b.final(v, b.guard.Mark(ctx, s, hourglass, false)))
-	if err == nil {
-		_, err = b.db.Exec(ctx, "delete from progress where run_id = $1", v.run.ID)
+	shown := []string{m.ts}
+	if m.unsure {
+		found, err := b.find(ctx, r)
+		try(err)
+		shown = append(shown, found...)
 	}
-	return err
-}
-
-func (b *Board) final(v view, err error) error {
-	if slacktransport.Refused(err) {
-		b.log.Warn("slack does not let the progress of a run be removed", "run", v.run.ID, "error", err)
-		return nil
+	for _, ts := range shown {
+		if ts != "" {
+			try(b.guard.RemoveOwn(ctx, r.Subject(), ts))
+		}
 	}
-	return err
+	try(b.guard.Mark(ctx, r.Subject(), hourglass, false))
+	if len(problems) == 0 {
+		_, err := b.db.Exec(ctx, "delete from progress where run_id = $1", r.ID)
+		try(err)
+	}
+	return errors.Join(problems...)
 }

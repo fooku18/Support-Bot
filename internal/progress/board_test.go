@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +212,22 @@ func TestSignsAfterARestart(t *testing.T) {
 		s.board.Ended(t.Context(), s.run)
 		s.isClear(1)
 	})
+}
+
+func TestAStatusIsTriedAgain(t *testing.T) {
+	spec.Covers(t, "SLK-5")
+	s := newStage(t, rig.Requester)
+	var posts atomic.Int32
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "chat.postMessage" && posts.Add(1) == 1 {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	s.board.Working(t.Context(), s.run)
+	s.shows("Thinking…")
+	s.board.Ended(t.Context(), s.run)
+	s.isClear(1)
 }
 
 func TestChecklist(t *testing.T) {

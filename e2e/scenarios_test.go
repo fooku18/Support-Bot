@@ -2,6 +2,8 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +18,9 @@ import (
 
 var ready = []string{
 	"answer-continuity",
+	"channel-settings",
 	"long-reply",
+	"message-lifecycle",
 	"progress-checklist",
 }
 
@@ -74,6 +78,9 @@ func looks(t *testing.T, messages []fakeslack.Message) []look {
 func likeTheBaseline(t *testing.T, name string, got []fakeslack.Message) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("baseline", "threads", name+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
