@@ -39,6 +39,25 @@ func TestFilesReachTheModel(t *testing.T) {
 	}
 }
 
+func TestFileOfAnotherOrganizationIsLoaded(t *testing.T) {
+	spec.Covers(t, "FIL-23")
+	b := newBench(t)
+	foreign := text("log.txt", "a log")
+	foreign.Foreign = true
+	asked := 0
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "files.info" {
+			if asked++; asked == 2 {
+				return &fakeslack.Fault{Error: "access_denied"}
+			}
+		}
+		return nil
+	})
+	_, seen := b.ask("", "go", foreign, foreign)
+	check(t, "files", seen.files(), "log.txt document text/plain")
+	check(t, "left out", seen.skipped(), ": could not be read")
+}
+
 func TestFileIsLoadedOnce(t *testing.T) {
 	spec.Covers(t, "FIL-4")
 	b := newBench(t)

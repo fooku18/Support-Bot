@@ -112,5 +112,29 @@
     "file": "internal/request/files.go",
     "old": "loadTime       = 4 * time.Minute",
     "new": "loadTime       = 40 * time.Minute"
+  },
+  "FIL-20": {
+    "break": "reading a PDF may take 500 seconds",
+    "file": "internal/pdf/pdf.go",
+    "old": "longest      = 5 * time.Second",
+    "new": "longest      = 500 * time.Second"
+  },
+  "FIL-21": {
+    "break": "a file that crashed its reader is not named",
+    "file": "internal/request/files.go",
+    "old": "blocks, err = nil, unreadable",
+    "new": "blocks, err = nil, nil"
+  },
+  "FIL-22": {
+    "break": "200 files may be downloaded",
+    "file": "internal/request/files.go",
+    "old": "downloads: llm.MostFiles}",
+    "new": "downloads: 10 * llm.MostFiles}"
+  },
+  "FIL-23": {
+    "break": "a file of which only the ID is known is not looked up",
+    "file": "internal/slackapi/files.go",
+    "old": "return f.Access == \"check_file_info\"",
+    "new": "return f.Access == \"\" && f.ID == \"\""
   }
 }

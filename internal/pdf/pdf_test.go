@@ -146,7 +146,7 @@ func TestSlowPDFsAreGivenUp(t *testing.T) {
 	slow := fmt.Appendf(nil, "%%PDF-1.5\n1 0 obj << /Pages 2 0 R >> endobj 2 0 obj << /Kids [%s] >> endobj trailer << /Root 1 0 R >>\n", kids.String())
 	slow = append(slow, numbered(t, 1_000, 190_000, "<< /Kids [] /Junk ["+strings.Repeat("1 ", 190_000)+"] >>")...)
 	slow = append(slow, objectStream(0, 0, packed(t, make([]byte, 60<<20)))...)
-	if got, err := within(t, 15*time.Second, "a node with 60,000 names", slow); !errors.Is(err, pdf.ErrUnreadable) {
+	if got, err := within(t, 12*time.Second, "a node with 60,000 names", slow); !errors.Is(err, pdf.ErrUnreadable) {
 		t.Errorf("a node with 60,000 names: %d pages, %v", got, err)
 	}
 	for objects, want := range map[int]error{450_000: nil, 510_000: pdf.ErrUnreadable} {

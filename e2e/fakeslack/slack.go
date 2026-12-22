@@ -44,6 +44,7 @@ type File struct {
 	Data                 []byte
 	Deleted              bool
 	External             bool
+	Foreign              bool
 	Mode                 string
 	Size                 int
 }

@@ -113,7 +113,7 @@ func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, 
 			continue
 		}
 		seen[f.ID] = true
-		loaded, err := c.loadOne(ctx, slack, f, &left)
+		loaded, err := c.loadOne(ctx, slack, &f, &left)
 		if err == nil {
 			blocks = append(blocks, loaded...)
 			continue
@@ -128,14 +128,20 @@ func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, 
 	return blocks, out
 }
 
-func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f attached, left *room) (blocks []llm.Block, err error) {
+func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f *attached, left *room) (blocks []llm.Block, err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			blocks, err = nil, fmt.Errorf("reading the file crashed: %v\n%s", cause, debug.Stack())
+			c.Log.Error("reading a file crashed", "mime", f.MIME, "cause", cause, "stack", string(debug.Stack()))
+			blocks, err = nil, unreadable
 		}
 	}()
+	if f.OnlyID() && left.downloads > 0 {
+		if f.File, err = slack.File(ctx, f.ID); err != nil {
+			return nil, err
+		}
+	}
 	kind := formatOf(f.MIME)
-	if err := usable(f, kind); err != nil {
+	if err := usable(*f, kind); err != nil {
 		return nil, err
 	}
 	weight := f.Size
@@ -157,7 +163,7 @@ func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f attach
 	if err != nil {
 		return nil, err
 	}
-	from := origin(f)
+	from := origin(*f)
 	tokens := leastTokens(kind, f.Size)
 	switch kind {
 	case text:

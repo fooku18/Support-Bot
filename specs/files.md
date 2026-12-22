@@ -10,6 +10,7 @@ request or to an earlier message of the thread, and asks about it.
 - **FIL-4** A file is loaded once and kept with the conversation. Later requests and a restart need no copy from Slack.
 - **FIL-5** The files of the request go first, then those of the thread's first message, then the newest. The bot's own files are left out.
 - **FIL-6** A file that was deleted in Slack is taken out of the conversation before the next request. The model finds a note in its place. Claude's thinking after that place is no longer sent, because Claude refuses thinking whose earlier messages have changed (MDL-6).
+- **FIL-23** In a channel shared with another organization Slack gives only the ID of some files with a message. The bot asks for the rest and treats such a file like any other.
 - **FIL-7** No request is refused because of a file. The model gets the name, type, size and reason of each file it cannot see, and says so when it matters.
 
 ## Failures
