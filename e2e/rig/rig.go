@@ -86,8 +86,8 @@ func New(t testing.TB) *Rig {
 		out = os.Stderr
 	}
 	r.Log = slog.New(slog.NewTextHandler(out, nil))
-	r.Must(r.Settings.Pair(t.Context(), settings.Workspace{TeamID: fakeslack.TeamID, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID}, fakeslack.BotToken))
-	r.Must(r.Settings.SaveChannel(t.Context(), settings.Channel{TeamID: fakeslack.TeamID, ChannelID: Channel, Name: "alerts", Enabled: true}))
+	r.Must(Pair(t.Context(), r.Settings))
+	r.Must(TurnOn(t.Context(), r.Settings, Channel, "alerts"))
 	return r
 }
 

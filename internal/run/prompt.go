@@ -6,6 +6,8 @@ import (
 	"strings"
 	"text/template"
 	"time"
+
+	"lumi/internal/settings"
 )
 
 //go:embed prompts/*.md
@@ -30,11 +32,13 @@ func fill(values promptValues, names ...string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func instructions(l Limits, channel string) []string {
+func instructions(l Limits, c settings.Channel) []string {
 	out := []string{fill(promptValues{MaxSteps: l.Steps, Seconds: int(l.Work / time.Second), Work: "reading"},
 		"role", "decide", "investigate", "ask", "owners", "reply")}
-	if text := strings.TrimSpace(channel); text != "" {
-		out = append(out, "## Channel instructions\n\n"+text)
+	for _, tier := range [][2]string{{"workspace_instructions", c.WorkspaceInstructions}, {"channel_instructions", c.Instructions}} {
+		if text := strings.TrimSpace(tier[1]); text != "" {
+			out = append(out, "<"+tier[0]+">\n"+text+"\n</"+tier[0]+">")
+		}
 	}
 	return out
 }

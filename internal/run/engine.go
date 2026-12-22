@@ -29,7 +29,7 @@ const lastStepNeeds = 45 * time.Second
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
-type Offer func(ctx context.Context, r Run, channel settings.Channel, history []llm.Message) ([]tool.Tool, error)
+type Offer func(ctx context.Context, r Run, channel settings.Channel, history []llm.Message) (tool.Offered, error)
 
 type Observer interface {
 	Working(ctx context.Context, r Run)
@@ -212,7 +212,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		return e.stop(ctx, j, noticeTime)
 	}
 	request := llm.Request{
-		System:  instructions(e.Limits, j.channel.Instructions),
+		System:  instructions(e.Limits, j.channel),
 		NoTools: j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
 		Effort:  j.Effort,
 	}
@@ -221,7 +221,8 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	if err != nil {
 		return err
 	}
-	for _, t := range offered {
+	request.System = append(request.System, offered.System...)
+	for _, t := range offered.Tools {
 		request.Tools = append(request.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
 	}
 	if _, err := e.permitted(ctx, j.subject()); err != nil {
@@ -271,14 +272,10 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	}
 	answer := turn{Message: llm.Message{Role: llm.User}, run: j.ID}
 	start := e.Now()
-	offered, err := e.Offer(ctx, j.Run, j.channel, j.messages())
-	if err != nil {
-		return err
-	}
 	for _, call := range calls(last) {
 		result, ok := known[call.ID]
 		if !ok {
-			if result, err = e.callTool(ctx, j, offered, call); err != nil {
+			if result, err = e.callTool(ctx, j, call); err != nil {
 				return err
 			}
 			if err := e.store.saveResult(ctx, j.ID, call.ID, result); err != nil {
@@ -295,15 +292,19 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	return nil
 }
 
-func (e *Engine) callTool(ctx context.Context, j *job, offered []tool.Tool, call llm.Block) (tool.Result, error) {
+func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block) (tool.Result, error) {
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
 	if _, err := e.permitted(ctx, j.subject()); err != nil {
 		return tool.Result{}, err
 	}
+	offered, err := e.Offer(ctx, j.Run, j.channel, j.messages())
+	if err != nil {
+		return tool.Result{}, err
+	}
 	e.Observer.Calling(ctx, j.Run, call)
-	return e.Dispatcher.Call(ctx, offered, call.Name, tool.Request{
+	return e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
 		Subject: j.subject(), Run: j.ID, Conversation: j.ConversationID, Call: call.ID, Input: call.Input,
 	})
 }

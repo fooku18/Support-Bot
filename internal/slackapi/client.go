@@ -26,12 +26,12 @@ type Identity struct {
 }
 
 type Channel struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	IsPrivate   bool   `json:"is_private"`
-	IsArchived  bool   `json:"is_archived"`
-	IsMember    bool   `json:"is_member"`
-	IsExtShared bool   `json:"is_ext_shared"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	IsPrivate  bool   `json:"is_private"`
+	IsArchived bool   `json:"is_archived"`
+	IsMember   bool   `json:"is_member"`
+	sharing
 }
 
 type User struct {

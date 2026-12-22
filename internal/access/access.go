@@ -109,19 +109,26 @@ func (g *Guard) confirm(key string, reuse time.Duration, ask func() error) error
 	return nil
 }
 
-func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
-	info, err := slack.Channel(ctx, s.Channel)
+func present(ctx context.Context, slack *slackapi.Client, channel string) (slackapi.Channel, error) {
+	info, err := slack.Channel(ctx, channel)
 	if slacktransport.Code(err) == "channel_not_found" {
-		return &Denied{"channel_not_found"}
+		return info, &Denied{"channel_not_found"}
 	}
 	if err != nil {
-		return err
+		return info, err
 	}
 	if info.IsArchived {
-		return &Denied{"channel_archived"}
+		return info, &Denied{"channel_archived"}
 	}
 	if !info.IsMember {
-		return &Denied{"bot_not_in_channel"}
+		return info, &Denied{"bot_not_in_channel"}
+	}
+	return info, nil
+}
+
+func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
+	if _, err := present(ctx, slack, s.Channel); err != nil {
+		return err
 	}
 	in, err := slack.IsMember(ctx, s.Channel, s.User)
 	if err != nil {

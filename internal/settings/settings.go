@@ -2,66 +2,84 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/db"
 	"lumi/internal/secretbox"
 )
 
 type Store struct {
-	db  *db.DB
-	box *secretbox.Box
+	db         *db.DB
+	box        *secretbox.Box
+	KnownModel func(key string) bool
 }
 
 func New(d *db.DB, box *secretbox.Box) *Store { return &Store{db: d, box: box} }
 
-type Workspace struct {
-	TeamID    string `db:"team_id"`
-	Name      string `db:"name"`
-	BotUserID string `db:"bot_user_id"`
-	BotID     string `db:"bot_id"`
+type Invalid struct{ Text string }
+
+func (e *Invalid) Error() string { return e.Text }
+
+func invalid(format string, args ...any) error { return &Invalid{fmt.Sprintf(format, args...)} }
+
+type Conflict struct{ Text string }
+
+func (e *Conflict) Error() string { return e.Text }
+
+func conflict(format string, args ...any) error { return &Conflict{fmt.Sprintf(format, args...)} }
+
+func unknown(what string) error { return fmt.Errorf("unknown %s: %w", what, db.ErrNotFound) }
+
+type Change struct {
+	ID     int64           `db:"id"`
+	At     time.Time       `db:"at"`
+	Actor  string          `db:"actor"`
+	Action string          `db:"action"`
+	Target string          `db:"target"`
+	Detail json.RawMessage `db:"detail"`
 }
 
-type Channel struct {
-	TeamID       string `db:"team_id"`
-	ChannelID    string `db:"channel_id"`
-	Name         string `db:"name"`
-	Enabled      bool   `db:"enabled"`
-	Model        string `db:"model"`
-	Effort       string `db:"effort"`
-	Instructions string `db:"instructions"`
+func (s *Store) Changes(ctx context.Context, most int) ([]Change, error) {
+	return db.All[Change](ctx, s.db, "select id, at, actor, action, target, detail from audit order by id desc limit $1", most)
 }
 
-func (s *Store) Workspace(ctx context.Context, team string) (Workspace, error) {
-	return db.One[Workspace](ctx, s.db, "select team_id, name, bot_user_id, bot_id from workspaces where team_id = $1", team)
-}
-
-func (s *Store) Pair(ctx context.Context, w Workspace, token string) error {
-	_, err := s.db.Exec(ctx, `insert into workspaces (team_id, name, bot_user_id, bot_id, bot_token) values ($1, $2, $3, $4, $5)
-		on conflict (team_id) do update set name = excluded.name, bot_user_id = excluded.bot_user_id, bot_id = excluded.bot_id, bot_token = excluded.bot_token`,
-		w.TeamID, w.Name, w.BotUserID, w.BotID, s.box.Seal(token, w.TeamID))
+func Record(ctx context.Context, tx pgx.Tx, actor, action, target string, detail map[string]any) error {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	_, err := tx.Exec(ctx, "insert into audit (actor, action, target, detail) values ($1, $2, $3, $4)", actor, action, target, detail)
 	return err
 }
 
-func (s *Store) BotToken(ctx context.Context, team string) (string, error) {
-	var sealed []byte
-	if err := s.db.QueryRow(ctx, "select bot_token from workspaces where team_id = $1", team).Scan(&sealed); err != nil {
-		return "", err
+var errUnchanged = errors.New("nothing changed")
+
+func (s *Store) change(ctx context.Context, do func(tx pgx.Tx) error) (bool, error) {
+	err := s.db.Tx(ctx, do)
+	if errors.Is(err, errUnchanged) {
+		return false, nil
 	}
-	return s.box.Open(sealed, team)
+	return err == nil, err
 }
 
-func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
-	c, err := db.One[Channel](ctx, s.db, "select team_id, channel_id, name, enabled, model, effort, instructions from channels where team_id = $1 and channel_id = $2", team, channel)
-	if errors.Is(err, db.ErrNotFound) {
-		return Channel{TeamID: team, ChannelID: channel}, nil
+func difference(was, now any) map[string]any {
+	before, after := fields(was), fields(now)
+	out := map[string]any{}
+	for name, value := range after {
+		if before[name] != value {
+			out[name] = map[string]any{"from": before[name], "to": value}
+		}
 	}
-	return c, err
+	return out
 }
 
-func (s *Store) SaveChannel(ctx context.Context, c Channel) error {
-	_, err := s.db.Exec(ctx, `insert into channels (team_id, channel_id, name, enabled, model, effort, instructions) values ($1, $2, $3, $4, $5, $6, $7)
-		on conflict (team_id, channel_id) do update set name = excluded.name, enabled = excluded.enabled, model = excluded.model, effort = excluded.effort, instructions = excluded.instructions`,
-		c.TeamID, c.ChannelID, c.Name, c.Enabled, c.Model, c.Effort, c.Instructions)
-	return err
+func fields(v any) map[string]any {
+	raw, _ := json.Marshal(v)
+	var out map[string]any
+	json.Unmarshal(raw, &out)
+	return out
 }
