@@ -170,6 +170,7 @@ func TestForkHappensOnce(t *testing.T) {
 				close(hold)
 				b.Slack.SetFault(nil)
 				b.start(run.Standard)
+				b.Slack.Redeliver()
 			}
 			if !c.arrives {
 				rig.Eventually(t, "a look into the channel", func() bool { return len(b.Slack.Calls("conversations.history")) > 1 })
@@ -185,6 +186,9 @@ func TestForkHappensOnce(t *testing.T) {
 			b.roots(1)
 			b.own(root, 2)
 			b.requestCount(2)
+			b.Slack.Redeliver()
+			b.requestCount(2)
+			b.roots(1)
 		})
 	}
 }

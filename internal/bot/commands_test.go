@@ -263,6 +263,7 @@ func TestAConfirmationSurvivesARestart(t *testing.T) {
 	b.Slack.SetFault(nil)
 	b.Clock.Advance(2 * time.Minute)
 	b.start(run.Standard)
+	b.Slack.Redeliver()
 	post := b.own(root, 1)[0]
 	if !strings.HasPrefix(post.Text, "<@"+rig.Requester+"> saved note #1.\none") {
 		t.Fatal(post.Text)
