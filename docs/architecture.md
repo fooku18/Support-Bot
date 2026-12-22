@@ -63,7 +63,7 @@ types and package boundaries leave no way around it.
 1. A Slack event is stored in `slack_events`, then acknowledged. Events of one
    thread are handled in order. Handling is idempotent, so an event that was cut
    off is handled again at the next start.
-2. `bot` turns it into a command, an answer to a question, a correction or a new
+2. `bot` turns it into a control, an answer to a question, a correction or a new
    run. A run is a row with a unique event key.
 3. `run` works on it: build the request, call the model, store the step, call the
    tools, store each result. State changes and messages commit together.
@@ -73,6 +73,55 @@ types and package boundaries leave no way around it.
 which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was
 started is reported to the model as uncertain. There is no drain and no fence.
+
+## The states of a run
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> working
+    working --> asking: a tool asks a person
+    asking --> waiting: the question is in the thread
+    waiting --> working: answered
+    working --> answered: answer, notice or "Stopped."
+    answered --> done: posted, or withheld
+    waiting --> done: a new request took its place
+    working --> done: withdrawn, or no access
+```
+
+- `run.Engine` moves a run forward, one per conversation at a time. Every
+  update names the state it expects, so an engine that was overtaken by a person
+  changes nothing (`errMoved`) and reads the run again.
+- People act through `run.Lock`, which locks the conversation and its runs in
+  the transaction that also closes the Slack event. It holds every control:
+  cancel, stop, answer, correct, try again, withdraw. After the commit
+  `Engine.Interrupt` cancels the context of the run, which ends the model request
+  and lookups; a write is finished first.
+- A run in `waiting` has no goroutine, no slot and does not block its
+  conversation. A new request in the thread ends it.
+- **Asking a person.** A tool built with `tool.Asking` returns a question instead
+  of a result. The engine stores and posts it once, and calls the tool's second
+  function with the answer. `ask_user` is the first one; an approval is another.
+- **Kinds.** `run.Start.Kind` says what started a run, and the table in
+  `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
+  corrections. A new kind starts with `run.Accept` in the transaction that
+  records its cause, with an event key that names the cause. A run that ends
+  without a post is closed with `Engine.close`, as one without access is today.
+
+## Messages and clicks
+
+`bot.Receive` stores what concerns the bot and acknowledges it; `handle` works
+through a thread in order. A handler decides inside one transaction and returns
+`Then`: conversations to wake, runs to interrupt, a private note, work for
+afterwards.
+
+| To add | Place |
+| --- | --- |
+| a word or command | `read` in `internal/bot/message.go` recognises it, `controlled` or `message` in `requests.go` acts |
+| a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
+| new messages in a channel | `delivery.kind` in `message.go`, which drops them today |
+| a button | `Bot.OnClick(name, action)`; the action ID may carry a suffix after `:` |
+| a form | `Bot.OnForm(callback, form)`; its reply is what Slack shows, within 2.5 seconds |
 
 ## Coding
 

@@ -171,7 +171,7 @@ func TestFailedRunSaysSo(t *testing.T) {
 	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
 	w.Start()
 	text := w.Await(channel, w.Say(channel, user, "", "go"), 1)[0].Plain()
-	if !strings.Contains(text, "Something went wrong and I couldn’t finish this.") || strings.Contains(text, "synthetic") {
+	if !strings.Contains(text, "Something went wrong and I couldn’t finish this.\n\nPress Try again") || strings.Contains(text, "synthetic") {
 		t.Fatalf("answer: %s", text)
 	}
 }

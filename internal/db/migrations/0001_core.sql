@@ -53,7 +53,7 @@ create table runs (
   source_ts text not null,
   request text not null,
   state text not null default 'queued' check (state in ('queued', 'working', 'asking', 'waiting', 'answered', 'done')),
-  outcome text not null default '' check (outcome in ('', 'answer', 'stopped', 'failed', 'canceled', 'withheld', 'unanswered', 'silent')),
+  outcome text not null default '' check (outcome in ('', 'answer', 'stopped', 'failed', 'canceled', 'withheld', 'unanswered')),
   model text not null default '',
   effort text not null default '',
   answer text not null default '',

@@ -165,18 +165,18 @@ func TestNobodyElsesWordCountsWithoutConfirmation(t *testing.T) {
 	b.Clock.Advance(2 * time.Minute)
 	var asked atomic.Int32
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
-		if method == "conversations.members" && asked.Add(1) <= 3 {
+		if method == "conversations.members" {
+			asked.Add(1)
 			return &fakeslack.Fault{Status: 503}
 		}
 		return nil
 	})
 	b.mention(rig.Colleague, root, "cancel")
-	rig.Eventually(t, "the second try", func() bool {
-		if asked.Load() <= 3 && b.state(root) != "working" {
-			t.Fatal("stopped before Slack confirmed who may use the bot")
-		}
-		return asked.Load() > 3
-	})
+	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
+	if b.state(root) != "working" {
+		t.Fatal("stopped before Slack confirmed who may use the bot")
+	}
+	b.Slack.SetFault(nil)
 	b.posted(root, "Stopped.")
 }
 

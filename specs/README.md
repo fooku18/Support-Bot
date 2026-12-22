@@ -42,7 +42,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | RUN | [runs](runs.md) | a request from message to answer, conversations, restart | done |
 | ACC | [access](access.md) | who may use what, checked at every step | done |
 | SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts | todo |
-| CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | spec |
+| CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | done |
 | CTX | [context](context.md) | thread context, names, linked messages | todo |
 | FIL | [files](files.md) | attachments for the model | todo |
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request | todo |
