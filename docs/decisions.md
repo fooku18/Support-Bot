@@ -104,7 +104,8 @@ this: a sandbox still has `lumi egress` as its only way out; an address somebody
 chose is checked in `internal/netguard`, at the moment of the connection; a credential
 is only used for the host it was stored with. Lost: a stolen credential of the server
 could be sent to any host, where the old proxies knew only a few. An operator who
-wants that back limits the server with a NetworkPolicy or a firewall.
+wants that back runs a second `lumi egress` for the server and names it in
+`HTTPS_PROXY`; a NetworkPolicy alone knows addresses, not hosts.
 
 `lumi egress` also holds the login of the private image registry, which was a proxy of
 its own. It answers for that one registry with a certificate only the sandboxes trust,

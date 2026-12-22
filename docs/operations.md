@@ -62,14 +62,16 @@ instance is enough. More than one also works.
 | `EGRESS_INTERNAL_HOSTS` | The same for hosts of your own network, whose addresses are private |
 | `LISTEN` | Default `:3128` |
 
-At least one host or a private registry is needed. Everything a listed host accepts
-can also be sent there, so list hosts that serve packages, not general storage. A
-start for most projects: `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`,
+At least one host or a private registry is needed. The list is what keeps the code in
+a sandbox from leaving. Everything a listed host accepts can be sent there, so list
+hosts that serve packages, not general storage, and no port 80 where 443 will do: on
+other ports than 443 the proxy does not check which site of a CDN a tunnel is used
+for. A start for most projects: `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`,
 `proxy.golang.org`, `sum.golang.org`, `repo.packagist.org`. Images of Docker Hub need
 `registry-1.docker.io`, `auth.docker.io` and `production.cloudflare.docker.com`.
 
-A sandbox gets the proxy as `HTTPS_PROXY` and `HTTP_PROXY`, both also in lower case,
-such as `http://egress:3128`.
+The server gives the proxy to its sandboxes: set `SANDBOX_PROXY` there, such as
+`http://egress:3128`. They get it as `HTTPS_PROXY` and `HTTP_PROXY`.
 
 **When a tool in a sandbox fails** with `403 Forbidden (egress denied example.org:443)`,
 the proxy refused the host. Its log says what to add to which setting:
@@ -78,7 +80,9 @@ the proxy refused the host. Its log says what to add to which setting:
 {"level":"WARN","msg":"egress denied","host":"example.org","port":443,"sandbox":"10.0.4.17","reason":"the host is not on the sandbox egress allowlist","advice":"add example.org:443 to EGRESS_HOSTS"}
 ```
 
-`egress failed` means that the host is allowed and did not answer. A change of the
+`unrecognized name` in a TLS error means that a tool opened a tunnel to an allowed host
+and asked for another one in it; the log names both. `egress failed` means that the
+host is allowed and did not answer. A change of the
 settings needs a restart of the proxy, which cuts off running downloads.
 
 ### Compose
@@ -95,58 +99,69 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 256m
+    mem_limit: 1g
     networks: [sandbox, outbound]
     environment:
       EGRESS_HOSTS: registry.npmjs.org, pypi.org, files.pythonhosted.org
 networks:
-  sandbox: { internal: true }
+  sandbox: { internal: true, name: lumi-sandboxes }
   outbound: {}
 ```
 
-The server joins `sandbox` as well, because it talks to the sandboxes.
+The server joins `sandbox` as well, because it talks to the sandboxes, and gets
+`SANDBOX_NETWORK=lumi-sandboxes`. Use Docker 26 or later: before, the DNS of an
+`internal` network also asked outside, and a query can carry data out.
 
 ### Kubernetes
 
 A Deployment with the argument `egress`, a Service on port 3128 and the probe
-`GET /livez` on the same port. It needs no service account token; 256 MiB of memory
-hold all connections it accepts. In a service mesh name the port `tcp-proxy`, so
-that the mesh leaves it alone.
+`GET /livez` on the same port. It needs no service account token. Give it a memory limit
+of 1 GiB: at rest it uses about 10 MiB, but a hostile sandbox can make it use several
+hundred. In a service mesh name the port `tcp-proxy`, so that the mesh leaves it alone.
 
-NetworkPolicies make the proxy the only way out. Without them it is an offer.
+NetworkPolicies make the proxy the only way out. Without them it is an offer. This
+example has the sandboxes in the namespace `sandboxes`, the server and the proxy in
+`lumi`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: sandbox }
+metadata: { name: sandbox, namespace: sandboxes }
 spec:
   podSelector: { matchLabels: { support-agent/sandbox: "true" } }
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{ podSelector: { matchLabels: { app: lumi } } }]
-      ports: [{ port: 8080 }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: lumi } }
+      ports: [{ port: 17080 }]
   egress:
-    - to: [{ podSelector: { matchLabels: { app: lumi-egress } } }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: lumi-egress } }
       ports: [{ port: 3128 }]
     - to: [{ namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
       ports: [{ port: 53, protocol: UDP }, { port: 53 }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: lumi-egress }
+metadata: { name: lumi-egress, namespace: lumi }
 spec:
   podSelector: { matchLabels: { app: lumi-egress } }
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{ podSelector: { matchLabels: { support-agent/sandbox: "true" } } }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sandboxes } }
+          podSelector: { matchLabels: { support-agent/sandbox: "true" } }
       ports: [{ port: 3128 }]
   egress:
     - ports: [{ port: 53, protocol: UDP }, { port: 53 }, { port: 443 }, { port: 80 }]
 ```
 
-A sandbox needs DNS only to find the proxy, but a DNS query can carry data out.
-To close that, leave the rule for DNS out and put the cluster IP of the proxy's
-Service into `HTTPS_PROXY`.
+The server gives each sandbox the label. If a listed host has another port, add it to
+the last rule. A sandbox needs DNS only to find the proxy, but a DNS query can carry
+data out. To close that, leave the rule for DNS out and put the cluster IP of the
+proxy's Service into `SANDBOX_PROXY`.
 
 ### Images of a private registry
 
@@ -181,9 +196,16 @@ CA into the proxy and add its directory to `SSL_CERT_DIR`.
 
 The server connects directly to Slack, the models and the services of its
 connections. In Kubernetes its NetworkPolicy has to allow DNS, PostgreSQL, port 443,
-the sandboxes on port 8080 and your own services.
+the sandboxes on port 17080 and your own services.
 
-Where somebody else chooses the address, it reaches public addresses only. If your
+With `HTTPS_PROXY` set, these requests go through that proxy instead, and `NO_PROXY`
+names the exceptions. So to limit the server to a list of hosts, as `egress-agent` and
+`egress-tools` did, run a second `lumi egress` with those hosts and point the server
+at it.
+
+Where somebody else chooses the address, such as a web page or a remote MCP server,
+the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
+way out. It reaches public addresses only. If your
 network uses public addresses inside, or a service mesh sends certain names to inside
 services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 `*.example.com`, separated by commas.
@@ -192,9 +214,9 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 
 | Before | Now |
 | --- | --- |
-| `EXECUTOR_EGRESS_HOSTS`, `EXECUTOR_EGRESS_RUNTIME_HOSTS` | `EGRESS_HOSTS`. A host with a private address belongs to `EGRESS_INTERNAL_HOSTS` |
+| `EXECUTOR_EGRESS_HOSTS`, `EXECUTOR_EGRESS_RUNTIME_HOSTS` | `EGRESS_HOSTS`. A host with a private address now belongs to `EGRESS_INTERNAL_HOSTS` and is refused otherwise |
 | `EGRESS_PROXY_PORT` | `LISTEN` |
 | A Deployment `registry-proxy` with `REGISTRY_PROXY_*` | The same settings on `lumi egress`, without `REGISTRY_PROXY_TOKEN_SERVICE` and `REGISTRY_PROXY_PORT` |
 | `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
-| The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone, with nothing in their place |
+| The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
 | `EGRESS_MODE`, `EGRESS_CONNECT_PASSTHROUGH`, `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Gone; the limits are fixed |
