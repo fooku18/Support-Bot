@@ -495,6 +495,7 @@ func TestTheResultOfTheseFilesCounts(t *testing.T) {
 	s.publish(nil)
 	s.contains(s.described(), "| `grep right a.txt` | passed |  |")
 	verify("echo made >> made.txt; false", "")
+	s.sh("rm made.txt")
 	verify("grep right a.txt", "")
 	verify("grep  right a.txt", "")
 	verify("test -f x", "lib")
@@ -826,10 +827,17 @@ func TestABrokenPublicationIsNotDenied(t *testing.T) {
 			if n := len(s.commits()); n != 1 {
 				t.Errorf("%d commits, want one", n)
 			}
-			s.write("a.txt", "one\n")
-			s.stopped(nil, "nothing was published: the files of group/app are as they were cloned, but the merge request !1 still holds the change published before")
 		})
 	}
+}
+
+func TestAChangeThatWasTakenBack(t *testing.T) {
+	spec.Covers(t, "PUB-1")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.publish(nil)
+	s.write("a.txt", "one\n")
+	s.stopped(nil, "nothing was published: the files of group/app are as they were cloned, but the merge request !1 still holds the change published before")
 }
 
 func TestPublishedFilesSurviveTheSandbox(t *testing.T) {
