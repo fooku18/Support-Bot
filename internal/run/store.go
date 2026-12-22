@@ -54,7 +54,6 @@ const (
 	outcomeFailed   = "failed"
 	outcomeCanceled = "canceled"
 	outcomeWithheld = "withheld"
-	outcomeSilent   = "silent"
 )
 
 const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, retry, steps, worked_ms, created_at`

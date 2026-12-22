@@ -250,6 +250,15 @@ func (w *World) Say(channel, user, thread, text string) string {
 	return w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Thread: thread, Text: "<@" + fakeslack.BotUser + "> " + text})
 }
 
+func (w *World) Asked(prompt string) bool {
+	for _, r := range w.Model.Requests() {
+		if strings.Contains(r.AllText(), prompt) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) Answers(channel, thread string) []fakeslack.Message {
 	var out []fakeslack.Message
 	for _, m := range w.Slack.Thread(channel, thread) {

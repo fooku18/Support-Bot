@@ -119,7 +119,7 @@ func TestStoredEventIsHandledAfterACrash(t *testing.T) {
 	channel, user := w.Channel("alerts")
 	ts := w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Text: "hello"})
 	payload := fmt.Sprintf(`{"event_id":"Ev0E2E1","team_id":%q,"event":{"type":"app_mention","channel":%q,"user":%q,"ts":%q,"text":"STUB_REPLY after the crash"}}`, fakeslack.TeamID, channel, user, ts)
-	if _, err := w.DB.Exec(t.Context(), "insert into slack_events (id, lane, payload) values ('Ev0E2E1', 'x', $1)", payload); err != nil {
+	if _, err := w.DB.Exec(t.Context(), "insert into slack_events (id, lane, payload) values ($1, 'x', $2)", strings.Join([]string{"mention", fakeslack.TeamID, channel, ts}, ":"), payload); err != nil {
 		t.Fatal(err)
 	}
 	w.Start()

@@ -84,6 +84,7 @@ type Admin interface {
 type Runner struct {
 	Slack  *fakeslack.Slack
 	Admin  Admin
+	Asked  func(prompt string) bool
 	Settle float64
 	Wait   time.Duration
 }
@@ -175,6 +176,9 @@ func (p *play) step(s Step) {
 	case s.Wait != nil && !*s.Wait:
 		if s.Working {
 			p.until("a working indication", func() bool { return p.working(ts) })
+			if p.r.Asked != nil {
+				p.until("the model request", func() bool { return p.r.Asked(s.Prompt) })
+			}
 		}
 		p.held = append(p.held, s.Excludes...)
 	case s.Refused:

@@ -25,7 +25,7 @@ type bench struct {
 	*rig.Rig
 	model *fakemodel.Model
 	tools []tool.Tool
-	bot   *bot.Bot
+	add   func(*bot.Bot)
 	stop  func()
 }
 
@@ -36,7 +36,7 @@ func (quiet) Calling(context.Context, run.Run, llm.Block) {}
 func (quiet) Ended(context.Context, run.Run)              {}
 
 func newBench(t *testing.T, tools ...tool.Tool) *bench {
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: tools}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: tools, add: func(*bot.Bot) {}}
 	b.start(run.Standard)
 	return b
 }
@@ -57,17 +57,18 @@ func (b *bench) start(limits run.Limits) {
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
-	b.bot = bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Guard: b.Guard, Settings: b.Settings, Log: b.Log})
+	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Guard: b.Guard, Settings: b.Settings, Log: b.Log})
+	b.add(intake)
 	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
-		return b.bot.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
+		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})
 	_, err = engine.Recover(ctx)
 	b.Must(err)
-	_, err = b.bot.Recover(ctx)
+	_, err = intake.Recover(ctx)
 	b.Must(err)
 	b.stop = func() {
 		cancel()
-		b.bot.Wait()
+		intake.Wait()
 		engine.Wait()
 	}
 	b.T.Cleanup(b.stop)

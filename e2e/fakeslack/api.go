@@ -186,6 +186,9 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 		}
 		return s.post(c, p)
 	case "chat.postEphemeral":
+		if !slices.Contains(c.Members, p.Get("user")) {
+			return failure("user_not_in_channel")
+		}
 		s.ephemerals = append(s.ephemerals, Ephemeral{Channel: c.ID, User: p.Get("user"), ThreadTS: p.Get("thread_ts"), Text: p.Get("text"), Blocks: raw(p, "blocks"), At: time.Now()})
 		s.touched()
 		return reply{"ok": true, "message_ts": s.nextTS()}

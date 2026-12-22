@@ -9,7 +9,6 @@ type Kind struct {
 	Retry   bool
 	Asks    bool
 	Correct bool
-	Silent  bool
 }
 
 var kinds = map[string]Kind{

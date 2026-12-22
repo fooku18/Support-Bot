@@ -433,9 +433,6 @@ func (e *Engine) callTool(ctx context.Context, j *job, offered []tool.Tool, call
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	text := llm.JoinText(last.Blocks)
 	switch {
-	case last.stop == llm.StopEnd && text == "" && j.kind().Silent:
-		j.Outcome = outcomeSilent
-		return e.close(ctx, j.Run)
 	case last.stop == llm.StopLength:
 		return e.stop(ctx, j, noticeLength)
 	case last.stop == llm.StopRefuse:
