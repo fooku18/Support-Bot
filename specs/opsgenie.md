@@ -7,7 +7,7 @@ Datadog. It never acknowledges, closes or pages.
 ## Connection
 - **OPG-1** A connection needs only an API key.
 - **OPG-2** The check says when the key is refused.
-- **OPG-3** Every request is a read from `api.opsgenie.com`, although the key itself could write.
+- **OPG-3** Every request is a read from `api.opsgenie.com`, although the key itself could write. Accounts in the EU region have another address and do not work.
 
 ## Who gets an alert
 - **OPG-4** `opsgenie_routing` finds a team by the `@opsgenie-…` handle of a Datadog monitor, by the name of an integration, a team or a schedule, or by a word in a name or a team description, in this order and whatever the case. The first of these that matches decides.
@@ -26,7 +26,6 @@ Datadog. It never acknowledges, closes or pages.
 
 ## Limits
 - **OPG-13** A log entry has at most 300 characters and a name 200. An answer that is too large loses its last entries, and says that it was shortened.
-- **OPG-14** Accounts in the EU region of Opsgenie are not supported: their address is another one.
 
 ## Dropped
 - A limit of eight requests for one answer. No answer needs more.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"lumi/internal/access"
+	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/progress"
@@ -19,6 +20,7 @@ func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, 
 		Log:      log,
 		Kinds: []tool.Integration{
 			slacktool.Integration(guard),
+			atlassian.Integration(httpClient()),
 		},
 		Own: []tool.Tool{board.Tool(), chart.Tool()},
 	}
