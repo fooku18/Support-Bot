@@ -344,7 +344,7 @@ export async function mcpScenario(c: any) {
       assert.equal(first, 'resumed');
       const result = await service.result(h.runId, 'UOWNER', h.owner);
       assert.match(result.text, /^Results: .*FACT_7/);
-      assert(mcpFixture.mcpToolsPrompt?.includes('- get_fact: Second text.\n- bravo (bravo)'));
+      assert(mcpFixture.mcpToolsPrompt?.includes('- get_fact: First text.\n- bravo (bravo)'));
       assert.deepEqual(mcpFixture.confirmed, [7]);
       assert.deepEqual(await records(h.runId), [['completed', null, '{"limit":7}']]);
       await assert.rejects(click(h));

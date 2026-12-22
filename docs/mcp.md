@@ -25,7 +25,7 @@ Every request in a channel with a working server then carries a short list of it
 ```
 
 - A tool without a text is not in the list, because its name comes from the remote server. The assistant still finds it with `mcp_describe_tools`.
-- A saved text applies from the next request, also in open conversations. It changes no permission and needs no new check. A request that waits for a reply or an approval uses the new text when it goes on.
+- A saved text applies from the next request, also in open conversations. It changes no permission and needs no new check. A request that waits for a reply or an approval keeps the text it started with.
 - A tool that the server no longer offers, or that the permissions exclude, keeps its text on the page, marked **Not offered**, and is left out of the list. Empty the field to remove the text. A new endpoint clears all texts of the server.
 - The list holds at most 6,000 characters. Past that, texts are left out from the end; the servers stay.
 

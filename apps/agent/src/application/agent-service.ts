@@ -1283,7 +1283,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }),
     });
     const mcpInstructions =
-      binding && !mention
+      'prompt' in input && binding && !mention
         ? await options.mcp?.instructions(cfg, r.accepted, r.mcp_pins ?? [], signal.signal)
         : undefined;
     const instructions = [
