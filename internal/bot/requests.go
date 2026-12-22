@@ -34,7 +34,9 @@ func says(notice string) (Then, error) { return Then{Tell: notice}, nil }
 func (b *Bot) message(ctx context.Context, m message) (work, error) {
 	if !m.mentioned && m.control != controlStop {
 		channel, err := b.Settings.Channel(ctx, m.Team, m.Channel)
-		return func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.reply(ctx, tx, m, channel.AutoReplies) }, err
+		return func(ctx context.Context, tx pgx.Tx) (Then, error) {
+			return b.reply(ctx, tx, m, channel.Enabled && channel.AutoReplies)
+		}, err
 	}
 	_, unsure := b.Guard.DuringRun(ctx, m.Subject)
 	if access.IsDenied(unsure) {
@@ -162,6 +164,9 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 	}
 	correctable := t.Correctable(m.User)
 	mine := t.Newest().UserID == m.User || correctable != nil
+	if asked := t.Asked(); asked != nil {
+		mine = asked.UserID == m.User
+	}
 	if mine || t.Concerns(m.User) {
 		if then, done, err := b.controlled(ctx, t, m); done || err != nil {
 			return then, err

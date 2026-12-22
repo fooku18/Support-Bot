@@ -76,11 +76,15 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if err := tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&conversation); err != nil {
 		return "", false, err
 	}
+	kind := cmp.Or(s.Kind, Mention)
 	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (event_key) do nothing`,
-		s.EventKey, cmp.Or(s.Kind, Mention), conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
+		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
 	if err != nil || tag.RowsAffected() == 0 {
 		return conversation, false, err
+	}
+	if !kinds[kind].Ends {
+		return conversation, true, nil
 	}
 	return conversation, true, giveUpQuestion(ctx, tx, conversation)
 }
@@ -99,7 +103,8 @@ type store struct {
 }
 
 func (s store) next(ctx context.Context, conversation string) (Run, bool, error) {
-	r, err := db.One[Run](ctx, s.db, "select "+runColumns+" from runs where conversation_id = $1 and state not in ('waiting', 'done') order by created_at, id limit 1", conversation)
+	r, err := db.One[Run](ctx, s.db, "select "+runColumns+` from runs where conversation_id = $1 and state not in ('waiting', 'done')
+		and (state <> 'queued' or not exists (select 1 from runs where conversation_id = $1 and state = 'waiting')) order by created_at, id limit 1`, conversation)
 	if errors.Is(err, db.ErrNotFound) {
 		return Run{}, false, nil
 	}

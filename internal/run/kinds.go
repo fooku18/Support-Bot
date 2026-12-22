@@ -10,10 +10,11 @@ type Kind struct {
 	Asks    bool
 	Correct bool
 	Changes bool
+	Ends    bool
 }
 
 var kinds = map[string]Kind{
-	Mention: {Retry: true, Asks: true, Correct: true, Changes: true},
+	Mention: {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true},
 	Reply:   {Retry: true, Asks: true, Correct: true},
 }
 

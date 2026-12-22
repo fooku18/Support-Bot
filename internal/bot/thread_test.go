@@ -213,6 +213,14 @@ func TestGoingOnWithoutAMention(t *testing.T) {
 	_, err := b.DB.Exec(context.Background(), "update channels set auto_replies = false")
 	b.Must(err)
 	quiet("a reply with automatic replies off", func() { b.say(rig.Requester, root, "and now?") })
+	_, err = b.DB.Exec(context.Background(), "update channels set auto_replies = true, enabled = false")
+	b.Must(err)
+	quiet("a reply where the bot is off", func() { b.say(rig.Requester, root, "and now?") })
+	var accepted int
+	b.Must(b.DB.QueryRow(context.Background(), "select count(*) from runs").Scan(&accepted))
+	if accepted != 3 {
+		t.Fatalf("%d runs, want 3", accepted)
+	}
 }
 
 func TestDeletedMessage(t *testing.T) {

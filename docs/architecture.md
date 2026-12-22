@@ -101,15 +101,16 @@ stateDiagram-v2
   cancel, stop, answer, correct, try again, withdraw. After the commit
   `Engine.Interrupt` cancels the context of the run, which ends the model request
   and lookups; a write is finished first.
-- A run in `waiting` has no goroutine, no slot and does not block its
-  conversation. A new request in the thread ends it.
+- A run in `waiting` has no goroutine and no slot. A mention ends it; a run of
+  another kind stays queued behind it.
 - **Asking a person.** A tool built with `tool.Asking` returns a question instead
   of a result. The engine stores and posts it once, and calls the tool's second
   function with the answer. `ask_user` is the first one; an approval is another.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections, get tools with `Writes: true`. Only a mention gets those, so a new
-  kind changes nothing outside until the table says so. A new kind starts with `run.Accept` in the transaction that
+  corrections, get tools with `Writes: true`, end an open question. Only a
+  mention gets such tools and ends questions, so a new kind changes nothing
+  outside and waits behind a question until the table says otherwise. A new kind starts with `run.Accept` in the transaction that
   records its cause, with an event key that names the cause. A run that ends
   without a post is closed with `Engine.close`, as one without access is today.
 

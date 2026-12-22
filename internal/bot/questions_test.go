@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
@@ -190,6 +192,31 @@ func TestNewRequestEndsTheQuestion(t *testing.T) {
 				t.Fatalf("the new request is missing: %s", text)
 			}
 		})
+	}
+}
+
+func TestOtherRunsWaitForTheAnswer(t *testing.T) {
+	spec.Covers(t, "CTL-13", "CTL-14")
+	b := newBench(t)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.until(root, "waiting")
+	later := b.Ask(rig.Colleague, root, "later")
+	b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) error {
+		_, _, err := run.Accept(context.Background(), tx, run.Start{Subject: later, EventKey: "later", Kind: "unknown", Text: "STUB_REPLY later"})
+		return err
+	}))
+	b.say(rig.Colleague, root, "what is this about?")
+	b.handled()
+	b.stop()
+	b.start(run.Standard)
+	b.never("the question ended without an answer of its requester", func() bool { return b.state(root) != "waiting" || len(b.model.Requests()) != 1 })
+	b.say(rig.Requester, root, "staging")
+	b.posted(root, "User answered: staging")
+	b.model.SetScript(nil)
+	b.until(later.Source, "done")
+	if n := len(b.Own(root)); n != 3 {
+		t.Fatalf("%d posts, want the question and two answers", n)
 	}
 }
 

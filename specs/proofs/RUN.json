@@ -26,8 +26,8 @@
   "RUN-5": {
     "break": "the newest request goes first",
     "file": "internal/run/store.go",
-    "old": "('waiting', 'done') order by created_at, id limit 1",
-    "new": "('waiting', 'done') order by created_at desc, id limit 1"
+    "old": "state = 'waiting')) order by created_at, id limit 1",
+    "new": "state = 'waiting')) order by created_at desc, id limit 1"
   },
   "RUN-6": {
     "break": "the request does not name the requester",
