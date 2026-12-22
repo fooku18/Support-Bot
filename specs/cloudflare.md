@@ -14,7 +14,7 @@ is asked too often, holds here too.
 - **CFL-4** `cloudflare_graphql` runs one query of the analytics, and `cloudflare_get` reads one resource of a zone or the account, or the status of the token.
 - **CFL-5** The descriptions of both tools list the zones of the connection with their IDs, and its account ID, so that the model does not have to look them up. Above 50 zones the rest is found with the path `/zones`.
 - **CFL-6** A connection reaches its own zones only: those an administrator named, otherwise all that the token sees, in the given account if there is one. The ID of another zone is refused before anything is sent, in a path, in a query and in its variables, and every `zones` selection of a query has to say which zones it means. The path `/zones` lists no others.
-- **CFL-7** Data of a whole account needs the account ID in the connection, and is limited to that account. Accounts cannot be listed.
+- **CFL-7** Data of a whole account needs the account ID in the connection, and is limited to that account. It covers all zones of the account, also for a connection that names only some. Accounts cannot be listed.
 - **CFL-8** The bot only reads. A query with a mutation, a subscription or a second operation is refused before anything is sent. Words in comments and texts do not count as one.
 - **CFL-9** Resources that hold credentials are refused: Logpush jobs with those of their destination, and the tokens of tunnels.
 - **CFL-10** The model reads the data as Cloudflare returns it. If a part of a query failed, it reads the errors with the data. Errors and page numbers come first, so that a cut answer still has them.

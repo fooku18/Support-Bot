@@ -196,15 +196,16 @@ func TestTheCheckSaysWhatToDo(t *testing.T) {
 		problem string
 		silent  bool
 	}{
-		"works":           {map[string]any{"accountId": account, "zones": "shop.example.com"}, func(*fake) {}, "", false},
-		"token":           {nil, func(f *fake) { f.refusal, f.says = 403, "Invalid access token" }, rejected, false},
-		"malformed token": {map[string]any{"accountId": account}, func(f *fake) { f.refusal, f.says = 400, "Invalid access token" }, rejected, false},
-		"account":         {map[string]any{"accountId": other}, func(*fake) {}, "The token does not see the account " + other + ". Correct the account ID, or give the token Account Settings: Read. Cloudflare says: Unauthorized to access requested resource", false},
-		"zone":            {map[string]any{"zones": "shop.example.com,gone.example.com"}, func(*fake) {}, "The token does not see gone.example.com. Correct the zones, or add them to the token's zone resources.", false},
-		"zone of another": {map[string]any{"accountId": account, "zones": "other.example.org"}, func(*fake) {}, "The token does not see other.example.org. Correct the zones, or add them to the token's zone resources.", false},
-		"no zone":         {nil, func(f *fake) { f.zones = nil }, "The token sees no zone. Add zone resources to it, and Zone: Read.", false},
-		"outage":          {nil, func(f *fake) { f.refusal = 502 }, "", true},
-		"asked too often": {nil, func(f *fake) { f.refusal = 429 }, "", true},
+		"works":            {map[string]any{"accountId": account, "zones": "shop.example.com"}, func(*fake) {}, "", false},
+		"token":            {nil, func(f *fake) { f.refusal, f.says = 403, "Invalid access token" }, rejected, false},
+		"malformed token":  {map[string]any{"accountId": account}, func(f *fake) { f.refusal, f.says = 400, "Invalid access token" }, rejected, false},
+		"token of account": {map[string]any{"accountId": account}, func(f *fake) { f.refusal, f.says = 403, "Invalid access token" }, rejected, false},
+		"account":          {map[string]any{"accountId": other}, func(*fake) {}, "The token does not see the account " + other + ". Correct the account ID, or give the token Account Settings: Read. Cloudflare says: Unauthorized to access requested resource", false},
+		"zone":             {map[string]any{"zones": "shop.example.com,gone.example.com"}, func(*fake) {}, "The token does not see gone.example.com. Correct the zones, or add them to the token's zone resources.", false},
+		"zone of another":  {map[string]any{"accountId": account, "zones": "other.example.org"}, func(*fake) {}, "The token does not see other.example.org. Correct the zones, or add them to the token's zone resources.", false},
+		"no zone":          {nil, func(f *fake) { f.zones = nil }, "The token sees no zone. Add zone resources to it, and Zone: Read.", false},
+		"outage":           {nil, func(f *fake) { f.refusal = 502 }, "", true},
+		"asked too often":  {nil, func(f *fake) { f.refusal = 429 }, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake()

@@ -61,6 +61,10 @@ func check(given map[string]any, _ settings.Credential) error {
 }
 
 func (s *service) probe(ctx context.Context) error {
+	zones, err := s.refresh(ctx)
+	if err != nil {
+		return refusal(err)
+	}
 	if s.AccountID != "" {
 		err := s.api.Get(ctx, "/accounts/"+s.AccountID, nil, nil)
 		if status := rest.Status(err); status == http.StatusForbidden || status == http.StatusNotFound {
@@ -69,10 +73,6 @@ func (s *service) probe(ctx context.Context) error {
 		if err != nil {
 			return refusal(err)
 		}
-	}
-	zones, err := s.refresh(ctx)
-	if err != nil {
-		return refusal(err)
 	}
 	var missing []string
 	for _, name := range s.Zones {

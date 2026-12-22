@@ -285,3 +285,20 @@ func TestDatadogsReasonReachesTheModel(t *testing.T) {
 		}
 	}
 }
+
+func TestANewTokenServesAtOnce(t *testing.T) {
+	spec.Covers(t, "TOL-3")
+	s, fake := connect(t, nil, logs)
+	s.ask("datadog_call", call{Tool: logs.Name})
+	const renewed = "another-datadog-token"
+	fake.SetToken(renewed)
+	if got := s.ask("datadog_call", call{Tool: logs.Name}); !got.Error || !strings.HasPrefix(got.Text, "Datadog does not accept the credential of this connection (401).") {
+		t.Errorf("with the old token: %+v", got)
+	}
+	c, err := s.Settings.SaveConnection(t.Context(), rig.Actor, s.Connection.TeamID, s.Connection.ID, datadog.Integration(nil).Kind, settings.Edit{Credential: settings.Credential{"token": renewed}})
+	s.Must(err)
+	s.Must(s.Box.Check(t.Context(), c))
+	if problem := s.problem(); problem != "" {
+		t.Errorf("with the new token: %s", problem)
+	}
+}

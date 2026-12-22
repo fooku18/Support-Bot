@@ -90,7 +90,7 @@ func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
 }
 
 func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
-	if len(arguments) == 0 {
+	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
 	var answer struct {

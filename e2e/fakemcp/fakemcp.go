@@ -47,13 +47,13 @@ func Failed(text string) Answer {
 }
 
 type Server struct {
-	Token   string
 	Version string
 	Stream  bool
 	Page    int
 	Answer  func(c Call) Answer
 
 	mu       sync.Mutex
+	token    string
 	tools    []Tool
 	refusal  Answer
 	sessions map[string]bool
@@ -63,13 +63,19 @@ type Server struct {
 }
 
 func New(token string, tools ...Tool) *Server {
-	return &Server{Token: token, tools: tools, Page: 2, sessions: map[string]bool{}, Answer: func(c Call) Answer { return Text(c.Tool + " answered") }}
+	return &Server{token: token, tools: tools, Page: 2, sessions: map[string]bool{}, Answer: func(c Call) Answer { return Text(c.Tool + " answered") }}
 }
 
 func (s *Server) SetTools(tools ...Tool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tools = tools
+}
+
+func (s *Server) SetToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
 }
 
 func (s *Server) Refuse(a Answer) {
@@ -121,7 +127,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q.gone = r.Context().Done()
 	s.mu.Lock()
 	s.seen = append(s.seen, fmt.Sprintf("%s https://%s%s %s", r.Method, r.Host, r.RequestURI, q.Method))
-	refusal, open, version := s.refusal, s.sessions[r.Header.Get("Mcp-Session-Id")], s.Version
+	refusal, open, version, token := s.refusal, s.sessions[r.Header.Get("Mcp-Session-Id")], s.Version, s.token
 	s.mu.Unlock()
 	accept := r.Header.Get("Accept")
 	switch {
@@ -129,7 +135,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	case refusal.Status != 0:
 		s.reply(w, q, refusal)
-	case r.Header.Get("Authorization") != "Bearer "+s.Token:
+	case r.Header.Get("Authorization") != "Bearer "+token:
 		s.reply(w, q, Answer{Status: http.StatusUnauthorized, Message: "Unauthorized"})
 	case !strings.Contains(accept, "application/json") || !strings.Contains(accept, "text/event-stream"):
 		s.reply(w, q, Answer{Status: http.StatusNotAcceptable, Message: "Client must accept both application/json and text/event-stream"})

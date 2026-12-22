@@ -69,9 +69,9 @@ func TestToolsAndAnswersInBothForms(t *testing.T) {
 			fake.Answer = func(fakemcp.Call) fakemcp.Answer {
 				return fakemcp.Answer{Result: map[string]any{"structuredContent": map[string]any{"count": 0}, "isError": true}}
 			}
-			result, err = server.Call(ctx, "a", nil)
-			if err != nil || result.Text != `{"count":0}` || !result.Error {
-				t.Errorf("structured content alone: %+v, %v", result, err)
+			result, err = server.Call(ctx, "a", json.RawMessage("null"))
+			if calls := fake.Calls(); err != nil || result.Text != `{"count":0}` || !result.Error || calls[1].Arguments == nil {
+				t.Errorf("structured content alone: %+v, %v, %+v", result, err, calls)
 			}
 			if fake.Opened() != 1 {
 				t.Errorf("%d sessions for one server", fake.Opened())
