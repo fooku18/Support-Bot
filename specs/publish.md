@@ -13,12 +13,12 @@ below. The bot works on that one only and never merges it.
 - **PUB-6** No secret gets into a branch name, title, description, commit message, log line or error. Secrets are replaced in everything the model wrote, also in the commands it ran.
 
 ## The description
-- **PUB-7** The bot writes one marked section of the description. What a person writes around it stays, and so does a title a person changed. Nothing the model writes can end the section early or start another one. If somebody doubled or broke the markers, nothing is updated and the model reads why.
+- **PUB-7** The bot writes one marked section of the description. What a person writes around it stays, and so does a title a person changed. Nothing the model writes can end the section early or start another one, and a line such as `/merge` in it is text and no command to GitLab. If somebody doubled or broke the markers, nothing is updated and the model reads why.
 - **PUB-8** If a person saves the merge request while it is being updated, their text is not lost: GitLab refuses the update, and the bot reads and writes once more. This needs GitLab 19.7.
-- **PUB-9** The section says what changed and why, shows up to four pictures and videos from the sandbox under their captions, and names the run, the commit and the tree.
-- **PUB-10** **How I verified** lists every check the thread ran on the project with its last result, and, if it also ran before the change, the result from then. It says when files were changed after the check. A check that the plan names and nobody ran is listed as not run. Failures come first.
+- **PUB-9** The section says what changed and why, shows up to four pictures and videos from the sandbox under their captions, and names the run, the commit and the tree. A picture that GitLab does not take is left out, and the model reads why.
+- **PUB-10** **How I verified** lists every check the thread ran on the project with its last result, and, if it also ran before the change, the result from then. It says when files were changed after the check, and when a check ran only before the change. A check that the plan names and nobody ran is listed as not run. Failures come first.
 - **PUB-11** **Changes beyond the plan** lists each changed file that no confirmed plan of the thread names, and each file the plan names that was not changed, with the reason the model gives or "no reason given". Lockfiles, minified files and source maps do not count.
-- **PUB-12** A check that failed when it last ran holds the publication back until it passes. It does not when it failed before the change too, or when the model says why it fails without the change; the merge request shows that. No check has to be run again only because a file changed since.
+- **PUB-12** A check that failed when it last ran holds the publication back until it passes. It does not when it failed both before the change and after it, or when the model says why it fails without the change; the merge request shows that. A check that failed before the change and was not run again since holds it back too: it was meant to show that the change works. No check has to be run again only because a file changed since.
 
 ## What the thread learns
 - **PUB-13** After a publication the model knows, and is asked to report, the number, the address and the target of the merge request, what was not verified, and which projects of the plan have no merge request yet.
@@ -27,10 +27,11 @@ below. The bot works on that one only and never merges it.
 
 ## When others changed something
 - **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there.
-- **PUB-17** If the merge request was merged, closed, deleted or given another target, or its branch was deleted, nothing is published, and the model reads what a person has to decide.
+- **PUB-17** If the merge request was merged, closed, deleted or given another target, or its branch was deleted, nothing is published, and the model reads what a person has to decide. One that was closed from the thread is reopened there first (PUB-23).
 - **PUB-18** A project that was renamed or moved is found again, and published where it is now.
 - **PUB-19** If the target branch is gone, nothing is pushed.
 - **PUB-20** When GitLab refuses the push or the merge request, because of a protected branch or a push rule for example, the model reads GitLab's reason. If the branch had already been pushed, it reads that too.
+- **PUB-27** When the clone of a thread was deleted after 30 days without use (SBX-25) and the project is cloned again, the new clone lacks what was published before. Nothing is published from it, and the model reads that a further change needs a new thread.
 
 ## Interruptions
 - **PUB-21** After a crash or restart at any moment of a publication, the same run finishes it. In the end there is one branch with one commit for it and one merge request. What reached GitLab is asked there, before anything is sent again.
@@ -45,6 +46,7 @@ below. The bot works on that one only and never merges it.
 ## Limits
 - **PUB-25** The effort depends on the change, not on the size of the project: only new files, folders and the commit are sent.
 - **PUB-26** The description takes 8,000 characters from the model, 8,000 of checks and 4,000 of files beyond the plan; what is left out is counted. A caption has 80 characters.
+- **PUB-28** A file that is too large for the server's copy of the changes (SBX-19), and a repository inside the project, are not in the commit. The model reads their names.
 
 ## Dropped
 - Holding a publication back until every check ran again on exactly the final files, and `replaces`, which retired an older record. After an edit of one line whole suites ran again, for up to 20 minutes, and found nothing the pipeline would not find. The merge request now says what was checked and when, and the pipeline checks the rest.

@@ -279,20 +279,28 @@ func tail(text string) string {
 	return text
 }
 
-func fetch(ctx context.Context, dir string, r Remote, args ...string) error {
+func (r Remote) command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
 	at, err := url.Parse(r.URL)
 	if err != nil || at.User != nil || at.Scheme != "https" && at.Scheme != "http" {
-		return errors.New("a project is cloned from an http(s) address without a login in it")
+		return nil, errors.New("a project is cloned from an http(s) address without a login in it")
 	}
+	user, password, err := r.Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cmd := command(ctx, dir, append([]string{"-c", "protocol." + at.Scheme + ".allow=always", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}, args...)...)
+	login := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+at.Scheme+"://"+at.Host+"/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+login)
+	return cmd, nil
+}
+
+func fetch(ctx context.Context, dir string, r Remote, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, longestClone)
 	defer cancel()
-	user, password, err := r.Login(ctx)
+	cmd, err := r.command(ctx, dir, append([]string{"fetch", "-q", "--no-tags", "--no-write-fetch-head", r.URL}, args...)...)
 	if err != nil {
 		return err
 	}
-	cmd := command(ctx, dir, append([]string{"-c", "protocol." + at.Scheme + ".allow=always", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "fetch", "-q", "--no-tags", "--no-write-fetch-head", r.URL}, args...)...)
-	login := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+at.Scheme+"://"+at.Host+"/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+login)
 	watched := make(chan struct{})
 	defer close(watched)
 	go func() {

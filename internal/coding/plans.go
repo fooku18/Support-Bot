@@ -205,7 +205,7 @@ func (one *session) keepPlan(ctx context.Context, r tool.Request, p plan.Plan, c
 		if _, err := tx.Exec(ctx, "delete from planned_projects where plan_id = $1", id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "insert into planned_projects (plan_id, project_id, checkout, published) select $1, project_id, name, $4 from checkouts where conversation_id = $2 and name = any($3)",
+		_, err := tx.Exec(ctx, "insert into planned_projects (plan_id, project_id, checkout, branch, published) select $1, project_id, name, branch, $4 from checkouts where conversation_id = $2 and name = any($3)",
 			id, r.Conversation, p.Checkouts(), p.Deliverable == plan.MergeRequest)
 		return err
 	})

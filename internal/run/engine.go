@@ -67,6 +67,7 @@ type Config struct {
 	Offer      Offer
 	Observer   Observer
 	Buttons    func(ctx context.Context, r Run) []any
+	Aside      func(ctx context.Context, r Run) string
 	Limits     Limits
 	Stage      Staging
 	Log        *slog.Logger

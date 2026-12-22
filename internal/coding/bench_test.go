@@ -6,7 +6,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,12 +21,16 @@ import (
 
 	"lumi/e2e/boxes"
 	"lumi/e2e/fakegit"
+	"lumi/e2e/fakegitlab"
+	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
+	"lumi/internal/coding/publish"
 	"lumi/internal/effect"
+	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -60,6 +66,8 @@ func (f *forge) close(path string, err error) {
 type bench struct {
 	*rig.Rig
 	forge  *forge
+	hub    *fakegitlab.GitLab
+	web    *http.Client
 	boxes  *boxes.Processes
 	hosts  box.Runtime
 	depot  *depot.Depot
@@ -101,8 +109,9 @@ func (b *bench) start() {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	b.stop = stop
-	b.svc = coding.New(ctx, coding.Config{
-		DB: b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
+	config := coding.Config{
+		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
+		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
 		Reach: func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
 		Unfit: func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
 		Model: func(key string) string { return cmp.Or(key, "sonnet") },
@@ -112,17 +121,47 @@ func (b *bench) start() {
 			}
 			return b.board.Pin(ctx, run, steps)
 		},
-		Sleep: func(ctx context.Context, d time.Duration) {
-			select {
-			case <-ctx.Done():
-			case <-time.After(min(d, 50*time.Millisecond)):
-			}
-		},
-	})
+		Sleep: soon,
+	}
+	if b.hub != nil {
+		config.Find, config.Reach, config.Unfit = config.Publisher.Find, config.Publisher.Reach, config.Publisher.Unfit
+	}
+	b.svc = coding.New(ctx, config)
+}
+
+func soon(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(min(d, 50*time.Millisecond)):
+	}
+}
+
+func (b *bench) join() {
+	b.T.Helper()
+	b.hub = fakegitlab.New()
+	b.hub.Host(b.forge.git)
+	server := httptest.NewTLSServer(b.hub.Handler())
+	b.T.Cleanup(server.Close)
+	b.web = server.Client()
+	made, err := rig.Connect(context.Background(), b.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password})
+	b.Must(err)
+	b.connect(made.ID)
+	b.start()
+}
+
+func (b *bench) connect(id string) {
+	b.T.Helper()
+	_, err := b.Settings.Assign(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{gitlabtool.Kind.Name: id})
+	b.Must(err)
 }
 
 func (b *bench) project(path string, files map[string]string) (commit string) {
-	b.forge.ids[path] = strconv.Itoa(100 + len(b.forge.ids))
+	number := 100 + len(b.forge.ids)
+	b.forge.ids[path] = strconv.Itoa(number)
+	if b.hub != nil {
+		b.forge.ids[path] = fmt.Sprintf("%s:%d", fakegitlab.Host, number)
+		b.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": number, "path_with_namespace": path}})
+	}
 	b.planAll()
 	return b.forge.git.Project(path, files)
 }
@@ -141,7 +180,7 @@ func (b *bench) request() {
 func (b *bench) planAll() {
 	b.T.Helper()
 	for _, id := range b.forge.ids {
-		b.exec("insert into planned_projects (plan_id, project_id, checkout, published) select id, $1, '', true from plans where call_id = 'planned' on conflict do nothing", id)
+		b.exec("insert into planned_projects (plan_id, project_id, checkout, branch, published) select id, $1, '', 'main', true from plans where call_id = 'planned' on conflict do nothing", id)
 	}
 }
 

@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+
+	"lumi/e2e/fakegit"
 )
 
 const (
@@ -65,12 +68,18 @@ type GitLab struct {
 	projects []*Project
 	calls    []Call
 	fault    func(c Call) *Fault
+	lost     func(c Call, done bool) bool
+	role     int
+	git      *fakegit.Server
+	uploads  []Upload
+	commands []string
 	mux      *http.ServeMux
 }
 
 func New() *GitLab {
-	g := &GitLab{token: Token, scopes: []string{"read_api"}, mux: http.NewServeMux()}
+	g := &GitLab{token: Token, scopes: []string{"read_api"}, role: 30, mux: http.NewServeMux()}
 	g.routes()
+	g.writes()
 	return g
 }
 
@@ -102,32 +111,56 @@ func (g *GitLab) Calls() []Call {
 
 func (g *GitLab) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+		if g.serveGit(w, r) {
+			return
+		}
 		call := Call{r.Method, r.Host, r.URL.EscapedPath(), r.URL.Query(), r.Header.Get("PRIVATE-TOKEN")}
-		g.calls = append(g.calls, call)
-		w.Header().Set("Content-Type", "application/json")
-		if g.fault != nil {
-			if f := g.fault(call); f != nil {
-				for k, v := range f.Header {
-					w.Header().Set(k, v)
-				}
-				w.WriteHeader(f.Status)
-				w.Write([]byte(f.Body))
-				return
-			}
+		if g.isLost(call, false) {
+			panic(http.ErrAbortHandler)
 		}
-		if call.Token != g.token {
-			refuse(w, 401, "401 Unauthorized")
-			return
+		answer := httptest.NewRecorder()
+		g.serve(answer, r, call)
+		if g.isLost(call, true) {
+			panic(http.ErrAbortHandler)
 		}
-		if !slices.Contains(g.scopes, "api") && (!slices.Contains(g.scopes, "read_api") || r.Method != http.MethodGet) {
-			w.WriteHeader(403)
-			json.NewEncoder(w).Encode(Object{"error": "insufficient_scope", "error_description": "The request requires higher privileges than provided by the access token.", "scope": "api read_api"})
-			return
-		}
-		g.mux.ServeHTTP(w, r)
+		maps.Copy(w.Header(), answer.Header())
+		w.WriteHeader(answer.Code)
+		w.Write(answer.Body.Bytes())
 	})
+}
+
+func (g *GitLab) serve(w http.ResponseWriter, r *http.Request, call Call) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls = append(g.calls, call)
+	w.Header().Set("Content-Type", "application/json")
+	if g.fault != nil {
+		if f := g.fault(call); f != nil {
+			for k, v := range f.Header {
+				w.Header().Set(k, v)
+			}
+			w.WriteHeader(f.Status)
+			w.Write([]byte(f.Body))
+			return
+		}
+	}
+	if call.Token != g.token {
+		refuse(w, 401, "401 Unauthorized")
+		return
+	}
+	if !slices.Contains(g.scopes, "api") && (!slices.Contains(g.scopes, "read_api") || r.Method != http.MethodGet) {
+		w.WriteHeader(403)
+		json.NewEncoder(w).Encode(Object{"error": "insufficient_scope", "error_description": "The request requires higher privileges than provided by the access token.", "scope": "api read_api"})
+		return
+	}
+	g.mux.ServeHTTP(w, r)
+}
+
+func (g *GitLab) isLost(call Call, done bool) bool {
+	g.mu.Lock()
+	lost := g.lost
+	g.mu.Unlock()
+	return lost != nil && lost(call, done)
 }
 
 func refuse(w http.ResponseWriter, status int, message any) {

@@ -26,6 +26,8 @@ type Repository struct {
 	Login   func(ctx context.Context) (user, password string, err error)
 }
 
+const gitUser = "oauth2"
+
 var ErrUnreadable = errors.New("this channel's GitLab access does not reach the project")
 
 type GitLab struct {
@@ -115,7 +117,7 @@ func (g *GitLab) Find(ctx context.Context, by Caller, project string) (Repositor
 		return Repository{}, err
 	}
 	return Repository{ID: a.id(p), Project: p.PathWithNamespace, URL: g.address(a.host, p.PathWithNamespace), Branch: p.DefaultBranch,
-		Login: func(context.Context) (string, string, error) { return "oauth2", a.token, nil },
+		Login: func(context.Context) (string, string, error) { return gitUser, a.token, nil },
 	}, nil
 }
 
@@ -145,9 +147,13 @@ func (g *GitLab) Unfit(ctx context.Context, by Caller, project string) (reason s
 	return a.unfit(ctx, p)
 }
 
+func archived(p gitlabapi.Project) string {
+	return p.PathWithNamespace + " is archived, so nothing in it can be changed"
+}
+
 func (a access) unfit(ctx context.Context, p gitlabapi.Project) (reason string, err error) {
 	if p.Archived {
-		return p.PathWithNamespace + " is archived, so nothing in it can be changed", nil
+		return archived(p), nil
 	}
 	token, err := gitlabapi.One[gitlabapi.Token](ctx, a.api, nil, "personal_access_tokens", "self")
 	if err != nil {
@@ -156,7 +162,7 @@ func (a access) unfit(ctx context.Context, p gitlabapi.Project) (reason string, 
 	if !slices.Contains(token.Scopes, "api") {
 		return "the access token of this channel's GitLab connection lacks the scope api, without which it can only read", nil
 	}
-	user, err := gitlabapi.One[gitlabapi.User](ctx, a.api, nil, "user")
+	user, err := a.user(ctx)
 	if err != nil {
 		return "", err
 	}

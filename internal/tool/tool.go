@@ -37,6 +37,11 @@ type Request struct {
 	dispatcher   *Dispatcher
 }
 
+func (r Request) Permitted(ctx context.Context) error {
+	_, err := r.dispatcher.Guard.DuringRun(ctx, r.Subject)
+	return err
+}
+
 type Result struct {
 	Text    string      `json:"text"`
 	Error   bool        `json:"error,omitempty"`

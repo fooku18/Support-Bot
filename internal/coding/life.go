@@ -259,7 +259,7 @@ const (
 )
 
 func (one *session) saveOne(ctx context.Context, c checkout) (problem string, err error) {
-	work, packed, bundle, err := one.take(ctx, c)
+	work, packed, bundle, err := one.take(ctx, c, c.Changes)
 	refused, bad := errors.AsType[*depot.Refused](err)
 	f, no := errors.AsType[*sandbox.Failure](err)
 	switch {
@@ -286,8 +286,8 @@ func (one *session) saveOne(ctx context.Context, c checkout) (problem string, er
 	return problem, err
 }
 
-func (one *session) take(ctx context.Context, c checkout) (*depot.Work, sandbox.Packed, []byte, error) {
-	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: c.Changes}, depot.MostBytes)
+func (one *session) take(ctx context.Context, c checkout, have string) (*depot.Work, sandbox.Packed, []byte, error) {
+	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: have}, depot.MostBytes)
 	if err != nil || packed.Same || !packed.Changed {
 		return nil, packed, nil, one.lost(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"lumi/internal/access"
@@ -99,6 +100,9 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.State == stateAsking {
 		return "", e.sendQuestion(ctx, r)
+	}
+	if e.Aside != nil && r.Outcome != outcomeAnswer {
+		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.Aside(ctx, r))
 	}
 	if r.Outcome == outcomeCanceled {
 		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, origin: origin{Run: r.ID}, text: r.Answer})

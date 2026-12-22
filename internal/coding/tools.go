@@ -18,6 +18,8 @@ var (
 	planFirst string
 	//go:embed prompts/sandbox.md
 	work string
+	//go:embed prompts/publish.md
+	thenPublish string
 )
 
 const longestOpen = 20 * time.Minute
@@ -28,7 +30,7 @@ func prompt(stage Stage, mayChange bool) string {
 		parts = append(parts, planFirst)
 	}
 	if mayChange && stage == Changing {
-		parts = append(parts, work)
+		parts = append(parts, work, thenPublish)
 	}
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])

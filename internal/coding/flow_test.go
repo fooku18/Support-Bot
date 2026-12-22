@@ -114,7 +114,7 @@ func (f *flow) serve() {
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: slackapi.NewPeople(f.Clock.Now), Now: f.Clock.Now, Log: f.Log}
 	engine := run.New(ctx, run.Config{
 		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.Standard, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep, Compose: composer.Compose,
-		Stage: svc.Stage(run.Standard), Buttons: svc.Buttons, Observer: run.Observers{board, svc},
+		Stage: svc.Stage(run.Standard), Buttons: svc.Buttons, Aside: svc.Aside, Observer: run.Observers{board, svc},
 		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
 			offered, err := svc.Offer(ctx, r, c)
 			offered.Tools = append(offered.Tools, board.Tool())

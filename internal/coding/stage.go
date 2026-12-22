@@ -41,10 +41,11 @@ const planColumns = "id::text, run_id::text, call_id, plan, checked, request, re
 
 type standing struct {
 	Stage
-	reach  bool
-	routed bool
-	model  string
-	plan   *planRow
+	reach     bool
+	routed    bool
+	published bool
+	model     string
+	plan      *planRow
 }
 
 func (s *Service) inForce(ctx context.Context, conversation string) (*planRow, error) {
@@ -62,7 +63,8 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 	if now.plan, err = s.inForce(ctx, r.ConversationID); err != nil {
 		return now, err
 	}
-	if err := s.DB.QueryRow(ctx, "select exists (select 1 from routes join runs on runs.id = run_id where conversation_id = $1 and not dropped_since(run_id))", r.ConversationID).Scan(&now.routed); err != nil {
+	if err := s.DB.QueryRow(ctx, `select exists (select 1 from routes join runs on runs.id = run_id where conversation_id = $1 and not dropped_since(run_id)),
+		exists (select 1 from publications where conversation_id = $1)`, r.ConversationID).Scan(&now.routed, &now.published); err != nil {
 		return now, err
 	}
 	answers := s.Model(channel.Model)

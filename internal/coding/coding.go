@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,20 +24,21 @@ type (
 var ErrUnreadable = publish.ErrUnreadable
 
 type Config struct {
-	DB      *db.DB
-	Runtime box.Runtime
-	Depot   *depot.Depot
-	Find    func(ctx context.Context, for_ Caller, project string) (Repository, error)
-	Reach   func(ctx context.Context, for_ Caller) (bool, error)
-	Unfit   func(ctx context.Context, for_ Caller, project string) (reason string, err error)
-	Model   func(key string) string
-	Pin     func(ctx context.Context, run string, steps []progress.Step) error
-	Key     func(name string) string
-	Most    int
-	HTTP    *http.Client
-	Log     *slog.Logger
-	Now     func() time.Time
-	Sleep   func(ctx context.Context, d time.Duration)
+	DB        *db.DB
+	Runtime   box.Runtime
+	Depot     *depot.Depot
+	Find      func(ctx context.Context, for_ Caller, project string) (Repository, error)
+	Reach     func(ctx context.Context, for_ Caller) (bool, error)
+	Unfit     func(ctx context.Context, for_ Caller, project string) (reason string, err error)
+	Model     func(key string) string
+	Publisher *publish.Publisher
+	Pin       func(ctx context.Context, run string, steps []progress.Step) error
+	Key       func(name string) string
+	Most      int
+	HTTP      *http.Client
+	Log       *slog.Logger
+	Now       func() time.Time
+	Sleep     func(ctx context.Context, d time.Duration)
 }
 
 var Limits = run.Limits{Steps: 150, Work: time.Hour}
@@ -72,7 +74,7 @@ func New(ctx context.Context, c Config) *Service {
 		}
 		s.tools = append(s.tools, staged{t, in})
 	}
-	s.tools = append(append(s.tools, s.planTools()...), s.offerTool())
+	s.tools = append(slices.Concat(s.tools, s.planTools(), s.publishTools()), s.offerTool())
 	return s
 }
 

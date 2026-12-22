@@ -20,8 +20,10 @@ create table planned_projects (
   plan_id uuid not null references plans on delete cascade,
   project_id text not null,
   checkout text not null,
+  branch text not null,
   published boolean not null,
-  primary key (plan_id, project_id)
+  primary key (plan_id, project_id),
+  unique (plan_id, project_id, published, branch)
 );
 
 create table routes (
@@ -41,5 +43,3 @@ create view plans_in_force as
   select newest.* from (
     select distinct on (p.conversation_id) p.* from plans p join questions q using (run_id, call_id) order by p.conversation_id, q.asked_at desc, p.proposed_at desc
   ) newest where confirmed_at is not null and not dropped_since(run_id);
-
-create view work_begun as select conversation_id from plans_in_force;
