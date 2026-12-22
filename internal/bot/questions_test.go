@@ -141,7 +141,7 @@ func TestQuestionIsPostedOnceAfterACrash(t *testing.T) {
 }
 
 func TestTypedAnswer(t *testing.T) {
-	spec.Covers(t, "CTL-11", "CTL-26")
+	spec.Covers(t, "CTL-11")
 	for _, words := range []string{"teal &amp; blue", "continue teal &amp; blue"} {
 		b := newBench(t)
 		b.model.SetScript(ask())

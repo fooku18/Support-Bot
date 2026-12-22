@@ -6,7 +6,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Words that control
 - **CTL-1** In the thread, a message that says only `status`, `cancel`, `stop`, `continue`, `retry` or `try again` controls the bot, with or without a mention, in any case and with a final `.` or `!`. It starts no request. Inside a sentence, or outside such a thread, the words mean nothing special.
-- **CTL-2** `cancel` ends the sender's own unfinished request, otherwise the one the bot works on. The model and the tools stop at once, the answer is never posted, and the thread says "Stopped."
+- **CTL-2** `cancel` ends the sender's own unfinished request, otherwise the one the bot works on. The model and lookups stop at once; a change that has begun is finished first, so that its outcome is known. The answer is never posted, and the thread says "Stopped."
 - **CTL-3** `stop` ends everything unfinished in the thread, also what waits for its turn. The thread says once: "Stopped by <@U0123456789>."
 - **CTL-4** `status` tells only the person who sent it what the bot does in the thread: works, waits for its turn, waits for an answer, stopped without one, or nothing.
 - **CTL-5** With a mention everybody who may use the bot in the channel can use these words. Without one only the requester can, and `stop` works for everyone in the thread. Who may not gets the reason privately; without a mention nobody but the requester hears anything.
@@ -19,7 +19,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Questions
 - **CTL-9** The model can ask the requester with `ask_user`. The question is posted in the thread, its options as buttons. Several choices at once, more than 25 options and options longer than 75 characters are listed as text.
 - **CTL-10** The run waits for the answer as long as it takes, also across restarts, and lets other runs work meanwhile.
-- **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. Everybody else who may use the bot can answer with a mention and `continue <answer>`. The model reads the answer, and who gave it if that was not the requester.
+- **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. That message may also say `continue` or `retry`. Everybody else who may use the bot can answer with a mention and `continue <answer>`. The model reads the answer, and who gave it if that was not the requester.
 - **CTL-12** A question takes one answer. The chosen option then stands where the buttons were. A later click gets a private note.
 - **CTL-13** When somebody else presses the button, that person is told privately that only the requester can answer. Unmentioned messages of others are no answer.
 - **CTL-14** A new request in the thread, by mention or with files, ends an open question. The model reads that nobody answered it.
@@ -47,7 +47,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Failures
 - **CTL-27** A mention in a channel where the bot is off, or in a thread whose first message is gone, gets a private note: "I can’t take this request right now."
 - **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted.
-- **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a write that was cut off it reads that the outcome is unknown.
+- **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a change nobody confirmed it reads that the outcome is unknown.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped or answered on that person's word. The message is tried again.
 
 ## Limits

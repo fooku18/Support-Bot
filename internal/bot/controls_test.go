@@ -53,6 +53,21 @@ func TestWordsThatControl(t *testing.T) {
 	})
 }
 
+func TestCancelEndsALookup(t *testing.T) {
+	spec.Covers(t, "CTL-2")
+	started := make(chan struct{})
+	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(ctx context.Context, _ tool.Request, _ struct{}) (tool.Result, error) {
+		close(started)
+		<-ctx.Done()
+		return tool.Result{}, ctx.Err()
+	}))
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Tool("lookup", struct{}{}) })
+	root := b.mention(rig.Requester, "", "go")
+	<-started
+	b.say(rig.Requester, root, "cancel")
+	b.posted(root, "Stopped.")
+}
+
 func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
 	spec.Covers(t, "CTL-2", "CTL-19")
 	b := newBench(t)

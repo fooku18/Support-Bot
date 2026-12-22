@@ -1,21 +1,21 @@
 {
   "RUN-1": {
     "break": "a mention starts nothing",
-    "file": "internal/bot/bot.go",
-    "old": "d.Event.Type == \"app_mention\"",
-    "new": "d.Event.Type == \"app_mentioned\""
+    "file": "internal/bot/message.go",
+    "old": "case e.Type == \"app_mention\":",
+    "new": "case e.Type == \"app_mentioned\":"
   },
   "RUN-2": {
     "break": "every delivery counts as a new request",
     "file": "internal/bot/bot.go",
-    "old": "EventKey: \"message:\" +",
-    "new": "EventKey: \"message:\" + time.Now().String() +"
+    "old": "strings.Join([]string{kind, s.Team, s.Channel, s.Source}, \":\")",
+    "new": "strings.Join([]string{kind, s.Team, s.Channel, s.Source, time.Now().String()}, \":\")"
   },
   "RUN-3": {
     "break": "an event that is not stored is acknowledged",
     "file": "internal/bot/bot.go",
-    "old": "e.Payload); err != nil {\n\t\treturn nil, err",
-    "new": "e.Payload); err != nil {\n\t\treturn nil, nil"
+    "old": "id, lane, payload); err != nil {\n\t\treturn err",
+    "new": "id, lane, payload); err != nil {\n\t\treturn nil"
   },
   "RUN-4": {
     "break": "the model sees only the newest message",
@@ -26,8 +26,8 @@
   "RUN-5": {
     "break": "the newest request goes first",
     "file": "internal/run/store.go",
-    "old": "state <> 'done' order by created_at, id limit 1",
-    "new": "state <> 'done' order by created_at desc, id limit 1"
+    "old": "('waiting', 'done') order by created_at, id limit 1",
+    "new": "('waiting', 'done') order by created_at desc, id limit 1"
   },
   "RUN-6": {
     "break": "the request does not name the requester",
@@ -74,8 +74,8 @@
   "RUN-13": {
     "break": "a failed run ends silently",
     "file": "internal/run/engine.go",
-    "old": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.store.answered(ctx, j.Run)",
-    "new": "j.Outcome, j.Answer = outcomeFailed, noticeFailed\n\treturn e.close(ctx, j.Run)"
+    "old": "return e.unanswered(ctx, j, outcomeFailed, noticeFailed)",
+    "new": "return e.close(ctx, j.Run)"
   },
   "RUN-14": {
     "break": "a run without text posts an empty answer",

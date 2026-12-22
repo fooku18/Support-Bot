@@ -9,7 +9,6 @@ import (
 	"lumi/e2e/patience"
 	"lumi/e2e/scenario"
 	"lumi/e2e/world"
-	"lumi/internal/spec"
 )
 
 type defaults struct{ scenario.Admin }
@@ -25,18 +24,9 @@ func TestScenariosOfControls(t *testing.T) {
 	runner := &scenario.Runner{Slack: w.Slack, Admin: defaults{}, Asked: w.Asked, Settle: 0.2, Wait: patience.For(60 * time.Second)}
 	w.Start()
 	t.Run("all", func(t *testing.T) {
-		for name, covers := range map[string][]string{
-			"ask-resume":        {"CTL-9", "CTL-11"},
-			"no-answer":         {"CTL-6", "CTL-10"},
-			"cancel":            {"CTL-1", "CTL-2"},
-			"steer":             {"CTL-16", "CTL-17"},
-			"message-lifecycle": {"CTL-22", "CTL-23", "CTL-27"},
-			"output-cap":        {"CTL-6", "CTL-8"},
-			"thread-followup":   {"CTL-20"},
-		} {
+		for _, name := range []string{"ask-resume", "no-answer", "cancel", "steer", "message-lifecycle", "output-cap", "thread-followup"} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				spec.Covers(t, covers...)
 				channel, user := w.Channel(name)
 				runner.Run(t, channel, user, scenarios[name])
 			})
@@ -46,7 +36,6 @@ func TestScenariosOfControls(t *testing.T) {
 
 func TestQuestionSurvivesAKill(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-10", "CTL-24")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
 	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {

@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func lookup() tool.Tool {
 const prefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:"
 
 func TestCorrectionReachesTheNextStep(t *testing.T) {
-	spec.Covers(t, "CTL-16", "CTL-26")
+	spec.Covers(t, "CTL-16")
 	b := newBench(t, lookup())
 	b.model.SetScript(slowly(700*time.Millisecond, fakemodel.Tool("lookup", struct{}{}), fakemodel.Text("corrected")))
 	root := b.mention(rig.Requester, "", "count the orders")
@@ -138,8 +139,10 @@ func TestGoingOnWithoutAMention(t *testing.T) {
 	root := b.mention(rig.Requester, "", "STUB_REPLY marker amber-7")
 	b.posted(root, "marker amber-7")
 	b.until(root, "done")
-	b.say(rig.Requester, root, `STUB_RECALL amber-\d`)
+	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: `STUB_RECALL amber-\d`, Broadcast: true})
 	b.posted(root, "STUB_RECALL amber-7")
+	b.say(rig.Requester, root, "STUB_REPLY once more")
+	b.posted(root, "once more")
 	quiet := func(what string, send func()) {
 		t.Helper()
 		before := len(b.model.Requests())
@@ -220,6 +223,22 @@ func TestDeletedThread(t *testing.T) {
 	}
 }
 
+func TestMessageCountsOnce(t *testing.T) {
+	spec.Covers(t, "CTL-26")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
+	b.posted(root, "first")
+	b.until(root, "done")
+	second := b.mention(rig.Requester, root, "STUB_REPLY second")
+	b.posted(root, "second")
+	b.until(second, "done")
+	b.say(rig.Requester, root, "STUB_REPLY third")
+	b.posted(root, "third")
+	b.Slack.Redeliver()
+	b.Slack.RepeatMention(rig.Channel, second)
+	b.never("a message counted twice", func() bool { return len(b.model.Requests()) != 3 })
+}
+
 func TestRefusedMention(t *testing.T) {
 	spec.Covers(t, "CTL-27")
 	b := newBench(t)
@@ -232,32 +251,33 @@ func TestRefusedMention(t *testing.T) {
 
 func TestStoppedCallsStayKnown(t *testing.T) {
 	spec.Covers(t, "CTL-29")
-	started := make(chan struct{}, 3)
-	b := newBench(t,
-		tool.New(tool.Spec{Name: "write_fails", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
-			return tool.Result{}, context.DeadlineExceeded
-		}),
-		tool.New(tool.Spec{Name: "write_works", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
-			started <- struct{}{}
-			time.Sleep(300 * time.Millisecond)
-			return tool.Result{Text: "issue 42 created"}, nil
-		}),
-		lookup(),
-	)
-	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		if len(r.Messages) > 1 {
-			return nil
-		}
-		reply := fakemodel.Tool("write_works", struct{}{})
-		reply.Content = append(reply.Content, fakemodel.Tool("lookup", struct{}{}).Content...)
-		return reply
-	})
-	root := b.mention(rig.Requester, "", "create the issue")
-	<-started
-	b.say(rig.Requester, root, "cancel")
-	b.posted(root, "Stopped.")
-	b.mention(rig.Requester, root, "STUB_RECALL (issue 42 created|There is no result: the run ended before this call did)")
-	b.posted(root, "STUB_RECALL issue 42 created; There is no result: the run ended before this call did")
+	for name, c := range map[string]struct {
+		write func() (tool.Result, error)
+		want  string
+	}{
+		"finished": {func() (tool.Result, error) { return tool.Result{Text: "issue 42 created"}, nil }, "issue 42 created"},
+		"cut off":  {func() (tool.Result, error) { return tool.Result{}, io.ErrUnexpectedEOF }, "unknown whether this took effect"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started := make(chan struct{})
+			b := newBench(t, lookup(), tool.New(tool.Spec{Name: "create", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+				close(started)
+				time.Sleep(200 * time.Millisecond)
+				return c.write()
+			}))
+			b.model.SetScript(slowly(0, &fakemodel.Reply{
+				Content:    append(fakemodel.Tool("create", struct{}{}).Content, fakemodel.Tool("lookup", struct{}{}).Content...),
+				StopReason: "tool_use",
+			}))
+			root := b.mention(rig.Requester, "", "create the issue")
+			<-started
+			b.say(rig.Requester, root, "cancel")
+			b.posted(root, "Stopped.")
+			never := "There is no result: the run ended before this call did"
+			b.mention(rig.Requester, root, "STUB_RECALL ("+c.want+"|"+never+")")
+			b.posted(root, "STUB_RECALL "+c.want+"; "+never)
+		})
+	}
 }
 
 func TestOnlyWhatConcernsTheBotIsKept(t *testing.T) {

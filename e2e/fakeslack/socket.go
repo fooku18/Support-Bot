@@ -277,6 +277,7 @@ type Draft struct {
 	Text        string
 	Files       []File
 	Attachments json.RawMessage
+	Broadcast   bool
 }
 
 func (s *Slack) Send(d Draft) string {
@@ -292,7 +293,11 @@ func (s *Slack) Send(d Draft) string {
 	m.Versions = []string{""}
 	c.messages = append(c.messages, m)
 	s.touched()
-	s.sockets.message(c, m, "")
+	subtype := ""
+	if d.Broadcast {
+		subtype = "thread_broadcast"
+	}
+	s.sockets.message(c, m, subtype)
 	return m.TS
 }
 
