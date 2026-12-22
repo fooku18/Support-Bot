@@ -160,6 +160,7 @@ import {
   readPlanConfirmation,
   readPlanRun,
   recordDeviationReasons,
+  recordPlanAnswer,
   recordPlanCheck,
   recordPlanConfirmation,
   startPlanRun,
@@ -412,7 +413,7 @@ const proposeInput = z.object({
     .max(PLAN_REPLY_MAX_CHARS)
     .optional()
     .describe(
-      "Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once this run has shown a plan; leave it out before that.",
+      "Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once the user answered a plan of this run; leave it out before that.",
     ),
 });
 /** Command output the model gets: the end of it. */
@@ -457,6 +458,8 @@ export interface PlanResume {
   actor: string;
   via: 'button' | 'reply';
   answer: string;
+  /** Whether the answered question is known to have reached the thread. */
+  delivered: boolean;
 }
 
 /** The process's sandbox lifecycle (`SandboxRuntime`) as the tools see it. */
@@ -2030,11 +2033,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         )?.agent;
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
-          const last = readPlanRun(paths, context.runId).checked;
+          const { answered, checked: last } = readPlanRun(paths, context.runId);
           const { reply } = parsed.data;
-          if (last && !reply)
+          if (answered && !reply)
             throw new SandboxRefusal(
-              "Refused: this run already showed a plan. Call propose_plan again with reply: your answer to the user's last message, and what changed in the plan because of it.",
+              "Refused: the user already answered a plan of this run. Call propose_plan again with reply: your answer to the user's last message, and what changed in the plan because of it.",
             );
           const checked = await check();
           const refuse = (problems: string[], after: string) =>
@@ -2053,7 +2056,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           }
           const hash = planSha256(JSON.stringify(plan));
-          const unchanged = last?.planSha256 === hash && isDeepStrictEqual(last.gaps, checked.gaps);
+          // Only a plan known to have been shown is left out: in doubt it is posted in full.
+          const unchanged =
+            last?.shown === true &&
+            last.planSha256 === hash &&
+            isDeepStrictEqual(last.gaps, checked.gaps);
           const shown = unchanged
             ? renderUnchangedPlan(plan)
             : renderPlanForSlack(plan, checked.searches, checked.gaps, readCheckouts(paths));
@@ -2095,8 +2102,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           resume.answer === answer &&
           (agent.toolCallId === undefined || agent.toolCallId === resume.toolCallId);
         const confirmation = matches && isPlanConfirmation(answer, resume.via);
+        const hash = planSha256(JSON.stringify(plan));
+        recordPlanAnswer(paths, context.runId, hash, matches && resume.delivered);
         if (confirmation) {
-          const hash = planSha256(JSON.stringify(plan));
           const stored = readPlanRun(paths, context.runId).checked;
           const { searches, gaps: unchecked } =
             stored?.planSha256 === hash

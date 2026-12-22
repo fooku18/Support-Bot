@@ -1060,6 +1060,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     actor: r.accepted.userId,
                     via: input.via ?? 'reply',
                     answer: input.answer,
+                    // A button is on the posted question. A reply also answers
+                    // one whose post failed or stayed unconfirmed.
+                    delivered:
+                      input.via === 'button' ||
+                      (await questionDelivered(r.run_id, input.toolCallId)),
                   },
                 }
               : {}),
@@ -2264,6 +2269,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return rows.length === 1 && rows[0]!.action.startsWith('notice:question:')
       ? suspended
       : undefined;
+  }
+  /** Whether Slack confirmed the post of a run's question. */
+  async function questionDelivered(runId: string, toolCallId: string) {
+    const { rowCount } = await options.pool.query(
+      'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+      [runId, `ack:notice:question:${toolCallId}`],
+    );
+    return !!rowCount;
   }
   /**
    * Whether a run may go on in `cfg`. A pipeline fix run needs its watch,

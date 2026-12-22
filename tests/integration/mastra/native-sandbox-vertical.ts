@@ -3206,6 +3206,10 @@ async function client() {
     planningRun = started.runId;
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    // The confirmed post is what lets the next question leave the plan out.
+    await service.present(started.runId, 'UOWNER', asked.owner, async () => ({
+      ts: `${baseTs}.400007`,
+    }));
     const feedback = 'Keep the diagnostic in stdout.';
     const late = 'Also name the file HANDOFF_LATE_t3.';
     const handedOffLate = `${coderHandoff}\n\n${LATE_CORRECTION}`;

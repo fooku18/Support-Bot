@@ -511,9 +511,20 @@ describe('propose_plan', () => {
     via: PlanResume['via'],
     value: string,
     actor = 'U1',
+    delivered = true,
   ): Partial<SandboxToolsContext> => ({
-    resume: { toolCallId: 'call-plan', actor, via, answer: value },
+    resume: { toolCallId: 'call-plan', actor, via, answer: value, delivered },
   });
+  /** The user's message on the open plan question, in the run's next segment. */
+  async function remark(
+    t: Awaited<ReturnType<typeof toolsFixture>>,
+    plan: object = PLAN,
+    delivered = true,
+  ) {
+    const text = 'Where is the label used?';
+    await t.nextRun({ ...resumed('reply', text, 'U1', delivered), runId: 'run-1' });
+    expect(String(await answer(t, text, plan))).toMatch(/Answer it first/);
+  }
 
   it("posts the plan as a question with both ways to confirm, the button choices and complete case and project names, and records the confirmed plan's acceptance case", async () => {
     const t = await toolsFixture();
@@ -687,18 +698,19 @@ describe('propose_plan', () => {
   const questionOf = (proposed: { suspended: unknown[] }) =>
     (proposed.suspended[0] as { question: string }).question;
 
-  it('needs a reply once this run has shown a plan, also after an ask_user in between, and opens the message with it', async () => {
+  it('needs a reply once the user answered a plan of this run, also after an ask_user in between, and opens the message with it', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
     const first = questionOf(await propose(t));
     expect(first).toMatch(/^\*Goal:\*/);
+    await remark(t);
     for (const reply of [undefined, '  '])
       await expect(propose(t, PLAN, reply)).rejects.toThrow(
-        /this run already showed a plan\. Call propose_plan again with reply: your answer to the user's last message/,
+        /the user already answered a plan of this run\. Call propose_plan again with reply: your answer to the user's last message/,
       );
     // A later segment of the same run: the answer to an ask_user (Change it, then the question).
     await t.nextRun({ runId: 'run-1' });
-    await expect(propose(t)).rejects.toThrow(/already showed a plan/);
+    await expect(propose(t)).rejects.toThrow(/already answered a plan/);
     const revised = { ...PLAN, assumptions: ['Yarn runs the tests.'] };
     const changed = questionOf(await propose(t, revised, 'Yes. The tests now run with yarn.'));
     expect(changed).toMatch(/^Yes\. The tests now run with yarn\.\n\n\*Goal:\*/);
@@ -713,6 +725,7 @@ describe('propose_plan', () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
     await propose(t);
+    await remark(t);
     const { suspended } = await propose(t, PLAN, 'The label is only used in the README.');
     expect(suspended).toEqual([
       {
@@ -729,14 +742,67 @@ describe('propose_plan', () => {
     });
   });
 
+  const FULL_PLAN = /^The README only\.\n\n\*Goal:\*[\s\S]*\*Changes\*/;
+  const unasked = async (t: Awaited<ReturnType<typeof toolsFixture>>, plan: object) =>
+    expect(
+      t.call(
+        'propose_plan',
+        { plan, reply: 'The README only.' },
+        {
+          agent: {
+            toolCallId: 'call-plan',
+            suspend: async () => {
+              throw new Error('suspend failed');
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow('suspend failed');
+
+  it('posts a plan in full when the question that would have shown it was never asked', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await unasked(t, PLAN);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toMatch(FULL_PLAN);
+    // Also a revision of a plan the user saw and answered.
+    await remark(t);
+    const revised = { ...PLAN, assumptions: ['Yarn runs the tests.'] };
+    await unasked(t, revised);
+    await expect(propose(t, revised)).rejects.toThrow(/already answered a plan/);
+    expect(questionOf(await propose(t, revised, 'The README only.'))).toMatch(FULL_PLAN);
+  });
+
+  it('takes the first plan again without a reply when the run died before its question was asked', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    await t.nextRun({ runId: 'run-1' });
+    expect(questionOf(await propose(t))).toMatch(/^\*Goal:\*[\s\S]*\*Changes\*/);
+  });
+
+  it('posts an unchanged plan in full while no post of it is confirmed, and still needs a reply', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    await remark(t, PLAN, false);
+    await expect(propose(t)).rejects.toThrow(/Call propose_plan again with reply/);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toMatch(FULL_PLAN);
+    await remark(t);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toContain(
+      'The plan is unchanged.',
+    );
+  });
+
   it('posts an unchanged plan in full when its gaps changed', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
     for (let i = 0; i < 3; i++) await propose(t, CALLER_PLAN).catch(() => undefined);
     await propose(t, CALLER_PLAN);
+    await remark(t, CALLER_PLAN);
     expect(questionOf(await propose(t, CALLER_PLAN, 'Nothing else.'))).toContain(
       'The plan is unchanged.',
     );
+    await remark(t, CALLER_PLAN);
     const file = path.join(t.paths.root, 'checkouts.json');
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
     state.checkouts[0].baseCommit = '0'.repeat(40);
@@ -870,7 +936,13 @@ describe('propose_plan', () => {
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     // A resume for another question, or with another answer.
     await t.nextRun({
-      resume: { toolCallId: 'other-call', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'other-call',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
     });
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     await t.nextRun(resumed('reply', 'ok'));
@@ -1340,7 +1412,13 @@ describe('deterministic coding checklist hooks', () => {
     const onPlanConfirmed = vi.fn();
     await t.nextRun({
       runId: 'run-plan',
-      resume: { toolCallId: 'tc-1', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-1',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       handoff: async () => true,
       onPlanConfirmed,
       onCodingChecklist: (list) => planningLists.push(list),
@@ -1384,7 +1462,13 @@ describe('deterministic coding checklist hooks', () => {
     const singleConfirmed = vi.fn();
     await t.nextRun({
       runId: 'run-single',
-      resume: { toolCallId: 'tc-2', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-2',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       handoff: async () => false,
       onPlanConfirmed: singleConfirmed,
       onCodingChecklist: (list) => singleLists.push(list),
@@ -1409,7 +1493,13 @@ describe('deterministic coding checklist hooks', () => {
     const lists: RunChecklist[] = [];
     await t.nextRun({
       runId: 'run-live',
-      resume: { toolCallId: 'tc-live', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-live',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       onCodingChecklist: (list) => lists.push(list),
     });
     await t.call(

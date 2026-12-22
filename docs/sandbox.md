@@ -568,15 +568,20 @@ told not to run the `ciOnly` checks. The tool's description names what the
 sandbox image has, so the planner knows which checks those are.
 
 **A message on an open plan.** A normal answer would end the run, and nobody
-could confirm its plan any more. So once a run has shown a plan, also after an
-`ask_user` in between, `propose_plan` needs a `reply` of at most 800
+could confirm its plan any more. So once the user answered a plan of a run, also
+after an `ask_user` in between, `propose_plan` needs a `reply` of at most 800
 characters: the answer to the user's last message and what changed in the plan
-because of it. A call without it is refused. The first plan of a run needs
-none, also after a cancel. The Slack message opens with the reply. If the plan's hash and
-its gaps are those shown last (`plan-run.json`), the goal and "The plan is
-unchanged." follow; otherwise the full plan does. Both have the two buttons.
-The reply is not part of the plan, its hash or its 2,500 characters. The
-question is posted whole, never as a cut preview.
+because of it. A call without it is refused. The first plan of a run needs none,
+also after a cancel. The Slack message opens with the reply. If the plan's hash
+and its gaps are those shown last, the goal and "The plan is unchanged." follow;
+otherwise the full plan does. Both have the two buttons. `plan-run.json` records
+each proposed plan's hash, searches and gaps before its question is asked. The
+plan counts as shown only once that question was answered by a button press, or
+by a reply when Slack confirmed the question's post (the run's
+`ack:notice:question:…` action). A reply can also answer a question whose post
+failed or is unconfirmed; then the plan is posted in full again. The reply is
+not part of the plan, its hash or its 2,500 characters. The question is posted
+whole, never as a cut preview.
 
 When a repository solves the same problem in several established ways, the
 model is told to ask with `ask_user` which one to follow before it proposes.
