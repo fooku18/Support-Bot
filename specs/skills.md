@@ -21,7 +21,7 @@ skills of its own.
 
 ## Who decides
 - **SKL-10** Everybody who is signed in sees all skills with their text. Only administrators write those of the library.
-- **SKL-11** Everybody who is signed in chooses for a channel among the skills of the library, on the channel's page for tools. A save changes only the choices the person changed, so one that a colleague made meanwhile stays, and so does the choice of a skill that is turned off.
+- **SKL-11** Everybody who is signed in chooses for a channel among the skills of the library, on the channel's page for tools. A save changes only the choices the person changed, so one that a colleague made meanwhile stays, and so does the choice of a skill that is turned off. For a channel that is shared beyond the workspace only an administrator chooses, as with its tools (UIX-42).
 - **SKL-12** The skills of a channel are written by administrators and by its members: people who use single sign-on and whose Slack account with the same e-mail address is in the channel at that moment. Everybody else can read them, and the page says why not more.
 - **SKL-13** Saving or deleting a skill that a colleague changed meanwhile changes nothing. The page then shows the current skill and keeps the instructions the person had edited.
 - **SKL-14** The record of changes (SET-20) shows who created, changed, deleted or chose a skill, with the texts before and after.

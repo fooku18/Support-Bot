@@ -21,6 +21,7 @@
 {{- end}}
 {{- if .Choices}}
 <form method="post" action="{{.Tools}}/skills">
+<fieldset{{if not .MayChoose}} disabled{{end}}>
 <h3>From the workspace</h3>
 {{- range .Choices}}
 <input type="hidden" name="was_{{.ID}}" value="{{if .Chosen}}true{{end}}">
@@ -28,7 +29,12 @@
 <span><strong>{{.Slug}}</strong>{{if not .Enabled}} <span class="tag">Off</span>{{end}}
 <span class="help">{{.Description}}</span></span></label>
 {{- end}}
+</fieldset>
+{{- if .MayChoose}}
 <button>Save skills</button>
+{{- else}}
+<p class="help">Shared beyond the workspace: only an administrator chooses its skills, because people outside can read them.</p>
+{{- end}}
 </form>
 {{- else if not .General}}
 <p class="help">The workspace has no skill to choose.</p>

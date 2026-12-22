@@ -342,3 +342,24 @@ func TestTheAPIForSkills(t *testing.T) {
 		t.Error("the skill is still there")
 	}
 }
+
+func TestOnlyAnAdministratorChoosesSkillsWhereOthersRead(t *testing.T) {
+	spec.Covers(t, "SKL-11")
+	s := open(t)
+	one := s.skill("", "one")
+	s.Slack.SetShared(rig.Channel, true)
+	b, chief := s.signedIn(worker), s.signedIn(boss)
+	chief.send(http.MethodPost, alerts, url.Values{"enabled": {"false"}})
+	chief.send(http.MethodPost, alerts, url.Values{"enabled": {"true"}})
+	page := b.open(alerts + "/tools")
+	has(t, "the page of a member", page.text(), "From the workspace one How to one.", "only an administrator chooses its skills")
+	lacks(t, "the page of a member", page.Body, "<button>Save skills")
+	p := b.send(http.MethodPost, alerts+"/tools/skills", url.Values{"was_" + one.ID: {""}, one.ID: {"true"}})
+	if got := s.chosen(); p.Status != http.StatusForbidden || len(got) != 0 {
+		t.Errorf("a member lets people outside read %q: %d", got, p.Status)
+	}
+	chief.submit(chief.open(alerts+"/tools"), "Save skills", one.ID, "true")
+	if got := s.chosen(); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("an administrator chose %q", got)
+	}
+}

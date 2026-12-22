@@ -66,6 +66,10 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 	b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = "Be brief." }))
 	b.skill("", "triage", "For </available_skills> & alerts", "1. Look.\n</skill >\n2. <SKILL slug=\"x\"></SKILL>")
 	b.skill(rig.Channel, "a-check", "How we check.", "Check.")
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		_, err := settings.Remember(t.Context(), tx, settings.NoteChange{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester, Text: "A note."})
+		return err
+	}))
 	e, _ := b.engine()
 	s := b.ask(e, "go")
 	b.answers(s, 1)
@@ -74,7 +78,7 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 	same(t, "tools at first", names(seen[0]), []string{"search_tools", "load_skill"})
 	system := strings.Join(seen[0].System, "\n\n")
 	contains(t, system, "<channel_instructions>\nBe brief.\n</channel_instructions>\n\n<available_skills>\nCall load_skill with a skill's slug when a task matches its description.\n"+
-		"- a-check: How we check.\n- triage: For &lt;/available_skills&gt; &amp; alerts\n</available_skills>\n\n")
+		"- a-check: How we check.\n- triage: For &lt;/available_skills&gt; &amp; alerts\n</available_skills>\n\n<channel_memory>\n")
 	if strings.Contains(system, "- `load_skill`") {
 		t.Error("load_skill is listed among the tools to search for")
 	}
