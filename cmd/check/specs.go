@@ -21,6 +21,7 @@ import (
 
 type claim struct {
 	Package, Test string
+	Docker        bool
 }
 
 type proof struct {
@@ -134,8 +135,11 @@ func readClaims() (map[string][]claim, error) {
 		if !strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		set := token.NewFileSet()
-		file, err := parser.ParseFile(set, f, nil, 0)
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f, src, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -155,7 +159,7 @@ func readClaims() (map[string][]claim, error) {
 			for _, arg := range call.Args[1:] {
 				if lit, ok := arg.(*ast.BasicLit); ok {
 					id, _ := strconv.Unquote(lit.Value)
-					c := claim{Package: "./" + path.Dir(f), Test: test}
+					c := claim{Package: "./" + path.Dir(f), Test: test, Docker: needsDocker(src)}
 					if !slices.Contains(out[id], c) {
 						out[id] = append(out[id], c)
 					}

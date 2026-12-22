@@ -1,0 +1,249 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func testJobs(pkgs []string, name string) (plain, docker job, err error) {
+	files, err := goFiles()
+	if err != nil {
+		return plain, docker, err
+	}
+	wanted, err := regexp.Compile(name)
+	if err != nil {
+		return plain, docker, fmt.Errorf("-run %s: %w", name, err)
+	}
+	var names []string
+	for _, f := range files {
+		dir := path.Dir(f)
+		if !strings.HasSuffix(f, "_test.go") || !matches(trimmed(pkgs), dir) {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return plain, docker, err
+		}
+		if !needsDocker(src) {
+			continue
+		}
+		for _, m := range testName.FindAllSubmatch(src, -1) {
+			if wanted.Match(m[1]) {
+				names, docker.Packages = append(names, string(m[1])), append(docker.Packages, "./"+dir)
+			}
+		}
+	}
+	docker.Docker, docker.Packages, docker.Name = true, slices.Compact(docker.Packages), "^("+strings.Join(names, "|")+")$"
+	return job{Packages: pkgs, Name: name}, docker, nil
+}
+
+func trimmed(patterns []string) []string {
+	var out []string
+	for _, p := range patterns {
+		out = append(out, strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(p), "./"), "/"))
+	}
+	return out
+}
+
+var (
+	testName  = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
+	dockerTag = regexp.MustCompile(`(?m)^//go:build .*\bdocker\b`)
+)
+
+func needsDocker(src []byte) bool { return dockerTag.Match(src) }
+
+type event struct {
+	Action, Package, Test, Output, ImportPath string
+	Elapsed                                   float64
+}
+
+type outcome struct {
+	passed  int
+	failed  []string
+	output  map[string]*strings.Builder
+	seconds map[string]float64
+	stray   bytes.Buffer
+}
+
+func goTest(args ...string) (*outcome, error) {
+	cmd := exec.Command("go", append([]string{"test", "-race", "-json", "-vet=off", "-timeout=10m", "-parallel=8", "-p=" + strconv.Itoa(atOnce())}, args...)...)
+	o := &outcome{output: map[string]*strings.Builder{}, seconds: map[string]float64{}}
+	cmd.Stderr = &o.stray
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(nil, 16<<20)
+	for scan.Scan() {
+		var e event
+		if json.Unmarshal(scan.Bytes(), &e) != nil {
+			o.stray.Write(append(scan.Bytes(), '\n'))
+			continue
+		}
+		o.add(e)
+	}
+	return o, cmd.Wait()
+}
+
+func (o *outcome) add(e event) {
+	key := strings.TrimSpace(strings.TrimPrefix(e.Package+e.ImportPath, "lumi/") + " " + e.Test)
+	if o.output[key] == nil {
+		o.output[key] = &strings.Builder{}
+	}
+	switch e.Action {
+	case "output", "build-output":
+		o.output[key].WriteString(e.Output)
+	case "pass":
+		if e.Test == "" {
+			break
+		}
+		o.passed++
+		if !strings.Contains(e.Test, "/") {
+			o.seconds[key] = e.Elapsed
+		}
+	case "fail", "build-fail":
+		o.failed = append(o.failed, key)
+	case "skip":
+		if e.Test != "" && !strings.HasPrefix(e.Test, "TestBaseline") {
+			o.failed = append(o.failed, key)
+			o.output[key].WriteString("a skipped test proves nothing; let it run in the gate's container, or delete it\n")
+		}
+	}
+}
+
+func runTests(j job) error {
+	var args []string
+	if j.Docker {
+		args = append(args, "-tags=docker")
+	}
+	if j.Name != "" {
+		args = append(args, "-count=1", "-run="+j.Name)
+	}
+	o, err := goTest(append(args, j.Packages...)...)
+	if o == nil {
+		return err
+	}
+	if err == nil && len(o.failed) == 0 {
+		fmt.Printf("%d tests\n", o.passed)
+		return nil
+	}
+	var bad []string
+	for _, key := range o.failed {
+		if text := tail(o.output[key].String(), 60); text != "" {
+			bad = append(bad, "--- "+key+"\n"+text)
+		}
+	}
+	if len(bad) == 0 {
+		bad = append(bad, tail(o.stray.String(), 60))
+	}
+	bad = append(bad, o.again(args)...)
+	return errors.New(strings.Join(append(bad, "run one test again: go run ./cmd/check test ./internal/run -run TestName"), "\n"))
+}
+
+const worthRepeating = 5
+
+func (o *outcome) again(args []string) []string {
+	tests := map[string][]string{}
+	count := 0
+	for _, key := range o.failed {
+		if pkg, test, ok := strings.Cut(key, " "); ok && !strings.Contains(test, "/") {
+			tests[pkg] = append(tests[pkg], test)
+			count++
+		}
+	}
+	if count > worthRepeating {
+		return nil
+	}
+	var out []string
+	for _, pkg := range slices.Sorted(maps.Keys(tests)) {
+		second, _ := goTest(append(slices.Clone(args), "-count=1", "-run=^("+strings.Join(tests[pkg], "|")+")$", "./"+pkg)...)
+		if second == nil {
+			continue
+		}
+		for _, test := range tests[pkg] {
+			if _, ok := second.seconds[pkg+" "+test]; ok {
+				remember("unsteady", time.Now().Format(time.DateOnly)+" "+pkg+" "+test)
+				out = append(out, fmt.Sprintf("--- %s %s passed when it ran again alone, so it depends on the time, the load or another test. Repair the test: let it wait for what it needs (rig.Eventually) and measure its own clock (rig.Clock, testing/synctest)", pkg, test))
+			}
+		}
+	}
+	return out
+}
+
+func remember(list, line string) {
+	file := filepath.Join(records, list)
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, line)
+}
+
+func atOnce() int {
+	const each = 600 << 10
+	info, err := os.ReadFile("/proc/meminfo")
+	m := regexp.MustCompile(`MemAvailable: +(\d+) kB`).FindSubmatch(info)
+	if err != nil || m == nil {
+		return runtime.NumCPU()
+	}
+	free, _ := strconv.Atoi(string(m[1]))
+	return min(max(free/each, 2), runtime.NumCPU())
+}
+
+func report() error {
+	o, err := goTest(packages...)
+	if o == nil {
+		return err
+	}
+	proofs := map[string]float64{}
+	all, err := experiments()
+	if err != nil {
+		return err
+	}
+	for _, e := range all {
+		if seconds, ok := e.proven(); ok {
+			proofs[e.id] = seconds
+		}
+	}
+	unsteady, _ := os.ReadFile(filepath.Join(records, "unsteady"))
+	fmt.Printf("slowest tests\n%s\nslowest proofs\n%s\nfailed, then passed alone\n%s\n", slowest(o.seconds), slowest(proofs), tail(string(unsteady), 20))
+	return nil
+}
+
+func slowest(seconds map[string]float64) string {
+	keys := slices.SortedFunc(maps.Keys(seconds), func(a, b string) int { return cmp.Compare(seconds[b], seconds[a]) })
+	var out strings.Builder
+	for _, key := range keys[:min(len(keys), 15)] {
+		fmt.Fprintf(&out, "%6.1f s  %s\n", seconds[key], key)
+	}
+	return out.String()
+}
+
+func tail(s string, lines int) string {
+	list := strings.Split(strings.TrimSpace(s), "\n")
+	if len(list) > lines {
+		list = append([]string{fmt.Sprintf("… %d lines before", len(list)-lines)}, list[len(list)-lines:]...)
+	}
+	return strings.TrimSpace(strings.Join(list, "\n"))
+}

@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -94,48 +96,77 @@ func comments(name string, src []byte) []string {
 }
 
 func checkLint() error {
-	if out, err := command("go", append([]string{"vet"}, packages...)...); err != nil {
+	if out, err := forLinux("go", append([]string{"vet", "-tags=docker"}, packages...)...); err != nil {
 		return fmt.Errorf("go vet:\n%s", out)
 	}
-	if out, err := command("go", append([]string{"tool", "staticcheck"}, packages...)...); err != nil {
+	if out, err := forLinux("staticcheck", append([]string{"-tags=docker"}, packages...)...); err != nil {
 		return fmt.Errorf("staticcheck (explain a code with `go tool staticcheck -explain SA1000`):\n%s", out)
 	}
 	return nil
 }
 
+func forLinux(name string, args ...string) (string, error) {
+	file := name
+	if name != "go" {
+		out, err := command("go", "tool", "-n", name)
+		if err != nil {
+			return out, err
+		}
+		file = strings.TrimSpace(out)
+	}
+	cmd := exec.Command(file, args...)
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
+}
+
 const enforceDeadCode = false
 
-func checkDeadCode() error {
-	out, err := command("go", append([]string{"tool", "deadcode", "-f", `{{range .Funcs}}{{println .Position .Name}}{{end}}`}, "./cmd/...")...)
+func checkDeadCode() (string, error) {
+	out, err := forLinux("deadcode", append([]string{"-f", `{{range .Funcs}}{{println .Position .Name}}{{end}}`}, "./cmd/...", "./internal/...")...)
 	if err != nil {
-		return fmt.Errorf("deadcode:\n%s", out)
+		return "", fmt.Errorf("deadcode:\n%s", out)
 	}
-	allowed := map[string]bool{"internal/spec/": true}
-	var bad []string
-	for _, line := range strings.Split(out, "\n") {
-		line = filepath.ToSlash(strings.TrimSpace(line))
-		if line == "" || strings.Contains(line, "test/") {
+	var unused []string
+	for line := range strings.Lines(filepath.ToSlash(out)) {
+		file, _, _ := strings.Cut(line, ":")
+		if line = strings.TrimSpace(line); line == "" {
 			continue
 		}
-		skip := false
-		for prefix := range allowed {
-			skip = skip || strings.HasPrefix(line, prefix)
-		}
-		if !skip {
-			bad = append(bad, line+": no command reaches this function; delete it or use it")
+		if helper, err := isForTests(path.Dir(file)); err != nil {
+			return "", err
+		} else if !helper {
+			unused = append(unused, line)
 		}
 	}
-	if !enforceDeadCode {
-		if len(bad) > 0 {
-			fmt.Printf("     note: %d functions are not used by a command yet\n", len(bad))
+	if enforceDeadCode || len(unused) == 0 {
+		for i, line := range unused {
+			unused[i] = line + ": no command reaches this function; use it or delete it with its tests"
 		}
-		return nil
+		return "", problems(unused)
 	}
-	return problems(bad)
+	return fmt.Sprintf("%d functions are not used by a command yet: %s", len(unused), strings.Join(unused, ", ")), nil
+}
+
+func isForTests(dir string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		if err != nil {
+			return false, err
+		}
+		if !strings.HasSuffix(f, "_test.go") && slices.ContainsFunc(file.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"testing"` }) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func checkVulnerabilities() error {
-	out, err := command("go", append([]string{"tool", "govulncheck"}, "./cmd/...")...)
+	out, err := forLinux("govulncheck", "./cmd/...")
 	if err == nil {
 		return nil
 	}

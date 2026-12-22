@@ -1,13 +1,12 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -18,45 +17,132 @@ import (
 const (
 	labNetwork  = "lumi-check"
 	labPostgres = "lumi-check-postgres"
+	labSandbox  = "lumi-check-sandbox"
+	labLabel    = "lumi.check"
 	postgres    = "postgres:17-bookworm"
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
-	labSandbox  = "lumi-check-sandbox"
 	sandboxFile = "deploy/sandbox/Dockerfile"
+	records     = "/state"
 )
+
+const enter = `set -e
+tar -C /src --exclude=./.git --exclude=./apps --exclude=node_modules -cf - . | tar -C /work -xf -
+go build -o /tmp/check ./cmd/check
+exec /tmp/check inside "$1"`
 
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }
 
-func sandboxImage() string {
-	text, _ := os.ReadFile(sandboxFile)
-	sum := sha256.Sum256(text)
-	return labSandbox + ":" + hex.EncodeToString(sum[:6])
+type job struct {
+	Docker, Changed, Explain, Report bool
+	Packages                         []string
+	Name                             string
+	Proofs                           []string
 }
 
-func buildSandboxImage() error {
-	image := sandboxImage()
-	if _, err := command("docker", "image", "inspect", image); err == nil {
-		return nil
+func (j job) any() bool { return j.Report || len(j.Packages)+len(j.Proofs) > 0 }
+
+func (j job) with(other job) job {
+	j.Proofs, j.Changed, j.Docker = other.Proofs, other.Changed, j.Docker || other.Docker
+	return j
+}
+
+func (j job) run() (string, error) {
+	order, err := json.Marshal(j)
+	if err != nil {
+		return "", err
 	}
-	fmt.Println("     building the image of the sandbox once, which takes some minutes")
-	if out, err := command("docker", "build", "--quiet", "-f", sandboxFile, "--target", "tools", "-t", image, "."); err != nil {
-		return fmt.Errorf("the image of the sandbox does not build: %s", tail(out, 40))
+	root, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	args := []string{
+		"run", "--rm", "--init", "--interactive", "--network", labNetwork,
+		"-v", root + ":/src:ro",
+		"-v", "lumi-check-build:/root/.cache/go-build",
+		"-v", "lumi-check-modules:/go/pkg/mod",
+		"-v", "lumi-check-state:" + records,
+		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
+		"-e", "GOFLAGS=-buildvcs=false",
+		"--tmpfs", "/work:exec", "-w", "/work",
+	}
+	if j.Docker {
+		image, err := sandboxImage()
+		if err != nil {
+			return "", err
+		}
+		args = append(args, "-v", "//var/run/docker.sock:/var/run/docker.sock", "-e", "LUMI_TEST_SANDBOX_IMAGE="+image)
+	}
+	cmd := exec.Command("docker", append(args, goImage(), "bash", "-c", enter, "check", string(order))...)
+	if _, err := cmd.StdinPipe(); err != nil {
+		return "", err
+	}
+	out, err := cmd.CombinedOutput()
+	if text := strings.TrimSpace(string(out)); err == nil {
+		return text, nil
+	} else if text != "" {
+		return "", errors.New(text)
+	}
+	return "", err
+}
+
+func inside(args []string) error {
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(1)
+	}()
+	var j job
+	if err := json.Unmarshal([]byte(strings.Join(args, " ")), &j); err != nil {
+		return err
+	}
+	if j.Report {
+		return report()
+	}
+	if len(j.Packages) > 0 {
+		if err := runTests(j); err != nil {
+			return err
+		}
+	}
+	if len(j.Proofs) > 0 {
+		return runProofs(j)
 	}
 	return nil
 }
 
-func startLab() error { return errors.Join(startPostgres(), buildSandboxImage()) }
+func sandboxImage() (string, error) {
+	text, err := os.ReadFile(sandboxFile)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(text)
+	image := labSandbox + ":" + hex.EncodeToString(sum[:6])
+	command("docker", "network", "prune", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
+	command("docker", "image", "prune", "--all", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
+	if _, err := command("docker", "image", "inspect", image); err == nil {
+		return image, nil
+	}
+	fmt.Println("     building the image of the sandbox once, which takes some minutes")
+	if out, err := command("docker", "build", "--quiet", "-f", sandboxFile, "--target", "tools", "-t", image, "."); err != nil {
+		return "", fmt.Errorf("the image of the sandbox does not build; repair %s:\n%s", sandboxFile, tail(out, 40))
+	}
+	return image, nil
+}
+
+const tidy = `select format('drop database if exists %I with (force)', datname) from pg_database,
+  lateral (select now() - (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification as age) made
+where datname like 'test\_%' and age > '1 hour' or datname like 'template\_%' and age > '1 day' \gexec
+`
 
 func startPostgres() error {
+	if _, err := query(tidy); err == nil {
+		return nil
+	}
 	if out, err := command("docker", "version", "--format", "{{.Server.Os}}"); err != nil {
-		return fmt.Errorf("start Docker; `docker version` answers: %s", out)
+		return fmt.Errorf("start Docker, then run the gate again; `docker version` answers: %s", out)
 	}
-	if _, err := command("docker", "network", "inspect", labNetwork); err != nil {
-		if out, err := command("docker", "network", "create", labNetwork); err != nil && !strings.Contains(out, "already exists") {
-			return errors.New(out)
-		}
+	if out, err := command("docker", "network", "create", labNetwork); err != nil && !strings.Contains(out, "already exists") {
+		return errors.New(out)
 	}
-	state, _ := command("docker", "inspect", "-f", "{{.State.Running}}", labPostgres)
-	if strings.TrimSpace(state) != "true" {
+	if state, _ := command("docker", "inspect", "-f", "{{.State.Running}}", labPostgres); strings.TrimSpace(state) != "true" {
 		command("docker", "rm", "-f", labPostgres)
 		if out, err := command("docker", "run", "-d", "--name", labPostgres, "--network", labNetwork, "-p", "127.0.0.1:54329:5432",
 			"--tmpfs", "/var/lib/postgresql/data:size=2g", "-e", "POSTGRES_PASSWORD=postgres", postgres,
@@ -64,26 +150,33 @@ func startPostgres() error {
 			return errors.New(out)
 		}
 	}
+	const cheapLogin = "set scram_iterations = 1; alter role postgres password 'postgres';"
 	deadline := time.Now().Add(time.Minute)
 	for {
-		out, err := command("docker", "exec", labPostgres, "psql", "-h", "127.0.0.1", "-U", "postgres", "-c", "select 1")
+		out, err := query(cheapLogin)
 		if err == nil {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("PostgreSQL did not start: %s", out)
+			return fmt.Errorf("the test database does not start; look at `docker logs %s`: %s", labPostgres, out)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
 }
 
+func query(sql string) (string, error) {
+	cmd := exec.Command("docker", "exec", "-i", labPostgres, "psql", "-h", "127.0.0.1", "-U", "postgres", "-qAt")
+	cmd.Stdin = strings.NewReader(sql)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
 func stopLab() error {
 	command("docker", "rm", "-f", labPostgres)
-	command("docker", "network", "rm", labNetwork)
 	for _, left := range []struct{ list, remove []string }{
-		{[]string{"ps", "-aq", "--filter", "label=lumi.check"}, []string{"rm", "-fv"}},
-		{[]string{"network", "ls", "-q", "--filter", "label=lumi.check"}, []string{"network", "rm"}},
-		{[]string{"image", "ls", "-q", "--filter", "label=lumi.check"}, []string{"image", "rm", "-f"}},
+		{[]string{"ps", "-aq", "--filter", "label=" + labLabel}, []string{"rm", "-fv"}},
+		{[]string{"network", "ls", "-q", "--filter", "label=" + labLabel}, []string{"network", "rm"}},
+		{[]string{"image", "ls", "-q", "--filter", "label=" + labLabel}, []string{"image", "rm", "-f"}},
 		{[]string{"image", "ls", "-q", labSandbox}, []string{"image", "rm", "-f"}},
 	} {
 		ids, _ := command("docker", left.list...)
@@ -91,122 +184,6 @@ func stopLab() error {
 			command("docker", append(left.remove, id)...)
 		}
 	}
+	command("docker", "network", "rm", labNetwork)
 	return nil
-}
-
-const copySources = "set -e; tar -C /src --exclude=./.git --exclude=./apps --exclude=node_modules -cf - . | tar -C /work -xf -; set +e\n"
-
-func inContainer(mounts []string, script string) *exec.Cmd {
-	root, _ := os.Getwd()
-	args := []string{
-		"run", "--rm", "--init", "--network", labNetwork,
-		"-v", root + ":/src:ro",
-		"-v", "lumi-check-build:/root/.cache/go-build",
-		"-v", "lumi-check-modules:/go/pkg/mod",
-		"-v", "//var/run/docker.sock:/var/run/docker.sock",
-		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
-		"-e", "LUMI_TEST_SANDBOX_IMAGE=" + sandboxImage(),
-		"-e", "GOFLAGS=-buildvcs=false",
-		"--tmpfs", "/work:exec",
-		"-w", "/work",
-	}
-	for _, m := range mounts {
-		args = append(args, "-v", m)
-	}
-	return exec.Command("docker", append(args, goImage(), "bash", "-c", copySources+script)...)
-}
-
-type event struct {
-	Action, Package, Test, Output string
-	ImportPath                    string
-}
-
-func testArgs(args []string) ([]string, string) {
-	var pkgs []string
-	name := ""
-	for i := 0; i < len(args); i++ {
-		if args[i] == "-run" && i+1 < len(args) {
-			i++
-			name = args[i]
-			continue
-		}
-		pkgs = append(pkgs, args[i])
-	}
-	if len(pkgs) == 0 {
-		pkgs = packages
-	}
-	return pkgs, name
-}
-
-func runTests(pkgs []string, name string) error {
-	if err := startLab(); err != nil {
-		return err
-	}
-	script := "go test -race -json -timeout 10m"
-	if name != "" {
-		script += " -count=1 -run '" + strings.ReplaceAll(name, "'", "") + "'"
-	}
-	cmd := inContainer(nil, script+" "+strings.Join(pkgs, " "))
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	output := map[string]*strings.Builder{}
-	var order, bad []string
-	passed := 0
-	scan := bufio.NewScanner(stdout)
-	scan.Buffer(nil, 16<<20)
-	for scan.Scan() {
-		var e event
-		if json.Unmarshal(scan.Bytes(), &e) != nil {
-			stderr.Write(append(scan.Bytes(), '\n'))
-			continue
-		}
-		key := e.Package + e.ImportPath + " " + e.Test
-		if output[key] == nil {
-			output[key] = &strings.Builder{}
-		}
-		switch e.Action {
-		case "output", "build-output":
-			output[key].WriteString(e.Output)
-		case "pass":
-			if e.Test != "" {
-				passed++
-			}
-		case "fail", "build-fail":
-			order = append(order, key)
-		case "skip":
-			if e.Test != "" && !strings.HasPrefix(e.Test, "TestBaseline") {
-				bad = append(bad, key+" was skipped; a skipped test proves nothing\n"+tail(output[key].String(), 5))
-			}
-		}
-	}
-	waitErr := cmd.Wait()
-	for _, key := range order {
-		if text := tail(output[key].String(), 60); text != "" {
-			bad = append(bad, "--- "+key+"\n"+text)
-		}
-	}
-	if waitErr != nil && len(bad) == 0 {
-		bad = append(bad, tail(stderr.String(), 60))
-	}
-	if len(bad) > 0 {
-		bad = append(bad, "run one test again: go run ./cmd/check test ./internal/run -run TestName")
-		return errors.New(strings.Join(bad, "\n"))
-	}
-	fmt.Printf("     %d tests\n", passed)
-	return nil
-}
-
-func tail(s string, lines int) string {
-	list := strings.Split(strings.TrimSpace(s), "\n")
-	if len(list) > lines {
-		list = append([]string{fmt.Sprintf("… %d lines before", len(list)-lines)}, list[len(list)-lines:]...)
-	}
-	return strings.TrimSpace(strings.Join(list, "\n"))
 }

@@ -3,6 +3,8 @@ package dbtest
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -69,11 +71,19 @@ func named(server, name string) string {
 }
 
 func prepare(ctx context.Context, admin *pgx.Conn, server string) (string, error) {
-	print, err := db.Fingerprint()
+	files, err := db.Migrations.ReadDir("migrations")
 	if err != nil {
 		return "", err
 	}
-	name := "template_" + print
+	all := sha256.New()
+	for _, f := range files {
+		sql, err := db.Migrations.ReadFile("migrations/" + f.Name())
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(all, "%s\n%s\n", f.Name(), sql)
+	}
+	name := "template_" + hex.EncodeToString(all.Sum(nil))[:16]
 	if _, err := admin.Exec(ctx, "select pg_advisory_lock(7)"); err != nil {
 		return "", err
 	}
