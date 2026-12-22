@@ -97,7 +97,7 @@ func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 		err = j.request(ctx)
 	}
 	if err != nil {
-		return Published{}, fmt.Errorf("the commit %s is on the branch %s of %s at GitLab, but its merge request is not up to date: %w", j.mark.commit[:12], j.branch, j.to.PathWithNamespace, err)
+		return Published{}, fmt.Errorf("the commit %s is on the branch %s of %s at GitLab, but the work on its merge request did not finish: %w", j.mark.commit[:12], j.branch, j.to.PathWithNamespace, err)
 	}
 	p.Log.Info("published", "run", o.Run, "project", j.to.PathWithNamespace, "merge_request", j.mr.IID, "commit", j.mark.commit)
 	return Published{Project: j.to.PathWithNamespace, Branch: j.branch, Commit: j.mark.commit, Number: j.mr.IID, URL: j.mr.WebURL,
@@ -325,15 +325,26 @@ func (j *job) request(ctx context.Context) error {
 	}
 	var last error
 	for try := 0; ; try++ {
+		if err := j.admit(ctx); err != nil {
+			return j.ended(ctx, err)
+		}
+		found, err := j.at.find(ctx, j.to, j.mr.IID, j.branch)
+		if err != nil && last == nil {
+			return j.ended(ctx, err)
+		}
+		if err != nil {
+			return j.failed(ctx, "the update of "+j.mr.name()+" took effect", fmt.Errorf("%w; %w", last, err))
+		}
+		j.mr = found
+		if err := j.standing(ctx); err != nil {
+			return j.ended(ctx, err)
+		}
 		change, needed := j.change(section)
 		if !needed {
 			return j.done(ctx)
 		}
 		if try == mostUpdates {
 			return j.failed(ctx, "the update of "+j.mr.name()+" took effect", last)
-		}
-		if err := j.admit(ctx); err != nil {
-			return j.ended(ctx, err)
 		}
 		got, err := j.writer().Update(context.WithoutCancel(ctx), j.to.ID, j.mr.IID, change)
 		if err == nil {
@@ -347,14 +358,6 @@ func (j *job) request(ctx context.Context) error {
 			return j.failed(ctx, "", err)
 		}
 		last = err
-		found, err := j.at.find(ctx, j.to, j.mr.IID, j.branch)
-		if err != nil {
-			return j.failed(ctx, "the update of "+j.mr.name()+" took effect", fmt.Errorf("%w; %w", last, err))
-		}
-		j.mr = found
-		if err := j.standing(ctx); err != nil {
-			return j.ended(ctx, err)
-		}
 	}
 }
 

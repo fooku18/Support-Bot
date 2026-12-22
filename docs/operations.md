@@ -134,6 +134,7 @@ Docker build an image from the sandbox's that contains it.
 | `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `CODING_WORKSPACE_TTL_DAYS` | Gone; the limits are in the spec |
 | `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `SANDBOX_RUNC_COMPAT` | Gone; `SANDBOX_NETWORK` makes a sandbox for each thread |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
+| `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
 | `NATIVE_CODING_STORE` and its volume | Gone; the work is in the database |
 
 The old pods and claims are not taken over. Delete them once the old version is off.
@@ -155,6 +156,14 @@ on which a credential expires: the bot cannot see it coming.
 Enter the host and an access token with the scope `read_api`. The bot reads every
 project the token reaches. A personal token dies with the account of its owner; the
 token of a group or a project does not.
+
+To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
+which includes pushing, and the role Developer in each project that may be changed. The
+bot pushes only branches that begin with `support-agent/` and never merges, but only the
+token and the protection of your branches make sure of that. Commits carry the name and
+the commit address of its user. Without these rights the bot still answers from GitLab,
+and says what is missing before it plans a change. Whether somebody edited a merge
+request in the moment the bot updates it can be seen from GitLab 19.7 on.
 
 The server needs HTTPS to the host, on port 443.
 

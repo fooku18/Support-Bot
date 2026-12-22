@@ -14,7 +14,7 @@ below. The bot works on that one only and never merges it.
 
 ## The description
 - **PUB-7** The bot writes one marked section of the description. What a person writes around it stays, and so does a title a person changed. Nothing the model writes can end the section early or start another one, and a line such as `/merge` in it is text and no command to GitLab. If somebody doubled or broke the markers, nothing is updated and the model reads why.
-- **PUB-8** If a person saves the merge request while it is being updated, their text is not lost: GitLab refuses the update, and the bot reads and writes once more. This needs GitLab 19.7.
+- **PUB-8** If a person saves the merge request while it is being updated, their text is not lost. The bot reads the merge request right before it writes. For a save in between, GitLab refuses the update, and the bot reads and writes once more. An older GitLab than 19.7 has no such check, so there a save in that moment is lost.
 - **PUB-9** The section says what changed and why, shows up to four pictures and videos from the sandbox under their captions, and names the run, the commit and the tree. A picture that GitLab does not take is left out, and the model reads why.
 - **PUB-10** **How I verified** lists every check the thread ran on the project with its last result, and, if it also ran before the change, the result from then. It says when files were changed after the check, and when a check ran only before the change. A check that the plan names and nobody ran is listed as not run. Failures come first.
 - **PUB-11** **Changes beyond the plan** lists each changed file that no confirmed plan of the thread names, and each file the plan names that was not changed, with the reason the model gives or "no reason given". Lockfiles, minified files and source maps do not count.
@@ -55,6 +55,8 @@ below. The bot works on that one only and never merges it.
 - A journal of the steps of a publication, with an uncertain state that only an operator could end. GitLab knows what arrived. The bot asks there and goes on.
 - Refusing every later publication in a thread after an uncertain one, for the same reason.
 - "Verified publication" below the answer. The answer names the merge request.
+- `close the MR` and `close it` as controls that work without the model. A mention that asks for it gets the same (PUB-23).
+- Removing the sandbox as soon as every merge request of the thread is merged or closed. It goes an hour after its last use anyway (SBX-25), and earlier when another thread needs the place.
 - Labels **Before** and **After** set by the server. The caption is the model's.
 - The invisible publication ID in the description. It connected the description with the journal.
 - Opening the merge request as a draft that the pipeline watch marks as ready (`CODING_MR_DRAFT`), and asking reviewers then. This belongs to [the pipeline watch](pipeline-watch.md), because without it nobody would end the draft.

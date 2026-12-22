@@ -229,7 +229,7 @@ func TestEachWriteAsksAgain(t *testing.T) {
 				if got := s.writes(); len(got) > 0 {
 					t.Errorf("GitLab got %v", got)
 				}
-				if pushed && !strings.Contains(out.Text, "is on the branch "+s.branch()+" of group/app at GitLab, but its merge request is not up to date") {
+				if pushed && !strings.Contains(out.Text, "is on the branch "+s.branch()+" of group/app at GitLab, but the work on its merge request did not finish") {
 					t.Errorf("the model reads %q", out.Text)
 				}
 			})
@@ -296,6 +296,40 @@ func TestTheTextOfAPersonStays(t *testing.T) {
 	s.stopped(nil, "are broken or doubled")
 	if s.described() != broken {
 		t.Error("a broken description was changed")
+	}
+}
+
+func TestTheTextIsReadRightBeforeItIsWritten(t *testing.T) {
+	spec.Covers(t, "PUB-8", "PUB-17")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.publish(nil)
+	during := func(edit object) {
+		once := sync.OnceFunc(func() { s.hub.Edit(s.app, 1, edit) })
+		s.forge.git.SetLost(func(done bool) bool {
+			once()
+			return false
+		})
+	}
+	updates := func() (n int) {
+		for _, w := range s.writes() {
+			if strings.HasPrefix(w, "PUT") {
+				n++
+			}
+		}
+		return n
+	}
+	s.write("a.txt", "changed again\n")
+	during(object{"description": "Mine. " + s.described()})
+	s.publish(object{"description": "Second."})
+	if text := s.described(); !strings.HasPrefix(text, "Mine. <!--") || !strings.Contains(text, "Second.") || updates() != 1 {
+		t.Errorf("%d updates, and the merge request says %s", updates(), text)
+	}
+	s.write("a.txt", "changed once more\n")
+	during(object{"state": "merged"})
+	s.refused("publish", change(nil), "is merged. A further change needs a new thread")
+	if updates() != 1 {
+		t.Error("a merged merge request was updated")
 	}
 }
 
@@ -468,7 +502,7 @@ func TestWhatAPersonChangedStopsIt(t *testing.T) {
 			}
 			return nil
 		})
-		s.refused("publish", change(nil), "is on the branch "+s.branch()+" of group/app at GitLab, but its merge request is not up to date: GitLab refused it (HTTP 422): Title is not in the form the project wants")
+		s.refused("publish", change(nil), "is on the branch "+s.branch()+" of group/app at GitLab, but the work on its merge request did not finish: GitLab refused it (HTTP 422): Title is not in the form the project wants")
 		s.hub.SetFault(nil)
 		s.publish(nil)
 		if n := len(s.commits()); n != 1 {
