@@ -57,7 +57,7 @@
     "break": "the run waits until its reaction is set",
     "file": "internal/progress/board.go",
     "old": "\tb.group.Wake(r.ID)\n",
-    "new": "\tb.group.Wake(r.ID)\n\tb.guard.Mark(context.Background(), r.Subject(), hourglass, true)\n"
+    "new": "\tb.group.Wake(r.ID)\n\tctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)\n\tdefer cancel()\n\tb.guard.Mark(ctx, r.Subject(), hourglass, true)\n"
   },
   "SLK-11": {
     "break": "a reaction needs no access",

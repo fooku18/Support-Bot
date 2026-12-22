@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/llm"
 	"lumi/internal/render"
@@ -144,6 +145,13 @@ func TestALongAnswerIsAFileAndItsBeginning(t *testing.T) {
 	b.longOne(s, true)
 	if raw := string(b.Own(s.Thread)[1].Metadata); !strings.Contains(raw, `"file_id":"F`) {
 		t.Fatalf("metadata %s", raw)
+	}
+	next := b.Ask(rig.Requester, s.Thread, "and then?")
+	e.Wake(b.accept(next, "and then?"))
+	b.ended(next)
+	requests := b.model.seen()
+	if known := requests[1].Messages[1].Blocks[0].Text; known != longAnswer() {
+		t.Fatalf("the next request knows %d characters of the answer", len(known))
 	}
 }
 

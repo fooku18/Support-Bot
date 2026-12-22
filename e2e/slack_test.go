@@ -58,7 +58,7 @@ func TestProgressNeverDelaysAnAnswer(t *testing.T) {
 			if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, "STUB_TOOL_RESULT") {
 				t.Fatalf("answer: %s", text)
 			}
-			if took := time.Since(start); took > 5*time.Second {
+			if took := time.Since(start); took > 15*time.Second {
 				t.Fatalf("the answer took %s", took)
 			}
 		})

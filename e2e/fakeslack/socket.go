@@ -65,7 +65,12 @@ func (s *Slack) Socket() http.Handler {
 		h.write(ctx, conn, reply{"type": "hello", "num_connections": 1, "connection_info": reply{"app_id": AppID}, "debug_info": reply{"host": "e2e", "approximate_connection_time": 3600}})
 		h.mu.Lock()
 		h.conns[conn] = ctx
-		pending := slices.Clone(h.envelopes)
+		var pending []*envelope
+		for _, e := range h.envelopes {
+			if !e.acked && (e.kind == "events_api" || !e.written) {
+				pending = append(pending, e)
+			}
+		}
 		h.mu.Unlock()
 		defer func() {
 			h.mu.Lock()
@@ -73,9 +78,7 @@ func (s *Slack) Socket() http.Handler {
 			h.mu.Unlock()
 		}()
 		for _, e := range pending {
-			if !e.acked {
-				h.deliver(e)
-			}
+			h.deliver(e)
 		}
 		for {
 			_, data, err := conn.Read(ctx)

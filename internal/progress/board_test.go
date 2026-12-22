@@ -218,13 +218,12 @@ func TestChecklist(t *testing.T) {
 	s := newStage(t, rig.Requester)
 	s.board.Working(t.Context(), s.run)
 	s.shows("Thinking…")
-	start := time.Now()
 	if r := s.steps(twoSteps); r.Error || r.Text != "Checklist updated." {
 		t.Fatalf("%+v", r)
 	}
 	s.shows("*Working* · 0/2 done")
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("the first checklist took %s", took)
+	if gap := s.Slack.Calls("chat.update")[0].At.Sub(s.Slack.Calls("chat.postMessage")[0].At); gap >= 3*time.Second {
+		t.Fatalf("the first checklist came %s after the status message", gap)
 	}
 	s.shows("▸ *Inspect logs*\n○ Check the release")
 	s.steps(`{"steps":[{"title":"Inspect logs","status":"done"},{"title":"Check the release","status":"failed"}]}`)

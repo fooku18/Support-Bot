@@ -81,7 +81,7 @@
     "break": "a run without text posts an empty answer",
     "file": "internal/run/engine.go",
     "old": "case last.stop != llm.StopEnd || strings.TrimSpace(text) == \"\":",
-    "new": "case last.stop != llm.StopEnd:"
+    "new": "case last.stop != llm.StopEnd || strings.TrimSpace(text) == \"never\":"
   },
   "RUN-15": {
     "break": "cut off text counts as the answer",

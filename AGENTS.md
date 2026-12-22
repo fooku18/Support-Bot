@@ -42,7 +42,7 @@ not change it; port from it or drop it.
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
-| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process; `e2e/scenarios` holds conversations that pass on the TypeScript version, `ready` in `e2e/scenarios_test.go` names those that pass |
 
 # How to
 
@@ -52,8 +52,8 @@ applies the edit to a copy and insists that the requirement's test fails.
 
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something
-outside; `Public: true` only when neither its input nor its output can hold
-private data. Return `tool.NotDone` when a write certainly did not happen. Add it
+outside; `Public: true` only when it cannot bring private data into the
+conversation. Return `tool.NotDone` when a write certainly did not happen. Add it
 to `tools` in `internal/app/tools.go`.
 
 **Add an integration.** A package under `internal/integrations` that takes its
