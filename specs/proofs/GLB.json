@@ -13,15 +13,15 @@
   },
   "GLB-3": {
     "break": "a redirect to another host is followed, with the token",
-    "file": "internal/gitlabapi/client.go",
-    "old": "strings.EqualFold(u.Host, host)",
-    "new": "u.Host != \"\""
+    "file": "internal/rest/rest.go",
+    "old": "strings.EqualFold(target.Host, base.Host)",
+    "new": "target.Host != \"\""
   },
   "GLB-4": {
     "break": "a value goes into the address as it is",
     "file": "internal/gitlabapi/client.go",
-    "old": "parts[i] = strings.ReplaceAll(url.QueryEscape(p), \"+\", \"%20\")",
-    "new": "parts[i] = strings.ReplaceAll(p, \"/\", \"%2F\")"
+    "old": "strings.ReplaceAll(url.QueryEscape(p), \"+\", \"%20\")",
+    "new": "strings.ReplaceAll(p, \"/\", \"%2F\")"
   },
   "GLB-5": {
     "break": "the jobs of a pipeline are read from a wrong address",
@@ -103,15 +103,15 @@
   },
   "GLB-18": {
     "break": "a rate limit of one second ends the read",
-    "file": "internal/gitlabapi/client.go",
-    "old": "failure.Wait > longestWait {",
-    "new": "failure.Wait > 0 {"
+    "file": "internal/rest/rest.go",
+    "old": "d > longestWait ||",
+    "new": "d > 0 ||"
   },
   "GLB-19": {
     "break": "what arrived before the connection broke counts as the answer",
-    "file": "internal/gitlabapi/client.go",
-    "old": "body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))\n\tif err != nil {",
-    "new": "body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))\n\tif err != nil && len(body) == 0 {"
+    "file": "internal/rest/rest.go",
+    "old": "err = a.lost(err)",
+    "new": "err = io.EOF"
   },
   "GLB-20": {
     "break": "a list may be longer than a result",

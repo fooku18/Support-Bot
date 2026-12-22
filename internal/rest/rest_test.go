@@ -57,6 +57,9 @@ func TestTheCredentialStaysInTheAPI(t *testing.T) {
 	if want := "tracker.example.com/api/v1/moved synthetic"; len(seen) != 2 || seen[1] != want {
 		t.Errorf("the service saw %q", seen)
 	}
+	if err := service(web).Get(t.Context(), to("https://Tracker.Example.com/api/v1/moved"), nil, &answer); err != nil {
+		t.Errorf("a redirect to the same host in other letters was not followed: %v", err)
+	}
 	for _, target := range []string{"https://evil.example.com/api/v1/x", "/other", "/api/v1/../v2/x", "http://tracker.example.com/api/v1/x", "https://tracker.example.com:444/api/v1/x"} {
 		seen = nil
 		err := service(web).Get(t.Context(), to(target), nil, &answer)
@@ -163,6 +166,7 @@ func TestAnErrorSaysWhatHappened(t *testing.T) {
 		{422, `{"message":{"title":["is missing","is short"],"base":"no"}}`, "Tracker refused the request (422). It says: base: no title: is missing is short"},
 		{401, `{"message":"Unauthorized; scope does not match"}`, "Tracker does not accept the credential of this connection (401). It says: Unauthorized; scope does not match"},
 		{400, `{"success":false,"errors":[{"code":7003,"message":"Could not route to /x"}]}`, "Tracker refused the request (400). It says: Could not route to /x"},
+		{403, `{"error":"insufficient_scope","error_description":"The request requires more","scope":"read"}`, "Tracker does not allow this to the account of this connection (403). It says: insufficient_scope: The request requires more"},
 		{403, `<html>secret page</html>`, "Tracker does not allow this to the account of this connection (403)."},
 		{404, ``, "Tracker has no such thing, or does not show it to the account of this connection (404)."},
 		{503, `{"error":"` + strings.Repeat("long ", 100) + `"}`, "Tracker has a problem of its own; try again later (503). It says: " + strings.TrimSpace(strings.Repeat("long ", 100))[:299] + "…"},
@@ -211,6 +215,57 @@ func TestARequestIsBounded(t *testing.T) {
 	})
 }
 
+func TestAnAnswerIsReadAsAStream(t *testing.T) {
+	spec.Covers(t, "SVC-8")
+	refusals := 1
+	web := &http.Client{Transport: inMemory(func(r *http.Request) (int, http.Header, string) {
+		if refusals--; refusals >= 0 {
+			return 429, http.Header{"Retry-After": {"0"}}, ""
+		}
+		if r.URL.Path == "/api/v1/none" {
+			return 404, nil, `{"message":"no such log"}`
+		}
+		return 200, http.Header{"Content-Type": {"text/plain"}}, strings.Repeat("line\n", 1_000_000)
+	})}
+	res, err := service(web).Open(t.Context(), rest.Request{Path: "/log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if n, err := io.Copy(io.Discard, res.Body); n != 5_000_000 || err != nil || res.Header.Get("Content-Type") != "text/plain" {
+		t.Errorf("read %d bytes of %v: %v", n, res.Header, err)
+	}
+	if _, err := service(web).Open(t.Context(), rest.Request{Path: "/none"}); rest.Status(err) != 404 || !strings.HasSuffix(said(err), "It says: no such log") {
+		t.Errorf("a refusal reads %q", said(err))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		web := &http.Client{Transport: stalling{}}
+		res, err := service(web).Open(t.Context(), rest.Request{Path: "/log"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if got, err := io.ReadAll(res.Body); string(got) != "begun" || said(err) != "Tracker did not answer within 30s" || time.Since(start) != 30*time.Second {
+			t.Errorf("a stream that stalls: %q, %v after %s", got, err, time.Since(start))
+		}
+	})
+}
+
+type stalling struct{}
+
+func (stalling) RoundTrip(r *http.Request) (*http.Response, error) {
+	ended := readerFunc(func([]byte) (int, error) {
+		<-r.Context().Done()
+		return 0, r.Context().Err()
+	})
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(io.MultiReader(strings.NewReader("begun"), ended)), Request: r}, nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 func TestABodyIsSentAsJSON(t *testing.T) {
 	var got, kind string
 	web := &http.Client{Transport: inMemory(func(r *http.Request) (int, http.Header, string) {
@@ -230,5 +285,19 @@ func TestAnAnswerWithoutContentIsAnError(t *testing.T) {
 	web := &http.Client{Transport: inMemory(func(*http.Request) (int, http.Header, string) { return 200, nil, " null\n" })}
 	if err := service(web).Get(t.Context(), "/x", nil, new([]string)); said(err) != "Tracker gave an answer without content, so nothing is known" {
 		t.Errorf("null reads %q", said(err))
+	}
+	for _, status := range []int{202, 204} {
+		web := &http.Client{Transport: inMemory(func(*http.Request) (int, http.Header, string) { return status, nil, "[]" })}
+		err := service(web).Get(t.Context(), "/x", nil, new([]string))
+		if _, unclear := errors.AsType[*rest.Unclear](err); !unclear {
+			t.Errorf("a read answered with status %d: %v", status, err)
+		}
+	}
+	short := fakehost.New(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "5000")
+		io.WriteString(w, `[]`)
+	}))
+	if err := service(short).Get(t.Context(), "/x", nil, new([]string)); said(err) != "Tracker closed the connection before its answer was complete: unexpected EOF" {
+		t.Errorf("an answer that breaks off reads %q", said(err))
 	}
 }

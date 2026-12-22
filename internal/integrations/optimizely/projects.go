@@ -13,7 +13,6 @@ import (
 	"unicode"
 
 	"lumi/internal/rest"
-	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -34,46 +33,35 @@ type project struct {
 
 type memory struct {
 	mu    sync.Mutex
-	known map[string]snapshot
+	known []project
 }
 
-type snapshot struct {
-	version  int
-	projects []project
-}
-
-func (m *memory) last(c settings.Connection) []project {
+func (m *memory) held() []project {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s := m.known[c.ID]; s.version == c.Version {
-		return s.projects
-	}
-	return nil
+	return m.known
 }
 
-func (m *memory) look(ctx context.Context, c settings.Connection, api client) ([]project, error) {
-	projects, err := api.projects(ctx)
+func (d desk) refresh(ctx context.Context) ([]project, error) {
+	projects, err := d.projects(ctx)
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.known == nil {
-		m.known = map[string]snapshot{}
-	}
-	m.known[c.ID] = snapshot{c.Version, projects}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.known = projects
 	return projects, nil
 }
 
-func (m *memory) of(ctx context.Context, c settings.Connection, api client) ([]project, error) {
-	if known := m.last(c); known != nil {
-		return known, nil
+func (d desk) own(ctx context.Context) ([]project, error) {
+	if held := d.held(); held != nil {
+		return held, nil
 	}
-	return m.look(ctx, c, api)
+	return d.refresh(ctx)
 }
 
-func (m *memory) check(ctx context.Context, c settings.Connection, api client) error {
-	projects, err := m.look(ctx, c, api)
+func (d desk) probe(ctx context.Context) error {
+	projects, err := d.refresh(ctx)
 	if status := rest.Status(err); status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return tool.Refused("%s", err)
 	}
