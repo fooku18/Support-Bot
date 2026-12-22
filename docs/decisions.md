@@ -51,11 +51,11 @@ review comments, drafts, the web lookup policy's log mode.
 | Module | Why not the standard library |
 | --- | --- |
 | `jackc/pgx` | PostgreSQL driver |
-| `coder/websocket` | Socket Mode, and Chromium's DevTools in the sandbox |
+| `coder/websocket` | Socket Mode |
 | `tetratelabs/wazero` | WebAssembly for Code Mode |
 | `evanw/esbuild` | removes types from Code Mode scripts |
 | `modernc.org/sqlite` | reads the old settings file, import only |
-| `go.yaml.in/yaml` | Kubernetes templates and Compose files |
+| `go.yaml.in/yaml` | Kubernetes templates |
 
 Tools of the gate: `staticcheck`, `govulncheck`.
 
@@ -95,3 +95,54 @@ is stored. `internal/pdf` reads only the page tree, never content, and bounds
 what it unpacks. A PDF library would add text, fonts and pictures, all of it
 code that parses files from strangers. What the reader gets wrong is caught when
 the provider refuses the request (FIL-18).
+
+## D20: A sandbox can be thrown away
+
+The TypeScript version kept the disk of an idle sandbox for two days, compared a
+second copy of every checkout after each command and repaired Docker's store after a
+bad stop. Most of its code and its worst waits came from that. Now a sandbox has no
+state that matters: the changes are stored after every run (D5), and the next sandbox
+begins with them. Lost with it: images, containers, installed dependencies and
+git-ignored files. Downloaded packages are kept apart for the next sandbox of the same
+project, so an install runs again but downloads little. A cache is shared only between
+channels that may read every project it was used for, because its content is written by
+those projects' code.
+
+## D21: Secrets in files are shown as markers
+
+A model that reads `[redacted]` and edits the file writes `[redacted]` into it. A model
+that reads the secret has it. So a file is shown with `[secret-…]` in place of each
+secret, ten hex digits of a keyed hash of it: the same secret has the same marker
+everywhere, which also shows that two files hold the same one. An edit works on the
+text the model saw, and the server puts the secrets back before it writes. The markers
+of a thread are kept in memory and found again by reading the file. A marker nobody
+knows is refused, and so are a command with a marker and a new `[redacted]`.
+
+A command can still print a secret in a form nobody recognizes, encoded for example.
+That is why no credential of the operator is in a sandbox at all: what can leak is what
+the repository holds, to people who can read the repository.
+
+## D22: Two runtimes, chosen by what is configured
+
+Sandboxes are pods when `SANDBOX_POD_TEMPLATE` is set and Docker containers when
+`SANDBOX_NETWORK` is. The template is the operator's, because storage, nodes and the
+runtime class are theirs; the server refuses one that would open the host. It speaks
+the API directly, four calls on two kinds of objects.
+
+Docker is for development. Hostile code there faces the kernel of the machine, and the
+server needs the Docker socket. Docker inside the sandbox needs `SYS_ADMIN` under both,
+which gVisor contains and runc does not.
+
+The daemon listens on port 17080, not on 8080 as before, because every service of a
+repository shares the network of the sandbox and 8080 is what many of them want.
+
+## D23: The browser is driven from Go
+
+A screenshot and a video take a dozen DevTools messages over a pipe, so the daemon sends
+them itself. The image still has Playwright's Chromium and `playwright-core`, for
+scripts of the model that click through a page.
+
+The image has what most repositories expect: Git, Docker with Compose and Buildx, Node
+with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything
+else runs from its own image with `docker run`. There is no SSH client, because port 22
+is closed and a clone over SSH should fail at once.

@@ -27,14 +27,19 @@ const (
 	unstored  = "its changes could not be stored for a day"
 )
 
+func Installation(ctx context.Context, d *db.DB) (id string, err error) {
+	err = d.QueryRow(ctx, "select id from installation").Scan(&id)
+	return id, err
+}
+
 func (one *session) make(ctx context.Context, r tool.Request, project string) error {
-	var installation string
-	if err := one.DB.QueryRow(ctx, "select id from installation").Scan(&installation); err != nil {
+	installation, err := Installation(ctx, one.DB)
+	if err != nil {
 		return err
 	}
 	name := "lumi-" + installation + "-" + strings.ToLower(rand.Text()[:10])
 	one.making.Lock()
-	err := one.reserve(ctx, r, name, project)
+	err = one.reserve(ctx, r, name, project)
 	one.making.Unlock()
 	if err != nil {
 		return err

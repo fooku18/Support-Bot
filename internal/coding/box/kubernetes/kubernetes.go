@@ -53,12 +53,16 @@ func New(env func(string) string, account, installation, image, proxy string, t 
 	if !roots.AppendCertsFromPEM(ca) {
 		return nil, errors.New("ca.crt of the service account holds no certificate")
 	}
-	namespace, err := os.ReadFile(filepath.Join(account, "namespace"))
-	if err != nil {
-		return nil, fmt.Errorf("SANDBOX_POD_TEMPLATE needs the service account of the server: %w", err)
+	namespace, _ := at(t.pod, "metadata")["namespace"].(string)
+	if namespace == "" {
+		own, err := os.ReadFile(filepath.Join(account, "namespace"))
+		if err != nil {
+			return nil, fmt.Errorf("SANDBOX_POD_TEMPLATE needs the service account of the server: %w", err)
+		}
+		namespace = strings.TrimSpace(string(own))
 	}
 	return &Runtime{
-		Installation: installation, Image: image, Proxy: proxy, Template: t, base: "https://" + net.JoinHostPort(host, port), account: account, namespace: strings.TrimSpace(string(namespace)),
+		Installation: installation, Image: image, Proxy: proxy, Template: t, base: "https://" + net.JoinHostPort(host, port), account: account, namespace: namespace,
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, IdleConnTimeout: time.Minute}},
 	}, nil
 }

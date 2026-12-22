@@ -257,7 +257,14 @@ func TestTheModelSeesAPage(t *testing.T) {
 	b.project("group/site", map[string]string{"index.html": `<body style="margin:0;background:#00ff00"><script>
 console.error("the cart is", "empty"); fetch("/missing");
 setInterval(() => document.body.style.background = document.body.style.background == "red" ? "blue" : "red", 200);
-setTimeout(() => { throw new Error("late") }, 0)</script>`})
+setTimeout(() => { throw new Error("late") }, 0)</script>`, "steps.js": `(async () => {
+const browser = await require("/app/node_modules/playwright-core").chromium.launch()
+const context = await browser.newContext({ recordVideo: { dir: "videos" } }), page = await context.newPage()
+await page.goto("http://localhost:3000/")
+await context.close()
+console.log("filmed", require("fs").statSync(await page.video().path()).size > 1000)
+await browser.close()
+})()`})
 	b.use("clone_repository", object{"project": "group/site"})
 	b.use("start_process", object{"command": "python3 -m http.server 3000"})
 	b.use("wait_for_port", object{"port": 3000})
@@ -274,6 +281,7 @@ setTimeout(() => { throw new Error("late") }, 0)</script>`})
 	if r, g, bl, _ := picture.At(320, 240).RGBA(); max(r, g, bl) != 0xffff || min(r, g, bl) != 0 {
 		t.Errorf("the page has the colour %x %x %x", r, g, bl)
 	}
+	b.contains(b.sh("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node steps.js"), "filmed true")
 	b.refused("screenshot", object{"url": "http://localhost:3999/"}, "ERR_CONNECTION_REFUSED")
 	b.refused("screenshot", object{"url": "file:///etc/passwd"}, "http or https")
 	video := b.use("record_video", object{"url": "http://localhost:3000/", "seconds": 2, "width": 641, "height": 480})

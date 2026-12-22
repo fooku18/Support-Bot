@@ -95,6 +95,14 @@ func TestASandboxIsAPodFromTheTemplate(t *testing.T) {
 	}
 }
 
+func TestSandboxesMayHaveANamespaceOfTheirOwn(t *testing.T) {
+	spec.Covers(t, "SBX-32")
+	c, r := open(t, strings.Replace(template, "  generateName: x-", "  namespace: apart", 1))
+	if err := r.Create(t.Context(), box.Spec{Name: "a", Key: "key"}); err == nil || !strings.Contains(err.Error(), "/namespaces/apart/pods") || c.Object("pods", "a") != nil {
+		t.Errorf("the pod goes elsewhere: %v", err)
+	}
+}
+
 func TestWhatThePodSaysAboutItself(t *testing.T) {
 	spec.Covers(t, "SBX-32", "SBX-33")
 	c, r := open(t, template)

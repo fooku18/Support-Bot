@@ -31,13 +31,13 @@ enforces it from [boundaries.json](boundaries.json).
 | --- | --- | --- |
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 7 | `coding` | plans, sandboxes, publication |
+| 7 | `coding/...` | plans, sandboxes, publication |
 | 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, the models and the page reader |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `llm`, `pagereader`, `sandbox/...` | database, stored settings, usage records and prices, clients of Slack, the models and the page reader, the daemon in the sandbox and its client |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, ... | helpers without state |
 
 ## The four gates
@@ -210,11 +210,65 @@ same for every route:
 
 ## Coding
 
-The server clones a project with its own credential and hands the sandbox a Git
-bundle. The sandbox hands back a bundle of its changes. The server checks the
-tree, commits it as its own and pushes with a lease. After every run the
-sandbox's changes are also kept as a bundle in the database, so a sandbox can be
-deleted at any time. The sandbox never sees a credential.
+A thread that works on code gets a sandbox: a container with checkouts, a shell,
+Docker and a browser. What is in it can be lost at any time. What counts is in the
+database, and no credential ever goes in.
+
+```mermaid
+flowchart LR
+    GitLab -->|clone, with the credential| Depot[coding/depot, scratch]
+    Depot -->|bundle| Sandbox[lumi sandbox]
+    Sandbox -->|bundle of the changes| Depot
+    Depot -->|checked| DB[(checkouts.bundle)]
+    DB -->|restored| Sandbox
+```
+
+| Package | Owns |
+| --- | --- |
+| `coding` | the tools, the life of a sandbox, secrets in files, stored work |
+| `coding/depot` | clones, bundles, and the check of what a sandbox hands back |
+| `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
+| `sandbox` | the messages between server and sandbox, and the client |
+| `sandbox/daemon` | the other end: commands, files, search, Git, dockerd, Chromium |
+| `sandbox/shim` | `docker` and `docker compose` in the sandbox, which put every container on its network |
+
+- **The daemon** is `lumi sandbox`. It answers calls on port 17080 and starts
+  nothing by itself. Every call that changes something carries the ID of the tool
+  call, and the daemon keeps the outcome, so a server that lost the answer or was
+  restarted asks again and gets it.
+- **Commands** are started and then followed with long polls. The name of the last
+  one is stored before it starts. After a restart the same call finds it running or
+  finished; if the sandbox is gone, the model reads that nobody knows what the
+  command did, and it is not started again.
+- **Life.** `sandboxes` has a row for each thread. The name is stored before the
+  container is made, so whatever a runtime lists beyond that is an orphan. Each tool
+  call goes through `Service.open`: may the channel still read the projects, is the
+  sandbox there, and if not, a new one with the stored work. One lock for each thread
+  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
+- **Secrets in files** go through `session.mask` on the way to the model and
+  `session.unmask` on the way back (D21). A tool that shows output of the sandbox
+  must use them.
+- **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
+  tool that changes the sandbox and nothing outside. It is not an effect, because the
+  daemon knows the call, and it is left out where a run may only read.
+
+**What is still missing** is a plan, its confirmation and the merge request. Their
+place is prepared:
+
+| For | Use |
+| --- | --- |
+| deciding whether a run works on code | `codingStage` in `internal/app/coding.go` returns `Nothing`, `Reading` (clone and read, before a plan is confirmed) or `Changing`. It is asked before each step, and it also sets the steps and time of the run |
+| finding a project with the channel's access | `findProject` next to it: ID, path, clone address, default branch and a login that is asked for at each use. `coding.ErrUnreadable` closes the sandbox to the channel |
+| the changes as a commit | `session.take` returns a `depot.Work` whose tree was checked against the base. Push from there, never from the sandbox |
+| whether the checks passed | the table `checks`, with the tree each one ran on. Compare it with the tree of the work |
+| callers a change may break | `session.references` |
+| pictures and videos for a merge request | `Service.Media` |
+| keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |
+
+**Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
+in `e2e/fakegit`. `internal/coding/docker_test.go` uses containers of the engine the
+gate runs in, `e2e/fakekube` is the API of a cluster. No test covers gVisor or a real
+cluster.
 
 ## Code Mode
 
