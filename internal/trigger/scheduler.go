@@ -59,8 +59,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 }
 
 func (s *Scheduler) Pass(ctx context.Context) (wait time.Duration, err error) {
-	later, err := s.followups(ctx)
-	if err := errors.Join(err, s.schedules(ctx), s.webhooks(ctx)); err != nil {
+	err = errors.Join(s.schedules(ctx), s.webhooks(ctx))
+	later, failed := s.followups(ctx)
+	if err := errors.Join(err, failed); err != nil {
 		return 0, err
 	}
 	if later {

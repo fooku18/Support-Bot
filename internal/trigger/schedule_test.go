@@ -108,6 +108,34 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	}
 }
 
+func TestASlowSlackHoldsUpNoSchedule(t *testing.T) {
+	spec.Covers(t, "SCH-1")
+	h := house.New(t)
+	plan(h, "", in(h, time.Hour, "x"))
+	scheduled(h, "News", "x", "0 * * * *")
+	h.Clock.Advance(time.Hour)
+	asked, hold := make(chan struct{}, 100), make(chan struct{})
+	h.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method != "conversations.info" {
+			return nil
+		}
+		asked <- struct{}{}
+		return &fakeslack.Fault{Hold: hold}
+	})
+	passed := make(chan error)
+	go func() {
+		_, err := h.Timer.Pass(context.Background())
+		passed <- err
+	}()
+	<-asked
+	if n := begun(h); n != 1 {
+		t.Errorf("%d runs while Slack does not answer for a follow-up", n)
+	}
+	close(hold)
+	h.Must(<-passed)
+	h.Idle()
+}
+
 func TestAScheduleHasTheAccessOfItsCreator(t *testing.T) {
 	spec.Covers(t, "SCH-3")
 	h := house.New(t)
