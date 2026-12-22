@@ -32,7 +32,7 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
 		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 order by created_at desc, id desc limit 1))
-		order by created_at, id for update`, t.conversation)
+		order by created_at, id for no key update`, t.conversation)
 	return t, err
 }
 
