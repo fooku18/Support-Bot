@@ -87,7 +87,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		return llm.Request{}, err
 	}
 	r := llm.Request{
-		System:   append(instructions(e.Limits, j.channel, j.before), offered.System...),
+		System:   append(instructions(e.Limits, j.channel, j.memory, j.before), offered.System...),
 		Messages: j.messages(),
 		NoTools:  j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
 		Effort:   j.Effort,

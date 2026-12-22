@@ -151,10 +151,8 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 			}
 		}
 		return reply{"ok": true, "channels": rows, "response_metadata": reply{"next_cursor": ""}}
-	case "views.open", "views.update":
-		s.views = append(s.views, View{TriggerID: p.Get("trigger_id"), View: json.RawMessage(p.Get("view"))})
-		s.touched()
-		return reply{"ok": true, "view": reply{"id": s.nextID("V")}}
+	case "views.open":
+		return s.open(p.Get("trigger_id"), json.RawMessage(p.Get("view")))
 	case "files.info":
 		f := s.files[p.Get("file")]
 		if f == nil || f.Deleted {
@@ -204,9 +202,13 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 		if !slices.Contains(c.Members, p.Get("user")) {
 			return failure("user_not_in_channel")
 		}
-		s.ephemerals = append(s.ephemerals, Ephemeral{Channel: c.ID, User: p.Get("user"), ThreadTS: p.Get("thread_ts"), Text: p.Get("text"), Blocks: raw(p, "blocks"), At: time.Now()})
+		if code := validBlocks(p); code != "" {
+			return failure(code)
+		}
+		ts := s.nextTS()
+		s.ephemerals = append(s.ephemerals, Ephemeral{Channel: c.ID, TS: ts, User: p.Get("user"), ThreadTS: p.Get("thread_ts"), Text: p.Get("text"), Blocks: raw(p, "blocks"), At: time.Now()})
 		s.touched()
-		return reply{"ok": true, "message_ts": s.nextTS()}
+		return reply{"ok": true, "message_ts": ts}
 	case "chat.update":
 		m := s.find(c.ID, p.Get("ts"))
 		if m == nil || m.Deleted {

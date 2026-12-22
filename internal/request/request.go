@@ -51,13 +51,18 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if err != nil {
 		return nil, err
 	}
-	known, err := c.known(ctx, r.ConversationID)
+	known, err := c.known(ctx, r, r.ThreadTS)
 	if err != nil {
 		return nil, err
 	}
+	forgotten, err := c.forgotten(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	read := reader{slack, workspace.BotID, workspace.BotUserID, known, forgotten}
 	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
 	text := opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
-	t, err := readThread(ctx, slack, r, after, workspace.BotID, known)
+	t, err := read.thread(ctx, r, after)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -65,6 +70,11 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 		c.Log.Warn("thread not read; the request runs without it", "run", r.ID, "error", err)
 		return []llm.Block{{Kind: llm.Text, Text: text + "\n\n" + threadMissing}}, c.remember(ctx, r, false)
 	}
+	background, before, complete, err := c.forked(ctx, read, r, after)
+	if err != nil {
+		return nil, err
+	}
+	text += background
 	if len(t.Messages) > 0 {
 		t.Names = c.People.Names(ctx, slack, r.TeamID, t.Messages)
 		text += "\n\n" + t.text(after)
@@ -73,8 +83,8 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	text += left.text()
-	return append([]llm.Block{{Kind: llm.Text, Text: text}}, files...), c.remember(ctx, r, true)
+	text += append(before, left...).text()
+	return append([]llm.Block{{Kind: llm.Text, Text: text}}, files...), c.remember(ctx, r, complete)
 }
 
 func (c *Composer) remember(ctx context.Context, r run.Run, read bool) error {
@@ -84,14 +94,29 @@ func (c *Composer) remember(ctx context.Context, r run.Run, read bool) error {
 
 func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
 	var ts string
-	err := c.DB.QueryRow(ctx, `select coalesce(max(source_ts), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
-		and exists (select 1 from messages m where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
+	err := c.DB.QueryRow(ctx, `select coalesce(max(greatest(source_ts, read_to)), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
+		and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
 	return ts, err
 }
 
-func (c *Composer) known(ctx context.Context, conversation string) ([]string, error) {
-	rows, err := c.DB.Query(ctx, `select r.source_ts from runs r where r.conversation_id = $1 and r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id)
-		union select c.source_ts from corrections c join runs r on r.id = c.run_id where r.conversation_id = $1 and c.read`, conversation)
+func (c *Composer) known(ctx context.Context, r run.Run, thread string) ([]string, error) {
+	rows, err := c.DB.Query(ctx, `with asked as (
+			select r.id, r.source_ts, r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id) as declined,
+				r.thread_ts = $4 and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id) as held
+			from runs r where r.team_id = $1 and r.channel_id = $2 and r.thread_ts = $3)
+		select source_ts from asked where declined
+		union select c.source_ts from corrections c join asked a on a.id = c.run_id where c.read and (a.declined or a.held)`, r.TeamID, r.ChannelID, thread, r.ThreadTS)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func (c *Composer) forgotten(ctx context.Context, r run.Run) ([]string, error) {
+	rows, err := c.DB.Query(ctx, `with old as (
+			select r.id, r.answer_ts from runs r join conversations c on c.id = r.conversation_id
+			where c.id = $1 and (select max(m.epoch) from messages m where m.conversation_id = c.id and m.run_id = r.id) < c.epoch)
+		select answer_ts from old union select q.message_ts from questions q join old on old.id = q.run_id`, r.ConversationID)
 	if err != nil {
 		return nil, err
 	}

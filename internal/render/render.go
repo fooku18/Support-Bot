@@ -14,16 +14,19 @@ func Context(text string) Block {
 }
 
 type Button struct {
-	Action, Text, Value string
-	Primary             bool
+	Action, Text, Value, URL string
+	Primary                  bool
 }
 
 func Buttons(id string, buttons ...Button) Block {
 	elements := make([]any, 0, len(buttons))
 	for _, b := range buttons {
-		e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": head(b.Text, 75)}, "value": b.Value}
+		e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": Head(b.Text, 75)}, "value": b.Value}
 		if b.Primary {
 			e["style"] = "primary"
+		}
+		if b.URL != "" {
+			e["url"] = b.URL
 		}
 		elements = append(elements, e)
 	}
@@ -40,6 +43,25 @@ func Footer(model, effort string, stopped bool) string {
 	return "✅ Done · *" + name + "*"
 }
 
+var escapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func Escape(text string) string { return escapes.Replace(text) }
+
+func Link(url, label string) string { return "<" + Escape(url) + "|" + Escape(label) + ">" }
+
+func Person(id string) string {
+	if strings.HasPrefix(id, "B") {
+		return "an app"
+	}
+	return "<@" + id + ">"
+}
+
+func Plain(text string) Block { return Block{"type": "plain_text", "text": text, "emoji": false} }
+
+func Section(text Block) Block { return Block{"type": "section", "text": text} }
+
+func Mrkdwn(text string) Block { return Block{"type": "mrkdwn", "text": text} }
+
 func size(text string) int {
 	n := 0
 	for _, r := range text {
@@ -48,7 +70,7 @@ func size(text string) int {
 	return n
 }
 
-func head(text string, most int) string {
+func Head(text string, most int) string {
 	n := 0
 	for i, r := range text {
 		if n += utf16.RuneLen(r); n > most {

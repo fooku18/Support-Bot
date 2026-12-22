@@ -3,8 +3,9 @@ package tool
 import "context"
 
 type Question struct {
-	Text    string   `json:"text"`
-	Choices []string `json:"choices,omitempty"`
+	Text     string   `json:"text"`
+	Choices  []string `json:"choices,omitempty"`
+	Approval bool     `json:"approval,omitempty"`
 }
 
 type Answer struct {

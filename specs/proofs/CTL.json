@@ -26,14 +26,14 @@
   "CTL-5": {
     "break": "the last requester ends the run of somebody else without a mention",
     "file": "internal/bot/requests.go",
-    "old": "r != nil && (m.mentioned || r.UserID == m.User) {",
+    "old": "r != nil && (r.UserID == m.User || m.mentioned && !m.dropped) {",
     "new": "r != nil {"
   },
   "CTL-6": {
     "break": "the retry has lost the request",
     "file": "internal/run/thread.go",
-    "old": "retryPrefix+strings.TrimPrefix(r.Request, retryPrefix))",
-    "new": "strings.TrimSpace(retryPrefix))"
+    "old": "retryPrefix+strings.TrimPrefix(r.Request, retryPrefix), model",
+    "new": "strings.TrimSpace(retryPrefix), model"
   },
   "CTL-7": {
     "break": "everybody can try a request again",
@@ -92,8 +92,8 @@
   "CTL-16": {
     "break": "a mention does not correct a run",
     "file": "internal/bot/requests.go",
-    "old": "r != nil && r.SourceTS != m.Source && !m.files",
-    "new": "r != nil && r.SourceTS == m.Source && !m.files"
+    "old": "r != nil && r.SourceTS != m.Source && m.files == 0",
+    "new": "r != nil && r.SourceTS == m.Source && m.files == 0"
   },
   "CTL-17": {
     "break": "a late correction is lost silently",
@@ -109,9 +109,9 @@
   },
   "CTL-19": {
     "break": "a message with files counts as a correction",
-    "file": "internal/bot/requests.go",
-    "old": "case correctable != nil && !m.files:",
-    "new": "case correctable != nil:"
+    "file": "internal/bot/unasked.go",
+    "old": "own = cmp.Or(own, asked); own != nil && m.files == 0 {",
+    "new": "own = cmp.Or(own, asked); own != nil {"
   },
   "CTL-20": {
     "break": "a reply needs a mention",
@@ -120,10 +120,10 @@
     "new": "case automatic || !automatic:"
   },
   "CTL-21": {
-    "break": "a reply of anybody goes on with the conversation",
-    "file": "internal/bot/requests.go",
-    "old": "mine := t.Newest().UserID == m.User || correctable != nil",
-    "new": "mine := t.Newest().UserID != \"\" || correctable != nil"
+    "break": "a message that starts with ! goes on with the conversation",
+    "file": "internal/bot/message.go",
+    "old": "return strings.HasPrefix(m.text, \"!\") || m.text",
+    "new": "return m.text"
   },
   "CTL-22": {
     "break": "the deletion of a request is ignored",
@@ -188,8 +188,8 @@
   "CTL-32": {
     "break": "a handled message is kept",
     "file": "internal/bot/bot.go",
-    "old": "set handled_at = now(), payload = '{}' where",
-    "new": "set handled_at = now() where"
+    "old": "\"handled_at = now(), payload = '\" + closedPayload + \"'\"",
+    "new": "\"handled_at = now()\""
   },
   "CTL-33": {
     "break": "a run whose question was answered is not woken",
@@ -198,22 +198,22 @@
     "new": "\t}\n}"
   },
   "CTL-34": {
-    "break": "a file takes the place of an open question",
+    "break": "a model decides about a file while a question waits",
     "file": "internal/bot/requests.go",
-    "old": "\tcase t.Asked() != nil:\n\t\treturn says(run.OpenQuestion)",
-    "new": "\tcase t.Asked() != nil && false:\n\t\treturn says(run.OpenQuestion)"
+    "old": "\tcase asked != nil:\n\t\treturn says(run.OpenQuestion)",
+    "new": "\tcase asked != nil && false:\n\t\treturn says(run.OpenQuestion)"
   },
   "CTL-35": {
     "break": "a remark corrects a run that may change something",
-    "file": "internal/bot/requests.go",
-    "old": "!m.files && correctable.NeedsMention():",
-    "new": "!m.files && correctable.NeedsMention() && false:"
+    "file": "internal/bot/unasked.go",
+    "old": "case own != nil && m.files == 0 && own.MayChange():",
+    "new": "case own != nil && m.files == 0 && own.MayChange() && false:"
   },
   "CTL-36": {
     "break": "a reply starts a run that can change things",
     "file": "internal/run/kinds.go",
-    "old": "Reply:   {Retry: true, Asks: true, Correct: true},",
-    "new": "Reply:   {Retry: true, Asks: true, Correct: true, Changes: true},"
+    "old": "Reply:      {",
+    "new": "Reply:      {Changes: true, "
   },
   "CTL-37": {
     "break": "events overtake each other",
@@ -224,8 +224,8 @@
   "CTL-38": {
     "break": "a message that keeps failing is tried forever",
     "file": "internal/bot/bot.go",
-    "old": "const maxAttempts = 5",
-    "new": "const maxAttempts = 500"
+    "old": "most, notice := maxAttempts, noticeRefused",
+    "new": "most, notice := 100*maxAttempts, noticeRefused"
   },
   "CTL-39": {
     "break": "an answer that Slack does not take cannot be stopped",

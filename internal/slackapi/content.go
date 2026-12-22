@@ -42,6 +42,12 @@ func (m Message) Answer() string {
 	return bounded(answer, maxAnswer)
 }
 
+var attribution = regexp.MustCompile(`(?i)\*?Sent using\*?\s*<@[UW][A-Z0-9]+(\|[^>]*)?>`)
+
+func WithoutAttribution(text string) string {
+	return strings.TrimSpace(attribution.ReplaceAllString(text, ""))
+}
+
 type object = map[string]any
 
 func decoded(raw json.RawMessage) any {
@@ -130,6 +136,8 @@ next:
 	}
 	return strings.Join(text, "\n")
 }
+
+func Bounded(text string) string { return bounded(text, maxContent) }
 
 func bounded(text string, limit int) string {
 	if len(text) <= limit {

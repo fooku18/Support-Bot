@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"lumi/internal/slackapi/write"
-	"lumi/internal/slacktransport"
 )
 
 func (g *Guard) writer(ctx context.Context, team string) (*write.Writer, error) {
@@ -37,13 +36,12 @@ func (g *Guard) Mark(ctx context.Context, s Subject, emoji string, on bool) erro
 }
 
 func (g *Guard) Tell(ctx context.Context, s Subject, notice string) error {
+	if s.IsBot() {
+		return nil
+	}
 	w, err := g.writer(ctx, s.Team)
 	if err != nil {
 		return err
 	}
-	p := slacktransport.Params{"channel": s.Channel, "user": s.User, "text": notice}
-	if s.Thread != s.Source {
-		p["thread_ts"] = s.Thread
-	}
-	return w.Private(ctx, p)
+	return w.Private(ctx, Message{Text: notice}.whisper(s))
 }

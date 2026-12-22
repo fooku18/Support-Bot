@@ -19,7 +19,7 @@
     ["internal/tool"],
     ["internal/integrations/...", "internal/codemode"],
     ["internal/run/..."],
-    ["internal/progress", "internal/request"],
+    ["internal/progress", "internal/request", "internal/decide"],
     ["internal/coding/..."],
     ["internal/bot/...", "internal/ui/..."],
     ["internal/app/..."]

@@ -55,15 +55,23 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	replies, err := decider(c.ReplyModel, models)
+	if err != nil {
+		return err
+	}
+	ladder, err := bot.ParseLadder(c.Ladder, models)
+	if err != nil {
+		return err
+	}
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
 	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
 	guard := access.NewGuard(store, transport, time.Now)
-	kinds := integrations(guard, log)
+	services := integrations(guard, log)
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: services, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
 		pages = ui.New(shown)
 	} else {
@@ -96,15 +104,17 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
+	tools := &tool.Toolbox{Settings: store, Kinds: services, Own: own(board), Log: log}
+	composer := composer(c, d, guard, store, models, log)
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    composer(c, d, guard, store, models, log).Compose,
+		Compose:    composer.Compose,
 		Offer:      offer(tools),
 		Observer:   board,
+		Buttons:    bot.VoteButtons,
 	})
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Log: log})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: composer.People, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

@@ -1,0 +1,260 @@
+{
+  "CMD-1": {
+    "break": "a command also starts a request",
+    "file": "internal/bot/requests.go",
+    "old": "\tif m.command != \"\" {\n",
+    "new": "\tif m.command != \"\" && m.command != \"!help\" {\n"
+  },
+  "CMD-2": {
+    "break": "a command counts anywhere in the text",
+    "file": "internal/request/command.go",
+    "old": "if at == nil || at[0] != 0 {\n\t\treturn \"\"\n\t}\n\tline = sentUsing",
+    "new": "if at == nil {\n\t\treturn \"\"\n\t}\n\tif i := strings.Index(line, \"!mute\"); i > 0 {\n\t\treturn line[i:]\n\t}\n\tline = sentUsing"
+  },
+  "CMD-3": {
+    "break": "an unknown command is ignored without a word",
+    "file": "internal/bot/commands.go",
+    "old": "\t\treturn tells(b.usage()), nil\n\t}\n\tif c.Members {",
+    "new": "\t\treturn nothing, nil\n\t}\n\tif c.Members {"
+  },
+  "CMD-4": {
+    "break": "the text of a command is trimmed",
+    "file": "internal/bot/commands.go",
+    "old": "Text: text, Files",
+    "new": "Text: strings.TrimSpace(text), Files"
+  },
+  "CMD-5": {
+    "break": "everybody can change notes",
+    "file": "internal/bot/commands.go",
+    "old": "\tif c.Members {",
+    "new": "\tif c.Members && false {"
+  },
+  "CMD-6": {
+    "break": "the rights are not checked when a form is sent",
+    "file": "internal/bot/settingsform.go",
+    "old": "if err := b.mayChange(ctx, who); err != nil {",
+    "new": "if err := b.mayChange(ctx, who); err != nil && false {"
+  },
+  "CMD-7": {
+    "break": "a confirmation does not name who made the change",
+    "file": "internal/bot/commands.go",
+    "old": "[]any{richText(person(s.User), literal(\" \"+change))}",
+    "new": "[]any{richText(literal(\" \"+change))}"
+  },
+  "CMD-8": {
+    "break": "a confirmation is only sent, not stored",
+    "file": "internal/bot/bot.go",
+    "old": "\t\t\treturn then.Say.keep(ctx, tx, id)\n",
+    "new": "\t\t\t_, err = tx.Exec(ctx, closeEvent, id)\n\t\t\tgo b.postReply(ctx, id, *then.Say)\n\t\t\treturn err\n"
+  },
+  "CMD-9": {
+    "break": "the text of a note reaches Slack unescaped",
+    "file": "internal/bot/commands.go",
+    "old": "\"> \" + render.Escape(change), Blocks",
+    "new": "\"> \" + change, Blocks"
+  },
+  "CMD-10": {
+    "break": "the model reads the answers to commands",
+    "file": "internal/request/thread.go",
+    "old": "return m.Metadata.EventType == ReplyEvent",
+    "new": "return m.Metadata.EventType == ReplyEvent+\"?\""
+  },
+  "CMD-11": {
+    "break": "help shows a tool that does not work as working",
+    "file": "internal/bot/help.go",
+    "old": "working := escaped(o.named(true))",
+    "new": "working := escaped(append(o.named(true), o.named(false)...))"
+  },
+  "CMD-12": {
+    "break": "the answer hides the model for code changes",
+    "file": "internal/bot/config.go",
+    "old": "coding.Key != model.Key {",
+    "new": "coding.Key != model.Key && false {"
+  },
+  "CMD-13": {
+    "break": "the form does not show the workspace's model",
+    "file": "internal/bot/settingsform.go",
+    "old": "b.modelMenu(\"Workspace default\", workspace.Model, now.Model)",
+    "new": "b.modelMenu(\"Workspace default\", \"\", now.Model)"
+  },
+  "CMD-14": {
+    "break": "two models are shown as one",
+    "file": "internal/bot/settingsform.go",
+    "old": "if channel.PlanningModel == channel.CodingModel && ",
+    "new": "if channel.PlanningModel != \"x\" && "
+  },
+  "CMD-15": {
+    "break": "the confirmation shows the instructions",
+    "file": "internal/bot/settingsform.go",
+    "old": "\"Instructions: \"+how)",
+    "new": "\"Instructions: \"+how+now.Instructions)"
+  },
+  "CMD-16": {
+    "break": "a form on older settings is saved",
+    "file": "internal/settings/channel.go",
+    "old": "if was.Fingerprint() != fingerprint {",
+    "new": "if was.Fingerprint() != fingerprint && false {"
+  },
+  "CMD-17": {
+    "break": "a refused form closes without a word",
+    "file": "internal/bot/settingsform.go",
+    "old": "\tif no := refusal(err); no != \"\" {\n\t\treturn wrong(\"part1\", no), nil\n\t}\n\tif changed",
+    "new": "\tif no := refusal(err); no != \"\" {\n\t\treturn nil, nil\n\t}\n\tif changed"
+  },
+  "CMD-18": {
+    "break": "the warning of a section is dropped",
+    "file": "internal/bot/config.go",
+    "old": "o.warnings = append(o.warnings, p.Warning)",
+    "new": "_ = p.Warning"
+  },
+  "CMD-19": {
+    "break": "the number of a deleted note is used again",
+    "file": "internal/settings/notes.go",
+    "old": "\"update channels set next_note = next_note + 1 where",
+    "new": "\"update channels set next_note = (select count(*) + 1 from channel_notes where team_id = $1 and channel_id = $2) where"
+  },
+  "CMD-20": {
+    "break": "the list hides who confirmed a note",
+    "file": "internal/bot/memory.go",
+    "old": "literal(minute(n.ConfirmedAt)+\"\\n\"), person(n.ConfirmedBy)",
+    "new": "literal(minute(n.ConfirmedAt)+\"\\n\")"
+  },
+  "CMD-21": {
+    "break": "a note can close its place in the prompt",
+    "file": "internal/settings/notes.go",
+    "old": "\treturn string(withoutTags), err",
+    "new": "\treturn strings.NewReplacer(\"\\\\u003c\", \"<\", \"\\\\u003e\", \">\").Replace(string(withoutTags)), err"
+  },
+  "CMD-22": {
+    "break": "turning a channel off deletes its notes",
+    "file": "internal/settings/channel.go",
+    "old": "\treturn s.updateChannel(ctx, actor, \"channel.disable\"",
+    "new": "\ts.db.Exec(ctx, \"delete from channel_notes\")\n\treturn s.updateChannel(ctx, actor, \"channel.disable\""
+  },
+  "CMD-23": {
+    "break": "the record holds the text of a note",
+    "file": "internal/settings/notes.go",
+    "old": "\"characters\": utf8.RuneCountInString(c.Text)}",
+    "new": "\"characters\": utf8.RuneCountInString(c.Text), \"text\": c.Text}"
+  },
+  "CMD-24": {
+    "break": "the form does not hold the text after the command",
+    "file": "internal/bot/feedback.go",
+    "old": "element: box(text)",
+    "new": "element: box(\"\")"
+  },
+  "CMD-25": {
+    "break": "a report does not say in which thread it was written",
+    "file": "internal/bot/feedback.go",
+    "old": "ThreadTS: who.Thread,",
+    "new": "ThreadTS: \"\","
+  },
+  "CMD-26": {
+    "break": "a second form of one command is thanked but not stored",
+    "file": "internal/settings/reports.go",
+    "old": "if err == nil && tag.RowsAffected() == 0 {",
+    "new": "if err == nil && tag.RowsAffected() == 0 && false {"
+  },
+  "CMD-27": {
+    "break": "deleting a report is not recorded",
+    "file": "internal/settings/reports.go",
+    "old": "return Record(ctx, tx, actor, \"feedback.delete\", target(r.TeamID, r.ChannelID), map[string]any{\"report\": id})",
+    "new": "_ = r\n\t\treturn nil"
+  },
+  "CMD-28": {
+    "break": "a run starts by itself in a muted thread",
+    "file": "internal/run/store.go",
+    "old": "if c.Muted && !kinds[kind].Asked {",
+    "new": "if c.Muted && !kinds[kind].Asked && false {"
+  },
+  "CMD-29": {
+    "break": "the words that control are ignored in a muted thread",
+    "file": "internal/bot/requests.go",
+    "old": "if mine || m.dropped || t.Concerns(m.User) {",
+    "new": "if (mine || m.dropped || t.Concerns(m.User)) && !t.Muted {"
+  },
+  "CMD-30": {
+    "break": "a new request leaves the thread muted",
+    "file": "internal/bot/requests.go",
+    "old": "if t == nil || !t.Muted || !m.mentioned || m.IsBot() {",
+    "new": "if t == nil || t.Muted || !m.mentioned || m.IsBot() {"
+  },
+  "CMD-31": {
+    "break": "a restart keeps the conversation",
+    "file": "internal/run/thread.go",
+    "old": "set epoch = epoch + 1,",
+    "new": "set epoch = epoch,"
+  },
+  "CMD-32": {
+    "break": "a restart does not wait for the end of a run",
+    "file": "internal/run/thread.go",
+    "old": "if t.last(func(r Run) bool { return r.State != stateDone }) != nil {",
+    "new": "if t.last(func(r Run) bool { return r.State != stateDone }) != nil && false {"
+  },
+  "CMD-33": {
+    "break": "muting twice is confirmed twice",
+    "file": "internal/bot/threads.go",
+    "old": "if t.Muted == on {",
+    "new": "if t.Muted == on && false {"
+  },
+  "CMD-34": {
+    "break": "a note is saved without knowing who sent it",
+    "file": "internal/bot/commands.go",
+    "old": "\t\t} else if err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t}\n\tb.Log",
+    "new": "\t\t}\n\t}\n\tb.Log"
+  },
+  "CMD-35": {
+    "break": "a lost confirmation is not looked for",
+    "file": "internal/bot/replies.go",
+    "old": "return effect.Found, m.TS, nil",
+    "new": "return effect.Absent, m.TS, nil"
+  },
+  "CMD-36": {
+    "break": "a form that did not open is not mentioned",
+    "file": "internal/bot/forms.go",
+    "old": "\t\tb.Log.Warn(\"form not opened\", \"action\", c.Action, \"error\", err)\n",
+    "new": "\t\tb.Log.Warn(\"form not opened\", \"action\", c.Action, \"error\", err)\n\t\tif notice := refusal(err); notice == \"\" {\n\t\t\treturn\n\t\t}\n"
+  },
+  "CMD-37": {
+    "break": "the sum of all notes has no limit",
+    "file": "internal/settings/notes.go",
+    "old": "n > longestMemory {",
+    "new": "n > 2*longestMemory {"
+  },
+  "CMD-38": {
+    "break": "a page holds more characters than Slack takes",
+    "file": "internal/bot/memory.go",
+    "old": "charactersOnPage = 8_500",
+    "new": "charactersOnPage = 85_000"
+  },
+  "CMD-39": {
+    "break": "the form does not say that it cut the text",
+    "file": "internal/bot/feedback.go",
+    "old": "\tif text != draft {",
+    "new": "\tif text != draft && false {"
+  },
+  "CMD-40": {
+    "break": "the second box is ignored",
+    "file": "internal/bot/settingsform.go",
+    "old": "c.Instructions = s.text(\"part1\") + s.text(\"part2\")",
+    "new": "c.Instructions = s.text(\"part1\")"
+  },
+  "CMD-41": {
+    "break": "a confirmation that has to wait lets later ones pass",
+    "file": "internal/bot/bot.go",
+    "old": "\t\tmost = late.tries\n",
+    "new": "\t\tmost = late.tries\n\t\tif lane != id {\n\t\t\tb.waitAside(ctx, id)\n\t\t\treturn true\n\t\t}\n"
+  },
+  "CMD-42": {
+    "break": "a confirmation does not ask whether its thread still stands",
+    "file": "internal/access/access.go",
+    "old": "\ts.Source = s.Thread\n",
+    "new": "\ts.Source = \"\"\n"
+  },
+  "CMD-43": {
+    "break": "a confirmation is given up after two minutes",
+    "file": "internal/bot/bot.go",
+    "old": "tirelessAttempts = 207",
+    "new": "tirelessAttempts = 15"
+  }
+}

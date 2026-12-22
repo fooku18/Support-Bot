@@ -58,7 +58,15 @@ const (
 )
 
 func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
-	c, err := db.One[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 and c.channel_id = $2", team, channel)
+	return oneChannel(ctx, s.db, "", team, channel)
+}
+
+func LockChannel(ctx context.Context, tx pgx.Tx, team, channel string) (Channel, error) {
+	return oneChannel(ctx, tx, " for no key update of c", team, channel)
+}
+
+func oneChannel(ctx context.Context, q db.Querier, lock, team, channel string) (Channel, error) {
+	c, err := db.One[Channel](ctx, q, selectChannels+" where c.team_id = $1 and c.channel_id = $2"+lock, team, channel)
 	if errors.Is(err, db.ErrNotFound) {
 		return Channel{TeamID: team, ChannelID: channel}, nil
 	}
@@ -226,14 +234,13 @@ func (s *Store) Choices(ctx context.Context, team, channel string) (Choices, err
 	return choices(ctx, s.db, selectChoices, team, channel)
 }
 
-func (s *Store) SaveChoices(ctx context.Context, actor, team, channel, fingerprint string, edit func(*Choices)) (bool, error) {
+type With func(ctx context.Context, tx pgx.Tx, was, now Choices) error
+
+func (s *Store) SaveChoices(ctx context.Context, actor, team, channel, fingerprint string, edit func(*Choices), with ...With) (bool, error) {
 	return s.change(ctx, func(tx pgx.Tx) error {
 		was, err := lockChoices(ctx, tx, team, channel)
 		if err != nil {
 			return err
-		}
-		if was.Fingerprint() != fingerprint {
-			return conflict("The settings of this channel changed in the meantime. Look at them again before you save.")
 		}
 		now := was
 		edit(&now)
@@ -243,9 +250,17 @@ func (s *Store) SaveChoices(ctx context.Context, actor, team, channel, fingerpri
 		if now == was {
 			return errUnchanged
 		}
+		if was.Fingerprint() != fingerprint {
+			return conflict("The settings of this channel changed in the meantime. Look at them again before you save.")
+		}
 		if _, err := tx.Exec(ctx, "update channels set "+setDefaultsClause+", auto_replies = $6, new_threads = $7 where team_id = $8 and channel_id = $9",
 			append(now.values(), now.AutoReplies, now.NewThreads, team, channel)...); err != nil {
 			return err
+		}
+		for _, also := range with {
+			if err := also(ctx, tx, was, now); err != nil {
+				return err
+			}
 		}
 		return Record(ctx, tx, actor, "channel.settings", target(team, channel), difference(was, now))
 	})

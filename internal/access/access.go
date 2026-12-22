@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,15 @@ type Subject struct {
 	Team, Channel, Thread, User, Source string
 }
 
+func (s Subject) OfThread() Subject {
+	s.Source = s.Thread
+	return s
+}
+
+func (s Subject) IsBot() bool { return IsBot(s.User) }
+
+func IsBot(user string) bool { return strings.HasPrefix(user, "B") }
+
 type Denied struct {
 	Reason string
 }
@@ -29,11 +39,17 @@ func IsDenied(err error) bool {
 }
 
 const (
-	notMember   = "requester_not_in_channel"
-	unconfirmed = "shared_channel_not_confirmed"
+	notMember     = "requester_not_in_channel"
+	notFullMember = "requester_not_full_member"
+	unconfirmed   = "shared_channel_not_confirmed"
+	deleted       = "request_deleted"
 )
 
+func Deleted(err error) bool { return deniedFor(err, deleted) }
+
 func NotMember(err error) bool { return deniedFor(err, notMember) }
+
+func NotFullMember(err error) bool { return deniedFor(err, notFullMember) }
 
 func SharedUnconfirmed(err error) bool { return deniedFor(err, unconfirmed) }
 
@@ -95,6 +111,13 @@ func (g *Guard) check(ctx context.Context, s Subject, member, source time.Durati
 		return channel, "", err
 	}
 	slack := slackapi.New(g.transport, token)
+	if s.IsBot() {
+		if trusted, err := g.settings.Trusts(ctx, s.Team, s.Channel, s.User); err != nil {
+			return channel, "", err
+		} else if !trusted {
+			return channel, "", &Denied{"sender_not_trusted"}
+		}
+	}
 	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
 		return channel, "", err
 	}
@@ -158,6 +181,9 @@ func (g *Guard) isMember(ctx context.Context, slack *slackapi.Client, s Subject,
 	if info.Shared() && !channel.SharedConfirmed {
 		return &Denied{unconfirmed}
 	}
+	if s.IsBot() {
+		return nil
+	}
 	in, err := slack.IsMember(ctx, s.Channel, s.User)
 	if err != nil {
 		return err
@@ -168,13 +194,30 @@ func (g *Guard) isMember(ctx context.Context, slack *slackapi.Client, s Subject,
 	return nil
 }
 
+func (g *Guard) FullMember(ctx context.Context, s Subject) error {
+	slack, err := g.Slack(ctx, s.Team)
+	if err != nil {
+		return err
+	}
+	return g.confirm("full member "+s.Team+" "+s.User, memberDuringRun, func() error {
+		user, err := slack.User(ctx, s.User)
+		if err != nil && slacktransport.Code(err) != "user_not_found" {
+			return err
+		}
+		if !user.FullMember(s.Team) {
+			return &Denied{notFullMember}
+		}
+		return nil
+	})
+}
+
 func stands(ctx context.Context, slack *slackapi.Client, s Subject) error {
 	_, found, err := slack.Message(ctx, s.Channel, s.Thread, s.Source)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return &Denied{"request_deleted"}
+		return &Denied{deleted}
 	}
 	return nil
 }
@@ -196,6 +239,15 @@ func (m Message) params(s Subject) slacktransport.Params {
 	return p
 }
 
+func (m Message) whisper(s Subject) slacktransport.Params {
+	p := m.params(s)
+	p["user"] = s.User
+	if s.Thread != s.Source {
+		p["thread_ts"] = s.Thread
+	}
+	return p
+}
+
 func (g *Guard) forPost(ctx context.Context, s Subject) (*write.Writer, error) {
 	_, token, err := g.check(ctx, s, beforePost, beforePost)
 	if err != nil {
@@ -212,6 +264,33 @@ func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) 
 	p := m.params(s)
 	p["thread_ts"] = s.Thread
 	return w.Post(ctx, p)
+}
+
+func (g *Guard) PostNew(ctx context.Context, s Subject, m Message) (string, error) {
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	return w.Post(ctx, m.params(s))
+}
+
+func (g *Guard) Whisper(ctx context.Context, s Subject, m Message) error {
+	if s.IsBot() {
+		return nil
+	}
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return err
+	}
+	return w.Private(ctx, m.whisper(s))
+}
+
+func (g *Guard) Open(ctx context.Context, s Subject, trigger string, view any) error {
+	w, err := g.forPost(ctx, s)
+	if err != nil {
+		return err
+	}
+	return w.OpenView(ctx, trigger, view)
 }
 
 func (g *Guard) Upload(ctx context.Context, s Subject, name string, data []byte) (string, error) {

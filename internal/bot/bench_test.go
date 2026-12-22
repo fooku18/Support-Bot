@@ -13,6 +13,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
+	"lumi/internal/decide"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/request"
@@ -20,14 +21,22 @@ import (
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
 	"lumi/internal/tool"
+	"lumi/internal/usage"
 )
 
 type bench struct {
 	*rig.Rig
-	model *fakemodel.Model
-	tools []tool.Tool
-	add   func(*bot.Bot)
-	stop  func()
+	model  *fakemodel.Model
+	tools  []tool.Tool
+	ladder string
+	add    func(*bot.Bot)
+	stop   func()
+}
+
+var kinds = []settings.Kind{
+	{Name: "gitlab", Title: "GitLab", Ask: "Why did this pipeline fail?"},
+	{Name: "slack", Title: "Slack", Ask: "Has anyone reported this error before?"},
+	{Name: "datadog", Title: "Datadog", Ask: "Which errors appeared in the last hour?"},
 }
 
 type quiet struct{}
@@ -46,14 +55,19 @@ func (b *bench) start(limits run.Limits) {
 	b.T.Helper()
 	server := httptest.NewTLSServer(b.model.Handler())
 	b.T.Cleanup(server.Close)
-	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m"}]`, "sonnet",
+	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"},{"key":"haiku","route":"anthropic","model":"h","label":"Haiku"}]`, "sonnet",
 		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
+	ladder, err := bot.ParseLadder(b.ladder, models)
+	b.Must(err)
+	free := &usage.Prices{HTTP: server.Client(), Gateway: func(string) (string, string) { return "", "" }}
+	models.Record = (&usage.Store{DB: b.DB, Prices: free, Log: b.Log}).Record
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
-	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: slackapi.NewPeople(b.Clock.Now), Now: b.Clock.Now, Log: b.Log}
+	people := slackapi.NewPeople(b.Clock.Now)
+	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: people, Now: b.Clock.Now, Log: b.Log}
 	engine := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{}, Buttons: bot.VoteButtons,
 		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
 			tools := slices.Clone(b.tools)
 			for i := range tools {
@@ -63,7 +77,8 @@ func (b *bench) start(limits run.Limits) {
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
-	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Log: b.Log})
+	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Models: models, Kinds: kinds,
+		Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
 	b.add(intake)
 	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
@@ -103,16 +118,19 @@ func (b *bench) posted(thread string, want ...string) fakeslack.Message {
 	return found
 }
 
-func (b *bench) told(user string, want ...string) {
+func (b *bench) told(user string, want ...string) fakeslack.Ephemeral {
 	b.T.Helper()
+	var found fakeslack.Ephemeral
 	rig.Eventually(b.T, "a private note to "+user+" with "+strings.Join(want, ", "), func() bool {
-		for _, e := range b.Slack.Ephemerals(user) {
+		for _, e := range slices.Backward(b.Slack.Ephemerals(user)) {
 			if all(e.Plain(), want) {
+				found = e
 				return true
 			}
 		}
 		return false
 	})
+	return found
 }
 
 func (b *bench) requests(count int) []fakemodel.Request {
@@ -124,9 +142,12 @@ func (b *bench) requests(count int) []fakemodel.Request {
 func (b *bench) handled() {
 	b.T.Helper()
 	rig.Eventually(b.T, "the handling of all messages", func() bool {
+		if b.Slack.Unacknowledged() > 0 {
+			return false
+		}
 		var open int
 		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from slack_events where handled_at is null").Scan(&open))
-		return open == 0 && b.Slack.Unacknowledged() == 0
+		return open == 0
 	})
 }
 

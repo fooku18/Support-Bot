@@ -147,3 +147,20 @@ it is saved or opened again.
 on when the address is known, single sign-on when its provider is (D6).
 `ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
 one place must be able to close the other door.
+
+## D18: A model of the catalog decides about messages without a mention
+
+`THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides whether a
+message without a mention is meant for the bot. Without it the default model does,
+so nobody has to set it. It replaces a classification service and its three
+settings. Of 147 real messages that were not for the bot, the service would have
+answered 19, Claude Sonnet 1, and the smallest models 10 and 17. A decision takes
+about a second and 1,300 tokens, and is recorded like any other model request,
+with the purpose `decide`.
+
+`REANSWER_LADDER` orders the models of the catalog by strength, which nothing else
+knows. The buttons for another model after a vote need it; without it the bot
+offers the same model and more thought.
+
+Lost: a decision about an alert costs more than the classifier's. At most 200
+decisions in an hour and channel bound that.

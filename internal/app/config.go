@@ -19,6 +19,8 @@ type Config struct {
 	Models        string
 	DefaultModel  string
 	Connections   llm.Connections
+	ReplyModel    string
+	Ladder        string
 	ReaderModel   string
 	ReaderURL     string
 	ReaderKey     string
@@ -52,6 +54,8 @@ func (c *Config) variables() []variable {
 		{name: "NATIVE_VERTEX_CREDENTIALS", into: &c.Connections.Credentials, secret: true},
 		{name: "NATIVE_VERTEX_PROJECT", into: &c.Connections.Project},
 		{name: "NATIVE_VERTEX_LOCATION", into: &c.Connections.Location},
+		{name: "THREAD_REPLY_MODEL", into: &c.ReplyModel},
+		{name: "REANSWER_LADDER", into: &c.Ladder},
 		{name: "PAGE_READER_MODEL", into: &c.ReaderModel},
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
