@@ -10,6 +10,7 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/db"
+	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -196,6 +197,9 @@ func (t *Thread) Drop(ctx context.Context, r *Run) error {
 }
 
 func (t *Thread) Again(ctx context.Context, r *Run) error {
+	if err := settings.WithinBudget(ctx, t.tx, r.TeamID, r.ChannelID); err != nil {
+		return err
+	}
 	if err := t.Drop(ctx, r); err != nil {
 		return err
 	}

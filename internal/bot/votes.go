@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -206,6 +207,9 @@ func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 		kind = run.Again
 	}
 	_, err = t.Improve(ctx, r, run.Start{Kind: kind, Text: improvePrompt(reason, i.Note), Model: i.Model, Effort: i.Effort, ReadTo: c.At})
+	if used, over := errors.AsType[*settings.UsedUp](err); over {
+		return Then{Do: func(ctx context.Context) { b.tell(ctx, c, used.Error()) }}, nil
+	}
 	b.Log.Info("answer tried again", "run", r.ID, "reason", i.Reason, "model", i.Model, "effort", i.Effort, "kind", kind)
 	return Then{Wake: []string{r.ConversationID}, Do: func(ctx context.Context) {
 		if _, err := b.Guard.DuringRun(ctx, r.Subject()); access.Deleted(err) {

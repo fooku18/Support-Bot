@@ -133,7 +133,7 @@ func (b *Bot) handleClick(ctx context.Context, id string, payload []byte) error 
 	if err != nil {
 		return err
 	}
-	return b.settle(ctx, id, c.Subject, func(ctx context.Context, tx pgx.Tx) (Then, error) { return do(ctx, tx, c) })
+	return b.within(ctx, id, c.Subject, func(ctx context.Context, tx pgx.Tx) (Then, error) { return do(ctx, tx, c) }, says)
 }
 
 func (b *Bot) choose(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {

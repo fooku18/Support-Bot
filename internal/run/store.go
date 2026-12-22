@@ -14,6 +14,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -74,9 +75,15 @@ type Start struct {
 	Model    string
 	Effort   string
 	ReadTo   string
+	InBudget bool
 }
 
 func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, created bool, err error) {
+	if !s.InBudget {
+		if err := settings.WithinBudget(ctx, tx, s.Team, s.Channel); err != nil {
+			return "", false, err
+		}
+	}
 	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, s.Thread); err != nil {
 		return "", false, err
 	}

@@ -13,6 +13,7 @@ import (
 	"lumi/internal/render"
 	"lumi/internal/request"
 	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/slackapi"
 )
 
@@ -43,6 +44,16 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 	if hint != "" {
 		return tells(hint), nil
 	}
+	_, begun, err := b.Effects.Recall(ctx, "fork:"+c.Key)
+	if err == nil && !begun {
+		err = settings.WithinBudget(ctx, b.DB, c.Team, c.Channel)
+	}
+	if used, over := errors.AsType[*settings.UsedUp](err); over {
+		return tells(used.Error()), nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	slack, err := b.Guard.Slack(ctx, c.Team)
 	if err != nil {
 		return nil, err
@@ -59,7 +70,7 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 	if link := b.permalink(ctx, slack, c.Channel, root); link != "" {
 		done = "Continued in <" + render.Escape(link) + ">."
 	}
-	start := run.Start{Kind: run.Mention, EventKey: "fork:" + c.Key, Text: slackapi.Bounded(c.Text),
+	start := run.Start{Kind: run.Mention, EventKey: "fork:" + c.Key, Text: slackapi.Bounded(c.Text), InBudget: true,
 		Subject: access.Subject{Team: c.Team, Channel: c.Channel, Thread: root, Source: root, User: c.User}}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		t, err := run.Lock(ctx, tx, c.Subject)
