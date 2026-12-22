@@ -112,6 +112,25 @@ it('starts no lookup while Slack limits the rate, and keeps the names it has', a
   expect(await read(['U10'])).toEqual({ U10: 'U10' });
 });
 
+it('waits for the longest of several rate limits', async () => {
+  const limits: Record<string, number> = { U1: 60, U2: 1 };
+  const { calls, read } = names(async ({ user }) => {
+    if (!limits[user]) return profile(user);
+    // The shorter limit arrives after the longer one.
+    if (user === 'U2') await wait(100);
+    throw Object.assign(new Error('limited'), {
+      code: 'slack_webapi_rate_limited_error',
+      retryAfter: limits[user],
+    });
+  });
+  expect(await timed(read(['U1', 'U2']))).toEqual({ value: {}, ms: 100 });
+  vi.advanceTimersByTime(59_899);
+  expect(await read(['U3'])).toEqual({});
+  expect(calls).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(1);
+  expect(await read(['U3'])).toEqual({ U3: 'U3' });
+});
+
 it('gives up on a Slack server that does not answer, without a retry', async () => {
   vi.useRealTimers();
   let requests = 0;

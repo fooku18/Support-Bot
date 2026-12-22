@@ -52,7 +52,9 @@ export function createUserNames(client: {
       if (name) remember(id, name);
     } catch (error) {
       const { failure } = asSlackPostError(error);
-      if (failure.kind === 'rate_limited') limitedUntil = Date.now() + failure.retryAfterMs;
+      // Lookups run at the same time: a shorter limit never ends a longer one.
+      if (failure.kind === 'rate_limited')
+        limitedUntil = Math.max(limitedUntil, Date.now() + failure.retryAfterMs);
     }
   }
   function pump() {
