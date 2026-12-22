@@ -26,6 +26,7 @@ type Server struct {
 	mu       sync.Mutex
 	refuses  bool
 	lost     func(pushed bool) bool
+	answer   func(raw []byte) (sent []byte, cut bool)
 	Fetches  int
 	Pushes   int
 	Received int
@@ -53,7 +54,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	pushes := strings.HasSuffix(r.URL.Path, "/git-receive-pack") && r.Method == http.MethodPost
 	s.mu.Lock()
 	allowed := user == User && password == Password && !s.refuses
-	lost := s.lost
+	lost, change := s.lost, s.answer
 	if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 		s.Fetches++
 	}
@@ -67,23 +68,33 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !pushes || lost == nil {
+	if !pushes || lost == nil && change == nil {
 		s.backend.ServeHTTP(w, r)
 		return
 	}
-	if lost(false) {
+	if lost != nil && lost(false) {
 		panic(http.ErrAbortHandler)
 	}
 	answer := httptest.NewRecorder()
 	s.backend.ServeHTTP(answer, r)
-	if lost(true) {
+	if lost != nil && lost(true) {
 		panic(http.ErrAbortHandler)
 	}
+	sent, cut := answer.Body.Bytes(), false
+	if change != nil {
+		sent, cut = change(sent)
+	}
 	for name, values := range answer.Header() {
-		w.Header()[name] = values
+		if name != "Content-Length" {
+			w.Header()[name] = values
+		}
 	}
 	w.WriteHeader(answer.Code)
-	w.Write(answer.Body.Bytes())
+	w.Write(sent)
+	if cut {
+		http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}
 }
 
 type counted struct {
@@ -109,6 +120,12 @@ func (s *Server) SetLost(f func(pushed bool) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lost = f
+}
+
+func (s *Server) SetAnswer(f func(raw []byte) (sent []byte, cut bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answer = f
 }
 
 func (s *Server) Count() int {

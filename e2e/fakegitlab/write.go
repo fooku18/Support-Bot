@@ -15,7 +15,10 @@ import (
 
 const Bot = 77
 
-var quickAction = regexp.MustCompile(`(?m)^/(merge|close|reopen|approve|draft|ready|assign|label|target_branch|rebase)\b.*$`)
+var (
+	quickAction = regexp.MustCompile(`(?m)^/(merge|close|reopen|approve|draft|ready|assign|label|target_branch|rebase)\b.*$`)
+	fullCommit  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
 
 type Upload struct {
 	Project int
@@ -28,6 +31,24 @@ func (g *GitLab) Host(git *fakegit.Server) {
 	defer g.mu.Unlock()
 	g.git = git
 	g.token, g.scopes = fakegit.Password, []string{"api"}
+}
+
+func (g *GitLab) refs(r *request) {
+	sha := r.req.PathValue("sha")
+	if g.git == nil || !fullCommit.MatchString(sha) || g.git.In(r.project.path(), "git cat-file -t "+sha+" 2>/dev/null || true") != "commit" {
+		r.missing("Commit")
+		return
+	}
+	var rows []Object
+	for _, kind := range [][2]string{{"branch", "refs/heads"}, {"tag", "refs/tags"}} {
+		if wanted := r.query.Get("type"); wanted != "" && wanted != "all" && wanted != kind[0] {
+			continue
+		}
+		for _, name := range strings.Fields(g.git.In(r.project.path(), "git for-each-ref --contains "+sha+" --format='%(refname:strip=2)' "+kind[1])) {
+			rows = append(rows, Object{"type": kind[0], "name": name})
+		}
+	}
+	r.page(rows)
 }
 
 func (g *GitLab) SetLost(f func(c Call, done bool) bool) {
