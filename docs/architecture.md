@@ -34,10 +34,10 @@ enforces it from [boundaries.json](boundaries.json).
 | 7 | `coding` | plans, sandboxes, publication |
 | 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
-| 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
+| 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models and the page reader |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates

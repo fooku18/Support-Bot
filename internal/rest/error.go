@@ -66,15 +66,19 @@ func saying(answer []byte) string {
 		return ""
 	}
 	for _, name := range []string{"message", "error_description", "errorMessages", "error", "errors", "detail", "title"} {
-		said := []rune(strings.Join(strings.Fields(words(body[name])), " "))
-		if len(said) > longestSaying {
-			return string(said[:longestSaying-1]) + "…"
-		}
-		if len(said) > 0 {
-			return string(said)
+		if said := Short(words(body[name]), longestSaying); said != "" {
+			return said
 		}
 	}
 	return ""
+}
+
+func Short(text string, most int) string {
+	said := []rune(strings.Join(strings.Fields(text), " "))
+	if len(said) > most {
+		return string(said[:most-1]) + "…"
+	}
+	return string(said)
 }
 
 func words(v any) string {

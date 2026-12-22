@@ -76,9 +76,12 @@ returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the r
 of the connection still works. Talk to the service with `rest.Client`: it keeps
 the credential in the API of the service, waits when it is asked to and explains
 errors. Return its `Lacks` when an answer has no place for what was asked for, so
-that it does not look like "nothing found". Test against a fake server, with
-answers in the shape of the real service; `fakehost.New` gives a client that
-reaches it under the real host name.
+that it does not look like "nothing found". A service that speaks MCP is reached
+with `mcp.Server`. What an integration remembers between calls, such as a list it
+reads now and then, belongs into `tool.Kept`: it starts empty when the settings or
+the credential change. Test against a fake server, with answers in the shape of
+the real service: `fakehost.New` gives a client that reaches it under the real
+host name, and `e2e/fakemcp` stands in for a server that speaks MCP.
 
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
 `Choices` or `Channel`, and its check in `internal/settings`. A change goes through
