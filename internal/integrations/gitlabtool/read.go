@@ -53,14 +53,14 @@ func (in args) query(names ...string) url.Values {
 
 type read func(ctx context.Context, g *gitlabapi.Client, in args) (answer, error)
 
-func one[T any](path string, shape func(*T)) read {
+func one[T gitlabapi.Thing](path string, shape func(*T)) read {
 	return func(ctx context.Context, g *gitlabapi.Client, in args) (answer, error) {
 		at, err := in.fill(path)
 		if err != nil {
 			return answer{}, err
 		}
-		var found T
-		if _, err := g.Get(ctx, &found, nil, at...); err != nil {
+		found, err := gitlabapi.One[T](ctx, g, nil, at...)
+		if err != nil {
 			return answer{}, err
 		}
 		if shape != nil {
@@ -70,13 +70,13 @@ func one[T any](path string, shape func(*T)) read {
 	}
 }
 
-func many[T any](path string, passed []string, shape func(*T)) read {
+func many[T gitlabapi.Thing](path string, passed []string, shape func(*T)) read {
 	return func(ctx context.Context, g *gitlabapi.Client, in args) (answer, error) {
 		return list(ctx, g, in, path, in.query(passed...), shape)
 	}
 }
 
-func list[T any](ctx context.Context, g *gitlabapi.Client, in args, path string, query url.Values, shape func(*T)) (answer, error) {
+func list[T gitlabapi.Thing](ctx context.Context, g *gitlabapi.Client, in args, path string, query url.Values, shape func(*T)) (answer, error) {
 	at, err := in.fill(path)
 	if err != nil {
 		return answer{}, err
@@ -87,8 +87,7 @@ func list[T any](ctx context.Context, g *gitlabapi.Client, in args, path string,
 	page, perPage := in.number("page", 1), in.number("per_page", usualPage)
 	query.Set("page", strconv.Itoa(page))
 	query.Set("per_page", strconv.Itoa(perPage))
-	var all []T
-	next, err := g.Get(ctx, &all, query, at...)
+	all, next, err := gitlabapi.List[T](ctx, g, query, at...)
 	if err != nil {
 		return answer{}, err
 	}
@@ -170,7 +169,7 @@ func (in args) scope(kind string) (string, url.Values, error) {
 		return "projects/:project/" + kind, query, nil
 	case in["group"] != nil:
 		return "groups/:group/" + kind, query, nil
-	case !slices.ContainsFunc(narrowing, func(name string) bool { return in.text(name) != "" }):
+	case !slices.ContainsFunc(narrowing, func(name string) bool { return strings.TrimSpace(in.text(name)) != "" }):
 		return "", nil, fmt.Errorf("without project or group the list covers the whole instance and needs at least one of %s", narrowedBy(kind))
 	}
 	query.Set("scope", "all")

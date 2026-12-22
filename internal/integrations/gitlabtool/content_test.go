@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"lumi/e2e/fakegitlab"
+	"lumi/internal/redact"
 	"lumi/internal/spec"
 )
 
@@ -218,6 +219,19 @@ func TestFilesThatHoldSecretsAreWithheld(t *testing.T) {
 	b.contains("the patches", warnings, "was withheld: 11 on this page")
 }
 
+func TestAnEmptySearchInFilesIsNoProof(t *testing.T) {
+	spec.Covers(t, "GLB-6")
+	b := newBench(t)
+	b.project.Files = map[string]map[string]string{"main": {"a.go": "package a"}}
+	const hint = "blob search does not index every file; list_repository_tree lists this project"
+	if rows, warnings := b.rows("search", in(object{"scope": "blobs", "search": "absent"})); len(rows) != 0 || warnings != hint {
+		t.Errorf("without a match: %v, %q", rows, warnings)
+	}
+	if _, warnings := b.rows("search", in(object{"scope": "issues", "search": "absent"})); warnings != "" {
+		t.Errorf("a search for issues warns %q", warnings)
+	}
+}
+
 func TestLongTextsAreCutAndSaySo(t *testing.T) {
 	spec.Covers(t, "GLB-15")
 	b := newBench(t)
@@ -272,7 +286,7 @@ func TestAResultIsWholeWhenTheModelGetsIt(t *testing.T) {
 		var notes, diffs []object
 		files := map[string]string{"plain": lines, "wide": long}
 		for i := range 40 {
-			notes, diffs = append(notes, fakegitlab.Note(i, long)), append(diffs, fakegitlab.Diff(object{"new_path": fmt.Sprintf("%d.go", i), "diff": long}))
+			notes, diffs = append(notes, fakegitlab.Note(i+1, long)), append(diffs, fakegitlab.Diff(object{"new_path": fmt.Sprintf("%d.go", i), "diff": long}))
 			files[fmt.Sprintf("match-%d", i)] = "marker" + long
 		}
 		b.project.Issues = []object{fakegitlab.Issue(object{"iid": 4, "description": long})}
@@ -291,6 +305,45 @@ func TestAResultIsWholeWhenTheModelGetsIt(t *testing.T) {
 				result := b.call(name, in(input))
 				if result.Error || strings.Contains(result.Text, "Ask for less") || len(result.Text) < 9_000 && unit != "\x01\x02" || name != "get_job_trace" && !json.Valid([]byte(result.Text)) {
 					t.Errorf("%s of %q: failed=%v, %d bytes, ends with %q", name, unit, result.Error, len(result.Text), result.Text[max(0, len(result.Text)-90):])
+				}
+			}
+		}
+	}
+}
+
+func TestASecretAtACutIsHidden(t *testing.T) {
+	spec.Covers(t, "GLB-23")
+	b := newBench(t)
+	held := "held" + strings.Repeat("-value", 5)
+	redact.Hold(held)
+	key := "-----BEGIN RSA " + "PRIVATE KEY-----\n" + strings.Repeat("c3ludGhldGljIGtleSBvZiBhIHRlc3Q\n", 400)
+	for secret, start := range map[string]string{
+		"glpat-" + "syntheticsynthetic01":             "gl",
+		"https://u:" + "guessme-guessme@example.com/": "gu",
+		held: "he",
+		key:  "c3",
+	} {
+		for _, room := range []struct {
+			at   int
+			tool string
+			from object
+		}{
+			{240, "list_issues", nil},
+			{12_000, "get_issue", object{"issue_iid": 4}},
+			{20_000, "get_merge_request_diffs", object{"merge_request_iid": 7}},
+			{3_000, "search", object{"scope": "blobs", "search": "marker"}},
+			{30_000, "get_repository_file", object{"file_path": "wide", "ref": "main"}},
+		} {
+			for _, before := range []int{1, 9, 17, 25} {
+				lead := "marker" + strings.Repeat(".", room.at-before-7) + " "
+				text := lead + secret + " " + strings.Repeat("after ", 6_000)
+				b.project.Issues = []object{fakegitlab.Issue(object{"iid": 4, "description": text})}
+				b.project.Under = map[string][]object{"merge_requests/7/diffs": {fakegitlab.Diff(object{"new_path": "a.go", "diff": text})}}
+				b.project.Files = map[string]map[string]string{"main": {"wide": strings.ReplaceAll(text, "\n", " ")}}
+				got := b.call(room.tool, in(room.from)).Text
+				_, shown, found := strings.Cut(got, lead)
+				if shown, _, _ = strings.Cut(shown, `"`); !found || strings.Contains(shown, start) {
+					t.Errorf("%s: %d bytes before the cut starts what must not be seen, it shows %.60q", room.tool, before, shown)
 				}
 			}
 		}

@@ -174,6 +174,7 @@ func TestMergeRequestsAndIssuesOfAProjectAGroupOrTheHost(t *testing.T) {
 		}
 	}
 	b.fails("list_merge_requests", object{"target_branch": "main"}, "without project or group the list covers the whole instance and needs at least one of author_username, assignee_username, reviewer_username, search, labels or milestone")
+	b.fails("list_issues", object{"search": " "}, "needs at least one of")
 	b.fails("list_issues", object{"labels": []string{}}, "needs at least one of author_username, assignee_username, search, labels or milestone")
 	b.fails("list_issues", in(object{"group": "group"}), "give either project or group, not both")
 	b.fails("list_issues", object{"author_username": "@ann"}, "input.author_username does not match")
@@ -260,7 +261,7 @@ func TestEveryRowCanBeReached(t *testing.T) {
 	b := newBench(t)
 	var all []object
 	for i := range 45 {
-		all = append(all, fakegitlab.Note(i, fmt.Sprintf("%d %s", i, strings.Repeat("x", 100+i*211%6000))))
+		all = append(all, fakegitlab.Note(i+1, fmt.Sprintf("%d %s", i, strings.Repeat("x", 100+i*211%6000))))
 	}
 	b.project.Under = map[string][]object{"merge_requests/7/notes": all, "merge_requests/8/notes": all[:20], "merge_requests/9/notes": {}}
 	for _, size := range []int{0, 1, 7, 30, 100} {

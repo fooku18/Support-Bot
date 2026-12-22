@@ -44,12 +44,11 @@ func file(ctx context.Context, g *gitlabapi.Client, in args) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	var f fileAnswer
-	if _, err := g.Get(ctx, &f.File, in.query("ref"), at...); err != nil {
+	found, err := gitlabapi.One[gitlabapi.File](ctx, g, in.query("ref"), at...)
+	if err != nil {
 		return answer{}, err
 	}
-	a := answer{}
-	raw := f.File.Content
+	a, f, raw := answer{}, fileAnswer{File: found}, found.Content
 	f.File.Content = nil
 	if binary(raw) {
 		f.Binary, f.Note = true, "binary file content is not returned as text"
@@ -243,9 +242,9 @@ func explain(ctx context.Context, g *gitlabapi.Client, in args, err error) error
 		return err
 	}
 	name := path[strings.LastIndex(path, "/")+1:]
-	var found []gitlabapi.Project
 	query := url.Values{"membership": {"true"}, "simple": {"true"}, "search": {name}, "search_namespaces": {"true"}, "order_by": {"last_activity_at"}, "per_page": {"100"}}
-	if _, failed := g.Get(ctx, &found, query, "projects"); failed != nil {
+	found, _, failed := gitlabapi.List[gitlabapi.Project](ctx, g, query, "projects")
+	if failed != nil {
 		return err
 	}
 	var same []string

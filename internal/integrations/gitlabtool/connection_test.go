@@ -178,10 +178,12 @@ func TestARateLimitIsWaitedFor(t *testing.T) {
 	before := len(b.gitlab.Calls())
 	limited(1, "21")
 	b.fails("get_project", in(nil), "GitLab's rate limit is reached; it answers again in 21s")
+	limited(1, "99999999999")
+	b.fails("get_project", in(nil), "GitLab's rate limit is reached; it answers again in 24h0m0s")
 	limited(1, "")
 	b.fails("get_project", in(nil), "answers again in 1m0s")
-	if n := len(b.gitlab.Calls()) - before; n != 2 {
-		t.Errorf("%d requests for two limits that are too long to wait for", n)
+	if n := len(b.gitlab.Calls()) - before; n != 3 {
+		t.Errorf("%d requests for three limits that are too long to wait for", n)
 	}
 }
 
@@ -198,12 +200,33 @@ func TestADamagedAnswerIsAFailure(t *testing.T) {
 		{always(200, "<html>Sign in</html>"), "did not answer the way GitLab's API does"},
 		{always(200, `{"message":"maintenance"}`), "did not answer the way GitLab's API does"},
 		{always(200, "null"), "did not answer the way GitLab's API does"},
+		{always(204, ""), "did not answer the way GitLab's API does"},
+		{always(202, "[]"), "did not answer the way GitLab's API does"},
 		{always(200, ""), "did not answer the way GitLab's API does"},
 		{always(200, "["+strings.Repeat(" ", 16<<20)+"]"), "larger than 16 MB"},
 	} {
 		b.answers(c.fault)
 		b.fails("list_issues", in(nil), c.words)
 	}
+	for tool, input := range map[string]object{
+		"get_project": {}, "get_issue": {"issue_iid": 4}, "get_merge_request": {"merge_request_iid": 7}, "get_pipeline": {"pipeline_id": 71}, "get_job": {"job_id": 711}, "get_commit": {"sha": "3333"},
+		"get_repository_file": {"file_path": "a.go", "ref": "main"},
+	} {
+		b.answers(always(200, `{"message":"GitLab is in maintenance mode"}`))
+		b.fails(tool, in(input), "did not answer the way GitLab's API does")
+	}
+	for _, tool := range []string{"list_issues", "list_merge_requests", "list_branches", "list_tags", "list_commits", "list_pipelines", "list_deployments"} {
+		for _, body := range []string{`[{"error":"timeout"}]`, `[null]`} {
+			b.answers(always(200, body))
+			b.fails(tool, in(nil), "did not answer the way GitLab's API does")
+		}
+	}
+	b.answers(always(200, `{"file_path":"a.go","file_name":"a.go","size":12}`))
+	b.fails("get_repository_file", in(object{"file_path": "a.go", "ref": "main"}), "did not answer the way GitLab's API does")
+	b.answers(fakegitlab.Fault{Status: 200, Header: map[string]string{"Content-Type": "text/html; charset=utf-8"}, Body: "<html>Sign in</html>\n"})
+	b.fails("get_job_trace", in(object{"job_id": 1}), "did not answer the way GitLab's API does")
+	b.fails("get_job_trace", in(object{"job_id": 1, "head": true}), "did not answer the way GitLab's API does")
+	broken["Content-Type"] = "text/plain"
 	b.answers(fakegitlab.Fault{Status: 200, Header: broken, Body: "first line\nsecond"})
 	b.fails("get_job_trace", in(object{"job_id": 1}), "closed the connection before its answer was complete")
 	b.fails("get_job_trace", in(object{"job_id": 1, "head": true}), "closed the connection before its answer was complete")

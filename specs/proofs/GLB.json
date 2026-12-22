@@ -130,5 +130,11 @@
     "file": "internal/app/tools.go",
     "old": "gitlabtool.Integration(httpClient()),",
     "new": "{Kind: gitlabtool.Kind, Tools: slacktool.Integration(guard).Tools},"
+  },
+  "GLB-23": {
+    "break": "the beginning of a secret stays in front of a cut",
+    "file": "internal/integrations/gitlabtool/answer.go",
+    "old": "same < len(kept) {",
+    "new": "same < 0 {"
   }
 }

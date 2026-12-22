@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"lumi/internal/gitlabapi"
+	"lumi/internal/redact"
 	"lumi/internal/tool"
 )
 
@@ -17,6 +18,7 @@ const (
 	maxText    = 12_000
 	maxMatch   = 3_000
 	maxExcerpt = 240
+	nearCut    = 1_000
 )
 
 type answer struct {
@@ -64,13 +66,37 @@ func fit[T any](all []T, at gitlabapi.Page, page, perPage int, shape func(*T)) (
 }
 
 func cut(text string, room int) string {
+	end := fitting(text, room)
+	if end == len(text) {
+		return text
+	}
+	from, to := max(0, end-nearCut), min(len(text), end+nearCut)
+	kept := redact.Secrets(text[from:end])
+	if same := shared(kept, redact.Secrets(text[from:to])); same < len(kept) {
+		kept = kept[:same] + redact.Mark
+	}
+	return fmt.Sprintf("%s%s\n[cut: %d more bytes]", text[:from], kept, len(text)-end)
+}
+
+func shared(a, b string) int {
+	i := 0
+	for i < min(len(a), len(b)) && a[i] == b[i] {
+		i++
+	}
+	for i < len(a) && i > 0 && !utf8.RuneStart(a[i]) {
+		i--
+	}
+	return i
+}
+
+func fitting(text string, room int) int {
 	size := 0
 	for i, r := range text {
 		if size += width(r); size > room {
-			return fmt.Sprintf("%s\n[cut: %d more bytes]", text[:i], len(text)-i)
+			return i
 		}
 	}
-	return text
+	return len(text)
 }
 
 func width(r rune) int {

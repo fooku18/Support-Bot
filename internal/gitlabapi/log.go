@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,12 +32,17 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func logOf(project string, job int64) []string {
-	return []string{"projects", project, "jobs", strconv.FormatInt(job, 10), "trace"}
+func (c *Client) openLog(ctx context.Context, project string, job int64) (*http.Response, error) {
+	res, err := c.open(ctx, nil, []string{"projects", project, "jobs", strconv.FormatInt(job, 10), "trace"})
+	if err == nil && strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+		res.Body.Close()
+		return nil, &Strange{c.host}
+	}
+	return res, err
 }
 
 func (c *Client) LogEnd(ctx context.Context, project string, job int64, size int) (Log, error) {
-	res, err := c.open(ctx, nil, logOf(project, job))
+	res, err := c.openLog(ctx, project, job)
 	if err != nil {
 		return Log{}, err
 	}
@@ -57,7 +63,7 @@ func (c *Client) LogEnd(ctx context.Context, project string, job int64, size int
 }
 
 func (c *Client) LogFrom(ctx context.Context, project string, job, offset int64, size int) (Log, error) {
-	res, err := c.open(ctx, nil, logOf(project, job))
+	res, err := c.openLog(ctx, project, job)
 	if err != nil {
 		return Log{}, err
 	}

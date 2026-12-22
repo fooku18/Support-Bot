@@ -51,8 +51,7 @@ func Integration(web *http.Client) tool.Integration {
 }
 
 func probe(ctx context.Context, client *gitlabapi.Client) error {
-	var projects []gitlabapi.Project
-	_, err := client.Get(ctx, &projects, url.Values{"membership": {"true"}, "simple": {"true"}, "per_page": {"1"}}, "projects")
+	_, _, err := gitlabapi.List[gitlabapi.Project](ctx, client, url.Values{"membership": {"true"}, "simple": {"true"}, "per_page": {"1"}}, "projects")
 	if no, ok := errors.AsType[*gitlabapi.Error](err); ok {
 		switch {
 		case no.Status == http.StatusUnauthorized:

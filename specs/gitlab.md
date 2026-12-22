@@ -17,8 +17,8 @@ cloning to [sandbox](sandbox.md).
 
 ## Reads
 - **GLB-5** An answer can read projects, issues, merge requests with their patches, commits, comments and pipelines, pipelines, jobs and their logs, branches, tags, commits, files, directories and deployments, and search. No tool changes anything in GitLab.
-- **GLB-6** A result holds the data and, next to it, warnings that say what is missing from it. Rows hold the fields that answer a question and leave out the rest, such as the e-mail addresses in a list of commits.
-- **GLB-7** Merge requests and issues are listed for a project, a group with its subgroups, or the whole host. For the whole host at least one filter is needed: a person, a search, labels or a milestone. People are named by their user name.
+- **GLB-6** A result holds the data and, next to it, warnings that say what is missing from it. Rows hold the fields that answer a question and leave out the rest, such as the e-mail addresses in a list of commits. A search in the files of a project that finds nothing says that not every file is indexed.
+- **GLB-7** Merge requests and issues are listed for a project, a group with its subgroups, or the whole host. For the whole host at least one filter is needed: a person, a search, labels or a milestone, and a blank one does not count. People are named by their user name.
 - **GLB-8** What changed in a time window is a list of commits, merged merge requests, deployments or tags. A merge window lists merged ones without saying so. A window that ends before it starts is refused instead of being empty.
 - **GLB-9** Projects are listed with the most recently active first, 50 at a time, so that the model picks from the list instead of guessing a path.
 - **GLB-10** A file is returned as text from any line. When it is longer than one result, the result says which lines it holds and where to read on. Of a single line that is longer than that, only the start is returned. A binary file, and a file that is only a pointer to Git LFS, are reported as such.
@@ -28,12 +28,13 @@ cloning to [sandbox](sandbox.md).
 - **GLB-14** When a list has more rows than the result, the result says which page to read next. Following it reaches every row, whether the page was full or its rows were too long to fit.
 - **GLB-15** A long description, comment or patch is cut, with the number of bytes that are missing. Lists of merge requests and issues hold only the start of each description. A patch that GitLab itself leaves out because it is too large is reported, so that nobody takes the file as unchanged.
 - **GLB-22** A question in a channel with a GitLab connection is answered from GitLab: the model finds a read by searching for it, calls it, and gets the result without the secrets in it.
+- **GLB-23** A secret that a cut (GLB-15) goes through is hidden like any other (TOL-12, TOL-13): its beginning is not shown either.
 
 ## Failures
 - **GLB-16** GitLab answers "not found" also for what the token may not see, and the model reads both possibilities. When a project path is not found, it also reads which projects of that name the token can reach.
 - **GLB-17** A refused token, a missing scope, a forbidden or rejected read and a problem of GitLab are told apart, with the reason GitLab gives and what to do.
 - **GLB-18** When GitLab asks to slow down, the bot waits as long as GitLab says and tries once more, if that is at most 20 seconds. Otherwise the model reads how long it would take.
-- **GLB-19** An answer that breaks off, is not JSON or has another shape is a failure. It never looks like an empty or a shorter result.
+- **GLB-19** An answer that breaks off, is not JSON, has another shape or does not name what it holds is a failure, also when GitLab, or a proxy in front of it, calls it a success. So is a web page in place of a log, and an answer of more than 16 MB. It never looks like an empty or a shorter result.
 
 ## Limits
 - **GLB-20** The rows of a list have at most 40,000 bytes together, a file 30,000, a log 45,000, a patch 20,000, a search match in a file 3,000, other texts 12,000 and a description in a list 240. So a result is whole when it reaches the model (TOL-18).

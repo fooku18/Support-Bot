@@ -12,6 +12,7 @@ import (
 
 const (
 	NoProject     = "404 Project Not Found"
+	aDay          = 24 * 60 * 60
 	longestReason = 300
 )
 
@@ -65,7 +66,7 @@ func refusal(res *http.Response) *Error {
 		if err != nil || seconds < 0 {
 			seconds = 60
 		}
-		e.Wait = time.Duration(seconds) * time.Second
+		e.Wait = time.Duration(min(seconds, aDay)) * time.Second
 	}
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
 	var said struct {

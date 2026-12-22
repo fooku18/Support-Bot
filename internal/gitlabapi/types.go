@@ -203,3 +203,18 @@ type Deployment struct {
 	Environment *Environment `json:"environment,omitempty"`
 	Deployable  *DeployJob   `json:"deployable,omitempty"`
 }
+
+func (p Project) Named() bool      { return p.ID > 0 }
+func (i Issue) Named() bool        { return i.IID > 0 }
+func (m MergeRequest) Named() bool { return m.IID > 0 }
+func (n Note) Named() bool         { return n.ID > 0 }
+func (d Diff) Named() bool         { return d.NewPath != "" }
+func (c Commit) Named() bool       { return c.ID != "" }
+func (b Branch) Named() bool       { return b.Name != "" }
+func (t Tag) Named() bool          { return t.Name != "" }
+func (p Pipeline) Named() bool     { return p.ID > 0 }
+func (j Job) Named() bool          { return j.ID > 0 }
+func (e Entry) Named() bool        { return e.Path != "" }
+func (f File) Named() bool         { return f.FilePath != "" && f.Content != nil }
+func (b Blob) Named() bool         { return b.Path != "" }
+func (d Deployment) Named() bool   { return d.ID > 0 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,10 @@ func (c *Client) open(ctx context.Context, query url.Values, path []string) (*ht
 		if res.StatusCode == http.StatusOK {
 			return res, nil
 		}
+		if res.StatusCode/100 == 2 {
+			res.Body.Close()
+			return nil, &Strange{c.host}
+		}
 		failure := refusal(res)
 		if again || failure.Status != http.StatusTooManyRequests || failure.Wait > longestWait {
 			return nil, failure
@@ -100,7 +105,27 @@ type Page struct {
 	Told bool
 }
 
-func (c *Client) Get(ctx context.Context, into any, query url.Values, path ...string) (Page, error) {
+type Thing interface{ Named() bool }
+
+func One[T Thing](ctx context.Context, c *Client, query url.Values, path ...string) (T, error) {
+	var found T
+	_, err := c.read(ctx, &found, query, path)
+	if err == nil && !found.Named() {
+		err = &Strange{c.host}
+	}
+	return found, err
+}
+
+func List[T Thing](ctx context.Context, c *Client, query url.Values, path ...string) ([]T, Page, error) {
+	var all []T
+	page, err := c.read(ctx, &all, query, path)
+	if err == nil && slices.ContainsFunc(all, func(one T) bool { return !one.Named() }) {
+		err = &Strange{c.host}
+	}
+	return all, page, err
+}
+
+func (c *Client) read(ctx context.Context, into any, query url.Values, path []string) (Page, error) {
 	res, err := c.open(ctx, query, path)
 	if err != nil {
 		return Page{}, err
@@ -114,7 +139,7 @@ func (c *Client) Get(ctx context.Context, into any, query url.Values, path ...st
 		return Page{}, errors.New("GitLab's answer is larger than 16 MB and was not read; ask for less")
 	}
 	if err := json.Unmarshal(body, into); err != nil || string(bytes.TrimSpace(body)) == "null" {
-		return Page{}, &Strange{Host: c.host}
+		return Page{}, &Strange{c.host}
 	}
 	next, told := res.Header["X-Next-Page"]
 	page := Page{Told: told}
