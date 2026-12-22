@@ -51,8 +51,7 @@ type Tool struct {
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
 	Annotations struct {
-		ReadOnlyHint    *bool `json:"readOnlyHint"`
-		DestructiveHint *bool `json:"destructiveHint"`
+		ReadOnlyHint *bool `json:"readOnlyHint"`
 	} `json:"annotations"`
 }
 
