@@ -72,7 +72,6 @@ type CostPerRun struct {
 type Channel struct {
 	TeamID     string     `db:"team_id"`
 	ChannelID  string     `db:"channel_id"`
-	Name       string     `db:"name"`
 	Test       bool       `db:"test"`
 	Runs       int        `db:"runs"`
 	Threads    int        `db:"threads"`
@@ -105,7 +104,6 @@ type Purpose struct {
 type Thread struct {
 	TeamID    string    `db:"team_id"`
 	ChannelID string    `db:"channel_id"`
-	Name      string    `db:"name"`
 	ThreadTS  string    `db:"thread_ts"`
 	First     time.Time `db:"first"`
 	Runs      int       `db:"runs"`
@@ -120,18 +118,24 @@ const (
 	runs   = "count(distinct run_id) as runs"
 	people = "count(distinct (team_id, user_id)) filter (where run_id is not null and user_id <> '') as requesters"
 	places = "count(distinct (team_id, channel_id, thread_ts)) filter (where run_id is not null and thread_ts <> '') as threads"
-	name   = "coalesce((select c.name from channels c where c.team_id = x.team_id and c.channel_id = x.channel_id), '') as name"
 
 	chosen = `with chosen as (select m.*, m.at::date as day from model_requests m where m.at >= $1 and m.at < $2 and case when $4 <> '' then m.team_id = $3 and m.channel_id = $4
 			else $5 or not exists (select 1 from channels c where c.team_id = m.team_id and c.channel_id = m.channel_id and c.test) end),
 		run as (select run_id, team_id, channel_id, min(day) as day, sum(usd) as usd, coalesce(bool_and(usd is not null) filter (where measured), false) as priced
 			from chosen where run_id is not null group by run_id, team_id, channel_id) `
+	totals = chosen + "select " + runs + ", count(distinct run_id) filter (where thread_ts <> '') as in_threads, " + places + ", " + people + ", count(*) as requests, " + failed + ", " + tokens + ", " + costs + " from chosen"
 )
 
+func (f Filter) args() []any { return []any{f.From, f.end(), f.Team, f.Channel, f.Tests} }
+
+func (s *Store) Totals(ctx context.Context, f Filter) (Totals, error) {
+	return db.One[Totals](ctx, s.DB, totals, f.args()...)
+}
+
 func (s *Store) Report(ctx context.Context, f Filter) (r Report, err error) {
-	args := []any{f.From, f.end(), f.Team, f.Channel, f.Tests}
+	args := f.args()
 	err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if r.Totals, err = db.One[Totals](ctx, tx, chosen+"select "+runs+", count(distinct run_id) filter (where thread_ts <> '') as in_threads, "+places+", "+people+", count(*) as requests, "+failed+", "+tokens+", "+costs+" from chosen", args...); err != nil {
+		if r.Totals, err = db.One[Totals](ctx, tx, totals, args...); err != nil {
 			return err
 		}
 		if r.Runs, err = db.All[RunsOfDay](ctx, tx, chosen+"select day, count(*) as runs from run group by day order by day", args...); err != nil {
@@ -144,7 +148,7 @@ func (s *Store) Report(ctx context.Context, f Filter) (r Report, err error) {
 			percentile_cont(0.5) within group (order by usd) filter (where priced) as median, case when count(*) filter (where priced) >= 20 then percentile_cont(0.9) within group (order by usd) filter (where priced) end as p90 from run`, args...); err != nil {
 			return err
 		}
-		if r.Channels, err = db.All[Channel](ctx, tx, chosen+"select x.*, "+name+`, exists (select 1 from channels c where c.team_id = x.team_id and c.channel_id = x.channel_id and c.test) as test,
+		if r.Channels, err = db.All[Channel](ctx, tx, chosen+`select x.*, exists (select 1 from channels c where c.team_id = x.team_id and c.channel_id = x.channel_id and c.test) as test,
 			(select percentile_cont(0.5) within group (order by usd) from run where run.team_id = x.team_id and run.channel_id = x.channel_id and priced) as per_run
 			from (select team_id, channel_id, `+runs+", "+places+", "+people+", count(distinct day) filter (where run_id is not null) as days, max(day) filter (where run_id is not null) as last, "+costs+" from chosen group by team_id, channel_id) x order by x.runs desc, x.channel_id = '', x.team_id, x.channel_id", args...); err != nil {
 			return err
@@ -156,8 +160,8 @@ func (s *Store) Report(ctx context.Context, f Filter) (r Report, err error) {
 		if r.Purposes, err = db.All[Purpose](ctx, tx, chosen+"select purpose, count(*) as requests, "+costs+" from chosen group by purpose order by usd desc nulls last, purpose", args...); err != nil {
 			return err
 		}
-		r.Threads, err = db.All[Thread](ctx, tx, chosen+"select x.*, "+name+" from (select team_id, channel_id, thread_ts, min(at) as first, "+runs+", count(*) as requests, "+costs+` from chosen where thread_ts <> ''
-			group by team_id, channel_id, thread_ts having count(run_id) > 0 and sum(usd) > 0 order by sum(usd) desc, min(at) limit 10) x order by x.usd desc, x.first`, args...)
+		r.Threads, err = db.All[Thread](ctx, tx, chosen+"select team_id, channel_id, thread_ts, min(at) as first, "+runs+", count(*) as requests, "+costs+` from chosen where thread_ts <> ''
+			group by team_id, channel_id, thread_ts having count(run_id) > 0 and sum(usd) > 0 order by usd desc, first limit 10`, args...)
 		return err
 	})
 	return r, err

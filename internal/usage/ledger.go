@@ -55,6 +55,9 @@ func (e Entry) Label() string {
 	if e.Name != "" {
 		return "#" + e.Name
 	}
+	if e.Key[len(e.Key)-1] == "" {
+		return "unknown channel"
+	}
 	return strings.Join(e.Key, "/")
 }
 

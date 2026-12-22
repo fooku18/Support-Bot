@@ -1,0 +1,21 @@
+{{define "body"}}
+{{- $of := printf "/workspaces/%s" .Workspace.TeamID}}
+{{- with .Data.ChannelID}}{{$of = printf "%s/channels/%s" $of .}}{{end}}
+<section class="card" id="budget">
+<h2>Monthly budget</h2>
+<p class="help">Caps the estimated cost of all model requests of {{if .Data.ChannelID}}this channel{{else}}the workspace, all its channels together,{{end}} in a calendar month (UTC). Once it is used up, the assistant starts nothing new here and says so in the thread. What already runs finishes.</p>
+<div class="spent"><strong>{{.Data.Says}}</strong>{{if .Data.UsedUp}} <span class="state bad">Used up</span>{{end}}
+{{- if .Data.USD}}{{template "bar" .Data.Bar}}{{end}}
+<p class="help">A new month starts on {{day .Data.Ends}} at $0.{{with .Data.Priced}} {{.}}; the others add nothing.{{end}}</p></div>
+{{- if .Admin}}
+<form method="post" action="{{$of}}/budget">
+<input type="hidden" name="seen" value="{{.Data.USD}}">
+<label class="field">Monthly budget in US dollars <input name="monthlyUsd" value="{{.Typed "monthlyUsd" .Data.USD}}" placeholder="No budget" inputmode="decimal" autocomplete="off">
+<span class="help">Leave it empty for no budget. 0 stops new work at once.</span></label>
+<button>Save budget</button>
+</form>
+{{- else}}
+<p class="help">Only administrators can change the budget.</p>
+{{- end}}
+</section>
+{{end}}

@@ -81,3 +81,8 @@
 {{- end}}{{end}}
 
 {{define "add-to-slack"}}{{if .CanInstall}}<form method="post" action="/slack/install"><button>{{icon "plus"}}Add to Slack</button></form>{{end}}{{end}}
+
+{{define "bar"}}<svg class="bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{.}}" height="6"/></svg>{{end}}
+
+{{define "cost-tile"}}<div><dt>Estimated cost</dt><dd>{{with .USD}}{{usd .}}{{else}}{{if .Measured}}Unknown{{else}}—{{end}}{{end}}</dd>
+<dd class="help">{{if not .Measured}}No request used tokens{{else if lt .Priced .Measured}}{{priced .Priced .Measured}}{{else}}All requests priced{{end}}</dd></div>{{end}}

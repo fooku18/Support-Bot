@@ -30,7 +30,7 @@ const (
 	thisMonth = "date_trunc('month', now())"
 	andSpent  = ` cross join lateral (select round(coalesce(sum(m.usd), 0)::numeric, 6) as spent, count(*) filter (where m.measured) as measured, count(m.usd) filter (where m.measured) as priced
 		from model_requests m where m.team_id = b.team_id and (b.channel_id is null or m.channel_id = b.channel_id) and m.at >= ` + thisMonth + `) s`
-	selectBudgets = "select b.team_id, coalesce(b.channel_id, '') as channel_id, coalesce(b.usd::text, '') as usd, " + thisMonth + ` as month, s.spent, s.measured, s.priced,
+	selectBudgets = "select b.team_id, coalesce(b.channel_id, '') as channel_id, coalesce(b.usd::text, '') as usd, " + thisMonth + `::date as month, s.spent, s.measured, s.priced,
 		coalesce(case when b.usd > 0 then s.spent * 100 / b.usd when b.usd = 0 then 100 end, 0) as percent, coalesce(s.spent >= b.usd, false) as used_up from `
 )
 

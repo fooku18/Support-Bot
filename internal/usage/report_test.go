@@ -126,7 +126,7 @@ func TestTheFiguresOfARange(t *testing.T) {
 	same(t, "the cost of each day", r.Costs, []usage.CostOfDay{{*on("11-01"), "one", 1.75}, {*on("11-02"), "one", 0.125}, {*on("11-02"), "two", 0.25}, {*on("11-03"), "one", 0.0625}, {*on("11-03"), "two", 0.75}})
 	same(t, "the cost of a run", r.PerRun, usage.CostPerRun{Runs: 4, LeftBy: 2, Median: dollars(0.6875), Most: dollars(1)})
 	same(t, "the channels", r.Channels, []usage.Channel{
-		{TeamID: team, ChannelID: alerts, Name: "alerts", Runs: 4, Threads: 3, Requesters: 2, Days: 3, Last: on("11-03"), PerRun: dollars(0.9375), Cost: cost(2.125, 5, 6)},
+		{TeamID: team, ChannelID: alerts, Runs: 4, Threads: 3, Requesters: 2, Days: 3, Last: on("11-03"), PerRun: dollars(0.9375), Cost: cost(2.125, 5, 6)},
 		{TeamID: team, ChannelID: unsaved, Runs: 2, Threads: 1, Requesters: 2, Days: 1, Last: on("11-03"), PerRun: dollars(0.375), Cost: cost(0.8125, 3, 3)},
 	})
 	same(t, "the models", r.Models, []usage.Model{
@@ -134,10 +134,13 @@ func TestTheFiguresOfARange(t *testing.T) {
 		{Route: "vertex-claude", Model: "two", Requests: 4, Runs: 3, NotCompleted: 1, Read: 120, Written: 30, MedianMS: 500, Cost: cost(1, 3, 4)},
 	})
 	same(t, "the purposes", r.Purposes, []usage.Purpose{{"run", 10, cost(2.875, 7, 8)}, {"decide", 1, cost(0.0625, 1, 1)}})
+	for i := range r.Threads {
+		r.Threads[i].First = r.Threads[i].First.UTC()
+	}
 	same(t, "the threads", r.Threads, []usage.Thread{
-		{team, alerts, "alerts", "1.1", at("11-01 23:58"), 2, 5, cost(1.125, 4, 5)},
-		{team, alerts, "alerts", "5.5", at("11-01 00:00"), 1, 2, cost(1, 1, 1)},
-		{team, unsaved, "", "4.4", at("11-03 12:00"), 1, 2, cost(0.5625, 2, 2)},
+		{team, alerts, "1.1", at("11-01 23:58"), 2, 5, cost(1.125, 4, 5)},
+		{team, alerts, "5.5", at("11-01 00:00"), 1, 2, cost(1, 1, 1)},
+		{team, unsaved, "4.4", at("11-03 12:00"), 1, 2, cost(0.5625, 2, 2)},
 	})
 }
 

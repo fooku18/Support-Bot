@@ -68,10 +68,11 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
 	guard := access.NewGuard(store, transport, time.Now)
 	services := integrations(guard, log)
+	ledger := &usage.Store{DB: d, Log: log}
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: services, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: services, Log: log}, Models: models, Usage: ledger, Slack: transport, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
 		pages = ui.New(shown)
 	} else {
@@ -127,6 +128,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	go tools.Watch(ctx, tool.CheckEvery)
+	go ledger.KeepShort(ctx)
 	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {

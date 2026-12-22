@@ -19,19 +19,25 @@ type call struct {
 
 func (u *UI) api(pattern string, do func(*call) (any, error)) {
 	u.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		c := &call{visit: &visit{UI: u, Request: r, w: w}}
-		err := c.enter()
-		var body any
-		if err == nil {
-			body, err = do(c)
-		}
-		if err == nil {
-			err = c.json(body)
-		}
-		if err != nil {
-			c.fail(err)
-		}
+		u.called(w, r, func(c *call) error {
+			body, err := do(c)
+			if err != nil {
+				return err
+			}
+			return c.json(body)
+		})
 	})
+}
+
+func (u *UI) called(w http.ResponseWriter, r *http.Request, do func(*call) error) {
+	c := &call{visit: &visit{UI: u, Request: r, w: w}}
+	err := c.enter()
+	if err == nil {
+		err = do(c)
+	}
+	if err != nil {
+		c.fail(err)
+	}
 }
 
 func (c *call) enter() error {

@@ -54,6 +54,10 @@ func (s *site) furnish() {
 	s.Must(err)
 	_, err = s.Accounts.NewToken(ctx, "somebody "+hostile, "script")
 	s.Must(err)
+	s.spent(asked{s.Clock.Now(), 1, "C0E2EC0002", hostile, 0.5}, asked{s.Clock.Now(), 2, rig.Channel, "one", 0.25})
+	s.voted("1700000009.000009", [2]string{"down", "wrong"})
+	s.wrote("1700000009.000009", hostile)
+	s.limit("C0E2EC0004", "0")
 	s.Must(s.Settings.Pair(ctx, "test", settings.Workspace{TeamID: "T0E2E00002", Name: "Other " + hostile, BotUserID: "U0E2EB0002", BotID: "B0E2EB0002"}, "xoxb-synthetic-2"))
 }
 
@@ -83,7 +87,7 @@ func (b *browser) crawl(each func(p page_)) {
 			}
 		}
 	}
-	for _, path := range []string{"/audit", "/account", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools"} {
+	for _, path := range []string{"/audit", "/account", "/analytics", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools"} {
 		if !seen[path] {
 			b.T.Errorf("no page links to %s", path)
 		}
@@ -169,6 +173,9 @@ func TestPagesShowTextAndRunNothing(t *testing.T) {
 	s.furnish()
 	seen := 0
 	check := func(p page_) {
+		if p.Header.Get("Content-Type") == "text/csv; charset=utf-8" {
+			return
+		}
 		if strings.Contains(strings.ToLower(p.Body), "<hostile") || strings.Contains(p.Body, "</script>") {
 			t.Errorf("%s holds foreign markup", p.Path)
 		}

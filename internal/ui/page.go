@@ -119,13 +119,23 @@ var functions = template.FuncMap{
 	"count":    count,
 	"with":     func(parent page, data any) page { parent.Data = data; return parent },
 	"list":     func(values ...any) []any { return values },
+	"day":      day,
+	"usd":      usd,
+	"grouped":  grouped,
+	"short":    short,
+	"share":    share,
+	"duration": duration,
+	"priced":   ofPriced,
+	"purpose":  purpose,
+	"slack":    func(channel, thread string) string { return slackLink(channel, thread, "") },
+	"part":     func(n, of int) int { return n * 100 / max(1, of) },
 }
 
 func count(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
 	}
-	return fmt.Sprintf("%d %ss", n, word)
+	return grouped(n) + " " + word + "s"
 }
 
 func initials(name string) string {
@@ -164,5 +174,7 @@ var icons = map[string]string{
 	"menu":        `<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>`,
 	"model":       `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3"/><path d="M15 1v3"/><path d="M9 20v3"/><path d="M15 20v3"/><path d="M20 9h3"/><path d="M20 14h3"/><path d="M1 9h3"/><path d="M1 14h3"/>`,
 	"text":        `<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>`,
+	"analytics":   `<path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V8"/><path d="M18 17v-8"/>`,
+	"download":    `<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>`,
 	"bot":         `<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><path d="M8 14h.01"/><path d="M16 14h.01"/>`,
 }
