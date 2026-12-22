@@ -157,6 +157,54 @@ func TestOnlyTheChangeIsSent(t *testing.T) {
 	}
 }
 
+func line(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
+
+func TestOnlyARefusalCountsAsOne(t *testing.T) {
+	spec.Covers(t, "PUB-22")
+	report := func(lines string) string { return line("\x01"+line("unpack ok\n")+lines+"0000") + "0000" }
+	whole := func(text string) func([]byte) ([]byte, bool) {
+		return func([]byte) ([]byte, bool) { return []byte(text), false }
+	}
+	broken := func(text string) func([]byte) ([]byte, bool) {
+		return func([]byte) ([]byte, bool) { return []byte(text), true }
+	}
+	for name, c := range map[string]struct {
+		answer  func([]byte) ([]byte, bool)
+		refused bool
+	}{
+		"rejected":                       {whole(report(line("ng refs/heads/work pre-receive hook declined\n"))), true},
+		"nothing":                        {whole(""), false},
+		"no word about the branch":       {whole(report("")), false},
+		"half of it":                     {func(raw []byte) ([]byte, bool) { return raw[:len(raw)/2], true }, false},
+		"a hook that names a status":     {broken(line("\x02The old API returned error: 403, HTTP 403\n")), false},
+		"a hook that names a login":      {broken(line("\x02Authentication failed for the mirror\n")), false},
+		"a hook that sounds like Git":    {broken(line("\x02! [rejected] work\n")), false},
+		"a hook, and nothing afterwards": {whole(line("\x02HTTP 403\n") + "0000"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			git := fakegit.New(t)
+			git.Project("group/app", map[string]string{"a.txt": "one"})
+			f := &forge{t: t, git: git, depot: &depot.Depot{Dir: t.TempDir()}, remote: depot.Remote{URL: git.Address("group/app"), Login: login}}
+			var err error
+			f.base, err = f.depot.Clone(t.Context(), f.remote, "main")
+			must(t, err)
+			w, err := f.check("echo two > a.txt")
+			must(t, err)
+			commit, err := w.Make(t.Context(), w.Base, "My change", depot.Person{Name: "Bot", Email: "bot@example.com"})
+			must(t, err)
+			git.SetAnswer(c.answer)
+			err = w.Push(t.Context(), f.remote, "work", "", commit)
+			if _, refused := errors.AsType[*depot.NotPushed](err); err == nil || refused != c.refused {
+				t.Errorf("the push of a commit that arrived gives %v", err)
+			}
+			if git.Head("group/app", "work") != commit {
+				t.Error("the commit did not arrive")
+			}
+		})
+	}
+}
+
 func named(directory string) string {
 	return `tree=$(printf '100644 blob %s\tconfig\n' $(echo hook | git hash-object -w --stdin) | git mktree); all=$(printf '040000 tree %s\t` + directory + `\n' $tree | git mktree); commit=$(git commit-tree $all -p $base -m work)`
 }
