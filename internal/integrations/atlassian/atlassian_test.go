@@ -378,8 +378,11 @@ func TestAnAnswerWithoutContentIsNoEmptyResult(t *testing.T) {
 			}
 		}
 	}
-	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-1/comment": `{"comments":[{"id":"1"}]}`}, both)
+	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-1/comment": `{"comments":[{"id":"1"}]}`, wiki + "api/v2/pages/43": `{"id":"43","title":"Runbook","body":{}}`}, both)
 	if got := desk.Call("listJiraIssueComments", `{"issueKey":"ABC-1","maxResults":1}`); got.Text != `{"startAt":0,"returnedCount":1,"total":null,"nextStartAt":1,"items":[{"id":"1","author":null,"created":"","body":""}]}` {
 		t.Errorf("comments without a total give %s", got.Text)
+	}
+	if got := desk.Call("getConfluencePage", `{"pageId":"43"}`); got.Text != "Confluence gave an answer without the text of the page, so nothing is known" {
+		t.Errorf("a page without its text gives %s", got.Text)
 	}
 }

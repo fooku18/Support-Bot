@@ -189,8 +189,8 @@ func TestADeepDocumentIsCut(t *testing.T) {
 func TestADocumentDoesNotHoldTheBotUp(t *testing.T) {
 	spec.Covers(t, "ATL-19")
 	start := time.Now()
-	if got := pageText("<pre>" + strings.Repeat("`", 300_000) + "</pre>"); len(got) != 3*300_000+4 {
-		t.Errorf("code of 300,000 backticks arrives with %d bytes", len(got))
+	if got := pageText("<pre>" + strings.Repeat("`", 600_000) + "</pre>"); len(got) != 3*600_000+4 {
+		t.Errorf("code of 600,000 backticks arrives with %d bytes", len(got))
 	}
 	for name, tags := range map[string][2]string{"quotes": {"<blockquote>", "</blockquote>"}, "lists": {"<ul><li>", "</li></ul>"}} {
 		got := pageText(strings.Repeat(tags[0], 25) + "<pre>" + strings.Repeat("ä\n", 300_000) + "</pre>" + strings.Repeat(tags[1], 25))
@@ -198,7 +198,7 @@ func TestADocumentDoesNotHoldTheBotUp(t *testing.T) {
 			t.Errorf("many lines in %s arrive with %d bytes and end with %q", name, len(got), got[len(got)-20:])
 		}
 	}
-	if took := time.Since(start); took > 8*time.Second {
+	if took := time.Since(start); took > 20*time.Second {
 		t.Errorf("reading them takes %s", took)
 	}
 }

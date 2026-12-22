@@ -144,13 +144,16 @@ func (w *confluence) page() tool.Tool {
 	}, func(ctx context.Context, _ tool.Request, in input) (tool.Result, error) {
 		var page struct {
 			ID, Title, Status, SpaceID string
-			Body                       struct{ Storage struct{ Value string } }
+			Body                       struct{ Storage *struct{ Value string } }
 		}
 		if err := w.Get(ctx, rest.Path("/wiki/api/v2/pages/%s", in.PageID), url.Values{"body-format": {"storage"}}, &page); err != nil {
 			return tool.Result{}, err
 		}
 		if page.ID == "" {
 			return tool.Result{}, w.Lacks("a page")
+		}
+		if page.Body.Storage == nil {
+			return tool.Result{}, w.Lacks("the text of the page")
 		}
 		text := []rune(pageText(page.Body.Storage.Value))
 		if in.StartAt > len(text) {

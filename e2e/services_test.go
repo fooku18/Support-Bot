@@ -34,7 +34,7 @@ func TestAQuestionIsAnsweredFromThreeServices(t *testing.T) {
 					return
 				}
 			}
-			io.WriteString(w, `{}`)
+			io.WriteString(w, `{"data":[]}`)
 		}))
 	}
 	for _, c := range []struct {

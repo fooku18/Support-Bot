@@ -102,10 +102,10 @@
     "new": "hits        = 20"
   },
   "ATL-18": {
-    "break": "a document is read to any depth",
+    "break": "a document is read to a depth of 6,000 parts",
     "file": "internal/integrations/atlassian/text.go",
     "old": "deepest     = 60",
-    "new": "deepest     = 600_000"
+    "new": "deepest     = 6_000"
   },
   "ATL-19": {
     "break": "the text of a document grows without a limit",

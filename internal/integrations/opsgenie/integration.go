@@ -53,7 +53,7 @@ func read[T any](ctx context.Context, c client, path string, query url.Values) (
 		return out, c.Lacks("data")
 	}
 	if err = json.Unmarshal(answer.Data, &out); err != nil {
-		return out, fmt.Errorf("Opsgenie gave an answer that cannot be read: %w", err)
+		return out, fmt.Errorf("%s gave an answer that cannot be read: %w", c.Service, err)
 	}
 	return out, nil
 }

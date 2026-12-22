@@ -39,6 +39,7 @@ not change it; port from it or drop it.
 | Path | Holds |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | packages, their layers, and how a request runs |
+| [docs/operations.md](docs/operations.md) | what an operator does outside the bot: credentials, scopes, network |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
@@ -72,10 +73,12 @@ describes the fields an administrator fills in, which is all that checking,
 storing and showing them needs. `Tools` gets a connection with its credential and
 returns its tools. `Probe` asks the service whether it accepts the credential and
 returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
-of the connection still works. Talk to the service with `rest.Client`: it keeps the credential in the API of the service, waits when it is
-asked to and explains errors. Test against a fake server, with answers in the
-shape of the real service; `fakehost.New` gives a client that reaches it under
-the real host name.
+of the connection still works. Talk to the service with `rest.Client`: it keeps
+the credential in the API of the service, waits when it is asked to and explains
+errors. Return its `Lacks` when an answer has no place for what was asked for, so
+that it does not look like "nothing found". Test against a fake server, with
+answers in the shape of the real service; `fakehost.New` gives a client that
+reaches it under the real host name.
 
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
 `Choices` or `Channel`, and its check in `internal/settings`. A change goes through
