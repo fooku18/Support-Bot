@@ -336,7 +336,16 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	if press(b.finished("two"), rig.Colleague).HasTool("change") {
 		t.Error("a press of somebody else gives tools that change something")
 	}
-	root := b.finished("both")
+	root := b.finished("meanwhile")
+	b.model.SetScript(slowly(time.Second))
+	press(root, rig.Colleague)
+	mention := b.mention(rig.Requester, root, "change it")
+	b.model.SetScript(nil)
+	b.until(mention, "done")
+	if last := b.model.Requests()[len(b.model.Requests())-1]; !last.HasTool("change") {
+		t.Error("a mention during the colleague's try gets no tools that change something")
+	}
+	root = b.finished("both")
 	press(root, rig.Colleague)
 	rig.Eventually(t, "the colleague's answer", func() bool {
 		return len(b.Own(root)) == 2 && b.count("select count(*) from runs where state <> 'done'") == 0

@@ -167,6 +167,10 @@ stateDiagram-v2
   writing tools out before the model or `search_tools` sees them, and a call of one
   of them finds no tool. It does the same for the first turn after a run that
   stopped.
+- **Who asked and who pressed.** A run of the kind `again_reads` or `again_app` has
+  the requester of the first run as its `Subject`, but somebody else started it. So a
+  tool that uses more than the requester's place in the channel, such as their search
+  token, must be left out for these kinds.
 - **Asked or not.** `Asked` in that table means that a person asked for this run.
   The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
   of alerts leaves places for mentions.
@@ -205,7 +209,9 @@ judgement: controls, an open question, a muted thread. What is left moves with
 limits, asks `decide` and then, in the transaction that may start the run, checks
 the settings and the thread again. The event stays open until then, so a restart
 repeats the decision, `stop` can close it, and a reply below a new message waits
-in the lane of that message. Every way out names its reason in the log.
+in the lane of that message. Decisions end in any order, so `joinIn` asks whether a
+request has read the message already (`Thread.Read`) before it corrects a run or
+tells somebody something. Every way out names its reason in the log.
 
 **A bot as a sender** is a `Subject` whose user is a bot ID (`IsBot`). `access`
 asks the settings whether it is trusted wherever it asks for the membership of a

@@ -3,14 +3,14 @@ package run
 import "lumi/internal/access"
 
 const (
-	Mention     = "mention"
-	BotMention  = "bot_mention"
-	Reply       = "reply"
-	NewMessage  = "new_message"
-	Alert       = "alert"
-	Again       = "again"
-	AgainReads  = "again_reads"
-	AgainForApp = "again_for_app"
+	Mention    = "mention"
+	BotMention = "bot_mention"
+	Reply      = "reply"
+	NewMessage = "new_message"
+	Alert      = "alert"
+	Again      = "again"
+	AgainReads = "again_reads"
+	AgainApp   = "again_app"
 )
 
 type Kind struct {
@@ -26,14 +26,14 @@ type Kind struct {
 }
 
 var kinds = map[string]Kind{
-	Mention:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
-	BotMention:  {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
-	Reply:       {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	NewMessage:  {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	Alert:       {Yields: true, Quiet: true, Again: true},
-	Again:       {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true},
-	AgainReads:  {Asked: true, Retry: true, Asks: true, Correct: true, Again: true},
-	AgainForApp: {Asked: true, Again: true},
+	Mention:    {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
+	BotMention: {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
+	Reply:      {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
+	NewMessage: {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
+	Alert:      {Yields: true, Quiet: true, Again: true},
+	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true},
+	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true},
+	AgainApp:   {Asked: true, Again: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
@@ -41,7 +41,7 @@ func (r Run) kind() Kind { return kinds[r.Kind] }
 func (r Run) againFor(user string) string {
 	switch {
 	case access.IsBot(r.UserID):
-		return AgainForApp
+		return AgainApp
 	case r.UserID == user && r.kind().Changes:
 		return Again
 	}

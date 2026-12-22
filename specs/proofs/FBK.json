@@ -56,8 +56,8 @@
   "FBK-10": {
     "break": "the new run does not know the request",
     "file": "internal/run/thread.go",
-    "old": "improved(r.ID), s.Text+original",
-    "new": "improved(r.ID), s.Text"
+    "old": "first.againFor(by), s.Text+first.Request",
+    "new": "first.againFor(by), s.Text"
   },
   "FBK-11": {
     "break": "somebody else's press gives the run tools that change something",
@@ -110,7 +110,7 @@
   "FBK-19": {
     "break": "the new answer to an alert can ask, and only the app could answer",
     "file": "internal/run/kinds.go",
-    "old": "AgainForApp: {Asked: true, Again: true},",
-    "new": "AgainForApp: {Asked: true, Asks: true, Again: true},"
+    "old": "AgainApp:   {Asked: true, Again: true},",
+    "new": "AgainApp:   {Asked: true, Asks: true, Again: true},"
   }
 }
