@@ -393,7 +393,10 @@ func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 
 func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 	spec.Covers(t, "CMD-34")
-	b := newBench(t)
+	log := &problems{}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
+	b.Log = slog.New(slog.NewTextHandler(log, nil))
+	b.start(run.Standard)
 	away := true
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "users.info" && away {
@@ -402,7 +405,7 @@ func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 		return nil
 	})
 	root := b.mention(rig.Requester, "", "!memory remember one")
-	rig.Eventually(t, "a look at the sender", func() bool { return len(b.Slack.Calls("users.info")) >= 3 })
+	rig.Eventually(t, "a try that fails", func() bool { return b.notes() != "" || strings.Contains(log.all(), "slack event failed") })
 	if b.notes() != "" {
 		t.Fatal("saved without knowing who asked")
 	}
