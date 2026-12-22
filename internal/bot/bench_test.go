@@ -26,10 +26,11 @@ import (
 
 type bench struct {
 	*rig.Rig
-	model *fakemodel.Model
-	tools []tool.Tool
-	add   func(*bot.Bot)
-	stop  func()
+	model  *fakemodel.Model
+	tools  []tool.Tool
+	ladder string
+	add    func(*bot.Bot)
+	stop   func()
 }
 
 var kinds = []settings.Kind{
@@ -57,6 +58,8 @@ func (b *bench) start(limits run.Limits) {
 	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"},{"key":"haiku","route":"anthropic","model":"h","label":"Haiku"}]`, "sonnet",
 		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
+	ladder, err := bot.ParseLadder(b.ladder, models)
+	b.Must(err)
 	free := &usage.Prices{HTTP: server.Client(), Gateway: func(string) (string, string) { return "", "" }}
 	models.Record = (&usage.Store{DB: b.DB, Prices: free, Log: b.Log}).Record
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,7 +67,7 @@ func (b *bench) start(limits run.Limits) {
 	people := slackapi.NewPeople(b.Clock.Now)
 	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: people, Now: b.Clock.Now, Log: b.Log}
 	engine := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{}, Buttons: bot.VoteButtons,
 		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
 			tools := slices.Clone(b.tools)
 			for i := range tools {
@@ -75,7 +78,7 @@ func (b *bench) start(limits run.Limits) {
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
 	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Models: models, Kinds: kinds,
-		Decider: &decide.Decider{Models: models, Model: "opus"}, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
+		Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
 	b.add(intake)
 	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})

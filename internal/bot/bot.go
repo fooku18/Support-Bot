@@ -30,6 +30,7 @@ type Config struct {
 	Effects   *effect.Store
 	Models    *llm.Catalog
 	Decider   *decide.Decider
+	Ladder    Ladder
 	People    *slackapi.People
 	Kinds     []settings.Kind
 	PublicURL string
@@ -54,6 +55,7 @@ func New(ctx context.Context, c Config) *Bot {
 	b.lanes = keyed.New(ctx, b.handleNext)
 	b.OnClick(run.ChoiceAction, b.choose)
 	b.OnClick(run.RetryAction, b.tryAgain)
+	b.addVotes()
 	b.addCommands()
 	return b
 }

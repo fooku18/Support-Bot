@@ -6,7 +6,7 @@ who run the bot see which answers failed and why. Written feedback about the bot
 itself is `!feedback`, see [commands](commands.md).
 
 ## Votes
-- **FBK-1** Every answer, and every notice of a run that ended without one, has the buttons **Helpful** and **Not helpful** as its last block.
+- **FBK-1** Every answer, and every notice of a run that ended without one, has the buttons **Helpful** and **Not helpful** as its last block. "Stopped." has none.
 - **FBK-2** Everybody who may use the bot in the channel can vote, once for each answer. A later vote of the same person replaces the earlier one.
 - **FBK-3** Nothing about a vote is posted for others. **Helpful** is confirmed privately: "Thanks, your vote was saved: Helpful."
 - **FBK-4** **Not helpful** counts at once and opens a form with one required reason (wrong or outdated, incomplete, didn't answer the question, too long or hard to follow, no answer needed, other) and optional details. Closing the form leaves the vote without a reason. When Slack does not open it, the voter is told that the vote was saved.

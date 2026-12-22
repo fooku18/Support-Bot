@@ -17,6 +17,7 @@ import (
 type Click struct {
 	access.Subject
 	Trigger string
+	At      string
 	Message string
 	Action  string
 	Block   string
@@ -67,6 +68,7 @@ type interaction struct {
 		ActionID string `json:"action_id"`
 		BlockID  string `json:"block_id"`
 		Value    string `json:"value"`
+		ActionTS string `json:"action_ts"`
 	} `json:"actions"`
 	View struct {
 		CallbackID string `json:"callback_id"`
@@ -87,7 +89,7 @@ func (i interaction) click() (Click, bool) {
 	}
 	return Click{
 		Subject: access.Subject{Team: i.Team.ID, Channel: i.Channel.ID, Thread: thread, User: i.User.ID},
-		Trigger: i.TriggerID, Message: i.Container.MessageTS, Action: a.ActionID, Block: a.BlockID, Value: a.Value,
+		Trigger: i.TriggerID, At: a.ActionTS, Message: i.Container.MessageTS, Action: a.ActionID, Block: a.BlockID, Value: a.Value,
 	}, true
 }
 

@@ -238,7 +238,7 @@ func (t *Thread) Improve(ctx context.Context, r *Run, s Start) (started bool, er
 func improved(id string) string { return "again:" + id }
 
 func (t *Thread) Improved(ctx context.Context, id string) (yes bool, err error) {
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where event_key = $1)", improved(id)).Scan(&yes)
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where event_key = $1 and outcome <> all($2))", improved(id), []string{outcomeCanceled, outcomeWithheld}).Scan(&yes)
 	return yes, err
 }
 

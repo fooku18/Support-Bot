@@ -113,8 +113,9 @@ func (b modalBlock) valid() bool {
 	switch e.Type {
 	case "plain_text_input":
 		return e.MaxLength >= 0 && e.MaxLength <= 3000 && (e.InitialValue == nil || *e.InitialValue != "" && units(*e.InitialValue) <= max(e.MaxLength, 1))
-	case "static_select":
-		return len(e.Options) > 0 && len(e.Options) <= 100 && !slices.ContainsFunc(e.Options, func(c choice) bool { return !c.valid() }) && (e.InitialOption == nil || among(*e.InitialOption))
+	case "static_select", "radio_buttons":
+		most := map[string]int{"static_select": 100, "radio_buttons": 10}[e.Type]
+		return len(e.Options) > 0 && len(e.Options) <= most && !slices.ContainsFunc(e.Options, func(c choice) bool { return !c.valid() }) && (e.InitialOption == nil || among(*e.InitialOption))
 	case "checkboxes":
 		return len(e.Options) > 0 && len(e.Options) <= 10 && !slices.ContainsFunc(append(e.Options, e.InitialOptions...), func(c choice) bool { return !c.valid() || !among(c) }) && (e.InitialOptions == nil || len(e.InitialOptions) > 0)
 	}
@@ -135,7 +136,7 @@ func (v View) State() State {
 		switch b.Element.Type {
 		case "plain_text_input":
 			value["value"] = b.Element.InitialValue
-		case "static_select":
+		case "static_select", "radio_buttons":
 			value["selected_option"] = b.Element.InitialOption
 		case "checkboxes":
 			value["selected_options"] = append([]choice{}, b.Element.InitialOptions...)
@@ -157,7 +158,11 @@ func (s State) Type(block, text string) State {
 }
 
 func (s State) Pick(block, value string) State {
-	return s.set(block, map[string]any{"type": "static_select", "selected_option": reply{"value": value}})
+	kind := "static_select"
+	for _, now := range s[block] {
+		kind = now.(map[string]any)["type"].(string)
+	}
+	return s.set(block, map[string]any{"type": kind, "selected_option": reply{"value": value}})
 }
 
 func (s State) Check(block string, values ...string) State {

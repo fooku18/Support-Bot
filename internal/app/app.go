@@ -65,6 +65,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	ladder, err := bot.ParseLadder(c.Ladder, models)
+	if err != nil {
+		return err
+	}
 	var working, connected atomic.Bool
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
@@ -108,8 +112,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Compose:    composer.Compose,
 		Offer:      offer(tools),
 		Observer:   board,
+		Buttons:    bot.VoteButtons,
 	})
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, People: composer.People, Kinds: kinds(tools), Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: composer.People, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

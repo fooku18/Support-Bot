@@ -1,0 +1,110 @@
+{
+  "FBK-1": {
+    "break": "a notice without an answer has no vote buttons",
+    "file": "internal/run/deliver.go",
+    "old": "if e.Buttons != nil {",
+    "new": "if e.Buttons != nil && r.Outcome == outcomeAnswer {"
+  },
+  "FBK-2": {
+    "break": "the first vote of a person stays",
+    "file": "internal/settings/votes.go",
+    "old": "set vote = excluded.vote,",
+    "new": "set vote = votes.vote,"
+  },
+  "FBK-3": {
+    "break": "nobody confirms a vote",
+    "file": "internal/bot/votes.go",
+    "old": "return says(saved)",
+    "new": "return Then{}, nil"
+  },
+  "FBK-4": {
+    "break": "without a form the voter does not learn that the vote was saved",
+    "file": "internal/bot/votes.go",
+    "old": "func(error) string { return saved }",
+    "new": "func(error) string { return lateForm }"
+  },
+  "FBK-5": {
+    "break": "another click removes the reason",
+    "file": "internal/settings/votes.go",
+    "old": "case when excluded.vote = 'up' or excluded.reason <> '' then excluded.reason else votes.reason end",
+    "new": "excluded.reason"
+  },
+  "FBK-6": {
+    "break": "the oldest votes are listed first",
+    "file": "internal/settings/votes.go",
+    "old": "order by max(c.voted_at) desc",
+    "new": "order by max(c.voted_at)"
+  },
+  "FBK-7": {
+    "break": "Think harder keeps the effort",
+    "file": "internal/bot/ladder.go",
+    "old": "slices.Index(settings.Efforts, effort) + 1",
+    "new": "slices.Index(settings.Efforts, effort)"
+  },
+  "FBK-8": {
+    "break": "a run without an answer can be answered again",
+    "file": "internal/run/thread.go",
+    "old": "r.State == stateDone && r.Outcome == outcomeAnswer && r.kind().Again",
+    "new": "r.State == stateDone && r.kind().Again"
+  },
+  "FBK-9": {
+    "break": "whoever presses later does not learn that somebody was faster",
+    "file": "internal/bot/votes.go",
+    "old": "\t\tif done {",
+    "new": "\t\tif done && false {"
+  },
+  "FBK-10": {
+    "break": "the new run does not know the request",
+    "file": "internal/run/thread.go",
+    "old": "improved(r.ID), s.Text+original",
+    "new": "improved(r.ID), s.Text"
+  },
+  "FBK-11": {
+    "break": "somebody else's press gives the run tools that change something",
+    "file": "internal/bot/votes.go",
+    "old": "if c.User == r.UserID && r.MayChange() {",
+    "new": "if r.MayChange() {"
+  },
+  "FBK-12": {
+    "break": "the thread goes back to its old model",
+    "file": "internal/run/thread.go",
+    "old": "update conversations set model = $2 where id = $1",
+    "new": "update conversations set model = $2 where id = $1 and false"
+  },
+  "FBK-13": {
+    "break": "the buttons do nothing in a muted thread",
+    "file": "internal/bot/votes.go",
+    "old": "if done || !t.Improvable(r.ID) {",
+    "new": "if done || t.Muted || !t.Improvable(r.ID) {"
+  },
+  "FBK-14": {
+    "break": "the presser does not learn that the message is gone",
+    "file": "internal/bot/votes.go",
+    "old": "access.Deleted(err) {",
+    "new": "access.Deleted(err) && false {"
+  },
+  "FBK-15": {
+    "break": "a form that was not saved closes",
+    "file": "internal/bot/votes.go",
+    "old": "\tif err != nil {\n\t\tb.Log.Warn(\"reason of a vote not saved\"",
+    "new": "\tif err != nil && access.IsDenied(err) {\n\t\tb.Log.Warn(\"reason of a vote not saved\""
+  },
+  "FBK-16": {
+    "break": "a model that does not exist is taken",
+    "file": "internal/bot/ladder.go",
+    "old": "if models.Model(key).Key != key {",
+    "new": "if models.Model(key).Key != key && false {"
+  },
+  "FBK-17": {
+    "break": "the details can be of any length",
+    "file": "internal/bot/votes.go",
+    "old": "if utf8.RuneCountInString(note) > longestNote {",
+    "new": "if utf8.RuneCountInString(note) > longestNote && false {"
+  },
+  "FBK-18": {
+    "break": "three families are taken",
+    "file": "internal/bot/ladder.go",
+    "old": "if len(families) > 2 {",
+    "new": "if len(families) > 3 {"
+  }
+}

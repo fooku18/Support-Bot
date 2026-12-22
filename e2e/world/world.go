@@ -226,6 +226,16 @@ func (p *Process) Until(what string, ok func() bool) {
 	}
 }
 
+func (p *Process) Ended() string {
+	p.w.T.Helper()
+	select {
+	case <-p.done:
+	case <-time.After(patience.For(30 * time.Second)):
+		p.w.T.Fatal("the process goes on")
+	}
+	return p.Log()
+}
+
 func (p *Process) end(signal os.Signal) {
 	p.cmd.Process.Signal(signal)
 	select {
