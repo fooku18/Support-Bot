@@ -117,7 +117,7 @@ export async function reviewScenario(c: any) {
   const actions = async (runId: string): Promise<string[]> =>
     (
       await pool.query(
-        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'review-%' ORDER BY action",
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'review-%' AND action NOT LIKE 'review-point:%' ORDER BY action",
         [runId],
       )
     ).rows.map((r: { action: string }) => r.action);
@@ -172,6 +172,80 @@ export async function reviewScenario(c: any) {
       assert.deepEqual(await both(), none);
       options.reviewComments = reviewComments;
     });
+    await check('review-in-a-planning-and-a-coding-thread-asks-and-posts', async () => {
+      const names = ['confirm_review', 'comment_on_merge_request'];
+      const outcome: Record<string, unknown> = {};
+      c.assignPhases(true);
+      try {
+        for (const [iid, phase, mark] of [
+          [21, 'planning', 'coding-route'],
+          [22, 'coding', 'plan-handoff'],
+        ] as const) {
+          // The thread's first run went over to another model's phase.
+          reset(summary);
+          const first = input();
+          const h = await startAndWait(first);
+          await pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)',
+            [h.runId, mark, 'UOWNER'],
+          );
+          const next = (change: object = {}) => ({
+            ...input(change),
+            rootTs: first.rootTs,
+          });
+          const run = async (change: object = {}) => {
+            const accepted = next(change);
+            const started = await service.start(accepted);
+            const result = await service.result(started.runId, 'UOWNER', started.owner);
+            const { rows } = await pool.query(
+              "SELECT accepted->>'phase' AS phase FROM native_agents.requests WHERE run_id=$1",
+              [started.runId],
+            );
+            return { ...result, ...started, phase: rows[0].phase };
+          };
+          reset(ask(iid), comment(iid, ['One', 'Two']), summary);
+          const asked = await run();
+          assert.equal(asked.phase, phase);
+          assert(asked.suspended, JSON.stringify(asked));
+          assert(fixture.tools[0]!.includes('propose_plan'));
+          const shown = await present(asked);
+          assert.deepEqual(labels(shown.blocks), [`${asked.runId}:${START}`]);
+          assert.match((await answer(asked)).text, /Review summary\.$/);
+          assert.deepEqual(posted(), ['One', 'Two']);
+          const offered = fixture.tools[0]!;
+
+          // With the setting off, the same run differs by the two tools only.
+          const { reviewComments } = options;
+          delete options.reviewComments;
+          reset(summary);
+          const plain = await run();
+          options.reviewComments = reviewComments;
+          assert.equal(plain.phase, phase);
+          assert.deepEqual(
+            fixture.tools[0]!.toSorted(),
+            offered.filter((name) => !names.includes(name)).toSorted(),
+          );
+
+          // Runs the assistant starts itself, also when an update cut them.
+          for (const event of ['plan-handoff:', 'coding-route:']) {
+            reset(summary);
+            const own = await run({ eventId: `${event}${plain.runId}` });
+            assert(own.phase, 'a handed over run has a phase');
+            assert(!names.some((name) => fixture.tools[0]!.includes(name)), event);
+            reset(summary);
+            await run({ eventId: `deploy-continue:${own.runId}` });
+            assert(!names.some((name) => fixture.tools[0]!.includes(name)), event);
+          }
+          reset(summary);
+          await run({ eventId: `deploy-continue:${plain.runId}` });
+          assert(names.every((name) => fixture.tools[0]!.includes(name)));
+          outcome[phase] = asked.runId;
+        }
+      } finally {
+        c.assignPhases(false);
+      }
+      return outcome;
+    });
     await check('review-posts-25-points-in-three-calls-after-one-click', async () => {
       const points = Array.from({ length: 25 }, (_, i) => `Point ${i + 1}`);
       const h = await card(
@@ -199,10 +273,17 @@ export async function reviewScenario(c: any) {
         `review-confirmed:${key(1)}`,
       ]);
       assert.equal(
-        c.infos.filter((l: string) => l.startsWith('review_comment outcome=posted')).length,
+        c.infos.filter((l: string) =>
+          l.startsWith(`review_comment outcome=posted run_id=${h.runId} `),
+        ).length,
         25,
       );
       assert(!c.infos.some((l: string) => l.includes('Point 1')));
+      // A repeated point is not written again in the same run.
+      const twice = await card(23, comment(23, ['One']), comment(23, ['One']), summary);
+      await answer(twice);
+      assert.deepEqual(outcomes(), ['repeated']);
+      assert.deepEqual(posted(), ['One']);
       // A second request confirms anew, and posts nothing to the same version.
       const again = await card(1, comment(1, ['Again']), summary);
       await answer(again);

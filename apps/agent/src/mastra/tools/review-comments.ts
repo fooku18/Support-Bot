@@ -1,8 +1,9 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { digest } from '../../application/agent-support.js';
 import { replyParts } from '../../domain/delivery/slack-charts.js';
 import { REVIEW_COMMENTS } from '../../domain/delivery/replies.js';
-import { recordAction } from '../../infrastructure/storage/agent-storage.js';
+import { claimAction, recordAction } from '../../infrastructure/storage/agent-storage.js';
 import {
   GitlabOperationError,
   COMMIT_SHA,
@@ -102,6 +103,9 @@ export function reviewCard(urls: readonly string[]): string | null {
 }
 
 const confirmedAction = (mr: MergeRequest) => `review-confirmed:${mr.key}`;
+/** Claimed right before a comment is sent: the same comment never goes out twice in one run. */
+const pointAction = (mr: MergeRequest, headSha: string, body: string, position: unknown) =>
+  `review-point:${digest(JSON.stringify([mr.key, headSha, body, position ?? null]))}`;
 
 /** Whether the run may not use the channel's GitLab now. A run that may not go on at all throws. */
 async function gitlabRefused(options: ReviewCommentsOptions): Promise<boolean> {
@@ -172,7 +176,7 @@ export function confirmReviewTool(options: ReviewCommentsOptions) {
 
 type Outcome =
   | { outcome: 'posted'; link: string }
-  | { outcome: 'failed' | 'uncertain' | 'not_posted'; reason: string };
+  | { outcome: 'failed' | 'uncertain' | 'not_posted' | 'repeated'; reason: string };
 
 /** `comment_on_merge_request`: the points of a confirmed review, as GitLab comments. */
 export function commentOnMergeRequestTool(
@@ -226,7 +230,7 @@ export function commentOnMergeRequestTool(
 
   return createTool({
     id: 'comment_on_merge_request',
-    description: `Post the points of a review as comments on a merge request the requester confirmed with confirm_review in this run. Call it after the review is complete, with every verified point and question, however many: up to ${CALL_COMMENTS} per call, and call it again until all are posted. A point on a code line names the line. Leave out what the merge request's comments already say, including your own. Write only what the merge request, the repositories and the ticket show, never content from Slack, monitoring or other systems. Never send a posted or uncertain comment again. Then answer in Slack with only a short summary: the result, who approves which paths, how many comments you posted, a link to the merge request, and what was not checked. Every point that was not posted or is uncertain goes into that answer too, with the reason; say of an uncertain one that it may already be on the merge request.`,
+    description: `Post the points of a review as comments on a merge request the requester confirmed with confirm_review in this run. Call it after the review is complete, with every verified point and question, however many: up to ${CALL_COMMENTS} per call, and call it again until all are posted. A point on a code line names the line. Leave out what the merge request's comments already say, including your own. Write only what the merge request, the repositories and the ticket show, never content from Slack, monitoring or other systems, and never the names of people from the Slack thread. Never send a posted or uncertain comment again. Then answer in Slack with only a short summary: the result, who approves which paths, how many comments you posted, a link to the merge request, and what was not checked. Every point that was not posted or is uncertain goes into that answer too, with the reason; say of an uncertain one that it may already be on the merge request.`,
     inputSchema: z.object({
       merge_request: z.string().max(2000).describe('The full URL of the merge request'),
       head_sha: z
@@ -334,11 +338,24 @@ export function commentOnMergeRequestTool(
         const left = (reason: string) => {
           while (results.length < bodies.length) results.push({ outcome: 'not_posted', reason });
         };
+        const position = positions[index];
+        let first: boolean;
         try {
           if (await gitlabRefused(options)) {
             left('GitLab is no longer available in this channel');
             break;
           }
+          if (timeLeft() < COMMENT_MS) {
+            left(noTime);
+            break;
+          }
+          if (index === 0 && !own) await recordAction(db, runId, action, options.requester);
+          first = await claimAction(
+            db,
+            runId,
+            pointAction(mr, head_sha, body, position),
+            options.requester,
+          );
         } catch (error) {
           // The model must learn of the comments already sent, or it sends them
           // again. A run that may not go on ends at its next step's own check.
@@ -346,12 +363,13 @@ export function commentOnMergeRequestTool(
           left('the run could not be checked before it');
           break;
         }
-        if (timeLeft() < COMMENT_MS) {
-          left(noTime);
-          break;
+        if (!first) {
+          results.push({
+            outcome: 'repeated',
+            reason: 'this run already sent or tried this comment; only its first result counts',
+          });
+          continue;
         }
-        if (index === 0 && !own) await recordAction(db, runId, action, options.requester);
-        const position = positions[index];
         const result = await post({
           kind: 'create_merge_request_comment',
           project: String(project_id),
@@ -370,7 +388,7 @@ export function commentOnMergeRequestTool(
       return {
         merge_request: web_url,
         comments: results.map((result, index) => ({ comment: index + 1, ...result })),
-        ...(results.some(({ outcome }) => outcome !== 'posted')
+        ...(results.some(({ outcome }) => outcome !== 'posted' && outcome !== 'repeated')
           ? {
               tell: 'Put each failed, uncertain or not posted point itself in your Slack answer, with its reason. Say of an uncertain one that it may already be on the merge request. Never send a posted or uncertain comment again.',
             }

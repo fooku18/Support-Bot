@@ -18,11 +18,19 @@ const SHA = 'c'.repeat(40);
 const refs = { base_sha: 'a'.repeat(40), start_sha: 'b'.repeat(40), head_sha: SHA };
 
 /** The actions table, and a tool runtime that answers the two operations. */
-function fixture(options: Partial<ReviewCommentsOptions> & { comment?(n: number): unknown } = {}) {
+function fixture(
+  options: Partial<ReviewCommentsOptions> & {
+    comment?(n: number): unknown;
+    record?(action: string): Promise<void> | void;
+  } = {},
+) {
   const actions: Array<{ run_id: string; action: string }> = [];
   const db = {
     query: async (sql: string, params: string[]) => {
       if (sql.startsWith('INSERT')) {
+        await options.record?.(params[1]!);
+        if (actions.some((row) => row.run_id === params[0] && row.action === params[1]))
+          return { rows: [], rowCount: 0 };
         actions.push({ run_id: params[0]!, action: params[1]! });
         return { rows: [], rowCount: 1 };
       }
@@ -361,6 +369,70 @@ describe('comment_on_merge_request', () => {
     expect(f.writes()).toHaveLength(1);
   });
 
+  it('sends each comment once per run, whatever the model repeats', async () => {
+    const f = fixture({
+      comment: (n) =>
+        n === 1
+          ? new Error('socket')
+          : n === 2
+            ? { status: 'not_run', httpStatus: null, output: 'r', refused: 'it changed' }
+            : undefined,
+    });
+    const t = await f.confirmed();
+    const line = { path: 'a.ts', side: 'new', line: 4, text: 'x' };
+    const points = [note('one'), note('two'), note('three'), { body: 'three', line }];
+    const kinds = ({ comments }: any) => comments.map((c: { outcome: string }) => c.outcome);
+    expect(kinds(await t.comment([...points, note('three')]))).toEqual([
+      'uncertain',
+      'failed',
+      'posted',
+      'posted',
+      'repeated',
+    ]);
+    const again = await t.comment(points);
+    expect(kinds(again)).toEqual(['repeated', 'repeated', 'repeated', 'repeated']);
+    expect(again.comments[0].reason).toMatch(/already sent.*first result counts/);
+    // Nothing new to report in Slack.
+    expect(again).not.toHaveProperty('tell');
+    expect(kinds(await t.comment([note('one'), note('four')]))).toEqual(['repeated', 'posted']);
+    expect(f.writes()).toHaveLength(5);
+    expect(f.lines).toHaveLength(5);
+    // The notices read only the version's own record.
+    expect(reviewCommentsNotice(f.actions)).toBe('Comments may already be on group/app!7.');
+    expect(f.actions.filter((a) => a.action.startsWith('review-comments:'))).toHaveLength(1);
+  });
+
+  it('leaves a comment without a claim when it had no time, so a later call posts it', async () => {
+    let deadline = Date.now() + 600_000;
+    const f = fixture({
+      comment: () => {
+        deadline = Date.now();
+        return undefined;
+      },
+    });
+    const t = await f.confirmed({ deadlineAt: () => deadline });
+    await t.comment([note('one'), note('two')]);
+    deadline = Date.now() + 600_000;
+    const { comments } = await t.comment([note('one'), note('two')]);
+    expect(comments).toMatchObject([{ outcome: 'repeated' }, { outcome: 'posted' }]);
+    expect(f.writes()).toHaveLength(2);
+  });
+
+  it('keeps the results when a later comment cannot be claimed', async () => {
+    let claims = 0;
+    const f = fixture({
+      record: (action) => {
+        if (action.startsWith('review-point:') && ++claims === 2) throw new Error('reset');
+      },
+    });
+    const t = await f.confirmed();
+    expect((await t.comment([note('one'), note('two')])).comments).toMatchObject([
+      { outcome: 'posted' },
+      { outcome: 'not_posted', reason: 'the run could not be checked before it' },
+    ]);
+    expect(f.writes()).toHaveLength(1);
+  });
+
   it('ends at a stop, and when GitLab is taken from the channel between two comments', async () => {
     for (const stop of [false, true]) {
       let gone = false;
@@ -397,6 +469,16 @@ describe('around the tools', () => {
     ).toBe('Comments may already be on group/app!7, group/sub/api!7.');
     expect(reviewCommentsNotice(actions)).toBe('Comments may already be on group/app!7.');
     expect(reviewCommentsNotice(actions.slice(0, 1))).toBe('');
+    const many = (count: number) =>
+      reviewCommentsNotice(
+        Array.from({ length: count }, (_, i) => ({
+          action: `review-comments:ti_1:a/b!${i + 1}:${SHA}`,
+        })),
+      );
+    expect(many(5)).toBe('Comments may already be on a/b!1, a/b!2, a/b!3, a/b!4, a/b!5.');
+    expect(many(60)).toBe(
+      'Comments may already be on a/b!1, a/b!2, a/b!3, a/b!4, a/b!5 and 55 more.',
+    );
     expect(
       noAnswerNotice({
         reason: 'length',

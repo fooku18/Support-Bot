@@ -27,17 +27,24 @@ export function buildAnswerFooter(
 /** Prefix of the action a run records before its first review comment on a merge request version. */
 export const REVIEW_COMMENTS = 'review-comments:';
 
+/** A notice names at most this many merge requests. */
+const NOTICE_MERGE_REQUESTS = 5;
+
 /** What a run's notice adds when the run may have left review comments in GitLab. */
 export function reviewCommentsNotice(actions: readonly { action: string }[]): string {
-  const merges = new Set(
-    // `review-comments:<GitLab instance>:<project path>!<IID>:<head SHA>`
-    actions.flatMap(({ action }) =>
-      action.startsWith(REVIEW_COMMENTS)
-        ? (/^[^:]+:(.+!\d+):[0-9a-f]+$/.exec(action.slice(REVIEW_COMMENTS.length))?.[1] ?? [])
-        : [],
+  const merges = [
+    ...new Set(
+      // `review-comments:<GitLab instance>:<project path>!<IID>:<head SHA>`
+      actions.flatMap(({ action }) =>
+        action.startsWith(REVIEW_COMMENTS)
+          ? (/^[^:]+:(.+!\d+):[0-9a-f]+$/.exec(action.slice(REVIEW_COMMENTS.length))?.[1] ?? [])
+          : [],
+      ),
     ),
-  );
-  return merges.size ? `Comments may already be on ${[...merges].join(', ')}.` : '';
+  ];
+  if (!merges.length) return '';
+  const more = merges.length - NOTICE_MERGE_REQUESTS;
+  return `Comments may already be on ${merges.slice(0, NOTICE_MERGE_REQUESTS).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
 }
 
 /** The action that marks a run whose answer is the no-answer notice (stopped footer). */

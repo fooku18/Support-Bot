@@ -428,10 +428,12 @@ A comment on a code line opens a thread, which can block the merge until
 someone resolves it. The card says so.
 
 **Which runs have the tools.** A person's own request in a channel with a ready
-GitLab instance. Bots, webhooks, schedules, follow-ups, read-only runs, Studio
-and Code Mode scripts never have them. A run whose card waits keeps the
-card's tool when the setting is turned off; the click then says that comments
-are off, and the points go to Slack.
+GitLab instance, also in a thread that has planned or coded. Bots, webhooks,
+schedules, follow-ups, read-only runs, Studio and Code Mode scripts never have
+them, and neither does a run that starts from a **Create MR** click, a
+confirmed plan's handoff or the early route to the planning model. A run whose
+card waits keeps the card's tool when the setting is turned off; the click then
+says that comments are off, and the points go to Slack.
 
 **What limits a comment.** Only merge requests on the card of the same run get
 comments, whatever the text of a merge request says. The tool finds each line
@@ -445,16 +447,21 @@ GitLab shows no diff for the file.
 **One review per version.** The first run that starts to comment on a merge
 request's head commit is the only one that can, even if its comments failed; a
 second request, **Try again** or a continuation posts nothing to the same
-commit. After a new push a new review can comment. A comment is never sent
-twice: one that GitLab did not confirm is reported as uncertain. If the run
-can't be checked between two comments, the rest is reported as not posted. No
-comment starts when less than 15 seconds are left before the time the run keeps
-for its answer.
+commit. Two reviews that start in the same moment can both post: each looks for
+an earlier one before either has recorded its own. After a new push a new
+review can comment. A run never sends the same comment (the same text at the
+same place) to a version twice: right before each write it records the comment,
+and a repeated one is not written and comes back as `repeated`. A comment that
+GitLab did not confirm is reported as uncertain. If the run can't be checked
+between two comments, the rest is reported as not posted. No comment starts
+when less than 15 seconds are left before the time the run keeps for its
+answer.
 
 **After a stop.** A run that was stopped, interrupted or ended at a limit after
 its first comment says in its Slack notice that comments may already be on the
-merge request, by project and number (`group/project!7`). The message of a run
-that continues after an agent update says so too.
+merge request, by project and number (`group/project!7`; at most five, then
+`and N more`). The message of a run that continues after an agent update says
+so too.
 
 The agent logs one line per comment, without its text:
 `review_comment outcome=<posted|failed|uncertain> run_id=… project_id=… iid=… kind=<line|note>`.

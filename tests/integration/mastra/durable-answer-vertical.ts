@@ -1091,6 +1091,21 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
     ? {
         reviewComments: { url: `http://127.0.0.1:${port}`, token: 'synthetic-runtime' },
         requestText: async () => 'Review this',
+        // The coding tools, only for the checks of planning and coding threads.
+        coding: {
+          version: 'review-fixture',
+          publish: false,
+          storageDir: `${root}/coding-store`,
+          prepare: async (args: { authorize(): Promise<void> }) =>
+            phaseAssignments ? codingContext(args) : undefined,
+          sandbox: new SandboxRuntime({
+            provider: () => {
+              throw new Error('test without provider');
+            },
+            log: stopLog,
+            commandTimeoutMs: 1000,
+          }),
+        },
         ...(phase === 'review-cold' ? { send: nativeAgentSender(slack) } : {}),
         crossPosts: {
           prepare: async ({ text }) => ({
@@ -1581,6 +1596,9 @@ try {
       send: nativeAgentSender(slack),
       assignGitlab: (value: boolean) => {
         discoveryState.assigned = value;
+      },
+      assignPhases: (value: boolean) => {
+        phaseAssignments = value;
       },
     });
   } else if (phase.startsWith('discovery')) {

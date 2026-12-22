@@ -1234,16 +1234,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     // Independent of the coding tools: a read-only run has none of them, and
     // the click it can offer starts another run.
-    const requesterTurn =
+    const ownTurn =
       !mention &&
       !stop &&
-      !r.accepted.phase &&
       !r.accepted.changeOf &&
       // Only the requester can press the button: a bot can't.
       !r.accepted.authorBotId &&
       !foreignPress(r.accepted) &&
       !followupId(r.accepted.eventId) &&
       !fixRunSlug(r.accepted.eventId);
+    const requesterTurn = ownTurn && !r.accepted.phase;
     const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
     const channelRuns = requesterTurn ? options.channelRuns : undefined;
     // A click is the requester's own; a `continue` reply can be anyone's.
@@ -1320,7 +1320,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           )
         : undefined;
     // The review tools: a person's own request in a channel with a ready GitLab,
-    // `GITLAB_REVIEW_COMMENTS=on`. A run whose card waits keeps `confirm_review`.
+    // `GITLAB_REVIEW_COMMENTS=on`; also in a planning or coding thread, but not
+    // in a run the assistant handed the thread to by itself. A run whose card
+    // waits keeps `confirm_review`.
     const assigned = binding?.catalog.gitlab && current.tools.find((t) => t.kind === 'gitlab');
     const gitlab = assigned && assigned.host && { ...assigned, host: assigned.host.toLowerCase() };
     const reviewOptions = {
@@ -1337,7 +1339,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(gitlab ? { gitlab } : {}),
     };
     const reviews =
-      person && !r.accepted.readOnly && options.reviewComments && gitlab
+      ownTurn &&
+      isRequesterId(r.accepted.userId, null) &&
+      !r.accepted.readOnly &&
+      options.reviewComments &&
+      gitlab &&
+      !(await handedOver(r))
         ? { ...reviewOptions, runtime: options.reviewComments, gitlab }
         : undefined;
     const runtime = createNativeRuntime({
@@ -4724,6 +4731,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
       ),
     );
+  }
+  /** A plan's handoff or an early route started the run, or the run it continues after an update. */
+  async function handedOver(r: IdentityRow): Promise<boolean> {
+    let { eventId } = r.accepted;
+    for (let cut = continuedRun(eventId); cut !== null; cut = continuedRun(eventId)) {
+      const { rows } = await options.pool.query<{ event_id: string }>(
+        'SELECT event_id FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
+        [cut, r.task_key],
+      );
+      if (!rows[0]) return true;
+      eventId = rows[0].event_id;
+    }
+    return isHandoffEvent(eventId) || routedFrom(eventId) !== null;
   }
   let recoveryPasses = 0;
   async function continueRun(
