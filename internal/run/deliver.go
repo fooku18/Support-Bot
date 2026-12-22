@@ -31,7 +31,10 @@ const (
 	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
 )
 
-const RetryAction = "resume_stopped_request"
+const (
+	RetryAction = "resume_stopped_request"
+	StatusEvent = "support_agent_run_status"
+)
 
 const (
 	answerEvent   = "lumi_answer"

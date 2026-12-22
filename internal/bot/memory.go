@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 
 	"github.com/jackc/pgx/v5"
 
@@ -102,7 +102,7 @@ func onPages(notes []settings.Note) [][]settings.Note {
 	characters := 0
 	for _, n := range notes {
 		last := len(pages) - 1
-		size := utf8.RuneCountInString(n.Text) + 50
+		size := len(utf16.Encode([]rune(n.Text))) + 50
 		if len(pages[last]) == notesOnPage || (len(pages[last]) > 0 && characters+size > charactersOnPage) {
 			pages, characters = append(pages, nil), 0
 			last++

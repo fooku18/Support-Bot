@@ -34,9 +34,13 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 		return noBackground, nil, slacktransport.Code(err) == "thread_not_found", nil
 	}
 	t := thread{Truncated: !complete}
+	until := "before"
+	if r.SourceTS != r.ThreadTS {
+		until = "up to"
+	}
 	var earlier []slackapi.Message
 	for _, m := range all {
-		if m.TS < before && !read.leavesOut(m) {
+		if m.TS < before && !read.leavesOut(m) || m.TS == before && until == "up to" {
 			earlier = append(earlier, m)
 		}
 	}
@@ -46,7 +50,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	}
 	if len(t.Messages) > 0 {
 		t.Names = c.People.Names(ctx, read.slack, r.TeamID, t.Messages)
-		background = "\n\nThe request continues an earlier Slack thread. Below are that thread's messages before the request to continue it: the first one and the most recent ones" + t.asData()
+		background = "\n\nThe request continues an earlier Slack thread. Below are that thread's messages " + until + " the request to continue it: the first one and the most recent ones" + t.asData()
 	}
 	return background, files, true, nil
 }

@@ -142,7 +142,7 @@ func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message) (then Th
 		case public:
 			return Then{Interrupt: ended}, true, err
 		case notOnly(planned, m.User):
-			return Then{Interrupt: ended, Say: &Reply{Subject: m.Subject.WithoutSource(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, m.User)}}, true, err
+			return Then{Interrupt: ended, Say: &Reply{Subject: m.Subject.OfThread(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, m.User)}}, true, err
 		case len(ended) > 0 || stopped != nil || len(planned) > 0:
 			return Then{Interrupt: ended, Tell: textStopped}, true, err
 		case m.mentioned || t.Newest().UserID == m.User:

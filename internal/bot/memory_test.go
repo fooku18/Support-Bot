@@ -156,10 +156,16 @@ func TestLimitsOfTheMemory(t *testing.T) {
 	}
 	_, err := b.DB.Exec(t.Context(), "delete from channel_notes")
 	b.Must(err)
+	for range 5 {
+		b.command(rig.Requester, "", "!memory remember "+strings.Repeat("🙂", 1000))
+	}
+	b.posted(b.mention(rig.Requester, "", "!memory list 2"), "page 2/2")
+	_, err = b.DB.Exec(t.Context(), "delete from channel_notes")
+	b.Must(err)
 	add(49, 5)
 	b.command(rig.Requester, "", "!memory remember the last one")
 	refused("!memory remember x", "Memory limit exceeded")
-	b.command(rig.Requester, "", "!memory replace 62 the last one, changed")
+	b.command(rig.Requester, "", "!memory replace 67 the last one, changed")
 	if !strings.HasSuffix(b.notes(), "the last one, changed") {
 		b.T.Fatal(b.notes())
 	}
