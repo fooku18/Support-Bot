@@ -212,6 +212,7 @@ A publication has three writes that must not happen twice: the push, the merge r
 and its description. Each one can be asked for afterwards. A push names the commit it
 expects on the branch, and every commit is written down before it is pushed, so a
 commit on the branch is either ours or somebody else's. The merge request is found by
-its branch and the marker in its description, and GitLab allows only one open merge
-request for a branch. So there is no journal of steps: `publish` always begins with what
-is on GitLab and does what is missing, after a crash as after an answer that never came.
+its number, or by its branch when the number never arrived, and GitLab allows only one
+that is open from one branch into another. So there is no journal of steps: `publish`
+always begins with what is on GitLab and does what is missing, after a crash as after an
+answer that never came.
