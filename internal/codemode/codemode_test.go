@@ -72,6 +72,13 @@ func newBench(t *testing.T, read reading) *bench {
 			return read(ctx, r, in)
 		})
 	}
+	asking := tool.Asking(tool.Spec{Name: "forge_export", Description: "Read much.", Input: schema.Object(schema.May("n", schema.Int("Number")))},
+		func(_ context.Context, _ tool.Request, in query) (*tool.Question, error) {
+			if in.N < 100 {
+				return nil, nil
+			}
+			return &tool.Question{Text: "May I read so much?", Choices: []string{"Yes", "No"}}, nil
+		}, read)
 	of := func(tools ...tool.Tool) func(context.Context, settings.Connection, settings.Credential) ([]tool.Tool, error) {
 		return func(context.Context, settings.Connection, settings.Credential) ([]tool.Tool, error) {
 			return tools, nil
@@ -79,7 +86,7 @@ func newBench(t *testing.T, read reading) *bench {
 	}
 	b.box = &tool.Toolbox{Settings: b.Settings, Log: b.Log, Own: []tool.Tool{reads("update_steps", tool.Spec{Always: true})}, Kinds: []tool.Integration{
 		Integration(b.Log),
-		{Kind: settings.Kind{Name: "forge", Title: "Forge"}, Tools: of(reads("forge_read", tool.Spec{Description: "Read projects."}), reads("forge-list", tool.Spec{Description: "List pipelines /* all */."}), reads("forge_comment", tool.Spec{Description: "Write a comment.", Writes: true}))},
+		{Kind: settings.Kind{Name: "forge", Title: "Forge"}, Tools: of(reads("forge_read", tool.Spec{Description: "Read projects."}), reads("forge-list", tool.Spec{Description: "List pipelines /* all */."}), reads("forge_comment", tool.Spec{Description: "Write a comment.", Writes: true}), asking)},
 		{Kind: settings.Kind{Name: "web", Title: "Web"}, Tools: of(reads("web_fetch", tool.Spec{Description: "Read a page.", Public: true}))},
 	}}
 	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(context.Context, string) error {
@@ -89,7 +96,7 @@ func newBench(t *testing.T, read reading) *bench {
 	b.subject = b.Ask(rig.Requester, "", "go")
 	s := b.subject
 	b.Must(b.DB.QueryRow(t.Context(), "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) returning id", s.Team, s.Channel, s.Thread).Scan(&b.conversation))
-	b.Must(b.DB.QueryRow(t.Context(), "insert into runs (event_key, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request) values ($1, $2, $3, $4, $5, $6, $1, 'go') returning id",
+	b.Must(b.DB.QueryRow(t.Context(), "insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request) values ($1, 'mention', $2, $3, $4, $5, $6, $1, 'go') returning id",
 		s.Source, b.conversation, s.Team, s.Channel, s.Thread, s.User).Scan(&b.run))
 	b.code, b.forge = b.connect("codeMode"), b.connect("forge")
 	b.connect("web")
@@ -255,10 +262,11 @@ func TestAScriptCallsNothingButReads(t *testing.T) {
 	b.is(`
 		const std = await import('qjs:std');
 		const out = [];
+		const line = () => std.in.getline() || line();
 		for (const tool of ['forge_comment', 'web_fetch', 'update_steps', 'execute_typescript', 'forge_read']) {
 			std.out.puts(JSON.stringify({ id: 1, tool, input: { n: 1 } }) + '\n');
 			std.out.flush();
-			out.push(std.in.getline() + ' ' + std.in.getline());
+			out.push(line() + ' ' + line());
 		}
 		return out.map((line) => line.replace(/ here now.*/, ''));
 	`, `{"success":true,"result":["1 refused \"There is no tool named \\\"forge_comment\\\"","1 refused \"There is no tool named \\\"web_fetch\\\"","1 refused \"There is no tool named \\\"update_steps\\\"","1 refused \"There is no tool named \\\"execute_typescript\\\"","1 data \"read\""]}`)
@@ -364,6 +372,16 @@ func TestAToolSeesThatAScriptCallsIt(t *testing.T) {
 	b.is(`return (await external_forge_read({})).output`, `{"success":true,"result":"call me directly"}`)
 	if result, err := b.call(t.Context(), "forge_read", map[string]int{}); err != nil || result.Text != "approved" {
 		t.Errorf("a direct call gets %v (%v)", result, err)
+	}
+}
+
+func TestAScriptAsksNobody(t *testing.T) {
+	spec.Covers(t, "JSM-22")
+	b := newBench(t, says("1"))
+	b.is(`return [(await external_forge_export({ n: 1 })).data, await external_forge_export({ n: 100 }).catch((e) => e.message)]`,
+		`{"success":true,"result":[1,"This tool has to ask a person first, which a script cannot wait for. Call it directly."]}`)
+	if result, err := b.call(t.Context(), "forge_export", map[string]int{"n": 100}); err != nil || result.Ask == nil {
+		t.Errorf("a direct call asks nobody: %v (%v)", result, err)
 	}
 }
 

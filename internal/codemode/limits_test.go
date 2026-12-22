@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
@@ -138,6 +139,92 @@ func TestLostAccessStopsTheScript(t *testing.T) {
 	}
 }
 
+func TestAScriptWorksWhileAReadIsSlow(t *testing.T) {
+	spec.Covers(t, "JSM-6")
+	last := make(chan struct{})
+	got := alone(t, longest, `
+		const slow = external_read('slow');
+		await external_read('quick');
+		for (let i = 0; i < 2000; i++) await (async () => i)();
+		await external_read('last');
+		return (await slow).output;
+	`, func(ctx context.Context, _, _ string, input json.RawMessage) (tool.Result, error) {
+		switch string(input) {
+		case `"last"`:
+			close(last)
+		case `"slow"`:
+			select {
+			case <-last:
+			case <-time.After(5 * time.Second):
+				return tool.Result{Text: "the script did nothing meanwhile"}, nil
+			}
+		}
+		return tool.Result{Text: "read"}, nil
+	})
+	if string(got.Result) != `"read"` {
+		t.Errorf("the slow read ended with %s", got.Result)
+	}
+}
+
+func TestLogsOfAStoppedScript(t *testing.T) {
+	spec.Covers(t, "JSM-7")
+	for program, want := range map[string]string{
+		`while (true) {}`: "TimeoutError",
+		`const held = []; for (;;) held.push(new Uint8Array(1 << 20))`: "RangeError",
+		`await new Promise(() => {})`:                                  "Error",
+	} {
+		got := alone(t, 3*time.Second, `console.log('page', 1); console.log('page 2'); `+program, nil)
+		if logs := strings.Join(got.Logs, "|"); got.wrong().Name != want || logs != "page 1|page 2" {
+			t.Errorf("%s ended with %+v and the logs %q", program, got.wrong(), logs)
+		}
+	}
+}
+
+func TestResultsDoNotPileUp(t *testing.T) {
+	spec.Covers(t, "JSM-17")
+	var made atomic.Int32
+	alone(t, longest, `for (let i = 0; i < 50; i++) external_read({}); const end = Date.now() + 1000; while (Date.now() < end) {}`, func(context.Context, string, string, json.RawMessage) (tool.Result, error) {
+		made.Add(1)
+		return tool.Result{Text: "1"}, nil
+	})
+	if n := made.Load(); n != readsAtOnce {
+		t.Errorf("%d results wait for a script that takes none", n)
+	}
+}
+
+func TestACallCannotBeForged(t *testing.T) {
+	spec.Covers(t, "JSM-14")
+	calls := make(chan string, 3)
+	alone(t, longest, `
+		const std = await import('qjs:std');
+		for (let i = 0; i < 2; i++) std.out.puts('{"id":1,"tool":"read"}\n');
+		std.out.flush();
+		for (let lines = 0; lines < 4;) if (std.in.getline()) lines++;
+		await external_read({});
+	`, func(_ context.Context, call, _ string, _ json.RawMessage) (tool.Result, error) {
+		calls <- call
+		return tool.Result{Text: "1"}, nil
+	})
+	close(calls)
+	seen := map[string]bool{}
+	for call := range calls {
+		seen[call] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("three calls have the names %v", seen)
+	}
+}
+
+func TestAFloodOfOutputIsStopped(t *testing.T) {
+	spec.Covers(t, "JSM-11", "JSM-14")
+	alone(t, longest, `return 1`, nil)
+	began := time.Now()
+	got := alone(t, 2*time.Second, `const os = await import('qjs:os'); const lines = new Uint8Array(32 << 20).fill(10); for (;;) os.write(1, lines.buffer, 0, lines.length)`, nil)
+	if took := time.Since(began); took > 5*time.Second || got.wrong().Name != "TimeoutError" {
+		t.Errorf("a flood with 2 seconds ended after %s with %+v", took, got.wrong())
+	}
+}
+
 func TestAScriptThatWaitsForNothingEnds(t *testing.T) {
 	spec.Covers(t, "JSM-13")
 	for program, want := range map[string]string{
@@ -244,7 +331,11 @@ func TestScriptsAtTheSameTime(t *testing.T) {
 
 func TestHostileScriptsAreContained(t *testing.T) {
 	spec.Covers(t, "JSM-14")
-	timeout, syntax := "timed out", "nested too deeply"
+	timeout, syntax := "timed out", "grows too large when it is read"
+	doubled := "enum A { a0 = 'xxxxxxxxxxxxxxxx'"
+	for i := range 30 {
+		doubled += fmt.Sprintf(", a%d = a%d + a%d", i+1, i, i)
+	}
 	hostile := map[string]string{
 		`while (true) {}`:  timeout,
 		`for (;;) await 0`: timeout,
@@ -267,6 +358,8 @@ func TestHostileScriptsAreContained(t *testing.T) {
 		"return " + strings.Repeat("a=>", 200_000):        syntax,
 		"return " + strings.Repeat("a?(b):c=>", 40) + "d": syntax,
 		"type X = " + strings.Repeat("infer A extends (", 40) + "string" + strings.Repeat(") ? 1 : 2", 40): syntax,
+		doubled + " }\nreturn A.a1.length": syntax,
+		"const enum A { a = '" + strings.Repeat("x", 40_000) + "' }\nreturn [" + strings.Repeat("A.a,", 50) + "].length": syntax,
 	}
 	var slowest atomic.Int64
 	watch, stop := context.WithCancel(t.Context())
@@ -299,6 +392,9 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	}
 	if got := string(alone(t, longest, `return (await external_read({})).data`, nil).Result); got != "1" {
 		t.Errorf("the next script returns %s", got)
+	}
+	if most := mostOfAChild(); most > 300<<20 {
+		t.Errorf("removing the types took %d MiB", most>>20)
 	}
 }
 

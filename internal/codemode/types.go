@@ -17,6 +17,7 @@ import (
 const (
 	removeTypes  = "LUMI_REMOVE_TYPES"
 	longestParse = 5 * time.Second
+	mostCode     = 1 << 20
 	invalid      = 3
 	wrapped      = "async function script() {\n%s\n}"
 )
@@ -25,6 +26,9 @@ func init() {
 	if os.Getenv(removeTypes) != "" {
 		debug.SetMaxStack(64 << 20)
 		time.AfterFunc(longestParse, func() { os.Exit(1) })
+		if err := takeAtMost(memoryBytes); err != nil {
+			panic(err)
+		}
 		os.Exit(answerParent())
 	}
 }
@@ -35,6 +39,9 @@ func answerParent() int {
 		return 1
 	}
 	out := api.Transform(fmt.Sprintf(wrapped, program), api.TransformOptions{Loader: api.LoaderTS, Target: api.ES2023})
+	if len(out.Code) > mostCode {
+		return 1
+	}
 	if len(out.Errors) == 0 {
 		os.Stdout.Write(out.Code)
 		return 0
@@ -62,7 +69,7 @@ func javascript(ctx context.Context, program string) (string, error) {
 	case ok && ended.ExitCode() == invalid:
 		return "", &problem{"SyntaxError", string(out)}
 	case ok:
-		return "", &problem{"SyntaxError", "the program is nested too deeply to be read; write it flatter"}
+		return "", &problem{"SyntaxError", "the program is nested too deeply or grows too large when it is read; write it flatter and shorter"}
 	}
 	return string(out), err
 }

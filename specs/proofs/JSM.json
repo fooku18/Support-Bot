@@ -37,9 +37,9 @@
   },
   "JSM-7": {
     "break": "what a script logs is lost",
-    "file": "internal/codemode/guest.go",
-    "old": "text = stringify({ ...outcome, logs });",
-    "new": "text = stringify(outcome);"
+    "file": "internal/codemode/machine.go",
+    "old": "b.done.Logs = b.logs",
+    "new": "b.done.Logs = nil"
   },
   "JSM-8": {
     "break": "a script sees a made-up date",
@@ -56,8 +56,8 @@
   "JSM-10": {
     "break": "a tool takes a call from a script for a direct one",
     "file": "internal/tool/reads.go",
-    "old": "by.Call+\"/\"+call, input, true",
-    "new": "by.Call+\"/\"+call, input, false"
+    "old": "by.Call+\"/\"+call, input, nil, true",
+    "new": "by.Call+\"/\"+call, input, nil, false"
   },
   "JSM-11": {
     "break": "a canceled run waits for its script",

@@ -94,7 +94,10 @@ func run(ctx context.Context, limit time.Duration, program string, functions map
 	cancel()
 	b.calls.Wait()
 	if p, ok := errors.AsType[*problem](err); ok {
-		return failed(p), nil
+		b.done, err = failed(p), nil
+	}
+	if err == nil && b.done.Error != tooLarge {
+		b.done.Logs = b.logs
 	}
 	return b.done, err
 }

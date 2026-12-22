@@ -163,6 +163,9 @@ func (r Request) clean(result Result) Result {
 	if !r.Script {
 		return clean(result)
 	}
+	if result.Ask != nil {
+		return refusal("This tool has to ask a person first, which a script cannot wait for. Call it directly.")
+	}
 	if result.Text = harmless(result.Text); len(result.Text) > maxInScript {
 		return refusal("a read result may hold at most %d bytes; read less", maxInScript)
 	}

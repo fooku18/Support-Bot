@@ -21,7 +21,9 @@ const rest = (turns) => queueMicrotask(turns ? () => rest(turns - 1) : receive);
 const receive = () => {
   resting = open === 0;
   if (resting) return;
-  const [id, how] = std.in.getline().split(' ');
+  const head = std.in.getline();
+  if (head === '') return rest(100);
+  const [id, how] = head.split(' ');
   const body = std.in.getline();
   const { resolve, reject } = waiting[id];
   delete waiting[id];
@@ -50,8 +52,6 @@ const call = (tool, input) => new Promise((resolve, reject) => {
 });
 for (const name in functions) globalThis[name] = (input) => call(functions[name], input);
 
-const logs = [];
-let logged = 0;
 const shown = (value) => {
   if (typeof value === 'string') return value;
   if (value instanceof Error) return String(value);
@@ -61,21 +61,17 @@ const shown = (value) => {
     return String(value);
   }
 };
-const log = (...values) => {
-  const line = values.map(shown).join(' ');
-  logged += line.length + 1;
-  if (logged <= limits.output) logs.push(line);
-};
+const log = (...values) => send('{"log":' + stringify(values.map(shown).join(' ').slice(0, limits.output)) + '}');
 globalThis.console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
 
 const end = (outcome) => {
   let text;
   try {
-    text = stringify({ ...outcome, logs });
+    text = stringify(outcome);
   } catch {
     text = '{"success":false,"error":{"name":"TypeError","message":"the script\'s result cannot be written as JSON; return plain, flat data"}}';
   }
-  send(logged > limits.output || text.length > limits.output ? '{"large":true}' : '{"done":' + text + '}');
+  send(text.length > limits.output ? '{"large":true}' : '{"done":' + text + '}');
   std.exit(0);
 };
 const fail = (error) => {

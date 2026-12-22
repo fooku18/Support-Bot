@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
+	"time"
 
 	"lumi/internal/tool"
 )
@@ -17,6 +19,7 @@ const (
 	mostInput   = 100_000
 	mostOutput  = 48_000
 	longestLine = 1 << 20
+	pause       = 2 * time.Millisecond
 )
 
 var tooLarge = &problem{"OutputLimitError", fmt.Sprintf("the script's result and logs exceed %d bytes; return only the data needed", mostOutput)}
@@ -33,6 +36,7 @@ type frame struct {
 	ID    int             `json:"id"`
 	Tool  string          `json:"tool"`
 	Input json.RawMessage `json:"input"`
+	Log   *string         `json:"log"`
 	Done  *outcome        `json:"done"`
 	Large bool            `json:"large"`
 }
@@ -48,11 +52,13 @@ type bridge struct {
 	open    int
 	in      []byte
 	out     bytes.Buffer
+	logs    []string
+	logged  int
 	done    *outcome
 }
 
 func newBridge(ctx context.Context, stop context.CancelCauseFunc, do read) *bridge {
-	return &bridge{ctx: ctx, stop: stop, read: do, slots: make(chan struct{}, readsAtOnce), answers: make(chan []byte, mostReads)}
+	return &bridge{ctx: ctx, stop: stop, read: do, slots: make(chan struct{}, readsAtOnce), answers: make(chan []byte)}
 }
 
 func (b *bridge) begin(code string, functions map[string]string) error {
@@ -74,6 +80,8 @@ func (b *bridge) Read(p []byte) (int, error) {
 			return 0, io.EOF
 		case b.in = <-b.answers:
 			b.open--
+		case <-time.After(pause):
+			b.in = []byte("\n")
 		}
 	}
 	n := copy(p, b.in)
@@ -83,6 +91,9 @@ func (b *bridge) Read(p []byte) (int, error) {
 
 func (b *bridge) Write(p []byte) (int, error) {
 	for rest, whole := p, true; whole; {
+		if b.ctx.Err() != nil {
+			return 0, b.ctx.Err()
+		}
 		var line []byte
 		line, rest, whole = bytes.Cut(rest, []byte("\n"))
 		if b.out.Len()+len(line) > longestLine {
@@ -108,14 +119,25 @@ func (b *bridge) receive(line []byte) {
 		b.done = failed(tooLarge)
 	case f.Done != nil:
 		b.done = f.Done
+	case f.Log != nil:
+		b.log(*f.Log)
 	case f.Tool != "" && b.made < mostReads:
 		b.made++
 		b.open++
-		b.calls.Go(func() { b.call(f) })
+		name := strconv.Itoa(b.made)
+		b.calls.Go(func() { b.call(name, f) })
 	}
 }
 
-func (b *bridge) call(f frame) {
+func (b *bridge) log(line string) {
+	if b.logged += len(line) + 1; b.logged > mostOutput {
+		b.stop(tooLarge)
+		return
+	}
+	b.logs = append(b.logs, line)
+}
+
+func (b *bridge) call(name string, f frame) {
 	select {
 	case <-b.ctx.Done():
 		return
@@ -127,12 +149,15 @@ func (b *bridge) call(f frame) {
 			b.stop(fmt.Errorf("a read of the script crashed: %v", cause))
 		}
 	}()
-	result, err := b.read(b.ctx, fmt.Sprint(f.ID), f.Tool, f.Input)
+	result, err := b.read(b.ctx, name, f.Tool, f.Input)
 	if err != nil {
 		b.stop(err)
 		return
 	}
-	b.answers <- answer(f.ID, result)
+	select {
+	case <-b.ctx.Done():
+	case b.answers <- answer(f.ID, result):
+	}
 }
 
 func answer(id int, r tool.Result) []byte {
