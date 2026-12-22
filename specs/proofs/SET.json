@@ -1,0 +1,152 @@
+{
+  "SET-1": {
+    "break": "pairing again keeps the old token",
+    "file": "internal/settings/workspace.go",
+    "old": "bot_id = excluded.bot_id, bot_token = excluded.bot_token,",
+    "new": "bot_id = excluded.bot_id,"
+  },
+  "SET-2": {
+    "break": "a removed workspace stays",
+    "file": "internal/settings/workspace.go",
+    "old": "\"delete from workspaces where team_id = $1\"",
+    "new": "\"update workspaces set name = name where team_id = $1\""
+  },
+  "SET-3": {
+    "break": "a channel does not inherit the effort",
+    "file": "internal/settings/channel.go",
+    "old": "coalesce(nullif(c.effort, ''), w.effort) as effort",
+    "new": "c.effort"
+  },
+  "SET-4": {
+    "break": "the model does not read the workspace's instructions",
+    "file": "internal/run/prompt.go",
+    "old": "{\"workspace_instructions\", c.WorkspaceInstructions}, ",
+    "new": ""
+  },
+  "SET-5": {
+    "break": "a bot trusted in one channel is trusted in all",
+    "file": "internal/settings/workspace.go",
+    "old": "(everywhere or $2 = any(channels))",
+    "new": "(everywhere or $2 <> '')"
+  },
+  "SET-6": {
+    "break": "cross-posting holds for private channels",
+    "file": "internal/settings/channel.go",
+    "old": "w.cross_post and not c.private as cross_post",
+    "new": "w.cross_post"
+  },
+  "SET-7": {
+    "break": "the bot does not thank the inviter",
+    "file": "internal/bot/joined.go",
+    "old": "if inviter == \"\" {",
+    "new": "if inviter != \"\" {"
+  },
+  "SET-8": {
+    "break": "a new channel gets the newest connection",
+    "file": "internal/settings/channel.go",
+    "old": "order by kind, created_at, id",
+    "new": "order by kind, created_at desc, id"
+  },
+  "SET-9": {
+    "break": "turning a channel on again gives it the default tools again",
+    "file": "internal/settings/channel.go",
+    "old": "if !first || p.Shared {",
+    "new": "if p.Shared {"
+  },
+  "SET-10": {
+    "break": "an invitation turns a shared channel on",
+    "file": "internal/bot/joined.go",
+    "old": "if info.Shared() {",
+    "new": "if info.Shared() && false {"
+  },
+  "SET-11": {
+    "break": "a mention does not wait for the invitation",
+    "file": "internal/bot/bot.go",
+    "old": "if err := b.awaitInvitation(ctx, d.TeamID, d.Event.Channel); err != nil {",
+    "new": "if err := ctx.Err(); err != nil {"
+  },
+  "SET-12": {
+    "break": "a new channel does not answer follow-ups",
+    "file": "internal/db/migrations/0001_core.sql",
+    "old": "auto_replies boolean not null default true",
+    "new": "auto_replies boolean not null default false"
+  },
+  "SET-13": {
+    "break": "a reset only turns the channel off",
+    "file": "internal/settings/channel.go",
+    "old": "\"delete from channels where team_id = $1 and channel_id = $2\"",
+    "new": "\"update channels set enabled = false where team_id = $1 and channel_id = $2\""
+  },
+  "SET-14": {
+    "break": "a setting that does not fit its kind is stored",
+    "file": "internal/settings/kind.go",
+    "old": "if !like.MatchString(word) {",
+    "new": "if !like.MatchString(word) && false {"
+  },
+  "SET-15": {
+    "break": "a credential is stored as it is",
+    "file": "internal/settings/connection.go",
+    "old": "return s.box.Seal(string(raw), id)",
+    "new": "return raw"
+  },
+  "SET-16": {
+    "break": "settings that are not sent are lost",
+    "file": "internal/settings/kind.go",
+    "old": "value = was[f.Name]\n\t\t}\n\t\tclean, err",
+    "new": "value = nil\n\t\t}\n\t\tclean, err"
+  },
+  "SET-17": {
+    "break": "a channel can use a connection that is off",
+    "file": "internal/settings/channel.go",
+    "old": "if !enabled {",
+    "new": "if !enabled && false {"
+  },
+  "SET-18": {
+    "break": "deleting a connection in use does not name the channels",
+    "file": "internal/settings/connection.go",
+    "old": "if len(c.Channels) > 0 {",
+    "new": "if len(c.Channels) > 0 && false {"
+  },
+  "SET-19": {
+    "break": "a new credential keeps the old problem",
+    "file": "internal/settings/connection.go",
+    "old": "version = version + 1, problem = '', checked_at = null",
+    "new": "version = version + 1"
+  },
+  "SET-20": {
+    "break": "a save without a change is recorded",
+    "file": "internal/settings/channel.go",
+    "old": "if now == was {",
+    "new": "if false {"
+  },
+  "SET-21": {
+    "break": "the credential is in the record of its change",
+    "file": "internal/settings/connection.go",
+    "old": "\"changed\": changed}",
+    "new": "\"changed\": changed, \"credential\": credential}"
+  },
+  "SET-22": {
+    "break": "a stale change is accepted",
+    "file": "internal/settings/channel.go",
+    "old": "if was.Fingerprint() != fingerprint {",
+    "new": "if was.Fingerprint() != fingerprint && false {"
+  },
+  "SET-23": {
+    "break": "instructions may be longer",
+    "file": "internal/settings/workspace.go",
+    "old": "n > longestText {",
+    "new": "n > 2*longestText {"
+  },
+  "SET-24": {
+    "break": "any effort is accepted",
+    "file": "internal/settings/workspace.go",
+    "old": "if !slices.Contains(efforts, now.Effort) {",
+    "new": "if !slices.Contains(efforts, now.Effort) && false {"
+  },
+  "SET-25": {
+    "break": "a mention waits only one second",
+    "file": "internal/bot/joined.go",
+    "old": "invitationMayTake = 3 * time.Second",
+    "new": "invitationMayTake = time.Second"
+  }
+}
