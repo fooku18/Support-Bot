@@ -9,17 +9,18 @@ import (
 	"syscall"
 
 	"lumi/internal/app"
+	"lumi/internal/redact"
 )
 
 const usage = `lumi serve     work: Slack, agent, settings
 lumi migrate   bring the database schema up to date`
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	log := app.NewLog(os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], log); err != nil {
-		fmt.Fprintln(os.Stderr, "lumi:", err)
+		fmt.Fprintln(os.Stderr, "lumi:", redact.Text(err.Error()))
 		os.Exit(1)
 	}
 }

@@ -14,7 +14,7 @@
   "TOL-3": {
     "break": "a replacement serves the run that used the old connection",
     "file": "internal/settings/connection.go",
-    "old": "where r.connection_id is null or r.connection_id = c.id",
+    "old": "where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings",
     "new": "where true"
   },
   "TOL-4": {
@@ -78,10 +78,10 @@
     "new": "_ = v.into"
   },
   "TOL-14": {
-    "break": "a long name that starts with sk- counts as a token",
+    "break": "a branch name that starts like a token counts as one",
     "file": "internal/redact/redact.go",
-    "old": "if strings.HasPrefix(found, \"sk-\") && !digit.MatchString(found) {",
-    "new": "if strings.HasPrefix(found, \"sk-\") && !digit.MatchString(found) && false {"
+    "old": "if plainName.MatchString(m[2] + m[3]) {",
+    "new": "if plainName.MatchString(m[2]+m[3]) && false {"
   },
   "TOL-15": {
     "break": "the model does not read why a tool failed",
@@ -118,5 +118,17 @@
     "file": "internal/tool/search.go",
     "old": "mostFound    = 3",
     "new": "mostFound    = 5"
+  },
+  "TOL-21": {
+    "break": "a write whose connection is gone is reported as not made",
+    "file": "internal/tool/dispatch.go",
+    "old": "if i < 0 || offered[i].Writes {",
+    "new": "if i >= 0 && offered[i].Writes {"
+  },
+  "TOL-22": {
+    "break": "the log shows secrets in errors",
+    "file": "internal/app/log.go",
+    "old": "slog.StringValue(redact.Text(err.Error()))",
+    "new": "slog.StringValue(err.Error())"
   }
 }

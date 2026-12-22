@@ -39,7 +39,6 @@ func Migrate(ctx context.Context, c Config, log *slog.Logger) error {
 }
 
 func Serve(ctx context.Context, c Config, log *slog.Logger) error {
-	c.holdSecrets()
 	d, err := db.Open(ctx, c.DatabaseURL)
 	if err != nil {
 		return err
@@ -89,6 +88,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
 	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
+	if err := store.HoldCredentials(ctx); err != nil {
+		return err
+	}
 	guard := access.NewGuard(store, transport, time.Now)
 	effects := effect.New(d)
 	tools := toolbox(store, guard, log)

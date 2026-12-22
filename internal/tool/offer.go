@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"lumi/internal/llm"
-	"lumi/internal/redact"
 	"lumi/internal/settings"
 )
 
@@ -24,7 +23,7 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, history 
 	for _, one := range usable {
 		kind, its, err := b.toolsOf(ctx, one)
 		if err != nil {
-			b.Log.Warn("connection left out", "run", run, "connection", one.ID, "kind", one.Kind, "error", redact.Secrets(err.Error()))
+			b.Log.Warn("connection left out", "run", run, "connection", one.ID, "kind", one.Kind, "error", err)
 			missing = append(missing, kind.Title)
 			continue
 		}

@@ -66,7 +66,11 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	return c, errors.Join(problems...)
 }
 
-func FromEnvironment() (Config, error) { return ReadConfig(os.Getenv, os.ReadFile) }
+func FromEnvironment() (Config, error) {
+	c, err := ReadConfig(os.Getenv, os.ReadFile)
+	c.holdSecrets()
+	return c, err
+}
 
 func (c *Config) holdSecrets() {
 	for _, v := range c.variables() {

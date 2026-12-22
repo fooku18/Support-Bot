@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"lumi/internal/redact"
 	"lumi/internal/settings"
 )
 
@@ -76,7 +75,7 @@ func (b *Toolbox) Check(ctx context.Context, one settings.Connection) error {
 		return ctx.Err()
 	}
 	if no, ok := errors.AsType[*refused](err); ok {
-		b.Log.Warn("connection refused by its service", "connection", one.ID, "kind", one.Kind, "reason", redact.Secrets(no.text))
+		b.Log.Warn("connection refused by its service", "connection", one.ID, "kind", one.Kind, "reason", no)
 		return b.Settings.RecordCheck(ctx, one, no.text)
 	}
 	if err != nil {
@@ -111,7 +110,7 @@ func (b *Toolbox) checkAll(ctx context.Context) {
 		checks.Go(func() {
 			defer func() { <-slots }()
 			if err := b.Check(ctx, one); err != nil && ctx.Err() == nil {
-				b.Log.Warn("connection not checked", "connection", one.ID, "kind", one.Kind, "error", redact.Secrets(err.Error()))
+				b.Log.Warn("connection not checked", "connection", one.ID, "kind", one.Kind, "error", err)
 			}
 		})
 	}

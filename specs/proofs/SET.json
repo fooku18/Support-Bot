@@ -120,10 +120,10 @@
     "new": "if false {"
   },
   "SET-21": {
-    "break": "the credential is in the record of its change",
-    "file": "internal/settings/connection.go",
-    "old": "\"changed\": changed}",
-    "new": "\"changed\": changed, \"credential\": credential}"
+    "break": "a credential that was typed into a text is in the record of the change",
+    "file": "internal/settings/settings.go",
+    "old": "redact.Text(string(raw))",
+    "new": "redact.Mark[:0] + string(raw)"
   },
   "SET-22": {
     "break": "a stale change is accepted",
@@ -148,5 +148,17 @@
     "file": "internal/bot/joined.go",
     "old": "invitationMayTake = 3 * time.Second",
     "new": "invitationMayTake = time.Second"
+  },
+  "SET-27": {
+    "break": "the mark of a test channel is not stored",
+    "file": "internal/settings/channel.go",
+    "old": "\"test = not test where test <> $3\"",
+    "new": "\"test = test where test <> $3\""
+  },
+  "SET-26": {
+    "break": "every save checks the credential",
+    "file": "internal/settings/kind.go",
+    "old": "if fresh || len(e.Settings) > 0 || len(e.Credential) > 0 {",
+    "new": "if fresh || true {"
   }
 }

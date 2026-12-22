@@ -155,10 +155,16 @@ func TestARunHasTheToolsOfItsChannel(t *testing.T) {
 
 func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 	spec.Covers(t, "TOL-3")
-	off := false
+	off, moved, renewed := false, map[string]any{"host": "new.example.com"}, settings.Credential{"token": "synthetic-renewed"}
 	for name, take := range map[string]func(b *bench, kind settings.Kind, old, other settings.Connection){
 		"turned off": func(b *bench, kind settings.Kind, old, _ settings.Connection) {
 			b.edit(old, kind, settings.Edit{Enabled: &off})
+		},
+		"moved": func(b *bench, kind settings.Kind, old, _ settings.Connection) {
+			b.edit(old, kind, settings.Edit{Settings: moved})
+		},
+		"renewed": func(b *bench, kind settings.Kind, old, _ settings.Connection) {
+			b.edit(old, kind, settings.Edit{Credential: renewed})
 		},
 		"unassigned": func(b *bench, _ settings.Kind, _, _ settings.Connection) { b.assign("forge", "") },
 		"replaced":   func(b *bench, _ settings.Kind, _, other settings.Connection) { b.assign("forge", other.ID) },
@@ -174,6 +180,7 @@ func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 				}
 				return tool.Result{Text: "read " + c.Label}, nil
 			}})
+			forge.Fields = []settings.Field{{Name: "host", Label: "Host", Optional: true}, {Name: "token", Label: "Token", Secret: true, Optional: true}}
 			b = newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 				if n == 1 {
 					return several("forge_read", "forge_read")
@@ -188,14 +195,20 @@ func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 			b.assign("forge", old.ID)
 			e, _ := b.engine()
 			s := b.ask(e, "go")
-			contains(t, b.answers(s, 1)[0], `read Old | There is no tool named "forge_read" here now.`)
-			same(t, "tools after it was taken away", names(b.model.seen()[1]), []string{})
-			b.follow(e, s, "again")
-			want := `There is no tool named "forge_read"`
-			if name == "replaced" {
-				want = "read Other"
+			gone := `There is no tool named "forge_read" here now.`
+			second, tools, later := gone, []string{}, gone
+			switch name {
+			case "renewed":
+				second, tools, later = "read Old", []string{"search_tools", "forge_read"}, "read Old"
+			case "moved":
+				later = "read Old"
+			case "replaced":
+				later = "read Other"
 			}
-			contains(t, b.answers(s, 2)[1], want)
+			contains(t, b.answers(s, 1)[0], "read Old | "+second)
+			same(t, "tools after the change", names(b.model.seen()[1]), tools)
+			b.follow(e, s, "again")
+			contains(t, b.answers(s, 2)[1], later)
 		})
 	}
 }

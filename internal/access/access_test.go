@@ -56,6 +56,21 @@ func TestWhoMayUseTheBot(t *testing.T) {
 	}
 }
 
+func TestTheBotGreetsOnlyWhereItIsAMember(t *testing.T) {
+	spec.Covers(t, "ACC-6")
+	r := rig.New(t)
+	if _, err := r.Guard.Announce(t.Context(), fakeslack.TeamID, rig.Channel, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	r.Slack.SetMembers(rig.Channel, rig.Requester)
+	if _, err := r.Guard.Announce(t.Context(), fakeslack.TeamID, rig.Channel, "hello again"); !access.IsDenied(err) || !access.NothingPosted(err) {
+		t.Errorf("got %v", err)
+	}
+	if posts := len(r.Slack.Calls("chat.postMessage")); posts != 1 {
+		t.Errorf("%d posts", posts)
+	}
+}
+
 func TestUnknownMembershipIsNoAccess(t *testing.T) {
 	spec.Covers(t, "ACC-7")
 	r := rig.New(t)

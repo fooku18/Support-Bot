@@ -1,13 +1,37 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"lumi/internal/redact"
 	"lumi/internal/spec"
 )
+
+func TestTheLogHoldsNoSecret(t *testing.T) {
+	spec.Covers(t, "TOL-22")
+	redact.Hold("held by the program")
+	var out strings.Builder
+	log := NewLog(&out)
+	log.With("url", "https://user:fake@example.com").Error("sent held by the program", "error", errors.New("DB_PASSWORD=fake"), "wait", time.Second,
+		"all", []string{"held by the program", "alerts"}, slog.Group("in", "text", `{"api_token":"fake"}`))
+	var line map[string]any
+	if err := json.Unmarshal([]byte(out.String()), &line); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	delete(line, "time")
+	want := map[string]any{"level": "ERROR", "msg": "sent [redacted]", "url": "https://[redacted]@example.com", "error": "DB_PASSWORD=[redacted]", "wait": 1e9,
+		"all": []any{"[redacted]", "alerts"}, "in": map[string]any{"text": `{"api_token":"[redacted]"}`}}
+	if !reflect.DeepEqual(line, want) {
+		t.Errorf("logged %v\nwant   %v", line, want)
+	}
+}
 
 func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
 	spec.Covers(t, "TOL-13")

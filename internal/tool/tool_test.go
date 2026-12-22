@@ -139,6 +139,58 @@ func TestSecretsInResultsAreHidden(t *testing.T) {
 	}
 }
 
+func TestAWriteThatMayHaveHappenedIsNeverReportedAsNotMade(t *testing.T) {
+	spec.Covers(t, "TOL-21")
+	b := newBench(t)
+	made := 0
+	comment := func(s tool.Spec, then func()) tool.Tool {
+		s.Name, s.Writes = "comment", true
+		return tool.New(s, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+			made++
+			then()
+			return tool.Result{Text: "comment 7"}, nil
+		})
+	}
+	call := func(id string, offered ...tool.Tool) (tool.Result, error) {
+		return b.dispatch.Call(t.Context(), offered, "comment", tool.Request{Subject: b.subject, Run: "run", Conversation: "conversation", Call: id, Input: json.RawMessage("{}")})
+	}
+	rename := func(from, to string) func() {
+		return func() {
+			_, err := b.DB.Exec(context.Background(), "alter table "+from+" rename to "+to)
+			b.Must(err)
+		}
+	}
+	works := tool.Spec{Input: schema.Object()}
+	if result, err := call("lost", comment(works, rename("effects", "elsewhere"))); err == nil {
+		t.Fatalf("the end of the write was not stored, but the model reads %q", result.Text)
+	}
+	rename("elsewhere", "effects")()
+	for what, offered := range map[string][]tool.Tool{
+		"again": {comment(works, func() {})}, "without its connection": nil,
+		"after its inputs changed": {comment(tool.Spec{Input: schema.Object(schema.Need("text", schema.String("Text")))}, func() {})},
+	} {
+		result, err := call("lost", offered...)
+		b.Must(err)
+		if !strings.HasPrefix(result.Text, "It is unknown whether this took effect") || !result.Error {
+			t.Errorf("%s: the model reads %q", what, result.Text)
+		}
+	}
+	for range 2 {
+		result, err := call("stored", comment(works, func() {}))
+		b.Must(err)
+		b.reads(result, false, "comment 7")
+	}
+	result, err := call("stored")
+	b.Must(err)
+	b.reads(result, false, "comment 7")
+	if made != 2 {
+		t.Errorf("two writes were made %d times", made)
+	}
+	result, err = call("new")
+	b.Must(err)
+	b.reads(result, true, `There is no tool named "comment" here now.`)
+}
+
 func TestResultsAreBounded(t *testing.T) {
 	spec.Covers(t, "TOL-18")
 	b := newBench(t)
