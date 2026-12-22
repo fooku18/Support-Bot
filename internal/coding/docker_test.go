@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +131,14 @@ func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 		all, _ := r.List(context.Background())
 		for _, one := range all {
 			r.Delete(context.Background(), one)
+		}
+		var caches struct{ Volumes []struct{ Name string } }
+		b := e.do("GET", "/volumes?filters="+url.QueryEscape(`{"label":["lumi.sandbox=`+name+`"]}`), nil)
+		if err := json.Unmarshal(b, &caches); err != nil || len(caches.Volumes) == 0 {
+			t.Errorf("the caches carry no label: %v, %s", err, b)
+		}
+		for _, one := range caches.Volumes {
+			r.DropCache(context.Background(), one.Name)
 		}
 	})
 	return benchOn(t, r), e, r

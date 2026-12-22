@@ -128,7 +128,7 @@ func (r *Runtime) wanted(s box.Spec) object {
 	}
 	mounts := []object{{"Type": "volume", "Target": sandbox.Root}}
 	if s.Cache != "" {
-		mounts = append(mounts, object{"Type": "volume", "Source": s.Cache, "Target": sandbox.Cache})
+		mounts = append(mounts, object{"Type": "volume", "Source": s.Cache, "Target": sandbox.Cache, "VolumeOptions": object{"Labels": object{owner: r.Installation}}})
 	}
 	return object{
 		"Image": r.Image, "Env": env, "Labels": object{owner: r.Installation},
