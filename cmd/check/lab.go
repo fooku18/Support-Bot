@@ -80,9 +80,16 @@ func startPostgres() error {
 func stopLab() error {
 	command("docker", "rm", "-f", labPostgres)
 	command("docker", "network", "rm", labNetwork)
-	images, _ := command("docker", "image", "ls", "--quiet", labSandbox)
-	for id := range strings.FieldsSeq(images) {
-		command("docker", "image", "rm", "-f", id)
+	for _, left := range []struct{ list, remove []string }{
+		{[]string{"ps", "-aq", "--filter", "label=lumi.check"}, []string{"rm", "-fv"}},
+		{[]string{"network", "ls", "-q", "--filter", "label=lumi.check"}, []string{"network", "rm"}},
+		{[]string{"image", "ls", "-q", "--filter", "label=lumi.check"}, []string{"image", "rm", "-f"}},
+		{[]string{"image", "ls", "-q", labSandbox}, []string{"image", "rm", "-f"}},
+	} {
+		ids, _ := command("docker", left.list...)
+		for id := range strings.FieldsSeq(ids) {
+			command("docker", append(left.remove, id)...)
+		}
 	}
 	return nil
 }

@@ -106,13 +106,13 @@ func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
 	var err error
 	f.base, err = f.depot.Clone(t.Context(), f.remote, "main")
 	must(t, err)
-	w, err := f.check("echo two > a.txt; rm old; echo new > 'dir/ü n.sh'; chmod +x dir/*.sh; ln -s ../a.txt dir/link")
+	w, err := f.check("echo two > a.txt; rm old; echo new > 'dir/ü n.sh'; chmod +x dir/*.sh; ln -s ../a.txt dir/link; mkdir -p dir/c; ln -s ./../../dir/b.txt dir/c/up")
 	must(t, err)
 	got := ""
 	for _, c := range w.Changes {
 		got += fmt.Sprintf("%s %s %s\n", c.Kind, c.Mode, c.Path)
 	}
-	if want := "changed 100644 a.txt\nadded 120000 dir/link\nadded 100755 dir/ü n.sh\ndeleted 000000 old\n"; got != want {
+	if want := "changed 100644 a.txt\nadded 120000 dir/c/up\nadded 120000 dir/link\nadded 100755 dir/ü n.sh\ndeleted 000000 old\n"; got != want {
 		t.Errorf("the change is\n%swant\n%s", got, want)
 	}
 	if out, err := exec.Command("git", "--git-dir="+w.Dir, "show", w.Commit+":a.txt").Output(); err != nil || string(out) != "two\n" {
@@ -121,6 +121,7 @@ func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
 	for name, c := range map[string]struct{ build, reason string }{
 		"absolute link":     {"ln -s /etc/passwd dir/link", "leads out of the project"},
 		"link upwards":      {"ln -s ../../x dir/link", "leads out of the project"},
+		"link over a link":  {"ln -s .. dir/up; ln -s dir/up/../x away", "goes back up"},
 		"link into git":     {"ln -s ../.git/config dir/link", "leads out of the project"},
 		"submodule":         {"git init -q sub; git -C sub commit -q --allow-empty -m x; git add sub 2>/dev/null", "a submodule"},
 		"git directory":     {`blob=$(echo hook | git hash-object -w --stdin); git config core.protectHFS false; tree=$(printf '100644 blob %s\tconfig\n' $blob | git mktree); all=$(printf '040000 tree %s\t.GIT\n' $tree | git mktree); commit=$(git commit-tree $all -p $base -m work)`, "not allowed"},

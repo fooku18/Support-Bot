@@ -102,7 +102,8 @@ The TypeScript version kept the disk of an idle sandbox for two days, compared a
 second copy of every checkout after each command and repaired Docker's store after a
 bad stop. Most of its code and its worst waits came from that. Now a sandbox has no
 state that matters: the changes are stored after every run (D5), and the next sandbox
-begins with them. Lost with it: images, containers, installed dependencies and
+begins with them. With 40,000 files a command waits 40 ms for all this instead of 20
+seconds, storing takes 0.3 seconds and a new sandbox is ready after 6. Lost with it: images, containers, installed dependencies and
 git-ignored files. Downloaded packages are kept apart for the next sandbox of the same
 project, so an install runs again but downloads little. A cache is shared only between
 channels that may read every project it was used for, because its content is written by

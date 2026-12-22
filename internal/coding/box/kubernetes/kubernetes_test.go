@@ -72,6 +72,10 @@ func TestASandboxIsAPodFromTheTemplate(t *testing.T) {
 		t.Error("the cache has no volume")
 	}
 	c.Put("pods", fakekube.Object{"metadata": fakekube.Object{"name": "foreign", "labels": fakekube.Object{"support-agent/sandbox": "true", "support-agent/sandbox-owner": "there"}}})
+	c.Put("pods", fakekube.Object{"metadata": fakekube.Object{"name": "ending", "deletionTimestamp": "2026-12-22T10:00:00Z", "labels": fakekube.Object{"support-agent/sandbox-owner": "here"}}})
+	if found, err := r.Look(t.Context(), "ending"); err != nil || found != (box.Found{Reason: "its pod is being deleted"}) {
+		t.Errorf("a pod that ends is %+v, %v", found, err)
+	}
 	if names, err := r.List(t.Context()); err != nil || !slices.Equal(names, []string{"lumi-here-a"}) {
 		t.Errorf("the sandboxes are %q, %v", names, err)
 	}

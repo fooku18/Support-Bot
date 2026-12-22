@@ -193,6 +193,9 @@ func (w *Work) staysInside(ctx context.Context, name string) error {
 	}
 	target := string(raw)
 	resolved := path.Join(path.Dir(name), target)
+	if strings.Contains(strings.TrimLeft(target, "./")+"/", "/../") {
+		return refuse("the link %s goes back up after it went down (%q), which another link can lead out of the project", name, target)
+	}
 	if len(target) > longestTarget || path.IsAbs(target) || resolved == ".." || strings.HasPrefix(resolved, "../") || strings.ContainsRune(target, 0) || allowedName(resolved) != nil && resolved != "." {
 		return refuse("the link %s leads out of the project (to %q)", name, target)
 	}

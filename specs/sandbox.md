@@ -56,6 +56,8 @@ thrown away at any time.
 - The second copy of every checkout on the server, compared and synchronized after every command. On a repository of 40,000 files it cost 20 seconds for each command and four minutes for the first one.
 - `ci_job`, which was to run the jobs of `.gitlab-ci.yml` in the sandbox. In two weeks of use it never ran one, because real pipelines include shared files and need their runners. The pipeline itself checks the change.
 - `replaces` of `verify`. It asked for a check to be run again only to retire an older record, up to five minutes each time.
+- `preexisting` of `verify`, which marked a failure as older than the change. Only the check before a merge request read it, so it belongs there.
 - `encoding` of `read_file`. The model never needed the bytes of a binary file, and a command shows them.
 - The logins of a private registry inside the sandbox. The egress proxy signs in instead, so no command can read them.
 - One fixed sandbox that all threads of a test instance share. Docker gives each its own.
+- `sandbox-check`, a command that tried the template, the rights and the network of a cluster. A sandbox that does not start now says why in the thread and in the log (SBX-33).

@@ -261,6 +261,7 @@ place is prepared:
 | finding a project with the channel's access | `findProject` next to it: ID, path, clone address, default branch and a login that is asked for at each use. `coding.ErrUnreadable` closes the sandbox to the channel |
 | the changes as a commit | `session.take` returns a `depot.Work` whose tree was checked against the base. Push from there, never from the sandbox |
 | whether the checks passed | the table `checks`, with the tree each one ran on. Compare it with the tree of the work |
+| failures that were there before the change | nothing yet. `verify` had a field `preexisting` for them; add it with the gate that reads it |
 | callers a change may break | `session.references` |
 | pictures and videos for a merge request | `Service.Media` |
 | keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |

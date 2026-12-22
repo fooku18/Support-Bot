@@ -219,7 +219,9 @@ func (r *Runtime) List(ctx context.Context) ([]string, error) {
 	}
 	var names []string
 	for _, p := range all.Items {
-		names = append(names, p.Metadata.Name)
+		if p.Metadata.DeletionTimestamp == "" {
+			names = append(names, p.Metadata.Name)
+		}
 	}
 	return names, nil
 }
