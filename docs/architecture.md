@@ -159,7 +159,8 @@ stateDiagram-v2
   mention ends an open question; a run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections, have tools with `Writes: true`, end an open question. A kind that
+  corrections, have tools with `Writes: true`, end an open question, start in a muted
+  thread. A kind that
   is not in the table gets none of it. `Engine.offer` leaves the writing tools
   out before the model or `search_tools` sees them, and a call of one of them
   finds no tool. It does the same for the first turn after a run that stopped.
@@ -186,19 +187,50 @@ outside the thread of a run, such as the greeting in a channel, goes through
 through a thread in order. The key of a stored event is
 `kind:team:channel:timestamp`, so the same message counts once in however many
 events it comes. A handler decides inside one transaction and returns `Then`:
-conversations to wake, runs to interrupt, a private note, work for afterwards. A
-handler that fails is tried five times, then `giveUp` closes the event.
+conversations to wake, runs to interrupt, a private note, a stored reply, work for
+afterwards. A handler that fails is tried five times, then `giveUp` closes the
+event.
 
 A request, a correction and a typed answer are read with the same
 `slackapi.Message.Content`, so attachments and escapes look alike in all three.
 
 | To add | Place |
 | --- | --- |
-| a word or command | `read` in `internal/bot/message.go` recognises it, `controlled` or `message` in `requests.go` acts |
+| a word that controls | `read` in `internal/bot/message.go` recognises it, `controlled` in `requests.go` acts |
+| a command with `!` | `Bot.OnCommand`, see [Commands](#commands) |
+| a line of `!config`, or tools that are no connection | `Bot.OnConfig`, see [Commands](#commands) |
 | a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
 | another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
-| a form | `Bot.OnForm(callback, form)`; its reply is what Slack shows, within 2.5 seconds |
+| a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent; its reply is what Slack shows, within 2.5 seconds; `forms.go` has the parts |
+
+## Commands
+
+`request.Command` recognises a command, `Bot.find` looks up its name and
+`Bot.command` runs it. `!help` and the list a wrong command gets are made from the
+registered commands.
+
+- A `Command` has two parts. `Do` checks and reads, also in Slack, and returns
+  `Work`, which changes the database in the transaction that handles the event.
+- A **stored reply** (`Then.Say`) takes the place of the handled event in
+  `slack_events`, so a change and its confirmation commit together. A form has no
+  event; it adds one with `Reply.queue` in the transaction of its change. Replies
+  are posted through `effect` in lanes of their own, one for each thread and one
+  for each person there who is told something privately. So they keep their order
+  and hold up nothing else in the thread. A post nobody confirmed is looked for by
+  the key in its metadata.
+- **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
+  them out of what the model reads.
+- **Forms** store nothing before they are sent. What a form is about travels in its
+  metadata with the fingerprint of the settings it shows, and the rights are
+  checked again.
+- **Restart and mute** are two columns of `conversations`. `epoch` counts the
+  conversations with the model in one thread: a message belongs to one, and only
+  those of the current one are read. `muted` is checked in `run.Accept`: a run
+  starts in a muted thread only if its kind is `Asked`. What starts runs by itself
+  needs no check of its own.
+- **A fork** is a conversation with `forked_thread` and `forked_ts`; `request`
+  reads that thread for the first request of every epoch.
 
 ## A model request
 

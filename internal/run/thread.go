@@ -15,19 +15,20 @@ import (
 
 type Thread struct {
 	Runs         []Run
+	Muted        bool
 	conversation string
 	tx           pgx.Tx
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
-	conversation, err := lockThread(ctx, tx, s)
+	c, err := lockThread(ctx, tx, s)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	t := &Thread{tx: tx, conversation: conversation}
+	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
 		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 order by created_at desc, id desc limit 1))
 		order by created_at, id for update`, t.conversation)
@@ -173,6 +174,29 @@ func (t *Thread) Again(ctx context.Context, r *Run) error {
 		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2 from runs where id = $1`,
 		r.ID, retryPrefix+strings.TrimPrefix(r.Request, retryPrefix))
 	return err
+}
+
+func (t *Thread) Mute(ctx context.Context, on bool) error {
+	_, err := t.tx.Exec(ctx, "update conversations set muted = $2 where id = $1", t.conversation, on)
+	return err
+}
+
+func (t *Thread) Restart(ctx context.Context) (restarted bool, err error) {
+	if t.last(func(r Run) bool { return r.State != stateDone }) != nil {
+		return false, nil
+	}
+	_, err = t.tx.Exec(ctx, "update conversations set epoch = epoch + 1 where id = $1", t.conversation)
+	return err == nil, err
+}
+
+func (t *Thread) Fork(ctx context.Context, at string, s Start) (conversation string, err error) {
+	conversation, created, err := Accept(ctx, t.tx, s)
+	if err != nil || !created {
+		return conversation, err
+	}
+	_, err = t.tx.Exec(ctx, `update conversations c set forked_thread = old.thread_ts, forked_ts = $3, private = c.private or old.private
+		from conversations old where c.id = $1 and old.id = $2`, conversation, t.conversation, at)
+	return conversation, err
 }
 
 func Withdraw(ctx context.Context, tx pgx.Tx, s access.Subject) ([]Run, error) {

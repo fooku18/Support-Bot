@@ -158,6 +158,7 @@ type job struct {
 	turns   []turn
 	cut     int
 	before  string
+	memory  string
 }
 
 func (j *job) messages() []llm.Message {
@@ -208,6 +209,9 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		return err
 	}
 	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
+		return err
+	}
+	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
 		return err
 	}
 	if j.State == stateQueued {

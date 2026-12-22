@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -85,6 +86,8 @@ func (m Model) problem() string {
 	}
 	return ""
 }
+
+func (c *Catalog) All() []Model { return slices.Clone(c.models) }
 
 func (c *Catalog) Model(key string) Model {
 	var standard Model
