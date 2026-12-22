@@ -61,6 +61,8 @@ func prepare() {
 	held.replacer.Store(strings.NewReplacer(pairs...))
 }
 
+func Held(text string) bool { return withoutHeld(text) != text }
+
 func withoutHeld(text string) string {
 	if r := held.replacer.Load(); r != nil {
 		return r.Replace(text)
