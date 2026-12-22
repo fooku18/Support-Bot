@@ -538,6 +538,7 @@ async function inProcessSuite() {
     ['inputs-corrections'],
     ['boundary-policy'],
     ['mcp', 'mcp-cold'],
+    ['review', 'review-killed', 'review-cold'],
     ['checks'],
     ['discovery', 'discovery-cold'],
     ['followups'],
@@ -557,6 +558,7 @@ async function inProcessSuite() {
   const killed = {
     interrupt: ['interrupted-handle.json', 'interrupted-model-barrier.json'],
     suspend: ['ready-to-terminate.json'],
+    'review-killed': ['review-killed.json'],
   };
   const phaseStarted = Date.now();
   const durations = {};

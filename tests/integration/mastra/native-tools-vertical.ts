@@ -38,7 +38,10 @@ import {
   type NativeMessageClient,
 } from '../../../apps/agent/src/integrations/slack/message-client.js';
 import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
-import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  normalizeGitlabOutput,
+  type LocatedMergeRequest,
+} from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   ATLASSIAN_CLOUD_ID,
   ATLASSIAN_EMAIL,
@@ -53,6 +56,9 @@ import {
   GITLAB_HOST,
   GITLAB_MR_IID,
   GITLAB_REVIEWER,
+  GITLAB_REVIEW_MR_IID,
+  GITLAB_REVIEW_REFS,
+  GITLAB_REVIEW_REFUSED,
   GITLAB_PROJECT,
   GITLAB_RELEASE_BRANCH,
   GITLAB_TASK_BRANCH,
@@ -522,6 +528,7 @@ async function client(): Promise<void> {
     );
   };
   const mrPath = '/api/v4/projects/fixture%2Fproject/merge_requests';
+  const reviewPath = `/api/v4/projects/4242/merge_requests/${GITLAB_REVIEW_MR_IID}`;
   const uploadPath = '/api/v4/projects/fixture%2Fproject/uploads';
   /** Larger than the runtime's 1 MB body bound for everything but a publishing upload. */
   const largePng = Buffer.concat([GITLAB_BINARY_BYTES, Buffer.alloc(1_500_000)]);
@@ -582,6 +589,15 @@ async function client(): Promise<void> {
         project: GITLAB_PROJECT,
         file_name: 'screenshot.png',
         content_base64: GITLAB_BINARY_BYTES.toString('base64'),
+      },
+    ],
+    [
+      'create_merge_request_comment',
+      {
+        project: 4242,
+        merge_request_iid: GITLAB_REVIEW_MR_IID,
+        ...GITLAB_REVIEW_REFS,
+        body: 'A general note.',
       },
     ],
   ];
@@ -668,9 +684,14 @@ async function client(): Promise<void> {
         `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
         `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID + 1} 200`,
         `POST ${uploadPath} 201`,
+        `POST ${reviewPath}/notes 201`,
         `POST ${uploadPath} 201`,
       ],
     );
+    assert.deepEqual(results.create_merge_request_comment, {
+      id: 901,
+      web_url: `https://${GITLAB_HOST}/${GITLAB_PROJECT}/-/merge_requests/${GITLAB_REVIEW_MR_IID}#note_901`,
+    });
     assert.equal((results.mark_merge_request_draft as Record<string, unknown>).draft, true);
     assert.equal((results.set_merge_request_state as Record<string, unknown>).state, 'closed');
     assert.deepEqual(
@@ -710,6 +731,77 @@ async function client(): Promise<void> {
     assert.equal(read.status, 'completed');
     return { writes: sent.map((r) => `${r.method} ${r.path} ${r.status}`) };
   });
+
+  await check(
+    'gitlab-review-comment-lands-on-its-line-or-is-refused-before-the-write',
+    async () => {
+      const locate = (iid: number, url = publishUrl) =>
+        trusted(url, 'locate_merge_request_lines', {
+          project: GITLAB_PROJECT,
+          merge_request_iid: iid,
+          head_sha: GITLAB_REVIEW_REFS.head_sha,
+          lines: [{ path: 'src/new.ts', side: 'new', line: 2, text: 'after' }],
+        });
+      const comment = (iid: number, change: Record<string, unknown> = {}) =>
+        trusted(publishUrl, 'create_merge_request_comment', {
+          project: 4242,
+          merge_request_iid: iid,
+          ...GITLAB_REVIEW_REFS,
+          body: 'A point.',
+          ...change,
+        });
+      const before = upstream().length;
+      // The lookup is a read: a runtime with the writes off answers it too.
+      const located = JSON.parse(
+        (await locate(GITLAB_REVIEW_MR_IID, runtimeUrl)).output,
+      ) as LocatedMergeRequest;
+      const place = located.lines[0]!;
+      assert('position' in place);
+      assert.deepEqual(located, {
+        project_id: 4242,
+        web_url: `https://${GITLAB_HOST}/${GITLAB_PROJECT}/-/merge_requests/${GITLAB_REVIEW_MR_IID}`,
+        ...GITLAB_REVIEW_REFS,
+        lines: [{ position: { old_path: 'src/old.ts', new_path: 'src/new.ts', new_line: 2 } }],
+      });
+      const sent = await comment(GITLAB_REVIEW_MR_IID, { position: place.position });
+      assert.deepEqual(JSON.parse(sent.output), {
+        id: 902,
+        web_url: `${located.web_url}#note_902`,
+      });
+      assert.deepEqual(leaks(sent), []);
+      // A position GitLab refuses never becomes a general note.
+      const misplaced = await comment(GITLAB_REVIEW_MR_IID, {
+        position: { ...place.position, new_line: 9 },
+      });
+      assert.equal(misplaced.httpStatus, 400);
+      const written = gitlabWrites(before).map((r) => `${r.method} ${r.path} ${r.status}`);
+      assert.deepEqual(written, [
+        `POST ${reviewPath}/discussions 201`,
+        `POST ${reviewPath}/discussions 400`,
+      ]);
+
+      const refusals: Record<string, string> = {};
+      const from = upstream().length;
+      const held = await comment(GITLAB_REVIEW_MR_IID, { body: `Token ${credentials.gitlab}` });
+      assert.equal(held.status, 'not_run');
+      assert.match(held.refused ?? '', /holds a credential/);
+      assert.deepEqual(leaks(held), []);
+      assert.equal(upstream().length, from, 'a held credential is refused before any read');
+      for (const iid of Object.keys(GITLAB_REVIEW_REFUSED).map(Number)) {
+        const refused = await comment(iid);
+        assert.equal(refused.status, 'not_run', `!${iid}`);
+        refusals[iid] = refused.refused ?? '';
+      }
+      assert.match(refusals[31]!, /another project/);
+      assert.match(refusals[32]!, /closed/);
+      assert.match(refusals[33]!, /merged/);
+      assert.match(refusals[34]!, /changed since the review/);
+      assert.match(refusals[35]!, /changed since the review/);
+      assert.match((await locate(34)).refused ?? '', /another head commit/);
+      assert.deepEqual(gitlabWrites(from), [], 'a refused comment reached GitLab');
+      return { written, refusals };
+    },
+  );
 
   await check('atlassian-read-through-egress', async () => {
     const result = await call(full.tools, 'searchJiraIssues', {

@@ -93,6 +93,13 @@ same rules, except where a rule says "stub suite only".
   delete anything, never write to the target branch outside the fixture
   setup, and never write to any other project. The writes are evidence: keep
   them.
+- **Review comments (manual check only):** in a person's own review request
+  from the test channel, after that person's own **Start review** click, the
+  bot may comment on a merge request of the project in `.env.e2e`'s
+  `E2E_GITLAB_PROJECT` ([review comments](gitlab.md#review-comments)). Name
+  only merge requests of that project on the card. The comments are evidence:
+  keep them. No stub or gateway scenario posts one: the harness sender is a
+  bot and is never offered the tools.
 - **Atlassian:** read-only through the test Atlassian instance (the test site,
   scoped Jira and Confluence read tokens) only. Never use an unscoped or MCP
   token, and never write to Jira or Confluence. Assert only the fixture facts

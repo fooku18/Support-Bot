@@ -1,0 +1,378 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
+/** Review comments (`GITLAB_REVIEW_COMMENTS=on`): the card, its click and the
+ * comments of real durable runs, against a scripted model and a fake tool runtime. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
+
+const START = 'Start review';
+const SHA = 'c'.repeat(40);
+const refs = { base_sha: 'a'.repeat(40), start_sha: 'b'.repeat(40), head_sha: SHA };
+const mrUrl = (iid: number) =>
+  `https://gitlab.synthetic.invalid/synthetic/project/-/merge_requests/${iid}`;
+
+type Step = { tool: string; input: unknown; cut?: true } | { text: string };
+export const reviewFixture = {
+  /** What the model does next, one entry per request. */
+  script: [] as Step[],
+  /** The model's tool names and the tool results, per request. */
+  tools: [] as string[][],
+  results: [] as string[],
+  /** Every operation that reached the tool runtime. */
+  calls: [] as any[],
+  /** Runs when a comment arrives, before its answer; may give another answer. */
+  onComment: undefined as undefined | ((body: string) => Promise<unknown> | unknown),
+};
+let notes = 0;
+
+export function reviewReply(body: any): { content: any[]; reason: string } {
+  reviewFixture.tools.push(body.tools?.map((t: any) => t.name) ?? []);
+  const last = [body.messages.at(-1).content].flat();
+  for (const part of last)
+    if (part?.type === 'tool_result')
+      reviewFixture.results.push(
+        typeof part.content === 'string'
+          ? part.content
+          : part.content.map((p: any) => p.text).join(''),
+      );
+  const step = reviewFixture.script.shift();
+  assert(step, 'unexpected model request');
+  if ('text' in step) return { content: [{ type: 'text', text: step.text }], reason: 'end_turn' };
+  return {
+    content: [
+      {
+        type: 'tool_use',
+        id: `review-step-${process.pid}-${reviewFixture.tools.length}`,
+        name: step.tool,
+        input: step.input,
+      },
+    ],
+    reason: step.cut ? 'max_tokens' : 'tool_use',
+  };
+}
+
+/** The tool runtime's `/gitlab` for the two operations of the review. */
+export async function reviewPeer(bytes: string): Promise<unknown> {
+  const { operation, operationArgs: args, credentialVersion } = JSON.parse(bytes);
+  assert.equal(credentialVersion, 1);
+  reviewFixture.calls.push(args);
+  const completed = (output: unknown, httpStatus = 200) => ({
+    status: 'completed',
+    httpStatus,
+    truncated: false,
+    output: JSON.stringify(output),
+  });
+  if (operation === 'locate_merge_request_lines')
+    return completed({
+      project_id: 42,
+      web_url: mrUrl(args.merge_request_iid),
+      ...refs,
+      lines: args.lines.map((line: any) => ({
+        position: { old_path: line.path, new_path: line.path, new_line: line.line },
+      })),
+    });
+  assert.equal(operation, 'create_merge_request_comment');
+  const other = await reviewFixture.onComment?.(args.body);
+  if (other) return other;
+  notes++;
+  return completed({ id: notes, web_url: `${mrUrl(args.merge_request_iid)}#note_${notes}` }, 201);
+}
+
+const ask = (...iids: number[]): Step => ({
+  tool: 'confirm_review',
+  input: { merge_requests: iids.map(mrUrl) },
+});
+const comment = (iid: number, points: string[]): Step => ({
+  tool: 'comment_on_merge_request',
+  input: {
+    merge_request: mrUrl(iid),
+    head_sha: SHA,
+    comments: points.map((body, index) =>
+      index % 2 ? { body } : { body, line: { path: 'a.ts', side: 'new', line: 7, text: 'x' } },
+    ),
+  },
+});
+const summary: Step = { text: 'Review summary.' };
+
+export async function reviewScenario(c: any) {
+  const { root, phase, check, service, pool, makeInput, startAndWait, options, slackBytes } = c;
+  const fixture = reviewFixture;
+  const posted = () =>
+    fixture.calls.filter((a) => a.kind === 'create_merge_request_comment').map((a) => a.body);
+  const reset = (...script: Step[]) => {
+    fixture.script = script;
+    fixture.results = [];
+    fixture.tools = [];
+    fixture.calls = [];
+    fixture.onComment = undefined;
+  };
+  let index = phase === 'review' ? 0 : phase === 'review-killed' ? 300 : 600;
+  const input = (change: object = {}) => {
+    index++;
+    return {
+      ...makeInput('Review this', '1794742000.' + (930000 + index), `review-${phase}-${index}`),
+      ...change,
+    };
+  };
+  const actions = async (runId: string): Promise<string[]> =>
+    (
+      await pool.query(
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'review-%' ORDER BY action",
+        [runId],
+      )
+    ).rows.map((r: { action: string }) => r.action);
+  const key = (iid: number) => `ti_1150000000000001:synthetic/project!${iid}`;
+  /** A run up to its card, with the model's steps after the click. */
+  const card = async (iid: number, ...after: Step[]) => {
+    reset(ask(iid), ...after);
+    const accepted = input();
+    const h = await startAndWait(accepted);
+    assert(h.suspended, JSON.stringify(h));
+    assert.deepEqual(posted(), []);
+    return { ...h, input: accepted };
+  };
+  const answer = async (h: any, text = START, via: string | null = 'button') => {
+    await service.resume(h.runId, 'UOWNER', h.owner, h.suspended.toolCallId, text, via);
+    return service.result(h.runId, 'UOWNER', h.owner);
+  };
+  const present = async (h: any) => {
+    await service.present(h.runId, 'UOWNER', h.owner, c.send);
+    const post = new URLSearchParams(slackBytes.at(-1));
+    return { text: post.get('text')!, blocks: JSON.parse(post.get('blocks') ?? '[]') };
+  };
+  const labels = (blocks: any[]) =>
+    blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements.map((e: any) => e.value));
+  const lastResult = () => JSON.parse(fixture.results.at(-1)!);
+  const outcomes = () => lastResult().comments.map((r: any) => r.outcome);
+
+  if (phase === 'review') {
+    await check('review-tools-only-for-a-person-with-gitlab-and-the-setting', async () => {
+      const both = async (change: object = {}, readOnly?: boolean) => {
+        reset(summary);
+        const accepted = input(change);
+        const h = await service.start(accepted, readOnly);
+        await service.result(h.runId, accepted.userId, h.owner);
+        return ['confirm_review', 'comment_on_merge_request'].map((name) =>
+          fixture.tools[0]!.includes(name),
+        );
+      };
+      const none = [false, false];
+      assert.deepEqual(await both(), [true, true]);
+      assert.deepEqual(await both({ userId: 'BALERTS', authorBotId: 'BALERTS' }), none);
+      assert.deepEqual(
+        await both({ eventId: 'followup:00000000-0000-4000-8000-000000000421' }),
+        none,
+      );
+      assert.deepEqual(await both({}, true), none);
+      c.assignGitlab(false);
+      assert.deepEqual(await both(), none);
+      c.assignGitlab(true);
+      const { reviewComments } = options;
+      delete options.reviewComments;
+      assert.deepEqual(await both(), none);
+      options.reviewComments = reviewComments;
+    });
+    await check('review-posts-25-points-in-three-calls-after-one-click', async () => {
+      const points = Array.from({ length: 25 }, (_, i) => `Point ${i + 1}`);
+      const h = await card(
+        1,
+        comment(1, points.slice(0, 10)),
+        comment(1, points.slice(10, 20)),
+        comment(1, points.slice(20)),
+        summary,
+      );
+      const shown = await present(h);
+      assert.deepEqual(labels(shown.blocks), [`${h.runId}:${START}`]);
+      assert(shown.text.includes(mrUrl(1)));
+      assert.deepEqual(fixture.calls, []);
+      const result = await answer(h);
+      assert.equal(result.text, 'Review summary.');
+      assert.equal(result.suspended, undefined);
+      assert.deepEqual(posted(), points);
+      const writes = (fixture.calls as any[]).filter(
+        (a) => a.kind === 'create_merge_request_comment',
+      );
+      assert.equal(writes.filter((a) => a.position?.new_line === 7).length, 13);
+      assert(writes.every((a) => a.head_sha === SHA && a.project === '42'));
+      assert.deepEqual(await actions(h.runId), [
+        `review-comments:${key(1)}:${SHA}`,
+        `review-confirmed:${key(1)}`,
+      ]);
+      assert.equal(
+        c.infos.filter((l: string) => l.startsWith('review_comment outcome=posted')).length,
+        25,
+      );
+      assert(!c.infos.some((l: string) => l.includes('Point 1')));
+      // A second request confirms anew, and posts nothing to the same version.
+      const again = await card(1, comment(1, ['Again']), summary);
+      await answer(again);
+      assert.match(lastResult().error, /earlier review already commented/);
+      assert.deepEqual(posted(), []);
+    });
+    await check('review-starts-with-no-typed-reply-and-no-other-merge-request', async () => {
+      for (const [text, via] of [
+        [START, 'reply'],
+        [START, null],
+        ['yes please', 'reply'],
+      ] as const) {
+        const h = await card(2, comment(2, ['Unasked']), summary);
+        await answer(h, text, via);
+        assert.match(fixture.results[0]!, /No review was started/);
+        assert.match(lastResult().error, /did not start a review/);
+        assert.deepEqual([fixture.calls, await actions(h.runId)], [[], []]);
+      }
+      // The text of the reviewed merge request may name another one.
+      const h = await card(2, comment(3, ['Elsewhere']), summary);
+      await answer(h);
+      assert.match(lastResult().error, /did not start a review/);
+      assert.deepEqual(fixture.calls, []);
+    });
+    await check('review-card-over-3000-characters-is-whole-with-its-one-button', async () => {
+      const iids = Array.from({ length: 50 }, (_, i) => 1000 + i);
+      reset(ask(...iids));
+      const h = await startAndWait(input());
+      const { text, blocks } = await present(h);
+      assert(text.length > 3000);
+      assert(iids.every((iid) => JSON.stringify(blocks).includes(`<${mrUrl(iid)}>`)));
+      assert.deepEqual(labels(blocks), [`${h.runId}:${START}`]);
+    });
+    await check('cross-post-card-keeps-both-buttons', async () => {
+      reset({ tool: 'slack_cross_post', input: { channel: '<#C0123456789>', text: 'Summary' } });
+      const h = await startAndWait(input());
+      assert(h.suspended, JSON.stringify(fixture.results));
+      const { blocks } = await present(h);
+      assert.deepEqual(labels(blocks), [`${h.runId}:Post`, `${h.runId}:Cancel`]);
+    });
+    await check('review-reports-each-failed-comment-and-goes-on', async () => {
+      const h = await card(4, comment(4, ['One', 'Two', 'Three']), summary);
+      fixture.onComment = (body) =>
+        body === 'Two'
+          ? { status: 'failed', httpStatus: 400, output: '{"message":"no"}', truncated: false }
+          : undefined;
+      await answer(h);
+      assert.deepEqual(outcomes(), ['posted', 'failed', 'posted']);
+      assert.match(lastResult().tell, /Slack answer/);
+      assert.deepEqual(posted(), ['One', 'Two', 'Three']);
+    });
+    await check('review-ends-when-gitlab-leaves-the-channel-between-two-comments', async () => {
+      const h = await card(5, comment(5, ['One', 'Two']), summary);
+      fixture.onComment = () => c.assignGitlab(false);
+      const result = await answer(h);
+      c.assignGitlab(true);
+      assert.deepEqual(outcomes(), ['posted', 'not_posted']);
+      assert.deepEqual(posted(), ['One']);
+      assert.equal(result.text, 'Review summary.');
+    });
+    await check('review-keeps-the-time-for-its-answer', async () => {
+      // The run keeps 90 s for its answer, and a comment needs 15 s before them.
+      const { timeoutMs } = options.limits;
+      try {
+        options.limits.timeoutMs = 100_000;
+        const none = await card(6, comment(6, ['One']), summary);
+        await answer(none);
+        assert.match(lastResult().error, /time is almost over/);
+        assert.deepEqual(
+          [posted(), await actions(none.runId)],
+          [[], [`review-confirmed:${key(6)}`]],
+        );
+        options.limits.timeoutMs = 110_000;
+        // The version stayed free: a newly confirmed run posts, until its own time ends.
+        const cut = await card(6, comment(6, ['One', 'Two', 'Three']), summary);
+        fixture.onComment = async () => void (await setTimeout(5500));
+        const result = await answer(cut);
+        assert.deepEqual(outcomes(), ['posted', 'not_posted', 'not_posted']);
+        assert.equal(result.text, 'Review summary.');
+      } finally {
+        options.limits.timeoutMs = timeoutMs;
+      }
+    });
+    await check('review-notice-after-an-output-limit-names-the-merge-request', async () => {
+      const cut = {
+        ...(comment(7, ['Two']) as { tool: string; input: unknown }),
+        cut: true as const,
+      };
+      const h = await card(7, comment(7, ['One']), cut, cut, cut, cut);
+      const result = await answer(h);
+      assert.match(
+        result.text,
+        /output limit before I could finish\. Comments may already be on !7\./,
+      );
+      assert.deepEqual(posted(), ['One']);
+    });
+    await check('review-notice-after-a-stop-names-the-merge-request', async () => {
+      const h = await card(8, comment(8, ['One', 'Two']), summary);
+      const second = new Promise<void>((resolve) => {
+        fixture.onComment = (body) => {
+          if (body !== 'Two') return undefined;
+          resolve();
+          return new Promise(() => {});
+        };
+      });
+      await service.resume(h.runId, 'UOWNER', h.owner, h.suspended.toolCallId, START, 'button');
+      await second;
+      await service.cancel(h.runId, 'UOWNER', h.owner);
+      assert.match((await present(h)).text, /Comments may already be on !8\.$/);
+      assert.deepEqual(posted(), ['One', 'Two']);
+    });
+    await check('review-cards-wait-for-the-next-process', async () => {
+      const waiting = [];
+      for (const iid of [9, 10]) {
+        const { runId, owner, suspended } = await card(iid);
+        waiting.push({ runId, owner, suspended });
+      }
+      await fs.writeFile(root + '/review-cards.json', JSON.stringify(waiting));
+    });
+  } else if (phase === 'review-killed') {
+    const h = await card(11, comment(11, ['One', 'Two']));
+    fixture.onComment = async (body) => {
+      if (body !== 'Two') return undefined;
+      await fs.writeFile(root + '/review-killed.json', JSON.stringify(h));
+      return new Promise(() => {});
+    };
+    await answer(h);
+  } else {
+    await check(
+      'review-click-after-a-restart-posts-also-with-the-setting-off-in-slack',
+      async () => {
+        const [on, off] = JSON.parse(await fs.readFile(root + '/review-cards.json', 'utf8'));
+        reset(comment(9, ['One', 'Two']), summary);
+        assert.equal((await answer(on)).text, 'Review summary.');
+        assert.deepEqual(posted(), ['One', 'Two']);
+        const { reviewComments } = options;
+        delete options.reviewComments;
+        reset({ text: 'All points here.' });
+        assert.equal((await answer(off)).text, 'All points here.');
+        options.reviewComments = reviewComments;
+        assert.match(fixture.results[0]!, /turned off.*Review anyway/);
+        assert.deepEqual(fixture.tools[0]!.includes('comment_on_merge_request'), false);
+        assert.deepEqual([fixture.calls, await actions(off.runId)], [[], []]);
+      },
+    );
+    await check(
+      'review-killed-after-the-first-comment-says-so-and-does-not-repeat-it',
+      async () => {
+        const h = JSON.parse(await fs.readFile(root + '/review-killed.json', 'utf8'));
+        reset(ask(11), comment(11, ['One']), summary);
+        const { text, blocks } = await present(h);
+        assert.match(
+          text,
+          /^Something went wrong .* Comments may already be on !11\. Press Try again/,
+        );
+        assert(JSON.stringify(blocks).includes('resume_stopped_request'));
+        const fresh = await service.resumeStop(
+          {
+            ...h.input,
+            eventId: h.input.eventId + '-try-again',
+            messageTs: (Date.now() / 1000).toFixed(6),
+          },
+          h.runId,
+        );
+        const asked = await service.result(fresh.runId, 'UOWNER', fresh.owner);
+        assert(asked.suspended, 'Try again asks for a new click');
+        await answer({ ...fresh, suspended: asked.suspended });
+        assert.match(lastResult().error, /earlier review already commented/);
+        assert.deepEqual(posted(), []);
+      },
+    );
+  }
+}

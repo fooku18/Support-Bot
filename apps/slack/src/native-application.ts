@@ -401,7 +401,7 @@ type ThreadState = {
   requesterId: string;
   question?: string;
   /** The pending question's tool, when it names one: a plan or an approval card. */
-  questionTool?: 'propose_plan' | 'slack_cross_post' | 'mcp_call';
+  questionTool?: 'propose_plan' | 'slack_cross_post' | 'mcp_call' | 'confirm_review';
   /** The message is a comment digest command (`CODING_MR_DIGESTS=on`). */
   digestCommand?: boolean;
 };

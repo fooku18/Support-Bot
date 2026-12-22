@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v13).
+ * Typed GitLab operations over the REST API (contract v14).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -37,6 +37,9 @@
  * `reply_to_merge_request_discussion` (a note in one discussion: a run's
  * reply on an open task merge request, or one of the fixed refusals on any
  * merge request the token reaches).
+ * With `GITLAB_REVIEW_COMMENTS=on` one more serves a review a person
+ * confirmed in Slack: `create_merge_request_comment` (a general note or a
+ * thread on a code line of an open merge request that is not from a fork).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
  * Merging, closing or reopening any other merge request, branch or tag
  * deletion, other notes, issues, pipelines, CI variables and project
@@ -47,7 +50,7 @@ import { GITLAB_PROJECT_PATH_MAX } from '../../contracts/git-broker.js';
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 import { isSensitiveGitlabPath, SENSITIVE_FILE_NOTE } from './gitlab-redaction.js';
 
-export const GITLAB_CONTRACT_VERSION = 13;
+export const GITLAB_CONTRACT_VERSION = 14;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -79,7 +82,7 @@ export const GITLAB_READ_OPERATIONS = [
 /**
  * Controller-only reads used by the runtime probe, reviewer lookup, pipeline
  * watch and mention pass (the token user's To-Dos, a merge request's
- * discussions and a member's role).
+ * discussions and a member's role), and the lookup before review comments.
  */
 export const GITLAB_CONTROLLER_OPERATIONS = [
   'get_current_user',
@@ -88,6 +91,7 @@ export const GITLAB_CONTROLLER_OPERATIONS = [
   'list_todos',
   'get_merge_request_discussions',
   'get_project_member',
+  'locate_merge_request_lines',
 ] as const;
 
 /**
@@ -103,6 +107,7 @@ export const GITLAB_WRITE_OPERATIONS = [
   'upload_project_file',
   'mark_todo_done',
   'reply_to_merge_request_discussion',
+  'create_merge_request_comment',
 ] as const;
 
 export const GITLAB_LOCKED_WRITES: readonly string[] = [
@@ -183,6 +188,10 @@ export const MAX_MR_REVIEWERS = 5;
 
 /** The longest note `reply_to_merge_request_discussion` sends. */
 export const MAX_REPLY_BODY = 8000;
+/** The longest review comment `create_merge_request_comment` sends. */
+export const MAX_COMMENT_BODY = 2000;
+/** A commit SHA as GitLab answers it (SHA-1 or SHA-256). */
+export const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** The To-Do actions the mention pass reads: a mention anywhere, or one that starts the note. */
 export const MENTION_TODO_ACTIONS = ['mentioned', 'directly_addressed'] as const;
 export type MentionTodoAction = (typeof MENTION_TODO_ACTIONS)[number];
@@ -749,6 +758,37 @@ function definedOnly<T extends Record<string, unknown>>(
   return out as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
+/**
+ * A note's text as it is sent: no `@` that names anyone, no control
+ * character and no line that GitLab would run as a quick action (`/merge`,
+ * `/approve` act as the token's user).
+ */
+export function noteBody(value: unknown, operation: string, max: number): string {
+  const body = typeof value === 'string' ? neutralizeMentions(value) : value;
+  if (typeof body !== 'string' || body.trim() === '' || body.length > max)
+    throw new GitlabOperationError(
+      `${operation}: body must be a non-empty text of at most ${max} characters`,
+    );
+  if (CONTROL_CHARACTERS.test(body))
+    throw new GitlabOperationError(`${operation}: body contains control characters`);
+  if (QUICK_ACTION_LINE.test(body))
+    throw new GitlabOperationError(`${operation}: body has a line that starts with a slash`);
+  return body;
+}
+
+/** A path of a merge request diff, exactly as GitLab names it. */
+function diffPath(value: unknown, operation: string, field: string): string {
+  if (typeof value !== 'string' || value === '' || value.length > MAX_PATH_LENGTH)
+    throw new GitlabOperationError(`${operation}: ${field} must be a path of the diff`);
+  return value;
+}
+
+function commitSha(value: unknown, operation: string, field: string): string {
+  if (typeof value !== 'string' || !COMMIT_SHA.test(value))
+    throw new GitlabOperationError(`${operation}: ${field} must be a full commit SHA`);
+  return value;
+}
+
 function requireIid(input: Record<string, unknown>, field: string, operation: string): number {
   const value = input[field];
   if (!isPositiveSafeInt(value))
@@ -983,7 +1023,46 @@ export type ValidatedGitlabArgs =
           /** One of the fixed refusals (`MENTION_REFUSALS`), on any merge request. */
           refusal: MentionRefusal;
         }
-    ));
+    ))
+  | {
+      kind: 'locate_merge_request_lines';
+      project: string;
+      merge_request_iid: number;
+      /** The head commit the review read. */
+      head_sha: string;
+      lines: ReviewLine[];
+    }
+  | ({
+      kind: 'create_merge_request_comment';
+      project: string;
+      merge_request_iid: number;
+      body: string;
+      /** The code line; without it the comment is a general note. */
+      position?: LinePosition;
+    } & DiffRefs);
+
+/** The three commits a merge request's diff is built from. */
+export interface DiffRefs {
+  base_sha: string;
+  start_sha: string;
+  head_sha: string;
+}
+
+/** A line of the diff as a reviewer names it. */
+export interface ReviewLine {
+  path: string;
+  side: 'new' | 'old';
+  line: number;
+  text: string;
+}
+
+/** A line as GitLab places it: `new_line` if added, `old_line` if removed, both if unchanged. */
+export interface LinePosition {
+  old_path: string;
+  new_path: string;
+  old_line?: number;
+  new_line?: number;
+}
 
 export const PIPELINE_STATUSES = [
   'created',
@@ -1677,17 +1756,69 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           );
         return { kind: operation, ...where, refusal: input.refusal as MentionRefusal };
       }
-      const body = typeof input.body === 'string' ? neutralizeMentions(input.body) : input.body;
-      if (typeof body !== 'string' || body.trim() === '' || body.length > MAX_REPLY_BODY)
-        throw new GitlabOperationError(
-          `${operation}: body must be a non-empty text of at most ${MAX_REPLY_BODY} characters`,
-        );
-      if (CONTROL_CHARACTERS.test(body))
-        throw new GitlabOperationError(`${operation}: body contains control characters`);
-      // A note's quick actions (`/merge`, `/approve`) act as the token's user.
-      if (QUICK_ACTION_LINE.test(body))
-        throw new GitlabOperationError(`${operation}: body has a line that starts with a slash`);
-      return { kind: operation, ...where, body };
+      return { kind: operation, ...where, body: noteBody(input.body, operation, MAX_REPLY_BODY) };
+    }
+    case 'locate_merge_request_lines': {
+      assertNoUnknownKeys(input, ['project', 'merge_request_iid', 'head_sha', 'lines'], operation);
+      if (!Array.isArray(input.lines))
+        throw new GitlabOperationError(`${operation}: lines must be a list`);
+      return {
+        kind: operation,
+        project: project(),
+        merge_request_iid: requireIid(input, 'merge_request_iid', operation),
+        head_sha: commitSha(input.head_sha, operation, 'head_sha'),
+        lines: input.lines.map((value) => {
+          const entry = asRecord(value, operation);
+          assertNoUnknownKeys(entry, ['path', 'side', 'line', 'text'], operation);
+          if (entry.side !== 'new' && entry.side !== 'old')
+            throw new GitlabOperationError(`${operation}: side must be new or old`);
+          if (typeof entry.text !== 'string')
+            throw new GitlabOperationError(`${operation}: text must be the line's text`);
+          return {
+            path: diffPath(entry.path, operation, 'path'),
+            side: entry.side,
+            line: requireIid(entry, 'line', operation),
+            text: entry.text,
+          };
+        }),
+      };
+    }
+    case 'create_merge_request_comment': {
+      assertNoUnknownKeys(
+        input,
+        ['project', 'merge_request_iid', 'base_sha', 'start_sha', 'head_sha', 'body', 'position'],
+        operation,
+      );
+      const target = project();
+      if (!/^[1-9][0-9]{0,15}$/.test(target))
+        throw new GitlabOperationError(`${operation}: project must be the numeric project ID`);
+      let position: LinePosition | undefined;
+      if (input.position !== undefined) {
+        const entry = asRecord(input.position, operation);
+        assertNoUnknownKeys(entry, ['old_path', 'new_path', 'old_line', 'new_line'], operation);
+        if (entry.old_line === undefined && entry.new_line === undefined)
+          throw new GitlabOperationError(`${operation}: position names no line`);
+        position = {
+          old_path: diffPath(entry.old_path, operation, 'old_path'),
+          new_path: diffPath(entry.new_path, operation, 'new_path'),
+          ...(entry.old_line !== undefined
+            ? { old_line: requireIid(entry, 'old_line', operation) }
+            : {}),
+          ...(entry.new_line !== undefined
+            ? { new_line: requireIid(entry, 'new_line', operation) }
+            : {}),
+        };
+      }
+      return {
+        kind: operation,
+        project: target,
+        merge_request_iid: requireIid(input, 'merge_request_iid', operation),
+        base_sha: commitSha(input.base_sha, operation, 'base_sha'),
+        start_sha: commitSha(input.start_sha, operation, 'start_sha'),
+        head_sha: commitSha(input.head_sha, operation, 'head_sha'),
+        body: noteBody(input.body, operation, MAX_COMMENT_BODY),
+        ...(position ? { position } : {}),
+      };
     }
     default:
       throw new GitlabOperationError(

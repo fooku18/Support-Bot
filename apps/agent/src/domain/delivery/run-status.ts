@@ -50,12 +50,17 @@ const WORKSPACE_STATUS: Record<string, string> = {
 };
 
 export function toolStatus(toolName: string, args: unknown): string | undefined {
-  if (['ask_user', 'propose_plan', 'offer_change', 'update_steps'].includes(toolName))
+  if (
+    ['ask_user', 'propose_plan', 'offer_change', 'update_steps', 'confirm_review'].includes(
+      toolName,
+    )
+  )
     return undefined;
   const sandbox = SANDBOX_STATUS[toolName];
   if (sandbox !== undefined) return sandbox;
   const workspace = WORKSPACE_STATUS[toolName];
   if (workspace !== undefined) return workspace;
+  if (toolName === 'comment_on_merge_request') return 'Posting review comments…';
   if (toolName.includes('merge_request')) {
     const mr = iid(args, 'merge_request_iid');
     return mr ? `Reading merge request !${mr}…` : 'Looking at merge requests…';

@@ -5,7 +5,7 @@ import { digest } from '../../src/application/agent-support.js';
 import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
 import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
-import { RETRY_HINT } from '../../src/domain/delivery/replies.js';
+import { CANCEL_NOTICE, RETRY_HINT } from '../../src/domain/delivery/replies.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AnswerNotSent,
@@ -45,6 +45,8 @@ function fixture(
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
       return inspection.cancelled ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
+    if (sql === 'SELECT action FROM native_agents.actions WHERE run_id=$1')
+      return { rows: inspection.actions ?? [], rowCount: inspection.actions?.length ?? 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
     if (/NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
@@ -545,7 +547,7 @@ describe('native presentation', () => {
     expect(send.mock.calls[2]![0].text).toMatch(/^This run stopped before it could answer/);
   });
 
-  it.each(['slack_cross_post', 'mcp_call'])(
+  it.each(['slack_cross_post', 'mcp_call', 'confirm_review'])(
     'posts the approval card of %s whole, and without buttons if Slack would cut it',
     async (tool) => {
       const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
@@ -585,6 +587,24 @@ describe('native presentation', () => {
     });
     await asked.service.present(runId, 'UOWNER', owner, send);
     expect(send.mock.calls[1]![0].text.length).toBeLessThan(card.length);
+  });
+
+  it('says after a stop or an interruption that review comments may already be in GitLab', async () => {
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    const actions = [{ action: `review-comments:ti_1:group/app!7:${'c'.repeat(40)}` }];
+    for (const cancelled of [true, false]) {
+      const f = fixture({
+        active: false,
+        cancelled,
+        actions,
+      });
+      await f.service.present(runId, 'UOWNER', owner, send);
+    }
+    const [stopped, interrupted] = send.mock.calls.map(([sent]) => sent.text);
+    expect(stopped).toBe(`${CANCEL_NOTICE} Comments may already be on !7.`);
+    expect(interrupted).toMatch(
+      /^Something went wrong and I couldn’t finish this\. Comments may already be on !7\.$/,
+    );
   });
 
   it("withdraws a fix run's question once its watch or the watch's GitLab assignment is gone", async () => {

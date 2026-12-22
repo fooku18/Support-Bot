@@ -19,7 +19,7 @@ const LABELS = { confirm: 'Run', cancel: 'Cancel' };
 /** Below Slack's 12,000 for one message: escapes and block markup need room as well. */
 export const MCP_CARD_CHARS = 8_000;
 /** Slack takes 50 blocks; the buttons are one, and the mark of an answered card another. */
-const CARD_BLOCKS = 48;
+export const CARD_BLOCKS = 48;
 const ESTIMATE_FIELDS = 12;
 const ESTIMATE_VALUE_CHARS = 300;
 

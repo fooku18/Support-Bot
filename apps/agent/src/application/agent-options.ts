@@ -132,6 +132,8 @@ export interface NativeAgentOptions {
   channelRuns?: import('./channel-runs.js').ChannelRunClient;
   /** The adapter's cross-post routes (`slack_cross_post`, the workspace switch). */
   crossPosts?: import('../mastra/tools/slack-cross-post.js').CrossPostClient;
+  /** `GITLAB_REVIEW_COMMENTS=on`: the tool runtime that posts a confirmed review's comments. */
+  reviewComments?: import('./bindings/gitlab-runtime.js').GitlabRuntimeSource;
   webhooks?: true;
   /**
    * `WEB_LOOKUP_TAINT_MODE` (default `enforce`): the web access policy of

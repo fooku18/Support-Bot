@@ -17,6 +17,7 @@ import { answerSteps } from '../mastra/agents/shared.js';
 import {
   CANCEL_NOTICE,
   noAnswerNotice,
+  reviewCommentsNotice,
   RETRY_HINT,
   transitionReply,
   STOPPED_NO_ANSWER,
@@ -162,6 +163,7 @@ import {
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
+import { commentOnMergeRequestTool, confirmReviewTool } from '../mastra/tools/review-comments.js';
 import { slackCrossPostTool } from '../mastra/tools/slack-cross-post.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
 import { startChannelRunPoller, stayingSilent } from './channel-runs.js';
@@ -1262,10 +1264,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // `mcp_call` where an expensive call can be approved: a person's own
     // request. Every other run keeps the plain refusal. It suspends, so it is a
     // direct tool; the searchable one gives way to it.
-    const approvableMcp =
-      requesterTurn && /^[UW][A-Z0-9]+$/.test(r.accepted.userId) && (binding || 'answer' in input)
-        ? options.mcp
-        : undefined;
+    const person = requesterTurn && /^[UW][A-Z0-9]+$/.test(r.accepted.userId);
+    const approvableMcp = person && (binding || 'answer' in input) ? options.mcp : undefined;
     const searchable = reads(false);
     if (approvableMcp) delete (searchable as Record<string, unknown>).mcp_call;
     const channelChange = (
@@ -1317,6 +1317,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? await readNativeRun(options.storage, r.run_id).then(({ suspended }) =>
             suspended?.toolCallId === input.toolCallId ? suspended : undefined,
           )
+        : undefined;
+    // The review tools: a person's own request in a channel with a ready GitLab,
+    // `GITLAB_REVIEW_COMMENTS=on`. A run whose card waits keeps `confirm_review`.
+    const assigned = binding?.catalog.gitlab && current.tools.find((t) => t.kind === 'gitlab');
+    const gitlab = assigned && assigned.host && { ...assigned, host: assigned.host.toLowerCase() };
+    const reviewOptions = {
+      runId: r.run_id,
+      requester: r.accepted.userId,
+      teamId: r.accepted.teamId,
+      db: options.pool,
+      guard,
+      deadlineAt: () => retryDeadline,
+      signal: signal.signal,
+      ...clicked,
+      log: (line: string) => options.log.info(line),
+      ...(options.reviewComments ? { runtime: options.reviewComments } : {}),
+      ...(gitlab ? { gitlab } : {}),
+    };
+    const reviews =
+      person && !r.accepted.readOnly && options.reviewComments && gitlab
+        ? { ...reviewOptions, runtime: options.reviewComments, gitlab }
         : undefined;
     const runtime = createNativeRuntime({
       canRetryLength: () =>
@@ -1451,6 +1472,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               }),
             }
           : {}),
+        ...(reviews || question?.tool === 'confirm_review'
+          ? { confirm_review: confirmReviewTool(reviewOptions) }
+          : {}),
+        ...(reviews ? { comment_on_merge_request: commentOnMergeRequestTool(reviews) } : {}),
         ...approvableMcp?.approvable(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard, {
           resuming: question?.tool === 'mcp_call',
           runId: r.run_id,
@@ -1873,6 +1898,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         : stopped
           ? noAnswerNotice({
               reason: result.cause === 'length' ? 'length' : ending.forced,
+              comments: reviewCommentsNotice(
+                (
+                  await options.pool.query<{ action: string }>(
+                    'SELECT action FROM native_agents.actions WHERE run_id=$1',
+                    [r.run_id],
+                  )
+                ).rows,
+              ),
               ...(result.cause === 'length'
                 ? {
                     publications: confirmedStopPublications(

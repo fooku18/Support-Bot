@@ -24,6 +24,19 @@ export function buildAnswerFooter(
   return stopped ? `⚠️ Stopped · *${model}*` : `✅ Done · *${model}*`;
 }
 
+/** Prefix of the action a run records before its first review comment on a merge request version. */
+export const REVIEW_COMMENTS = 'review-comments:';
+
+/** What a run's notice adds when the run may have left review comments in GitLab. */
+export function reviewCommentsNotice(actions: readonly { action: string }[]): string {
+  const merges = new Set(
+    actions.flatMap(({ action }) =>
+      action.startsWith(REVIEW_COMMENTS) ? (/!\d+(?=:[0-9a-f]+$)/.exec(action) ?? []) : [],
+    ),
+  );
+  return merges.size ? `Comments may already be on ${[...merges].join(', ')}.` : '';
+}
+
 /** The action that marks a run whose answer is the no-answer notice (stopped footer). */
 export const STOPPED_NO_ANSWER = 'stopped:no-answer';
 
@@ -42,12 +55,15 @@ export function noAnswerNotice({
   reason,
   maxSteps,
   publications,
+  comments,
 }: {
   reason: 'none' | 'step_limit' | 'deadline' | 'length';
   publications?: string[];
+  /** That the run may have left review comments in GitLab. */
+  comments?: string;
   maxSteps: number;
 }): string {
-  const notice =
+  const ended =
     reason === 'step_limit'
       ? `I used all ${maxSteps} steps before I could finish.`
       : reason === 'deadline'
@@ -55,6 +71,7 @@ export function noAnswerNotice({
         : reason === 'length'
           ? 'My answer hit the model’s output limit before I could finish.'
           : 'I stopped before writing an answer.';
+  const notice = [ended, comments].filter(Boolean).join(' ');
   return publications?.length
     ? [notice, 'Confirmed publications:', ...publications].join('\n')
     : notice;

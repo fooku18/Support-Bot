@@ -37,21 +37,25 @@ export type Confirmation =
 
 /**
  * One requester confirmation of a tool call: the first execution suspends
- * with the question and two buttons; the resumed execution is `confirmed`
+ * with the question and its buttons (without a `cancel` label only the
+ * confirm button); the resumed execution is `confirmed`
  * only when the requester's own verified click on `confirm` resumed this
  * call (`toolCallId`). Everything a tool does after the click stays its own.
  */
 export async function requesterConfirmation(
   context: unknown,
   question: string,
-  labels: { confirm: string; cancel: string },
+  labels: { confirm: string; cancel?: string },
   clicked: RequesterClick | undefined,
 ): Promise<Confirmation> {
   const agent = (context as SuspendableContext | undefined)?.agent;
   if (agent?.resumeData === undefined) {
     await agent?.suspend?.({
       question,
-      options: [{ label: labels.confirm }, { label: labels.cancel }],
+      options: [
+        { label: labels.confirm },
+        ...(labels.cancel === undefined ? [] : [{ label: labels.cancel }]),
+      ],
     });
     return { state: 'asked' };
   }
