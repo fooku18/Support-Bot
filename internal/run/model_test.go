@@ -129,11 +129,23 @@ func TestReplyOverTheOutputLimitIsTriedSmaller(t *testing.T) {
 			t.Errorf("request %d: %s", i+1, sent(r))
 		}
 	}
-	always := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return cut, nil }, lookup(more))
+	always := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		if n > 3 {
+			return text("short")
+		}
+		return llm.Reply{Stop: llm.StopLength, Blocks: []llm.Block{{Kind: llm.Text, Text: "CUT"}}}, nil
+	}, lookup(more))
 	e, _ = always.engine()
-	contains(t, always.answers(always.ask(e, "go"), 1)[0], "My answer hit the model’s output limit")
+	s := always.ask(e, "go")
+	contains(t, always.answers(s, 1)[0], "My answer hit the model’s output limit")
 	if n := len(always.model.seen()); n != 3 {
 		t.Fatalf("%d requests, want 3", n)
+	}
+	always.follow(s, "shorter, please")
+	e.Wake(always.accept(s, ""))
+	contains(t, always.answers(s, 2)[1], "short")
+	if later := sent(always.model.seen()[3]); strings.Contains(later, "CUT") || !strings.Contains(later, "shorter, please") {
+		t.Fatalf("the request after a cut reply: %s", later)
 	}
 }
 

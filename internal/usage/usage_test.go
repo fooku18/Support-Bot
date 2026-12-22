@@ -197,5 +197,14 @@ func TestPrices(t *testing.T) {
 		check("vertex-claude", "claude-opus-4-5@20251101", llm.Usage{Searches: 2}, 0.02)
 		check("anthropic", "claude-haiku-5-5", million, 0.5)
 		check("vertex-gemini", "gemini-2.5-pro", llm.Usage{Input: 100_000}, 0.125)
+		check("vertex-gemini", "gemini-helium", million, 1.5)
+		prices.Regional = true
+		check("vertex-claude", "claude-opus-5-6", million, 4.4)
+		check("vertex-claude", "claude-opus-5-6", llm.Usage{Output: 1_000_000, Searches: 2}, 22.02)
+		check("vertex-claude", "claude-haiku-5-5", million, 0.55)
+		check("vertex-claude", "claude-opus-4-1@20250805", million, 15)
+		check("vertex-gemini", "gemini-3.8-flash", million, 1.65)
+		check("vertex-gemini", "gemini-2.5-flash", million, 0.3)
+		check("anthropic", "vertex_ai/claude-opus-5-6", million, 4)
 	})
 }

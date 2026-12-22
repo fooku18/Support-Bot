@@ -80,8 +80,8 @@
   "MDL-14": {
     "break": "results of the current request are left out before older ones",
     "file": "internal/llm/prepare.go",
-    "old": "shrink(0, current)",
-    "new": "shrink(current, newest)"
+    "old": "shrink(messages[:current], goal)",
+    "new": "shrink(messages[current:newest], goal)"
   },
   "MDL-15": {
     "break": "a request larger than the budget is sent",
@@ -178,5 +178,11 @@
     "file": "internal/llm/catalog.go",
     "old": "cmp.Or(m.MaxOutput, 32_000)",
     "new": "cmp.Or(m.MaxOutput, 64_000)"
+  },
+  "MDL-31": {
+    "break": "the 21st file of a conversation is sent too",
+    "file": "internal/llm/prepare.go",
+    "old": "mostFiles     = 20",
+    "new": "mostFiles     = 200"
   }
 }

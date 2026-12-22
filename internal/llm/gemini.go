@@ -72,7 +72,7 @@ func gemThinking(id string, version int, effort string) map[string]any {
 		return nil
 	case version >= 300:
 		highest := "high"
-		if strings.Contains(id, "gemini-4-hydrogen") || strings.Contains(id, "gemini-4-neon") {
+		if strings.Contains(id, "gemini-4-hydrogen") || strings.Contains(id, "gemini-4-neon") || strings.Contains(id, "gemini-helium") {
 			highest = "xhigh"
 		}
 		return map[string]any{"thinkingLevel": atMost(effort, highest)}
@@ -90,7 +90,7 @@ func gemThinking(id string, version int, effort string) map[string]any {
 const unsignedCall = "skip_thought_signature_validator"
 
 func gemContents(all []Message, signed bool) []gemContent {
-	out := make([]gemContent, 0, len(all))
+	out, given := make([]gemContent, 0, len(all)), map[string]string{}
 	for _, m := range all {
 		content := gemContent{Role: "user"}
 		if m.Role == Assistant {
@@ -98,7 +98,10 @@ func gemContents(all []Message, signed bool) []gemContent {
 		}
 		foreign := signed && !slices.ContainsFunc(m.Blocks, func(b Block) bool { return b.Native != nil })
 		for _, b := range m.Blocks {
-			part := gemPart(b)
+			if b.Kind == Call && b.Native != nil {
+				given[b.ID] = gemCallID(b.Native)
+			}
+			part := gemPart(b, given[b.ID])
 			if call, ok := part.(map[string]any); ok && foreign && b.Kind == Call {
 				call["thoughtSignature"], foreign = unsignedCall, false
 			}
@@ -109,7 +112,13 @@ func gemContents(all []Message, signed bool) []gemContent {
 	return out
 }
 
-func gemPart(b Block) any {
+func gemCallID(native json.RawMessage) string {
+	var p struct{ FunctionCall struct{ ID string } }
+	json.Unmarshal(native, &p)
+	return p.FunctionCall.ID
+}
+
+func gemPart(b Block, call string) any {
 	switch {
 	case b.Native != nil:
 		return b.Native
@@ -120,7 +129,11 @@ func gemPart(b Block) any {
 		if b.Error {
 			field = "error"
 		}
-		return map[string]any{"functionResponse": map[string]any{"name": b.Name, "response": map[string]string{field: b.Text}}}
+		response := map[string]any{"name": b.Name, "response": map[string]string{field: b.Text}}
+		if call != "" {
+			response["id"] = call
+		}
+		return map[string]any{"functionResponse": response}
 	case b.Kind == Document && strings.HasPrefix(b.MIME, "text/"):
 		return map[string]string{"text": string(b.Data)}
 	case b.Kind == Image || b.Kind == Document:

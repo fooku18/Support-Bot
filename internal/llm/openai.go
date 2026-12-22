@@ -151,11 +151,13 @@ type oaiEvent struct {
 type oaiItem struct {
 	Type, Phase, Name, Arguments, Status, ID string
 	CallID                                   string `json:"call_id"`
+	Encrypted                                string `json:"encrypted_content"`
 	Content                                  []struct {
 		Type, Text  string
 		Annotations []span
 	}
 	Action struct {
+		Type    string
 		Query   string
 		Queries []string
 		URL     string
@@ -247,11 +249,16 @@ func (o *oaiReader) item(raw json.RawMessage) error {
 		b.Kind, b.ID, b.Name, b.Input, b.Error = Call, item.CallID, item.Name, input, !valid
 		o.calls = true
 	case "reasoning":
+		if item.Encrypted == "" {
+			return nil
+		}
 		b.Kind = Reasoning
 	case "web_search_call":
 		b.Kind, b.ID, b.Sources, b.Error = Search, item.ID, item.Action.Sources, item.Status == "failed"
 		b.Text = cmp.Or(item.Action.Query, strings.Join(item.Action.Queries, "; "), item.Action.URL)
-		o.reply.Usage.Searches++
+		if item.Action.Type == "" || item.Action.Type == "search" {
+			o.reply.Usage.Searches++
+		}
 	}
 	o.reply.Blocks = append(o.reply.Blocks, b)
 	return nil

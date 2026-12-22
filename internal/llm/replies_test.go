@@ -192,7 +192,7 @@ func TestCommentaryIsNoAnswer(t *testing.T) {
 
 func TestShortAnswers(t *testing.T) {
 	spec.Covers(t, "MDL-17")
-	shape := object(`"reply":{"type":"boolean"}`)
+	shape := json.RawMessage(`{"type":"object","properties":{"reply":{"type":"boolean"}},"required":["reply"],"additionalProperties":false}`)
 	for _, key := range fourKeys {
 		synctest.Test(t, func(t *testing.T) {
 			b := newBench(t, fourRoutes)

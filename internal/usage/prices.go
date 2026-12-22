@@ -14,10 +14,11 @@ import (
 )
 
 type Prices struct {
-	HTTP    *http.Client
-	Gateway func(route string) (origin, key string)
-	mu      sync.Mutex
-	lists   map[string]*priceList
+	HTTP     *http.Client
+	Gateway  func(route string) (origin, key string)
+	Regional bool
+	mu       sync.Mutex
+	lists    map[string]*priceList
 }
 
 type priceList struct {
@@ -33,6 +34,9 @@ const (
 
 func (p *Prices) USD(ctx context.Context, m llm.Model, u llm.Usage) *float64 {
 	r, known := standard(m.ID)
+	if p.Regional && strings.HasPrefix(m.Route, "vertex-") && !samePrice.MatchString(m.ID) {
+		r = r.times(1.1)
+	}
 	if origin, key := p.Gateway(m.Route); origin != "" {
 		if own, ok := p.list(ctx, origin, key)[m.ID]; ok {
 			r, known = own, true
@@ -140,6 +144,15 @@ type rates struct {
 
 var unknown = rates{input: math.NaN(), output: math.NaN(), read: math.NaN(), write: math.NaN()}
 
+func (r rates) times(factor float64) rates {
+	r.input, r.output, r.read, r.write = r.input*factor, r.output*factor, r.read*factor, r.write*factor
+	if r.long != nil {
+		long := r.long.times(factor)
+		r.long = &long
+	}
+	return r
+}
+
 func (r rates) same(other rates) bool {
 	probe := llm.Usage{Input: 1_000, Output: 3_000, CacheRead: 5_000, CacheWrite: 7_000}
 	return r.usd(probe) == other.usd(probe)
@@ -160,6 +173,8 @@ func (r rates) usd(u llm.Usage) float64 {
 	}
 	return sum / 1e6
 }
+
+var samePrice = regexp.MustCompile(`claude-(?:opus|sonnet)-4(?:-1)?(?:$|@|-\d{8})|gemini-2`)
 
 var version = regexp.MustCompile(`(?:@[a-z0-9]+|-\d{8}|-\d{4}-\d{2}-\d{2})$`)
 

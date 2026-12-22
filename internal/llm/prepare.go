@@ -1,8 +1,10 @@
 package llm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -14,6 +16,7 @@ const (
 	middleLeftOut = "[Context note: earlier messages of this conversation were left out here to fit the context budget. They may contain details the user already gave. If something you need is missing, say so or ask.]"
 	resultLeftOut = "[Tool result left out to fit the context budget (about %d tokens). Call the tool again if you need it.]"
 	newestLeftOut = "[Tool result left out: about %d tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]"
+	fileLeftOut   = "[Older file left out to fit the request: %s. Ask for it again if you need it.]"
 	resultUnknown = "The result of this call is unknown: the request was interrupted. If the call changes something, check whether it took effect before you repeat it."
 )
 
@@ -23,6 +26,8 @@ const (
 	perImage      = 1_600
 	perPDF        = 3_000
 	smallResult   = 100
+	mostFiles     = 20
+	mostFileBytes = 20_000_000
 )
 
 func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
@@ -33,6 +38,9 @@ func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
 	limit := m.ContextTokens
 	for _, s := range r.System {
 		limit -= len(s) / bytesPerToken
+	}
+	if err := limitFiles(messages); err != nil {
+		return r, own, err
 	}
 	messages, err := shorten(messages, limit)
 	r.Messages = answered(messages)
@@ -126,15 +134,40 @@ func weigh(messages []Message) int {
 	return total
 }
 
+func limitFiles(messages []Message) error {
+	files, bytes := 0, 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		for j, b := range slices.Backward(messages[i].Blocks) {
+			if (b.Kind != Image && b.Kind != Document) || strings.HasPrefix(b.MIME, "text/") {
+				continue
+			}
+			files, bytes = files+1, bytes+len(b.Data)
+			if files <= mostFiles && bytes <= mostFileBytes {
+				continue
+			}
+			if messages[i].Run == messages[len(messages)-1].Run {
+				return ErrTooLong
+			}
+			messages[i].Blocks[j] = Block{Kind: Text, Text: fmt.Sprintf(fileLeftOut, cmp.Or(b.Name, "a file"))}
+		}
+	}
+	return nil
+}
+
+func receipt(b Block, note string) (Block, int) {
+	n := size(b)
+	if b.Kind != Result || n <= smallResult {
+		return b, 0
+	}
+	short := b
+	short.Text, short.Tokens = fmt.Sprintf(note, n), 0
+	return short, max(0, n-size(short))
+}
+
 func shorten(messages []Message, limit int) ([]Message, error) {
-	over := weigh(messages) - limit
-	if over <= 0 || len(messages) == 0 {
+	if weigh(messages) <= limit || len(messages) == 0 {
 		return messages, nil
 	}
-	third := max(limit/3, 1)
-	goal := (over + third - 1) / third * third
-	freed := 0
-
 	run := messages[len(messages)-1].Run
 	current := slices.IndexFunc(messages, func(m Message) bool { return m.Run == run })
 	newest := len(messages)
@@ -143,17 +176,18 @@ func shorten(messages []Message, limit int) ([]Message, error) {
 			newest = i
 		}
 	}
-	shrink := func(from, to int) {
-		for i := from; i < to; i++ {
-			for j, b := range messages[i].Blocks {
-				if n := size(b); freed < goal && b.Kind == Result && n > smallResult {
-					messages[i].Blocks[j].Text, messages[i].Blocks[j].Tokens = fmt.Sprintf(resultLeftOut, n), 0
-					freed += n - size(messages[i].Blocks[j])
-				}
-			}
-		}
+	steps, _ := withoutSteps(messages[current:], newest-current, math.MaxInt)
+	if !shrinkNewest(steps, limit) {
+		return nil, ErrTooLong
 	}
-	shrink(0, current)
+	over := weigh(messages) - limit
+	if over <= 0 {
+		return messages, nil
+	}
+	over += 2 * weigh([]Message{leftOut("", middleLeftOut)})
+	third := max(limit/3, 1)
+	goal := (over + third - 1) / third * third
+	freed := shrink(messages[:current], goal)
 	cut := min(1, current)
 	for cut < current && freed < goal {
 		end := cut
@@ -163,32 +197,90 @@ func shorten(messages []Message, limit int) ([]Message, error) {
 		freed += weigh(messages[cut:end])
 		cut = end
 	}
-	shrink(current, newest)
-	note := middleLeftOut
-	head := messages[:min(1, current)]
-	if current > 0 && freed < over {
-		freed += weigh(head)
+	if freed+spare(messages[current:newest]) >= over {
+		steps = messages[current:]
+		freed += shrink(messages[current:newest], goal-freed)
+	} else {
+		var n int
+		steps, n = withoutSteps(messages[current:], newest-current, goal-freed)
+		freed += n
+	}
+	head, note := messages[:min(1, current)], middleLeftOut
+	if freed < over {
 		head, note = nil, startLeftOut
 	}
 	if cut > len(head) {
-		between := Message{Role: User, Run: messages[cut-1].Run, Blocks: []Block{{Kind: Text, Text: note}}}
-		freed -= weigh([]Message{between})
-		messages = slices.Concat(head, []Message{between}, messages[cut:])
+		head = append(slices.Clone(head), leftOut(messages[cut-1].Run, note))
 	}
-	for freed < over {
-		largest, most := (*Block)(nil), smallResult
+	return slices.Concat(head, messages[cut:current], steps), nil
+}
+
+func shrinkNewest(messages []Message, limit int) bool {
+	for weigh(messages) > limit {
+		var largest *Block
+		most := 0
 		for i := len(messages) - 1; i >= 0 && messages[i].Role == User; i-- {
-			for j := range messages[i].Blocks {
-				if b := &messages[i].Blocks[j]; b.Kind == Result && size(*b) > most {
-					largest, most = b, size(*b)
+			for j, b := range messages[i].Blocks {
+				if _, n := receipt(b, newestLeftOut); n > most {
+					largest, most = &messages[i].Blocks[j], n
 				}
 			}
 		}
 		if largest == nil {
-			return nil, ErrTooLong
+			return false
 		}
-		largest.Text, largest.Tokens = fmt.Sprintf(newestLeftOut, most), 0
-		freed += most - size(*largest)
+		*largest, _ = receipt(*largest, newestLeftOut)
 	}
-	return messages, nil
+	return true
+}
+
+func shrink(messages []Message, goal int) int {
+	freed := 0
+	for _, m := range messages {
+		for j, b := range m.Blocks {
+			if short, n := receipt(b, resultLeftOut); freed < goal && n > 0 {
+				m.Blocks[j] = short
+				freed += n
+			}
+		}
+	}
+	return freed
+}
+
+func spare(messages []Message) int {
+	total := 0
+	for _, m := range messages {
+		for _, b := range m.Blocks {
+			_, n := receipt(b, resultLeftOut)
+			total += n
+		}
+	}
+	return total
+}
+
+func leftOut(run, note string) Message {
+	return Message{Role: User, Run: run, Blocks: []Block{{Kind: Text, Text: note}}}
+}
+
+func withoutSteps(messages []Message, newest, goal int) ([]Message, int) {
+	out := make([]Message, 0, len(messages))
+	freed := 0
+	for i := 0; i < len(messages); i++ {
+		end := i
+		for end < newest && messages[end].Role == Assistant {
+			end++
+		}
+		if end == i || end == newest || freed >= goal {
+			out = append(out, messages[i])
+			continue
+		}
+		if freed == 0 {
+			out = append(out, leftOut(messages[i].Run, middleLeftOut))
+		}
+		given := messages[end]
+		given.Blocks = slices.DeleteFunc(slices.Clone(given.Blocks), func(b Block) bool { return b.Kind == Result })
+		freed += weigh(messages[i:end+1]) - weigh([]Message{given})
+		out, i = append(out, given), end
+	}
+	return out, freed
 }

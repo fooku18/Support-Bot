@@ -82,9 +82,10 @@ same for every route:
 
 1. Leave out what another route wrote for itself, and searches the request no
    longer allows.
-2. Shorten the conversation to the model's budget, and give every tool call a
-   result. The outcome depends on the conversation alone, so the next step begins
-   with the same content and is read from the cache.
+2. Leave out files over the limit, shorten the conversation to the model's
+   budget, and give every tool call a result. The outcome depends on the
+   conversation alone, so the next step begins with the same content and is read
+   from the cache.
 3. Let the route encode it, send it and read the stream. Nothing is shown or run
    before the reply is complete, so a broken one is simply asked for again.
 4. Hand each attempt to `usage`, which stores one row with its tokens and price.

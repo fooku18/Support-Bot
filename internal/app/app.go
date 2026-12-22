@@ -147,7 +147,7 @@ func catalog(c Config, d *db.DB, log *slog.Logger) (*llm.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	models.Record = (&usage.Store{DB: d, Prices: &usage.Prices{HTTP: client, Gateway: c.Connections.Gateway}, Log: log}).Record
+	models.Record = (&usage.Store{DB: d, Prices: &usage.Prices{HTTP: client, Gateway: c.Connections.Gateway, Regional: c.Connections.Regional()}, Log: log}).Record
 	return models, nil
 }
 

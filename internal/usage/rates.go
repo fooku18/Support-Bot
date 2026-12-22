@@ -42,7 +42,7 @@ var listPrices = map[string]rates{
 	"gemini-4-argon":         {input: 4, output: 20, read: 0.2},
 	"gemini-4-neon":          {input: 3, output: 15, read: 0.15},
 	"gemini-4-hydrogen":      {input: 1.5, output: 7.5, read: 0.075},
-	"gemini-4-helium":        {input: 1.5, output: 7.5, read: 0.075},
+	"gemini-helium":          {input: 1.5, output: 7.5, read: 0.075},
 	"gemini-3.8-flash":       {input: 1.5, output: 7.5, read: 0.15},
 	"gemini-3.7-flash":       {input: 1.5, output: 7.5, read: 0.15},
 	"gemini-3.6-flash":       {input: 1.5, output: 7.5, read: 0.15},

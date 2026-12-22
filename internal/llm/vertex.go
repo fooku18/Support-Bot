@@ -23,6 +23,7 @@ const (
 	tokenScope = "https://www.googleapis.com/auth/cloud-platform"
 	tokenLife  = time.Hour
 	renewEarly = 5 * time.Minute
+	signInTime = 10 * time.Second
 )
 
 type serviceAccount struct {
@@ -61,7 +62,7 @@ func (s *serviceAccount) sign(ctx context.Context, h http.Header) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if time.Until(s.until) < renewEarly {
-		if err := s.renew(ctx); err != nil {
+		if err := s.renew(ctx); err != nil && time.Until(s.until) <= 0 {
 			return err
 		}
 	}
@@ -70,6 +71,8 @@ func (s *serviceAccount) sign(ctx context.Context, h http.Header) error {
 }
 
 func (s *serviceAccount) renew(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, signInTime)
+	defer cancel()
 	assertion, err := s.assertion(time.Now())
 	if err != nil {
 		return err

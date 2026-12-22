@@ -111,6 +111,9 @@ func plainParts(raw json.RawMessage) json.RawMessage {
 }
 
 func openAIProblem(raw []byte) string {
+	if text := looseShape(raw, "text", "format"); text != "" {
+		return text
+	}
 	var in openAIBody
 	json.Unmarshal(raw, &in)
 	open := map[string]bool{}

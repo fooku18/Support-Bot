@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ func (e endpoint) stream(ctx context.Context, path string, header map[string]str
 	}
 	res, err := e.http.Do(req)
 	if err != nil {
-		return broken(ctx, "no connection")
+		return broken(ctx, "no connection", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -71,14 +72,24 @@ func (e endpoint) stream(ctx context.Context, path string, header map[string]str
 			return err
 		}
 	}
-	return broken(ctx, "the answer broke off")
+	return broken(ctx, "the answer broke off", scan.Err())
 }
 
-func broken(ctx context.Context, reason string) *Failure {
+func broken(ctx context.Context, reason string, err error) *Failure {
+	if about, ok := errors.AsType[*url.Error](err); ok {
+		err = about.Err
+	}
 	if errors.Is(context.Cause(ctx), errSilent) {
 		reason = errSilent.Error()
+	} else if err != nil {
+		reason += ": " + excerpt(err.Error())
 	}
 	return &Failure{Reason: reason, Retry: true}
+}
+
+func excerpt(text string) string {
+	clean := []rune(redact.Secrets(strings.Join(strings.Fields(text), " ")))
+	return string(clean[:min(len(clean), 300)])
 }
 
 type problem struct {
@@ -100,8 +111,7 @@ func (p problem) reason() string {
 }
 
 func (p problem) detail() string {
-	text := []rune(redact.Secrets(strings.Join(strings.Fields(p.Error.Message), " ")))
-	return strings.Trim(p.reason()+": "+string(text[:min(len(text), 300)]), ": ")
+	return strings.Trim(p.reason()+": "+excerpt(p.Error.Message), ": ")
 }
 
 func refused(res *http.Response) *Failure {

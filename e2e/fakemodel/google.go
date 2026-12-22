@@ -122,10 +122,12 @@ type geminiPart struct {
 		Data     string `json:"data"`
 	} `json:"inlineData"`
 	Call *struct {
+		ID   string          `json:"id"`
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
 	} `json:"functionCall"`
 	Response *struct {
+		ID       string            `json:"id"`
 		Name     string            `json:"name"`
 		Response map[string]string `json:"response"`
 	} `json:"functionResponse"`
@@ -156,7 +158,7 @@ func readGemini(body []byte) (Request, string) {
 	for _, t := range in.Tools {
 		out.Tools = append(out.Tools, t.Functions...)
 	}
-	var open []string
+	var open, named []string
 	for i, c := range in.Contents {
 		role := map[string]string{"user": "user", "model": "assistant"}[c.Role]
 		if role == "" || len(c.Parts) == 0 {
@@ -168,11 +170,14 @@ func readGemini(body []byte) (Request, string) {
 			switch {
 			case p.Call != nil:
 				id := fmt.Sprintf("%s-%d-%d", p.Call.Name, i, j)
-				open = append(open, id)
+				open, named = append(open, id), append(named, p.Call.ID)
 				parts = append(parts, map[string]any{"type": "tool_use", "id": id, "name": p.Call.Name, "input": p.Call.Args, "signature": p.Signature})
 			case p.Response != nil:
 				if answered >= len(open) || !strings.HasPrefix(open[answered], p.Response.Name+"-") {
 					return out, "the number of function response parts is not equal to the number of function call parts"
+				}
+				if p.Response.ID != named[answered] {
+					return out, "the id of a function response does not match its function call"
 				}
 				parts = append(parts, map[string]any{"type": "tool_result", "tool_use_id": open[answered], "content": p.Response.Response["result"] + p.Response.Response["error"]})
 				answered++
@@ -186,7 +191,7 @@ func readGemini(body []byte) (Request, string) {
 			if answered != len(open) {
 				return out, "the number of function response parts is not equal to the number of function call parts"
 			}
-			open = nil
+			open, named = nil, nil
 		}
 		raw, _ := json.Marshal(parts)
 		out.Messages = append(out.Messages, Message{Role: role, Content: raw})
@@ -234,7 +239,11 @@ func sendGemini(w http.ResponseWriter, req Request, reply *Reply, size int) {
 			if thought == "" && !signed {
 				thought = "stubsig" + unique("")
 			}
-			part := map[string]any{"functionCall": map[string]any{"name": b.Name, "args": b.Input}}
+			call := map[string]any{"name": b.Name, "args": b.Input}
+			if strings.Contains(req.Path, "/v1beta1/") {
+				call["id"] = "fc-" + unique("")
+			}
+			part := map[string]any{"functionCall": call}
 			if thought != "" {
 				part["thoughtSignature"] = thought
 			}

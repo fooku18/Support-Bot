@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hash"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -160,10 +161,17 @@ type antPart struct {
 }
 
 func antMessages(all []Message, seen *seal) []antMessage {
+	if last := len(all) - 1; last >= 0 && all[last].Role == Assistant && !slices.ContainsFunc(all[last].Blocks, func(b Block) bool { return b.Kind == Search }) {
+		all = append(slices.Clone(all), Message{Role: User, Blocks: []Block{{Kind: Text, Text: "Continue."}}})
+	}
+	never := antNeverRan(all)
 	var parts []antPart
 	changed := -1
 	for i, m := range all {
 		for _, b := range m.Blocks {
+			if b.Kind == Search && never[b.ID] {
+				continue
+			}
 			part := antPart{i, m.Role, antBlock(b), b.Kind == Reasoning}
 			if !part.reasoning {
 				seen.add(m.Role, b, part.content)
@@ -185,6 +193,24 @@ func antMessages(all []Message, seen *seal) []antMessage {
 		out[len(out)-1].Content = append(out[len(out)-1].Content, p.content)
 	}
 	return out
+}
+
+func antNeverRan(all []Message) map[string]bool {
+	open, never := map[string]bool{}, map[string]bool{}
+	for _, m := range all {
+		for _, b := range m.Blocks {
+			switch {
+			case b.Kind == Search && open[b.ID]:
+				delete(open, b.ID)
+			case b.Kind == Search:
+				open[b.ID] = true
+			case m.Role == User && b.Kind != Result:
+				maps.Copy(never, open)
+				clear(open)
+			}
+		}
+	}
+	return never
 }
 
 func antBlock(b Block) any {
@@ -318,6 +344,9 @@ func (a *antReader) finish() {
 			b.Text = antCite(b.Text, a.citations)
 		}
 	case "thinking":
+		if a.field("signature") == "" {
+			return
+		}
 		a.set("thinking", a.text.String())
 		b.Kind = Reasoning
 	case "redacted_thinking":

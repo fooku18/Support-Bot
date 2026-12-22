@@ -47,7 +47,10 @@ func claudeProblem(w http.ResponseWriter, status int, kind, text string) {
 }
 
 func invalid(req Request) string {
-	open := map[string]bool{}
+	if text := looseShape(req.Raw, "output_config", "format"); text != "" {
+		return text
+	}
+	open, searches := map[string]bool{}, map[string]bool{}
 	for i, msg := range req.Messages {
 		if i == 0 && msg.Role != "user" {
 			return "messages: first message must use the user role"
@@ -62,6 +65,16 @@ func invalid(req Request) string {
 			}
 			if b.Type == "text" && strings.TrimSpace(b.Text) == "" {
 				return "messages: text content blocks must be non-empty"
+			}
+			switch {
+			case b.Type == "server_tool_use":
+				searches[b.ID] = true
+			case b.Type == "web_search_tool_result" && !searches[b.ToolUseID]:
+				return "unexpected tool_use_id found in web_search_tool_result blocks: " + b.ToolUseID
+			case b.Type == "web_search_tool_result":
+				delete(searches, b.ToolUseID)
+			case msg.Role == "user" && b.Type != "tool_result" && len(searches) > 0:
+				return "web_search tool use was found without a corresponding web_search_tool_result block"
 			}
 			if b.Type == "server_tool_use" && !req.HasTool(b.Name) {
 				return "server_tool_use needs the tool " + b.Name + " in tools"
@@ -82,10 +95,44 @@ func invalid(req Request) string {
 			}
 		}
 	}
+	if last := len(req.Messages) - 1; last >= 0 && req.Messages[last].Role == "assistant" && len(open) == 0 && !slices.ContainsFunc(req.Blocks(last), func(b Block) bool { return b.Type == "server_tool_use" }) {
+		return "This model does not support assistant message prefill. The conversation must end with a user message."
+	}
 	if len(open) > 0 {
 		return "tool_use ids were found without tool_result blocks at the end"
 	}
 	return ""
+}
+
+func looseShape(raw json.RawMessage, path ...string) string {
+	for _, name := range append(path, "schema") {
+		var fields map[string]json.RawMessage
+		json.Unmarshal(raw, &fields)
+		raw = fields[name]
+	}
+	var shape any
+	json.Unmarshal(raw, &shape)
+	if !closed(shape) {
+		return "schema: for 'object' type, 'additionalProperties' must be explicitly set to false"
+	}
+	return ""
+}
+
+func closed(shape any) bool {
+	switch v := shape.(type) {
+	case []any:
+		return !slices.ContainsFunc(v, func(one any) bool { return !closed(one) })
+	case map[string]any:
+		if v["type"] == "object" && v["additionalProperties"] != false {
+			return false
+		}
+		for _, one := range v {
+			if !closed(one) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type prefix struct {

@@ -60,6 +60,14 @@ func (c Connections) Gateway(route string) (origin, key string) {
 	return u.Scheme + "://" + u.Host, at.Key
 }
 
+func (c Connections) Regional() bool {
+	location := c.Location
+	if in := fullPublishers.FindStringSubmatch(strings.TrimRight(c.Vertex.URL, "/")); in != nil {
+		location = in[2]
+	}
+	return location != "" && location != "global"
+}
+
 func (c Connections) provider(route string, client *http.Client) (Provider, error) {
 	at := endpoint{http: client, silence: silence}
 	var err error
@@ -145,7 +153,7 @@ func hostBase(name, raw, standard string) (string, error) {
 
 var (
 	projectPattern  = regexp.MustCompile(`^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,24})$`)
-	locationPattern = regexp.MustCompile(`^(?:global|[a-z]+(?:-[a-z0-9]+)*[0-9])$`)
+	locationPattern = regexp.MustCompile(`^(?:global|us|eu|[a-z]+(?:-[a-z0-9]+)*[0-9])$`)
 	fullPublishers  = regexp.MustCompile(`/v1(?:beta1)?/projects/([^/]+)/locations/([^/]+)/publishers$`)
 	partOfResource  = regexp.MustCompile(`/(?:projects|locations|publishers)(?:/|$)`)
 	apiVersion      = regexp.MustCompile(`/v1(?:beta1)?$`)
@@ -178,11 +186,15 @@ func (c Connections) publishers() (string, error) {
 		return "", errors.New("NATIVE_VERTEX_PROJECT is not set or no valid project ID")
 	}
 	if !locationPattern.MatchString(c.Location) {
-		return "", errors.New("NATIVE_VERTEX_LOCATION is not set or no valid location such as global or europe-west1")
+		return "", errors.New("NATIVE_VERTEX_LOCATION is not set or no valid location such as global, eu or europe-west1")
 	}
 	if base == "" {
-		base = "https://aiplatform.googleapis.com"
-		if c.Location != "global" {
+		switch c.Location {
+		case "global":
+			base = "https://aiplatform.googleapis.com"
+		case "us", "eu":
+			base = "https://aiplatform." + c.Location + ".rep.googleapis.com"
+		default:
 			base = "https://" + c.Location + "-aiplatform.googleapis.com"
 		}
 	}

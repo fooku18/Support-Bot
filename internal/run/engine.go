@@ -267,7 +267,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	if len(t.Blocks) == 0 || (len(calls(t)) > 0 && t.stop != llm.StopCalls) {
+	if len(t.Blocks) == 0 || t.stop == llm.StopLength || (len(calls(t)) > 0 && t.stop != llm.StopCalls) {
 		return e.conclude(ctx, j, t)
 	}
 	if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
