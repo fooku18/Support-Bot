@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,8 +118,9 @@ func (b *Bot) Recover(ctx context.Context) (int, error) {
 }
 
 const (
-	maxAttempts     = 5
-	patientAttempts = 15
+	maxAttempts      = 5
+	patientAttempts  = 15
+	tirelessAttempts = 207
 )
 
 func (b *Bot) handleNext(ctx context.Context, lane string) bool {
@@ -136,16 +138,19 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 		return true
 	}
 	b.Log.Error("slack event failed", "event", id, "attempt", attempts, "error", err)
-	most := maxAttempts
-	if _, ok := errors.AsType[unconfirmed](err); ok {
-		most = patientAttempts
-		if lane != id && slacktransport.RetryAfter(err) == 0 {
+	most, notice := maxAttempts, noticeRefused
+	if late, ok := errors.AsType[undelivered](err); ok {
+		most = late.tries
+	} else if late, ok := errors.AsType[unconfirmed](err); ok {
+		if lane != id {
 			b.waitAside(ctx, id)
 			return true
 		}
+		most, notice = patientAttempts, cmp.Or(late.notice, notice)
 	}
 	if attempts >= most {
-		if err := b.giveUp(ctx, id, payload); err != nil {
+		b.Log.Error("slack event given up", "event", id, "attempts", attempts)
+		if err := b.giveUp(ctx, id, payload, notice); err != nil {
 			b.Log.Error("slack event not closed", "event", id, "error", err)
 		}
 		return true
@@ -164,7 +169,7 @@ func (b *Bot) waitAside(ctx context.Context, id string) {
 	b.lanes.Wake(id)
 }
 
-func (b *Bot) giveUp(ctx context.Context, id string, payload []byte) error {
+func (b *Bot) giveUp(ctx context.Context, id string, payload []byte, notice string) error {
 	var d delivery
 	var i interaction
 	json.Unmarshal(payload, &d)
@@ -175,7 +180,7 @@ func (b *Bot) giveUp(ctx context.Context, id string, payload []byte) error {
 		s = c.Subject
 	}
 	if clicked || d.Event.Type == "app_mention" {
-		then.Tell = noticeRefused
+		then.Tell = notice
 	}
 	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return then, nil })
 }
@@ -245,6 +250,9 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 	})
 	if err != nil {
 		return err
+	}
+	if then.Say != nil {
+		b.lanes.Wake(then.Say.lane())
 	}
 	for _, r := range then.Interrupt {
 		b.Engine.Interrupt(ctx, r)

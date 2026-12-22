@@ -238,5 +238,23 @@
     "file": "internal/bot/settingsform.go",
     "old": "c.Instructions = s.text(\"part1\") + s.text(\"part2\")",
     "new": "c.Instructions = s.text(\"part1\")"
+  },
+  "CMD-41": {
+    "break": "a confirmation that has to wait lets later ones pass",
+    "file": "internal/bot/bot.go",
+    "old": "\t\tmost = late.tries\n",
+    "new": "\t\tmost = late.tries\n\t\tif lane != id {\n\t\t\tb.waitAside(ctx, id)\n\t\t\treturn true\n\t\t}\n"
+  },
+  "CMD-42": {
+    "break": "a confirmation does not ask whether its thread still stands",
+    "file": "internal/access/access.go",
+    "old": "\ts.Source = s.Thread\n",
+    "new": "\ts.Source = \"\"\n"
+  },
+  "CMD-43": {
+    "break": "a confirmation is given up after two minutes",
+    "file": "internal/bot/bot.go",
+    "old": "tirelessAttempts = 207",
+    "new": "tirelessAttempts = 15"
   }
 }

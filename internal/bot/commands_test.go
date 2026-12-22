@@ -276,6 +276,76 @@ func TestAConfirmationSurvivesARestart(t *testing.T) {
 	}
 }
 
+func TestConfirmationsKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CMD-41")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_REPLY one")
+	b.posted(root, "one")
+	posts := len(b.Slack.Calls("chat.postMessage"))
+	lost := false
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method != "chat.postMessage" || lost {
+			return nil
+		}
+		lost = true
+		return &fakeslack.Fault{}
+	})
+	b.mention(rig.Requester, root, "!mute")
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > posts })
+	b.mention(rig.Requester, root, "!unmute")
+	b.mention(rig.Requester, root, "status")
+	b.told(rig.Requester, "I’m not working in this thread right now.")
+	b.Clock.Advance(2 * time.Minute)
+	own := b.own(root, 3)
+	if !strings.Contains(own[1].Text, "Muted in this thread") || !strings.Contains(own[2].Text, "Unmuted in this thread") {
+		t.Fatalf("the thread ends with %q after %q", own[2].Text, own[1].Text)
+	}
+}
+
+func TestAConfirmationOutlastsAnOutage(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CMD-43")
+	b := newBench(t)
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	root := b.mention(rig.Requester, "", "!memory remember one")
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
+	_, err := b.DB.Exec(t.Context(), "update slack_events set attempts = 50 where handled_at is null")
+	b.Must(err)
+	rig.Eventually(t, "one more try", func() bool { return b.count("select count(*) from slack_events where attempts > 50") == 1 })
+	b.stop()
+	b.Slack.SetFault(nil)
+	b.Clock.Advance(2 * time.Minute)
+	b.start(run.Standard)
+	b.posted(root, "saved note #1")
+	b.own(root, 1)
+}
+
+func TestNoConfirmationInADeletedThread(t *testing.T) {
+	spec.Covers(t, "CMD-42")
+	b := newBench(t)
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" {
+			return &fakeslack.Fault{RetryAfter: 1}
+		}
+		return nil
+	})
+	root := b.mention(rig.Requester, "", "!memory remember one")
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
+	b.Slack.Delete(rig.Channel, root)
+	b.Clock.Advance(time.Minute)
+	b.Slack.SetFault(nil)
+	b.own(root, 0)
+	if b.notes() != "one" {
+		t.Fatalf("the change is gone: %q", b.notes())
+	}
+}
+
 func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-35")
