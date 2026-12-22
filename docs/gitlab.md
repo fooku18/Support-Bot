@@ -420,8 +420,9 @@ GitLab:
    up to 10 comments per call, any number of calls), on the code line where one
    fits, otherwise as a general note.
 3. Slack gets a short summary with the number of comments and a link. A point
-   that was not posted is in that answer, with the reason. When GitLab comments
-   do not work at all, all points are.
+   that was not posted is in that answer, with the reason. So is a point whose
+   comment GitLab did not confirm, marked that it may already be on the merge
+   request. When GitLab comments do not work at all, all points are there.
 
 A comment on a code line opens a thread, which can block the merge until
 someone resolves it. The card says so.
@@ -435,21 +436,25 @@ are off, and the points go to Slack.
 **What limits a comment.** Only merge requests on the card of the same run get
 comments, whatever the text of a merge request says. The tool finds each line
 in the diff by its text, at most 20 lines from the number the model gave
-(`locate_merge_request_lines`, a controller read, never a model tool). It
-checks all comments of a call first and posts none if one is refused, for
-example because its line is not in the diff or GitLab shows no diff for the
-file.
+(`locate_merge_request_lines`, a controller read, never a model tool). A text
+without a letter or a digit, such as `}` or an empty line, counts only at
+exactly that number. The tool checks all comments of a call first and posts
+none if one is refused, for example because its line is not in the diff or
+GitLab shows no diff for the file.
 
-**One review per version.** The first run that comments on a merge request's
-head commit is the only one that can; a second request, **Try again** or a
-continuation posts nothing to the same commit. After a new push a new review
-can comment. A comment is never sent twice: one that GitLab did not confirm is
-reported as uncertain. No comment starts when less than 15 seconds are left
-before the time the run keeps for its answer.
+**One review per version.** The first run that starts to comment on a merge
+request's head commit is the only one that can, even if its comments failed; a
+second request, **Try again** or a continuation posts nothing to the same
+commit. After a new push a new review can comment. A comment is never sent
+twice: one that GitLab did not confirm is reported as uncertain. If the run
+can't be checked between two comments, the rest is reported as not posted. No
+comment starts when less than 15 seconds are left before the time the run keeps
+for its answer.
 
 **After a stop.** A run that was stopped, interrupted or ended at a limit after
 its first comment says in its Slack notice that comments may already be on the
-merge request.
+merge request, by project and number (`group/project!7`). The message of a run
+that continues after an agent update says so too.
 
 The agent logs one line per comment, without its text:
 `review_comment outcome=<posted|failed|uncertain> run_id=… project_id=… iid=… kind=<line|note>`.

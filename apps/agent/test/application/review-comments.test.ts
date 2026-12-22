@@ -200,6 +200,11 @@ describe('confirm_review', () => {
       expect(result).toMatch(reason);
       expect(result).toMatch(/Review anyway.*Slack answer/);
     }
+    // Another GitLab than the card named: no merge request was confirmed for it.
+    const moved = f.tools({ clicked: f.clicked, gitlab: { ...gitlab, host: 'other.example.com' } });
+    expect((await moved.confirm([url], 'Start review')).result).toMatch(
+      /not available.*Review anyway/,
+    );
     expect(f.actions).toEqual([]);
     const stopped = f.tools({
       clicked: f.clicked,
@@ -274,7 +279,9 @@ describe('comment_on_merge_request', () => {
     await first.comment([note('two')]);
     expect(f.writes()).toHaveLength(2);
     const again = await f.confirmed({ runId: 'run-2' });
-    expect((await again.comment([note('three')])).error).toMatch(/earlier review already/);
+    expect((await again.comment([note('three')])).error).toMatch(
+      /may already have commented.*Only if you find.*Put every point that is not in the comments/,
+    );
     // Two reviews that started together both go on.
     f.actions.push({ run_id: 'run-2', action: `review-comments:ti_1:group/app!7:${SHA}` });
     await first.comment([note('four')]);
@@ -323,12 +330,46 @@ describe('comment_on_merge_request', () => {
     expect(f.writes()).toHaveLength(3);
   });
 
+  it('asks for the uncertain points themselves in the Slack answer', async () => {
+    const f = fixture({
+      comment: () => ({ status: 'failed', httpStatus: 503, output: '', truncated: false }),
+    });
+    const { comments, tell } = await (await f.confirmed()).comment([note('one'), note('two')]);
+    expect(comments.map((c: { outcome: string }) => c.outcome)).toEqual(['uncertain', 'uncertain']);
+    expect(tell).toMatch(/each failed, uncertain or not posted point itself in your Slack answer/);
+    expect(tell).toMatch(/may already be on the merge request\. Never send/);
+    const { description } = commentOnMergeRequestTool({} as never);
+    expect(description).toMatch(/Every point that was not posted or is uncertain goes into/);
+  });
+
+  it('keeps the results when the run cannot be checked between two comments', async () => {
+    let sent = false;
+    const f = fixture({
+      comment: () => {
+        sent = true;
+        return undefined;
+      },
+      guard: async () => {
+        if (sent) throw new Error('connection reset');
+      },
+    });
+    const { comments } = await (await f.confirmed()).comment([note('one'), note('two')]);
+    expect(comments).toEqual([
+      { comment: 1, outcome: 'posted', link: `${url}#note_1` },
+      { comment: 2, outcome: 'not_posted', reason: 'the run could not be checked before it' },
+    ]);
+    expect(f.writes()).toHaveLength(1);
+  });
+
   it('ends at a stop, and when GitLab is taken from the channel between two comments', async () => {
     for (const stop of [false, true]) {
       let gone = false;
+      const run = new AbortController();
       const f = fixture({
+        signal: run.signal,
         comment: () => {
           gone = true;
+          if (stop) run.abort();
           return undefined;
         },
         guard: async (capability) => {
@@ -350,7 +391,11 @@ describe('around the tools', () => {
       { action: 'review-confirmed:ti_1:group/app!9' },
       { action: `review-comments:ti_1:group/app!7:${SHA}` },
     ];
-    expect(reviewCommentsNotice(actions)).toBe('Comments may already be on !7.');
+    // The same number in two projects is two merge requests.
+    expect(
+      reviewCommentsNotice([...actions, { action: `review-comments:ti_1:group/sub/api!7:${SHA}` }]),
+    ).toBe('Comments may already be on group/app!7, group/sub/api!7.');
+    expect(reviewCommentsNotice(actions)).toBe('Comments may already be on group/app!7.');
     expect(reviewCommentsNotice(actions.slice(0, 1))).toBe('');
     expect(
       noAnswerNotice({
@@ -360,7 +405,7 @@ describe('around the tools', () => {
         publications: ['P'],
       }),
     ).toBe(
-      'My answer hit the model’s output limit before I could finish. Comments may already be on !7.\nConfirmed publications:\nP',
+      'My answer hit the model’s output limit before I could finish. Comments may already be on group/app!7.\nConfirmed publications:\nP',
     );
   });
 

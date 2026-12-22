@@ -17,6 +17,7 @@ import { answerSteps } from '../mastra/agents/shared.js';
 import {
   CANCEL_NOTICE,
   noAnswerNotice,
+  REVIEW_COMMENTS,
   reviewCommentsNotice,
   RETRY_HINT,
   transitionReply,
@@ -4725,7 +4726,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
   }
   let recoveryPasses = 0;
-  async function continueRun(cut: IdentityRow, send: NativeAgentSender) {
+  async function continueRun(
+    cut: IdentityRow & { review_actions: string[] },
+    send: NativeAgentSender,
+  ) {
     const a = cut.accepted;
     const refuse = async (code: string) => {
       options.log.warn(`native continuation refused run_id=${cut.run_id} reason=${code}`);
@@ -4793,7 +4797,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       channel: a.channelId,
       rootTs: a.rootTs,
       requesterUserId: a.userId,
-      text: CONTINUATION_NOTICE,
+      text: [
+        CONTINUATION_NOTICE,
+        reviewCommentsNotice(cut.review_actions.map((action) => ({ action }))),
+      ]
+        .filter(Boolean)
+        .join(' '),
     }).catch((error: unknown) =>
       options.log.warn(
         `native continuation notice unconfirmed run_id=${cut.run_id} reason=${reason(error)}`,
@@ -4811,8 +4820,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
     recoveryPasses++;
-    const cut = await options.pool.query<IdentityRow>(
-      `SELECT r.* FROM native_agents.requests r
+    const cut = await options.pool.query<IdentityRow & { review_actions: string[] }>(
+      `SELECT r.*, ARRAY(SELECT a.action FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND a.action LIKE '${REVIEW_COMMENTS}%') AS review_actions
+         FROM native_agents.requests r
          JOIN native_agents.tasks t ON t.task_key=r.task_key AND t.owner=r.owner
          JOIN native_agents.actions p ON p.run_id=r.run_id AND p.action='${PREEMPTED}'
         WHERE p.created_at > now() - interval '6 hours'

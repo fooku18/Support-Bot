@@ -1091,6 +1091,7 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
     ? {
         reviewComments: { url: `http://127.0.0.1:${port}`, token: 'synthetic-runtime' },
         requestText: async () => 'Review this',
+        ...(phase === 'review-cold' ? { send: nativeAgentSender(slack) } : {}),
         crossPosts: {
           prepare: async ({ text }) => ({
             outcome: 'prepared' as const,

@@ -206,7 +206,7 @@ export async function reviewScenario(c: any) {
       // A second request confirms anew, and posts nothing to the same version.
       const again = await card(1, comment(1, ['Again']), summary);
       await answer(again);
-      assert.match(lastResult().error, /earlier review already commented/);
+      assert.match(lastResult().error, /earlier review may already have commented/);
       assert.deepEqual(posted(), []);
     });
     await check('review-starts-with-no-typed-reply-and-no-other-merge-request', async () => {
@@ -295,7 +295,7 @@ export async function reviewScenario(c: any) {
       const result = await answer(h);
       assert.match(
         result.text,
-        /output limit before I could finish\. Comments may already be on !7\./,
+        /output limit before I could finish\. Comments may already be on synthetic\/project!7\./,
       );
       assert.deepEqual(posted(), ['One']);
     });
@@ -311,7 +311,7 @@ export async function reviewScenario(c: any) {
       await service.resume(h.runId, 'UOWNER', h.owner, h.suspended.toolCallId, START, 'button');
       await second;
       await service.cancel(h.runId, 'UOWNER', h.owner);
-      assert.match((await present(h)).text, /Comments may already be on !8\.$/);
+      assert.match((await present(h)).text, /Comments may already be on synthetic\/project!8\.$/);
       assert.deepEqual(posted(), ['One', 'Two']);
     });
     await check('review-cards-wait-for-the-next-process', async () => {
@@ -323,13 +323,22 @@ export async function reviewScenario(c: any) {
       await fs.writeFile(root + '/review-cards.json', JSON.stringify(waiting));
     });
   } else if (phase === 'review-killed') {
-    const h = await card(11, comment(11, ['One', 'Two']));
-    fixture.onComment = async (body) => {
-      if (body !== 'Two') return undefined;
-      await fs.writeFile(root + '/review-killed.json', JSON.stringify(h));
-      return new Promise(() => {});
-    };
-    await answer(h);
+    const cut = [];
+    for (const iid of [11, 12]) {
+      const h = await card(iid, comment(iid, ['One', 'Two']));
+      const second = new Promise<void>((resolve) => {
+        fixture.onComment = (body) => {
+          if (body !== 'Two') return undefined;
+          resolve();
+          return new Promise(() => {});
+        };
+      });
+      await service.resume(h.runId, 'UOWNER', h.owner, h.suspended.toolCallId, START, 'button');
+      await second;
+      cut.push(h);
+    }
+    await fs.writeFile(root + '/review-killed.json', JSON.stringify(cut));
+    await new Promise(() => {});
   } else {
     await check(
       'review-click-after-a-restart-posts-also-with-the-setting-off-in-slack',
@@ -351,12 +360,12 @@ export async function reviewScenario(c: any) {
     await check(
       'review-killed-after-the-first-comment-says-so-and-does-not-repeat-it',
       async () => {
-        const h = JSON.parse(await fs.readFile(root + '/review-killed.json', 'utf8'));
+        const [h] = JSON.parse(await fs.readFile(root + '/review-killed.json', 'utf8'));
         reset(ask(11), comment(11, ['One']), summary);
         const { text, blocks } = await present(h);
         assert.match(
           text,
-          /^Something went wrong .* Comments may already be on !11\. Press Try again/,
+          /^Something went wrong .* Comments may already be on synthetic\/project!11\. Press Try again/,
         );
         assert(JSON.stringify(blocks).includes('resume_stopped_request'));
         const fresh = await service.resumeStop(
@@ -370,9 +379,29 @@ export async function reviewScenario(c: any) {
         const asked = await service.result(fresh.runId, 'UOWNER', fresh.owner);
         assert(asked.suspended, 'Try again asks for a new click');
         await answer({ ...fresh, suspended: asked.suspended });
-        assert.match(lastResult().error, /earlier review already commented/);
+        assert.match(lastResult().error, /earlier review may already have commented/);
         assert.deepEqual(posted(), []);
       },
     );
+    await check('review-continued-after-an-update-says-that-comments-may-exist', async () => {
+      const [, h] = JSON.parse(await fs.readFile(root + '/review-killed.json', 'utf8'));
+      // As an update leaves the run that it cuts.
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'preempted','UOWNER')",
+        [h.runId],
+      );
+      reset(ask(12));
+      const before = slackBytes.length;
+      await service.recoverInterrupted();
+      const texts = slackBytes
+        .slice(before)
+        .map((bytes: string) => new URLSearchParams(bytes).get('text'));
+      assert(
+        texts.includes(
+          'I was updated and am continuing. Comments may already be on synthetic/project!12.',
+        ),
+        JSON.stringify(texts),
+      );
+    });
   }
 }

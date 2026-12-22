@@ -873,7 +873,8 @@ const DIFFS_PER_PAGE = 30;
  * The position of `line` in one file's diff, or why there is none. Hunks are
  * walked by their own counts, so a hunk that ends early is a cut-off diff.
  * Among the lines with the same text (trailing spaces aside) within
- * `LINE_REACH` lines, the nearest one is taken.
+ * `LINE_REACH` lines, the nearest one is taken. A text without a letter or a
+ * digit (`}`, an empty line) says too little: only the named line itself counts.
  */
 export function locateDiffLine(
   file: Record<string, unknown>,
@@ -887,6 +888,7 @@ export function locateDiffLine(
   if (file.collapsed === true || file.too_large === true || typeof diff !== 'string' || !diff)
     return { reason: 'GitLab does not show the diff of this file' };
   const wanted = line.text.trimEnd();
+  const reach = /[\p{L}\p{N}]/u.test(wanted) ? LINE_REACH : 0;
   const found: Array<{ distance: number; lines: Pick<LinePosition, 'old_line' | 'new_line'> }> = [];
   let oldLine = 0;
   let newLine = 0;
@@ -915,7 +917,7 @@ export function locateDiffLine(
     const at = line.side === 'new' ? (inNew ? newLine : null) : inOld ? oldLine : null;
     if (at !== null && row.slice(1).trimEnd() === wanted) {
       const distance = Math.abs(at - line.line);
-      if (distance <= LINE_REACH)
+      if (distance <= reach)
         found.push({
           distance,
           lines: {
@@ -936,7 +938,11 @@ export function locateDiffLine(
   if (oldLeft > 0 || newLeft > 0) return { reason: 'the diff of this file is cut off' };
   const [nearest, next] = found.sort((a, b) => a.distance - b.distance);
   if (nearest === undefined)
-    return { reason: `no line with this text within ${LINE_REACH} lines in the diff` };
+    return {
+      reason: reach
+        ? `no line with this text within ${reach} lines in the diff`
+        : 'the named line does not have this text in the diff, and a text without a letter or a digit is not looked for elsewhere',
+    };
   if (next?.distance === nearest.distance)
     return { reason: 'two lines with this text are equally near' };
   return { old_path, new_path, ...nearest.lines };

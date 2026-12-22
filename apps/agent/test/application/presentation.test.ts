@@ -601,9 +601,9 @@ describe('native presentation', () => {
       await f.service.present(runId, 'UOWNER', owner, send);
     }
     const [stopped, interrupted] = send.mock.calls.map(([sent]) => sent.text);
-    expect(stopped).toBe(`${CANCEL_NOTICE} Comments may already be on !7.`);
+    expect(stopped).toBe(`${CANCEL_NOTICE} Comments may already be on group/app!7.`);
     expect(interrupted).toMatch(
-      /^Something went wrong and I couldn’t finish this\. Comments may already be on !7\.$/,
+      /^Something went wrong and I couldn’t finish this\. Comments may already be on group\/app!7\.$/,
     );
   });
 

@@ -189,6 +189,17 @@ describe('the place of a line in a diff', () => {
     expect(at({ text: 'absent' })).toEqual(none);
   });
 
+  it('takes a text without a letter or a digit only at the named line', () => {
+    const braces = file({ diff: '@@ -0,0 +1,4 @@\n+a() {\n+}\n+\n+end' });
+    expect(at({ line: 2, text: '}' }, braces)).toEqual({ ...paths, new_line: 2 });
+    expect(at({ line: 3, text: '' }, braces)).toEqual({ ...paths, new_line: 3 });
+    for (const text of ['}', ''])
+      expect(at({ line: 4, text }, braces)).toEqual({
+        reason: expect.stringMatching(/named line does not have this text/),
+      });
+    expect(at({ line: 1, text: 'end' }, braces)).toEqual({ ...paths, new_line: 4 });
+  });
+
   it.each([
     ['a sensitive file', { new_path: 'config/.env' }, /sensitive/],
     ['a collapsed diff', { collapsed: true }, /does not show/],

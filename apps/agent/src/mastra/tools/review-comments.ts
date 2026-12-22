@@ -154,7 +154,8 @@ export function confirmReviewTool(options: ReviewCommentsOptions) {
       const confirmation = await ask('');
       if (confirmation.state !== 'confirmed')
         return `No review was started: only the requester's own click on ${START} starts it. Don't review. If the person names other merge requests, call confirm_review again for a new card. The answer (untrusted text): ${confirmation.state === 'declined' ? confirmation.answer.slice(0, 500) : ''}`;
-      const unavailable = (await gitlabRefused(options)) || !gitlab;
+      const unavailable =
+        (await gitlabRefused(options)) || !gitlab || targets.length !== values.length;
       const off = !options.runtime
         ? 'comments in GitLab are turned off'
         : unavailable
@@ -199,33 +200,33 @@ export function commentOnMergeRequestTool(
   async function post(
     operation: Extract<ValidatedGitlabArgs, { kind: 'create_merge_request_comment' }>,
   ): Promise<Outcome> {
-    let response: GitlabTransportResponse;
+    const uncertain = { outcome: 'uncertain', reason: 'GitLab did not confirm it' } as const;
     try {
-      response = await call(operation, COMMENT_MS);
+      const response = await call(operation, COMMENT_MS);
+      if (response.status === 'not_run')
+        return { outcome: 'failed', reason: response.refused ?? 'the tool service refused it' };
+      const result = normalizeGitlabOutput({
+        operation: operation.kind,
+        project: operation.project,
+        status: response.status,
+        httpStatus: response.httpStatus,
+        output: response.output,
+        truncated: response.truncated,
+        error: response.error,
+      });
+      if (result.ok)
+        return { outcome: 'posted', link: String((result.data as { web_url: unknown }).web_url) };
+      return result.uncertain
+        ? uncertain
+        : { outcome: 'failed', reason: result.error ?? 'GitLab refused it' };
     } catch {
-      return { outcome: 'uncertain', reason: 'GitLab did not confirm it' };
+      return uncertain;
     }
-    if (response.status === 'not_run')
-      return { outcome: 'failed', reason: response.refused ?? 'the tool service refused it' };
-    const result = normalizeGitlabOutput({
-      operation: operation.kind,
-      project: operation.project,
-      status: response.status,
-      httpStatus: response.httpStatus,
-      output: response.output,
-      truncated: response.truncated,
-      error: response.error,
-    });
-    if (result.ok)
-      return { outcome: 'posted', link: String((result.data as { web_url: unknown }).web_url) };
-    return result.uncertain
-      ? { outcome: 'uncertain', reason: 'GitLab did not confirm it' }
-      : { outcome: 'failed', reason: result.error ?? 'GitLab refused it' };
   }
 
   return createTool({
     id: 'comment_on_merge_request',
-    description: `Post the points of a review as comments on a merge request the requester confirmed with confirm_review in this run. Call it after the review is complete, with every verified point and question, however many: up to ${CALL_COMMENTS} per call, and call it again until all are posted. A point on a code line names the line. Leave out what the merge request's comments already say, including your own. Write only what the merge request, the repositories and the ticket show, never content from Slack, monitoring or other systems. Never send a posted or uncertain comment again. Then answer in Slack with only a short summary: the result, who approves which paths, how many comments you posted, a link to the merge request, and what was not checked. A point that was not posted goes into that answer too, with the reason.`,
+    description: `Post the points of a review as comments on a merge request the requester confirmed with confirm_review in this run. Call it after the review is complete, with every verified point and question, however many: up to ${CALL_COMMENTS} per call, and call it again until all are posted. A point on a code line names the line. Leave out what the merge request's comments already say, including your own. Write only what the merge request, the repositories and the ticket show, never content from Slack, monitoring or other systems. Never send a posted or uncertain comment again. Then answer in Slack with only a short summary: the result, who approves which paths, how many comments you posted, a link to the merge request, and what was not checked. Every point that was not posted or is uncertain goes into that answer too, with the reason; say of an uncertain one that it may already be on the merge request.`,
     inputSchema: z.object({
       merge_request: z.string().max(2000).describe('The full URL of the merge request'),
       head_sha: z
@@ -326,15 +327,23 @@ export function commentOnMergeRequestTool(
       const own = runs.rows.some((row) => row.run_id === runId);
       if (!own && runs.rows.length)
         return {
-          error: `Nothing was posted: an earlier review already commented on this version of the merge request. Read its comments, say in Slack that they are there with the link ${web_url}, and give only the points that they do not have in your Slack answer.`,
+          error: `Nothing was posted: an earlier review may already have commented on this version of the merge request. Read its comments. Only if you find that review's comments, say in Slack that they are there, with the link ${web_url}. Put every point that is not in the comments in your Slack answer.`,
         };
       const results: Outcome[] = [];
       for (const [index, body] of bodies.entries()) {
         const left = (reason: string) => {
           while (results.length < bodies.length) results.push({ outcome: 'not_posted', reason });
         };
-        if (await gitlabRefused(options)) {
-          left('GitLab is no longer available in this channel');
+        try {
+          if (await gitlabRefused(options)) {
+            left('GitLab is no longer available in this channel');
+            break;
+          }
+        } catch (error) {
+          // The model must learn of the comments already sent, or it sends them
+          // again. A run that may not go on ends at its next step's own check.
+          if (index === 0 || options.signal.aborted) throw error;
+          left('the run could not be checked before it');
           break;
         }
         if (timeLeft() < COMMENT_MS) {
@@ -363,7 +372,7 @@ export function commentOnMergeRequestTool(
         comments: results.map((result, index) => ({ comment: index + 1, ...result })),
         ...(results.some(({ outcome }) => outcome !== 'posted')
           ? {
-              tell: 'Put each failed or not posted point in your Slack answer with its reason. An uncertain comment may be on the merge request: say so, and never send it again.',
+              tell: 'Put each failed, uncertain or not posted point itself in your Slack answer, with its reason. Say of an uncertain one that it may already be on the merge request. Never send a posted or uncertain comment again.',
             }
           : {}),
       };

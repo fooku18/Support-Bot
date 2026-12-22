@@ -405,6 +405,7 @@ function recovering(
     duplicate?: boolean;
     budget?: () => Promise<void>;
     storageDir?: string;
+    reviewActions?: string[];
   } = {},
 ) {
   const statements: Statement[] = [];
@@ -422,7 +423,8 @@ function recovering(
       options: state.budget ? { budget: state.budget } : {},
       query(sql, values) {
         statements.push([sql, values]);
-        if (sql.includes("p.action='preempted'")) return { rows: [row], rowCount: 1 };
+        if (sql.includes("p.action='preempted'"))
+          return { rows: [{ ...row, review_actions: state.reviewActions ?? [] }], rowCount: 1 };
         if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id'))
           return state.duplicate
             ? { rows: [{ ...row, run_id: 'continued', owner: 'next' }], rowCount: 1 }
@@ -483,6 +485,20 @@ it('continues a cut run in its thread as the same request, once, and says so in 
     expect.objectContaining({ runId: RUN, text: 'I was updated and am continuing.' }),
   );
   expect(inserted(t.statements, 'continuation-refused')).toEqual([]);
+});
+
+it('says that comments of the cut run may already be on a merge request', async () => {
+  const t = recovering(
+    {},
+    { reviewActions: [`review-comments:ti_1:group/app!7:${'c'.repeat(40)}`] },
+  );
+  await t.s.service.recoverInterrupted();
+  await t.s.service.close();
+  expect(t.send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      text: 'I was updated and am continuing. Comments may already be on group/app!7.',
+    }),
+  );
 });
 
 it('a continuation of the run that confirmed the plan itself names that run as the plan’s root', async () => {
