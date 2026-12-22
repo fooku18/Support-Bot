@@ -1,0 +1,7 @@
+qjs-wasi.wasm is the unchanged WebAssembly build of QuickJS-NG v0.18.0 (MIT, see LICENSE).
+
+url: https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-wasi.wasm
+sha256: 2c218412cb8b17e46ee91bea7556ec38f5b9b6bd6312fddd3ceeed14aa71eaaa
+
+To update it, download the file of a newer release, change both lines and run
+the tests of internal/codemode.

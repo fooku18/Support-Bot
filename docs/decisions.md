@@ -113,3 +113,17 @@ handshake with status 400 or 404 and one of the codes -32020, -32022 and -32601;
 the client turns them into a message that names both sides' versions. Supporting it
 means `_meta` in every request and the headers `Mcp-Method`, `Mcp-Name` and
 `Mcp-Param-*`, and belongs into `internal/mcp` once a server needs it.
+
+## D14: Types are removed in a process of its own
+
+This adds to D4. esbuild cannot be stopped, and its parser needs exponential time
+for some programs: 18 nested conditionals in 170 bytes take two seconds, 40 take
+months. Deep nesting overflows its stack, which ends the whole process. It also
+computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
+the server starts its own binary again for each script, with an empty
+environment, to remove the types. It is killed after 5 seconds, and Linux gives
+it no more than 64 MiB on top of what a Go program needs. That costs 10 ms per
+script.
+
+Lost: the server must be allowed to start itself, which a container is. On other
+systems than Linux the memory of that process has no limit.

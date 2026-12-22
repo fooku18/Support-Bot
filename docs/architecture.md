@@ -227,4 +227,14 @@ deleted at any time. The sandbox never sees a credential.
 
 Model-written TypeScript runs in QuickJS compiled to WebAssembly, inside the
 server: 64 MiB, 15 seconds, no file, network or environment access. A script can
-only call the read tools of its run, through the dispatcher.
+only call the read tools of its run. `tool.Reads` is its way to them: it looks up
+the assigned tools again for each call and goes through the dispatcher.
+
+`codemode` first starts the program itself again, without its environment and
+only for this script and with a limit on its memory, to remove the types with esbuild ([D14](decisions.md#d14-types-are-removed-in-a-process-of-its-own)).
+Then it starts a fresh interpreter in one of four reserved blocks of memory.
+`guest.go` is the JavaScript that runs around the script. It writes calls, log
+lines and the result as lines of JSON to its standard output and reads answers
+from its standard input; `bridge.go` is the other end and trusts nothing it
+reads. An empty line there means that no answer has come yet, so the script can go
+on. Four scripts need up to 300 MiB, on top of what the server uses.

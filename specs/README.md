@@ -60,7 +60,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
-| JSM | [code-mode](code-mode.md) | scripts over read tools | todo |
+| JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | todo |
 | FRK | [fork](fork.md) | `!fork` | todo |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |

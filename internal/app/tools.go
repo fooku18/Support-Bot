@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"lumi/internal/access"
+	"lumi/internal/codemode"
 	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/integrations/cloudflare"
@@ -31,6 +32,7 @@ func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, 
 			cloudflare.Integration(httpClient()),
 			opsgenie.Integration(httpClient()),
 			optimizely.Integration(httpClient()),
+			codemode.Integration(log),
 		},
 		Own: []tool.Tool{board.Tool(), chart.Tool()},
 	}

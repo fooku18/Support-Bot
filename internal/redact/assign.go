@@ -18,6 +18,8 @@ const (
 	path           = `[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\??\.|::|->)[A-Za-z_$][A-Za-z0-9_$]*)`
 )
 
+var secretHints = []string{"secret", "token", "passw", "passphrase", "key", "authorization", "_pass", "_pwd"}
+
 var (
 	head = regexp.MustCompile(`(?i)(?:^|[^a-z0-9]|\\[nrt]|%[0-9a-f]{2})(?:` +
 		`(?:(` + headerName + `)|(` + secretName + `)|(` + secretWord + `))(` + quote + `)?(?:\][ \t]*)?([ \t]*:[ \t]*[a-z_][a-z0-9_.<>|\[\]]*[ \t]+=[ \t]+|[ \t]*[:?+]?=>?[ \t]*|:[ \t]*|%3d)|` +
