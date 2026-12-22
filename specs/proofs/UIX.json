@@ -68,8 +68,8 @@
   "UIX-12": {
     "break": "a password is changed without the current one",
     "file": "internal/accounts/password.go",
-    "old": "errors.Is(err, ErrWrong) {",
-    "new": "errors.Is(err, ErrWrong) && false {"
+    "old": "was, err := s.check(ctx, a.Name, current)",
+    "new": "var was string\n\terr := s.db.QueryRow(ctx, \"select password from accounts where id = $1\", a.ID).Scan(&was)"
   },
   "UIX-13": {
     "break": "a colleague without an account cannot finish the installation",
