@@ -1,0 +1,140 @@
+{
+  "GLB-1": {
+    "break": "a host with a port is accepted",
+    "file": "internal/integrations/gitlabtool/integration.go",
+    "old": "[a-z0-9])?)+$`,",
+    "new": "[a-z0-9])?)+(:[0-9]+)?$`,"
+  },
+  "GLB-2": {
+    "break": "a rejected token counts as an outage",
+    "file": "internal/integrations/gitlabtool/integration.go",
+    "old": "case no.Status == http.StatusUnauthorized:",
+    "new": "case no.Status == http.StatusUnauthorized && false:"
+  },
+  "GLB-3": {
+    "break": "a redirect to another host is followed, with the token",
+    "file": "internal/gitlabapi/client.go",
+    "old": "strings.EqualFold(u.Host, host)",
+    "new": "u.Host != \"\""
+  },
+  "GLB-4": {
+    "break": "a value goes into the address as it is",
+    "file": "internal/gitlabapi/client.go",
+    "old": "parts[i] = strings.ReplaceAll(url.QueryEscape(p), \"+\", \"%20\")",
+    "new": "parts[i] = strings.ReplaceAll(p, \"/\", \"%2F\")"
+  },
+  "GLB-5": {
+    "break": "the jobs of a pipeline are read from a wrong address",
+    "file": "internal/integrations/gitlabtool/catalog.go",
+    "old": "\"projects/:project/pipelines/:pipeline_id/jobs\"",
+    "new": "\"projects/:project/pipelines/:pipeline_id\""
+  },
+  "GLB-6": {
+    "break": "a list of commits holds the e-mail addresses of their authors",
+    "file": "internal/integrations/gitlabtool/read.go",
+    "old": "c.Message, c.AuthorEmail, c.CreatedAt, c.ParentIDs = \"\", \"\", \"\", nil",
+    "new": "c.Message, c.CreatedAt, c.ParentIDs = \"\", \"\", nil"
+  },
+  "GLB-7": {
+    "break": "a list for the whole host holds only what the token's user made",
+    "file": "internal/integrations/gitlabtool/read.go",
+    "old": "query.Set(\"scope\", \"all\")",
+    "new": "query.Set(\"scope\", \"created_by_me\")"
+  },
+  "GLB-8": {
+    "break": "a window that ends before it starts is an empty list",
+    "file": "internal/integrations/gitlabtool/read.go",
+    "old": "ends[0].After(ends[1]) {",
+    "new": "ends[0].After(ends[1]) && false {"
+  },
+  "GLB-9": {
+    "break": "the first list of projects is as short as any other",
+    "file": "internal/integrations/gitlabtool/read.go",
+    "old": "in.otherwise(\"per_page\", 50.0)",
+    "new": "in.otherwise(\"per_page\", 20.0)"
+  },
+  "GLB-10": {
+    "break": "the line to read on with skips one",
+    "file": "internal/integrations/gitlabtool/content.go",
+    "old": "read on with start_line %d\", first, last, len(lines), last+1)",
+    "new": "read on with start_line %d\", first, last, len(lines), last+2)"
+  },
+  "GLB-11": {
+    "break": "a part of a log ends in the middle of a line",
+    "file": "internal/gitlabapi/log.go",
+    "old": "text = text[:bytes.LastIndexByte(text[:size], '\\n')+1]",
+    "new": "text = text[:size]"
+  },
+  "GLB-12": {
+    "break": "a line the runner wrote in two parts stays in two lines",
+    "file": "internal/gitlabapi/log.go",
+    "old": "if m[2] == \"+\" && len(lines) > 0 {",
+    "new": "if m[2] == \"+\" && len(lines) < 0 {"
+  },
+  "GLB-13": {
+    "break": "a file that holds secrets is read",
+    "file": "internal/integrations/gitlabtool/content.go",
+    "old": "if sensitive(in.text(\"file_path\")) {",
+    "new": "if sensitive(in.text(\"file_path\")) && false {"
+  },
+  "GLB-14": {
+    "break": "the page to read next leaves rows out",
+    "file": "internal/integrations/gitlabtool/answer.go",
+    "old": "len(all), page, done/kept+1, kept, again)",
+    "new": "len(all), page, done/kept+2, kept, again)"
+  },
+  "GLB-15": {
+    "break": "a patch that GitLab leaves out looks like an unchanged file",
+    "file": "internal/integrations/gitlabtool/content.go",
+    "old": "if d.TooLarge || d.Collapsed {",
+    "new": "if d.TooLarge && d.Collapsed {"
+  },
+  "GLB-16": {
+    "break": "the projects of the same name are not named",
+    "file": "internal/integrations/gitlabtool/content.go",
+    "old": "if no.Reason != gitlabapi.NoProject || number.MatchString(path) {",
+    "new": "if no.Reason != gitlabapi.NoProject || path != \"\" {"
+  },
+  "GLB-17": {
+    "break": "a missing scope looks like a missing right",
+    "file": "internal/gitlabapi/error.go",
+    "old": "strings.HasPrefix(e.Reason, \"insufficient_scope\")",
+    "new": "strings.HasPrefix(e.Reason, \"no scope\")"
+  },
+  "GLB-18": {
+    "break": "a rate limit of one second ends the read",
+    "file": "internal/gitlabapi/client.go",
+    "old": "failure.Wait > longestWait {",
+    "new": "failure.Wait > 0 {"
+  },
+  "GLB-19": {
+    "break": "what arrived before the connection broke counts as the answer",
+    "file": "internal/gitlabapi/client.go",
+    "old": "body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))\n\tif err != nil {",
+    "new": "body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))\n\tif err != nil && len(body) == 0 {"
+  },
+  "GLB-20": {
+    "break": "a list may be longer than a result",
+    "file": "internal/integrations/gitlabtool/answer.go",
+    "old": "maxRows    = 40_000",
+    "new": "maxRows    = 60_000"
+  },
+  "GLB-21": {
+    "break": "a page may have more rows than GitLab gives",
+    "file": "internal/integrations/gitlabtool/catalog.go",
+    "old": "mostRows      = 100",
+    "new": "mostRows      = 1000"
+  },
+  "GLB-22": {
+    "break": "the program does not know the reads of a GitLab connection",
+    "file": "internal/app/tools.go",
+    "old": "gitlabtool.Integration(httpClient()),",
+    "new": "{Kind: gitlabtool.Kind, Tools: slacktool.Integration(guard).Tools},"
+  },
+  "GLB-23": {
+    "break": "the beginning of a secret stays in front of a cut",
+    "file": "internal/integrations/gitlabtool/answer.go",
+    "old": "same < len(kept) {",
+    "new": "same < 0 {"
+  }
+}

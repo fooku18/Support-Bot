@@ -27,7 +27,10 @@ import (
 	"lumi/internal/tool"
 )
 
-const contextTokens = 60_000
+const (
+	contextTokens = 60_000
+	largerContext = 90_000
+)
 
 type bench struct {
 	*rig.Rig
@@ -62,7 +65,7 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) start() {
-	models, err := llm.NewCatalog(fmt.Sprintf(`[{"key":"m","route":"fake","model":"m","contextTokens":%d}]`, contextTokens), "m",
+	models, err := llm.NewCatalog(fmt.Sprintf(`[{"key":"m","route":"fake","model":"m","contextTokens":%d},{"key":"larger","route":"fake","model":"larger","contextTokens":%d}]`, contextTokens, largerContext), "m",
 		map[string]llm.Provider{"fake": b}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	b.composer = &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: slackapi.NewPeople(b.Clock.Now), Now: b.Clock.Now, Log: b.Log}

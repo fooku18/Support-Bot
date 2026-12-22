@@ -113,6 +113,10 @@ func (s *Slack) messageView(m *Message, metadata bool) reply {
 				files = append(files, reply{"id": f.ID, "mode": "tombstone"})
 				continue
 			}
+			if f.Foreign {
+				files = append(files, reply{"id": f.ID, "mode": "file_access", "file_access": "check_file_info", "created": 0, "timestamp": 0})
+				continue
+			}
 			files = append(files, s.fileView(f))
 		}
 		v["files"] = files

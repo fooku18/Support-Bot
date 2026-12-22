@@ -1,0 +1,86 @@
+{
+  "OPG-1": {
+    "break": "a connection also asks for a host",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "{Name: \"token\", Label: \"API key\", Secret: true}",
+    "new": "{Name: \"host\", Label: \"Host\", Must: \"api.opsgenie.com\"}, {Name: \"token\", Label: \"API key\", Secret: true}"
+  },
+  "OPG-2": {
+    "break": "a refused key passes the check",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "return tool.Refused(\"%s\", err)",
+    "new": "return nil"
+  },
+  "OPG-3": {
+    "break": "requests go to another host",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "Base: \"https://api.opsgenie.com\"",
+    "new": "Base: \"https://api.eu.opsgenie.com\""
+  },
+  "OPG-4": {
+    "break": "the handle of a monitor is not understood",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "`(?i)^@?opsgenie-`",
+    "new": "`^@opsgenie_`"
+  },
+  "OPG-5": {
+    "break": "all matches are listed",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "mostCandidates = 5",
+    "new": "mostCandidates = 50"
+  },
+  "OPG-6": {
+    "break": "routing rules come in the order of the API",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "slices.SortStableFunc(rules, func(a, b rule) int { return cmp.Compare(a.Order, b.Order) })",
+    "new": ""
+  },
+  "OPG-7": {
+    "break": "the team an escalation hands over to is only named",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "for _, t := range next[1:] {\n\t\tout.NotFollowed = append(out.NotFollowed, short(t.Name, longestName))\n\t}",
+    "new": "for _, t := range next {\n\t\tout.NotFollowed = append(out.NotFollowed, short(t.Name, longestName))\n\t}\n\tif len(next) > 0 {\n\t\treturn nil\n\t}"
+  },
+  "OPG-8": {
+    "break": "a time in the past is asked for",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "at.Before(now.Add(-time.Minute))",
+    "new": "at.Before(now.AddDate(-1, 0, 0))"
+  },
+  "OPG-9": {
+    "break": "a schedule of two teams belongs to the last one",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "if owner != nil && owner.ID != its.ID {",
+    "new": "if owner != nil && owner.ID == \"\" {"
+  },
+  "OPG-10": {
+    "break": "a link to any host counts",
+    "file": "internal/integrations/opsgenie/alert.go",
+    "old": "!linkHost.MatchString(u.Host) || ",
+    "new": ""
+  },
+  "OPG-11": {
+    "break": "a note is shown",
+    "file": "internal/integrations/opsgenie/alert.go",
+    "old": "return short(l.Log[:at[0]], longestLog) + \" (note omitted)\"",
+    "new": "return short(l.Log, longestLog)"
+  },
+  "OPG-12": {
+    "break": "the tools do not say that people must not be mentioned",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "name them, never @-mention or page them;",
+    "new": "mention them;"
+  },
+  "OPG-13": {
+    "break": "an answer that is too large is not marked",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "less.Truncated = note",
+    "new": "_ = note"
+  },
+  "OPG-14": {
+    "break": "a step of unknown delay is told as one without delay",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "if amount == nil || !known {\n\t\treturn nil",
+    "new": "if amount == nil || !known {\n\t\treturn new(float64)"
+  }
+}

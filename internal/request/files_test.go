@@ -15,6 +15,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/llm"
 	"lumi/internal/pagereader"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -36,6 +37,25 @@ func TestFilesReachTheModel(t *testing.T) {
 	if !bytes.Equal(blocks[8].Data, picture(9, 9)) {
 		t.Fatal("the picture has changed")
 	}
+}
+
+func TestFileOfAnotherOrganizationIsLoaded(t *testing.T) {
+	spec.Covers(t, "FIL-23")
+	b := newBench(t)
+	foreign := text("log.txt", "a log")
+	foreign.Foreign = true
+	asked := 0
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "files.info" {
+			if asked++; asked == 2 {
+				return &fakeslack.Fault{Error: "access_denied"}
+			}
+		}
+		return nil
+	})
+	_, seen := b.ask("", "go", foreign, foreign)
+	check(t, "files", seen.files(), "log.txt document text/plain")
+	check(t, "left out", seen.skipped(), ": could not be read")
 }
 
 func TestFileIsLoadedOnce(t *testing.T) {
@@ -246,6 +266,39 @@ func TestVideoThatCannotBeDescribed(t *testing.T) {
 			check(t, "left out", seen.skipped(), c.want)
 		})
 	}
+}
+
+func TestFileThatCrashesItsReaderIsLeftOut(t *testing.T) {
+	spec.Covers(t, "FIL-21")
+	b := newBench(t)
+	b.composer.Watch = func(context.Context, []byte, string) (string, error) { panic("index out of range") }
+	_, seen := b.ask("", "go", file("clip.mp4", "video/mp4", []byte("clip")), text("fine", "fine"))
+	check(t, "left out", seen.skipped(), "clip.mp4: could not be read")
+	check(t, "files", seen.files(), "fine document text/plain")
+}
+
+func TestUnusableFilesAreNotDownloadedForEver(t *testing.T) {
+	spec.Covers(t, "FIL-22")
+	b := newBench(t)
+	root := b.say("", "look")
+	for range 25 {
+		b.say(root, "", text("broken", "caf\xe9"))
+	}
+	_, seen := b.ask(root, "go", text("mine", "fine"))
+	check(t, "files", seen.files(), "mine document text/plain")
+	check(t, "left out", seen.skipped(), strings.Repeat("broken: could not be read|", 19)+strings.Repeat("broken: attachment limit for one request reached|", 5)+"broken: attachment limit for one request reached")
+	if n := len(b.Slack.Calls("download")); n != 20 {
+		t.Fatalf("%d downloads", n)
+	}
+}
+
+func TestRoomForFilesFollowsTheModelOfTheChannel(t *testing.T) {
+	spec.Covers(t, "FIL-13")
+	b := newBench(t)
+	b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(c *settings.Choices) { c.Model = "larger" }))
+	_, seen := b.ask("", "go", text("most", strings.Repeat("x", largerContext)), text("more", "x"))
+	check(t, "files", seen.files(), "most document text/plain")
+	check(t, "left out", seen.skipped(), "more: attachment limit for one request reached")
 }
 
 func TestFilesShareTheTokensOfARequest(t *testing.T) {
