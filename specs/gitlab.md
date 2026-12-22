@@ -33,7 +33,7 @@ cloning to [sandbox](sandbox.md).
 ## Failures
 - **GLB-16** GitLab answers "not found" also for what the token may not see, and the model reads both possibilities. When a project path is not found, it also reads which projects of that name the token can reach.
 - **GLB-17** A refused token, a missing scope, a forbidden or rejected read and a problem of GitLab are told apart, with the reason GitLab gives and what to do.
-- **GLB-18** When GitLab asks to slow down, the bot waits as long as GitLab says and tries once more, if that is at most 20 seconds. Otherwise the model reads how long it would take.
+- **GLB-18** When GitLab asks to slow down, the bot waits and tries again (SVC-3). If that takes too long (SVC-5) or does not help, the model reads how long it would have to wait.
 - **GLB-19** An answer that breaks off, is not JSON, has another shape or does not name what it holds is a failure, also when GitLab, or a proxy in front of it, calls it a success. So is a web page in place of a log, and an answer of more than 16 MB. It never looks like an empty or a shorter result.
 
 ## Limits

@@ -13,29 +13,30 @@ import (
 const readOnly = " Read-only Optimizely Feature Experimentation API, live data. It cannot bucket a user ID (say which variation a given user gets)."
 
 func Integration(web *http.Client) tool.Integration {
-	remembered := &memory{}
-	open := func(credential settings.Credential) client {
-		return client{&rest.Client{HTTP: web, Service: "Optimizely", Base: "https://api.optimizely.com", Auth: http.Header{"Authorization": {"Bearer " + credential["token"]}}}}
+	var kept tool.Kept[*memory]
+	open := func(c settings.Connection, credential settings.Credential) desk {
+		api := &rest.Client{HTTP: web, Service: "Optimizely", Base: "https://api.optimizely.com", Auth: http.Header{"Authorization": {"Bearer " + credential["token"]}}}
+		return desk{client{api}, kept.For(c, func() *memory { return &memory{} })}
 	}
 	return tool.Integration{
 		Kind: settings.Kind{Name: "optimizely", Title: "Optimizely", Fields: []settings.Field{{Name: "token", Label: "Personal access token", Secret: true}}},
 		Tools: func(_ context.Context, c settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
-			d := desk{open(credential), func(ctx context.Context) ([]project, error) { return remembered.of(ctx, c, open(credential)) }}
-			return d.tools(note(remembered.last(c))), nil
+			d := open(c, credential)
+			return d.tools(note(d.held())), nil
 		},
 		Probe: func(ctx context.Context, c settings.Connection, credential settings.Credential) error {
-			return remembered.check(ctx, c, open(credential))
+			return open(c, credential).probe(ctx)
 		},
 	}
 }
 
 type desk struct {
 	client
-	known func(ctx context.Context) ([]project, error)
+	*memory
 }
 
 func (d desk) project(ctx context.Context, given string) (project, error) {
-	projects, err := d.known(ctx)
+	projects, err := d.own(ctx)
 	if err != nil {
 		return project{}, err
 	}

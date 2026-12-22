@@ -20,7 +20,7 @@
   "OPT-4": {
     "break": "the descriptions do not name the projects",
     "file": "internal/integrations/optimizely/integration.go",
-    "old": "return d.tools(note(remembered.last(c))), nil",
+    "old": "return d.tools(note(d.held())), nil",
     "new": "return d.tools(note(nil)), nil"
   },
   "OPT-5": {

@@ -49,6 +49,10 @@ func (e *Error) meaning() string {
 	return "%s has a problem of its own; try again later"
 }
 
+type Unclear struct{ says string }
+
+func (u *Unclear) Error() string { return u.says }
+
 func Status(err error) int {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Status
@@ -56,14 +60,13 @@ func Status(err error) int {
 	return 0
 }
 
-func (c *Client) failure(res *http.Response, answer []byte) *Error {
-	return &Error{Service: c.Service, Status: res.StatusCode, Says: saying(answer), Wait: pause(res.Header)}
-}
-
 func saying(answer []byte) string {
 	var body map[string]any
 	if json.Unmarshal(answer, &body) != nil {
 		return ""
+	}
+	if code, why := words(body["error"]), words(body["error_description"]); code != "" && why != "" {
+		body["error_description"] = code + ": " + why
 	}
 	for _, name := range []string{"message", "error_description", "errorMessages", "error", "errors", "detail", "title"} {
 		if said := Short(words(body[name]), longestSaying); said != "" {

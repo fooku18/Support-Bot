@@ -32,6 +32,7 @@ type document struct {
 	root           any
 	encrypted      bool
 	unpacked, work int
+	now            func() time.Time
 	until          time.Time
 	seen           map[ref]bool
 	count, most    int
@@ -39,13 +40,15 @@ type document struct {
 
 var oneAtATime sync.Mutex
 
-func Pages(data []byte, most int) (int, error) {
+func Pages(data []byte, most int) (int, error) { return pages(data, most, time.Now) }
+
+func pages(data []byte, most int, now func() time.Time) (int, error) {
 	if !bytes.HasPrefix(data, []byte("%PDF-")) {
 		return 0, ErrUnreadable
 	}
 	oneAtATime.Lock()
 	defer oneAtATime.Unlock()
-	d := &document{objects: map[int]place{}, seen: map[ref]bool{}, most: most, work: readsPerByte*len(data) + 1<<20, until: time.Now().Add(longest)}
+	d := &document{objects: map[int]place{}, seen: map[ref]bool{}, most: most, work: readsPerByte*len(data) + 1<<20, now: now, until: now().Add(longest)}
 	if err := d.index(data); err != nil {
 		return 0, ErrUnreadable
 	}
@@ -62,7 +65,7 @@ func Pages(data []byte, most int) (int, error) {
 func (d *document) parse(p place) (any, int, error) {
 	in := &parser{src: p.src, pos: p.at}
 	v, err := in.value(0)
-	if d.work -= in.pos - p.at + 1; d.work < 0 || len(d.objects) > mostObjects || time.Now().After(d.until) {
+	if d.work -= in.pos - p.at + 1; d.work < 0 || len(d.objects) > mostObjects || d.now().After(d.until) {
 		return nil, in.pos, errWork
 	}
 	return v, in.pos, err

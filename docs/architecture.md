@@ -22,6 +22,10 @@ flowchart LR
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
+This is the whole of it. What belongs to a capability that
+[specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
+`serve` and `migrate`, and no package `ui` or `coding`.
+
 ## Packages
 
 `internal/` in layers. A package may import only lower layers; `cmd/check`
@@ -37,7 +41,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP; `settings` and `usage` stand above the others |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
@@ -83,8 +87,9 @@ run that pauses for a person counts as ended until it goes on.
 
 **Tools of a run.** `tool.Toolbox` knows the kinds of connections. Before every
 model step and every call it reads the connections assigned to the channel and
-asks their integrations for tools; nothing is cached, so a change in the settings
-counts at once. `run_connections` keeps the connection a run first used for each
+asks their integrations for tools; no setting is cached, so a change counts at
+once. What an integration remembers of its service is in `tool.Kept`, which
+forgets it when the connection changes. `run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may
 not have. The model then sees a list of names and loads the tools it needs with
@@ -109,12 +114,12 @@ A stored message changes only through `run.Rewrite`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
 
-**GitLab.** `gitlabapi` only reads: its one way to GitLab sends `GET` to the
-API of the connection's host, whatever the caller passes. The tools of an answer
-are in `integrations/gitlabtool`, whose `Client` opens a connection for other
-packages too. What changes something in GitLab gets a package of its own,
-`gitlabapi/write`, that `boundaries.json` opens only to those who may, as with
-Slack.
+**GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
+It only reads: every request it makes is a `GET`, whatever the caller passes.
+The tools of an answer are in `integrations/gitlabtool`, whose `Client` opens a
+connection for other packages too. What changes something in GitLab gets a
+package of its own, `gitlabapi/write`, that `boundaries.json` opens only to those
+who may, as with Slack.
 
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished
@@ -283,9 +288,9 @@ server: 64 MiB, 15 seconds, no file, network or environment access. A script can
 only call the read tools of its run. `tool.Reads` is its way to them: it looks up
 the assigned tools again for each call and goes through the dispatcher.
 
-`codemode` first starts the program itself again, without its environment and
-only for this script and with a limit on its memory, to remove the types with esbuild ([D14](decisions.md#d14-types-are-removed-in-a-process-of-its-own)).
-Then it starts a fresh interpreter in one of four reserved blocks of memory.
+`codemode` first starts the program itself again, only for this script, without
+its environment and with a limit on its memory, to remove the types with esbuild
+([D14](decisions.md#d14-types-are-removed-in-a-process-of-its-own)). Then it starts a fresh interpreter in one of four reserved blocks of memory.
 `guest.go` is the JavaScript that runs around the script. It writes calls, log
 lines and the result as lines of JSON to its standard output and reads answers
 from its standard input; `bridge.go` is the other end and trusts nothing it
