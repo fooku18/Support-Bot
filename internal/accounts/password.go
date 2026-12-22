@@ -23,6 +23,7 @@ import (
 
 const (
 	ShortestPassword = 12
+	RefusalTakes     = 300 * time.Millisecond
 
 	checksAtOnce  = 4
 	mostFailures  = 5
@@ -94,7 +95,19 @@ func (s *Store) attempt(name string) (last bool, succeeded func(), err error) {
 	}, nil
 }
 
-func (s *Store) check(ctx context.Context, name, password string) (hash string, err error) {
+func (s *Store) check(ctx context.Context, name, password string) (string, error) {
+	soonest := time.After(RefusalTakes)
+	hash, err := s.compare(ctx, name, password)
+	if errors.Is(err, ErrWrong) {
+		select {
+		case <-soonest:
+		case <-ctx.Done():
+		}
+	}
+	return hash, err
+}
+
+func (s *Store) compare(ctx context.Context, name, password string) (hash string, err error) {
 	select {
 	case s.checks <- struct{}{}:
 		defer func() { <-s.checks }()

@@ -7,7 +7,7 @@ show.
 
 ## Signing in
 - **UIX-1** Without an account nobody sees or changes anything: a page leads to the sign-in page and from there back to itself, every other request is refused. The UI is on when `ADMIN_PUBLIC_URL` names its public HTTPS address.
-- **UIX-2** A password account signs in with its name and password. An unknown name, a disabled account and a wrong password get the same answer after the same work.
+- **UIX-2** A password account signs in with its name and password. An unknown name, a disabled account and a wrong password get the same answer, never sooner than after 0.3 seconds, so that neither its words nor its time tell which names exist.
 - **UIX-3** With the four `ADMIN_OIDC_*` settings people sign in with single sign-on. The first sign-in of a verified e-mail address from an allowed domain creates a member account.
 - **UIX-4** Single sign-on is refused, with the reason in the log only, for an address that is not verified or of another domain, for a Google account that is not managed by an allowed domain, and for an answer that this browser did not ask for.
 - **UIX-5** `ADMIN_PASSWORD_LOGIN=false` leaves single sign-on as the only way in. Turning a way in off, or removing a domain, ends the sessions that used it with their next request.
@@ -22,7 +22,7 @@ show.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
 
 ## Workspaces
-- **UIX-13** **Add to Slack** leads an administrator to Slack and pairs the workspace on return, with the installer or the administrator in the record. The link works once, in any browser, so a colleague who may install apps can use it. It is offered when `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` are set.
+- **UIX-13** **Add to Slack** leads an administrator to Slack and pairs the workspace on return, with the installer or the administrator in the record. The link works once, in any browser, so a colleague who may install apps can use it; whoever gets it can add a workspace of their own, which the page says. It is offered when `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` are set.
 - **UIX-14** A canceled or refused installation, one for a whole organization and one whose token does not belong to the workspace and the bot Slack names store nothing, and the page says why.
 - **UIX-15** The channels of a workspace are the ones the bot is in and the ones with settings, the answering ones first. Each shows what it changes from the defaults, or that it is off, waits for an administrator or lost the bot.
 - **UIX-16** When Slack does not list the channels, the page shows the last list with its age, or the channels with settings, and says so.
@@ -35,6 +35,7 @@ show.
 - **UIX-21** Each kind with a connection is one choice. A save writes only the tools the person changed, so one that somebody assigned meanwhile stays, and so does one whose connection is off.
 - **UIX-22** A stored model that the deployment no longer offers is shown as such and stays until somebody chooses another.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
+- **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find.
 
 ## Connections
 - **UIX-24** The form of a connection is drawn from what its integration describes, with what each field must be. A stored credential is never shown, only that there is one.
