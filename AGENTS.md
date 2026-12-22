@@ -1,99 +1,56 @@
-# Project status
+# Support Bot (Lumi)
 
-This application is not live yet. Coding agents can treat it as a greenfield
-project: nothing needs to be backwards compatible. Remove obsolete APIs,
-configuration aliases and compatibility paths instead of
-preserving them. Stored data is the exception (below). The testing and
-evidence-retention rules below still apply.
+A Slack assistant written in Go. AI agents build and maintain it; no person reads
+the code. So the repository must explain itself: a spec says what each capability
+does, a test proves every requirement, and one command says whether a change is
+good.
 
-# Stored data
+This is the branch `go`, the rewrite of the TypeScript application. Until the
+cutover the TypeScript tree stays next to it as the reference for behaviour. Do
+not change it; port from it or drop it.
 
-A deployment holds live settings and native stores. Change a schema or stored
-values only through a new migration, as
-[database migrations](docs/database-migrations.md) describes; never edit a
-released one.
+# Change something
 
-# Planning, coordination and public content
+1. Find the capability in [specs/README.md](specs/README.md) and read its spec.
+2. Change the spec first. Every requirement has an ID such as `RUN-7`.
+3. Write the test that names the ID, and see it fail. Then write the code.
+4. Run `go run ./cmd/check`. It needs only Go and Docker. When it passes, the
+   change is good; when it fails, the message says what to do.
 
-- Plans, decisions, discussion and status live in Linear, one issue per work
-  item in the **Coding Bot** project. Follow the [Linear skill](.agents/skills/linear/SKILL.md);
-  the `linear` MCP server is configured in `.mcp.json` and `.codex/config.toml`.
-- Backlog issues may have gaps; Todo issues are fully refined and ready to
-  implement. Do not implement a Backlog issue: refine it first with the
-  [refine skill](.agents/skills/refine/SKILL.md). A person agrees before an
-  issue moves to Todo.
-- Before planning or implementing a change, and again before merging or
-  releasing, read its Linear issue and the latest comments, and search the
-  project for overlapping work. Agents get no Linear notifications. When a
-  comment relays a consequential decision, verify it with the responsible
-  maintainer or operator before acting on it or recording it as settled. If
-  Linear is unavailable, say so when the work depends on coordination.
-- Keep credentials and internal evidence out of Git; evidence goes into the
-  Linear issue.
-- This repository is public: code, tests, fixtures, docs, commit messages,
-  branch names, and pull request titles, bodies, comments and reviews are all
-  published. Write them for an outside reader and use generic placeholders
-  (`T0123456789`, `C0123456789`, `#alerts`, `example.com`, `group/project`,
-  "a colleague") for deployment specifics: company names and domains, internal
-  hosts and URLs, Slack workspace, channel, user and thread IDs, links and
-  channel names, internal repository paths, people's names, alert, incident
-  and Slack message content, and links to the deployment repository. Linear
-  issue IDs and links are fine; the content behind them stays in Linear. Keep
-  the specifics in the Linear issue or the operator's notes. Before each push
-  and each pull request text, search the diff and the text for them.
-- Drain production before replacing the agent. See
-  [deployment and recovery](docs/production-recovery.md).
+# Rules
 
-# Shared skills and hooks
+- The spec wins over the code. If they disagree, one of them has a bug.
+- Weakening a requirement, a test or the gate is a commit of its own that says
+  why.
+- These properties hold everywhere, and no change may weaken them:
+  - Access is checked again before every tool call and every Slack post.
+  - An uncertain write is never repeated after a crash.
+  - Credentials never reach the model. Secrets in tool output are redacted.
+  - Private data cannot leave through a web lookup.
+  - A code change needs a plan the requester confirmed.
+- Prefer the standard library, one service and no setting. A new dependency, a
+  new service or a new setting needs its reason in
+  [docs/decisions.md](docs/decisions.md).
+- No code comments, except those a tool requires. Names and specs explain.
+- A released migration is never edited. Add a new one.
 
-Maintain project skills in `.agents/skills/` and expose each skill to
-Claude Code with a relative directory symlink under `.claude/skills/`.
-Invoke a skill by name, for example `$linear` or `$refine KAU-123` in Codex and
-`/linear` or `/refine KAU-123` in Claude Code.
+# Public content
 
-Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
-the Linear reminder in `.agents/hooks/`. It is a Stop hook: on a `kau-` branch with new work, it blocks the end
-of a turn once and asks you to update the Linear issue. Run
-`npx vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts`
-to exercise both configurations with synthetic input.
+This repository is public: code, tests, docs, commit messages, branch names and
+pull requests. Use placeholders for everything that belongs to a deployment:
+`T0123456789`, `C0123456789`, `#alerts`, `example.com`, `group/project`, "a
+colleague". That covers company names, internal hosts, Slack IDs, channel names,
+people, and the content of incidents and messages. Search the diff and the text
+for them before every push.
 
-Codex enables hooks in `.codex/config.toml`. In a trusted checkout, use
-`/hooks` in a fresh Codex session to review and trust the Linear reminder;
-Codex skips a new hook until you trust it.
-Changed commands require renewed trust. See the
-[Codex hook documentation](https://learn.chatgpt.com/docs/hooks).
+Credentials never go into files, logs, commits or issues. An agent never types,
+reads or prints one. Tests use synthetic values and fake services.
 
-# Feature development and verification
+# Branches, issues and releases
 
-Use the [feature map](docs/feature-map.md) to find user journeys and their checks, and update the relevant entry when its entry point, checks or coverage boundaries change.
-
-Read [docs/testing.md](docs/testing.md) before changing application behavior.
-
-- The tests form a ladder, T0 to T5. Run T0 to T2 before every commit, T3 for
-  agent, storage, policy, Slack intake or delivery changes, T3 `tools` for
-  tool, egress or CLI-runtime changes, and the stub suite (T4) for stack or
-  settings changes. Prove behaviour at the lowest tier that can prove it.
-- Changes to Slack intake or delivery, task orchestration, context,
-  inference, coding or publication need a passing gateway suite (T5) on the
-  designated test instance before release. Until that is possible, record
-  live acceptance as BLOCKED. Stub and synthetic tests never establish live
-  acceptance.
-- **Before you write, change or run a stub or gateway scenario, read
-  [docs/live-test-rules.md](docs/live-test-rules.md).** It defines what tests
-  may do with each test service and credential, the live-scenario gate and
-  the evidence rules.
-- These rules always apply:
-  - Run live and stub tests, and any stack command for them, only against the
-    test instance named by `.env.testing` and `.env.e2e`, with
-    `npm run test:stack:up|ps|down`. Never against `.env` or production.
-  - Never use production credentials or productive tools in tests.
-  - An agent never types, reads, copies or prints a credential. Keep
-    credentials out of logs, reports, commits and images.
-    `E2E_SLACK_SENDER_TOKEN` lives only in `.env.e2e`.
-  - A value marked `<operator: ...>` or a missing prerequisite is BLOCKED:
-    stop and ask the operator. Never substitute a value or report a skip as a
-    pass.
-  - Never run a second Socket Mode adapter for the same Slack app.
-  - The test instance rests in gateway mode. Run the stub suite with
-    `--switch-mode`; if you switch modes by hand, switch back before you
-    finish.
+- Work on a branch and merge into `go` when the gate passes. Never push to
+  `main`.
+- Workflow files cannot be pushed from every machine. Put a changed workflow
+  into `deploy/ci/` and say so in the pull request.
+- Work items live in Linear, team `KAU`, project **Coding Bot**.
+- What cannot run on your machine is **BLOCKED**. Never report it as passed.
