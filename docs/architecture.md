@@ -38,7 +38,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
 | 1 | `db`, `settings`, `usage`, `slackapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, the models and the page reader |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, ... | helpers without state |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 

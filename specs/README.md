@@ -47,6 +47,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | FIL | [files](files.md) | attachments for the model | done |
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | done |
+| SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
 | SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | data done; accounts, UI and API todo |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
 | REP | [replies](replies.md) | messages without a mention | todo |
