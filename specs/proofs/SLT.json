@@ -44,7 +44,7 @@
   "SLT-8": {
     "break": "the token is stored with the event",
     "file": "internal/bot/bot.go",
-    "old": "delete(event, actionToken)",
+    "old": "delete(v, actionToken)",
     "new": "_ = actionToken"
   },
   "SLT-9": {

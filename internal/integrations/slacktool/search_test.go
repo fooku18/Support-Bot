@@ -13,6 +13,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/integrations/slacktool"
+	"lumi/internal/run"
 	"lumi/internal/slackapi"
 	"lumi/internal/spec"
 )
@@ -146,6 +147,18 @@ func TestARefusedSearch(t *testing.T) {
 	}
 }
 
+func TestAnOlderMentionThatComesLate(t *testing.T) {
+	spec.Covers(t, "SLT-8")
+	b := newBench(t)
+	older := b.subject()
+	older.Source = "1700000000.000100"
+	b.searches.Keep(b.subject(), b.Slack.Action(rig.Requester))
+	b.searches.Keep(older, "refused")
+	if result := b.Call(slacktool.Search, `{"query":"x"}`); result.Error {
+		t.Errorf("the token of an older mention replaces the newest: %s", result.Text)
+	}
+}
+
 func TestATokenBelongsToOnePersonInOneThread(t *testing.T) {
 	spec.Covers(t, "SLT-8")
 	h := house.New(t)
@@ -159,6 +172,10 @@ func TestATokenBelongsToOnePersonInOneThread(t *testing.T) {
 	root := h.Mention(rig.Requester, "", "hello")
 	rig.Eventually(t, "the stored event", func() bool {
 		return h.Count("select count(*) from slack_events where payload::text like '%hello%'") > 0
+	})
+	h.Slack.Click(rig.Requester, rig.Channel, root, fakeslack.Button{ActionID: run.RetryAction, Value: "none"})
+	rig.Eventually(t, "the stored click", func() bool {
+		return h.Count("select count(*) from slack_events where payload::text like '%resume_stopped_request%'") > 0
 	})
 	if n := h.Count("select count(*) from slack_events where payload::text like '%action_token%' or payload::text like '%e2e-action%'"); n != 0 {
 		t.Error("the token is in the database")

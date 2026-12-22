@@ -16,8 +16,9 @@ type Actions struct {
 }
 
 type action struct {
-	token string
-	since time.Time
+	token  string
+	source string
+	since  time.Time
 }
 
 func NewActions(now func() time.Time) *Actions {
@@ -37,7 +38,9 @@ func (a *Actions) Keep(s access.Subject, token string) {
 			delete(a.kept, by)
 		}
 	}
-	a.kept[owner(s)] = action{token, a.now()}
+	if s.Source >= a.kept[owner(s)].source {
+		a.kept[owner(s)] = action{token, s.Source, a.now()}
+	}
 }
 
 func (a *Actions) Allow(s access.Subject) bool {

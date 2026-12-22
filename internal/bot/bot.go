@@ -91,9 +91,8 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 			return err
 		}
 	}
-	payload, err = b.withoutToken(d, payload)
-	if err != nil {
-		return err
+	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
+		b.MaySearch(s, d.Event.ActionToken)
 	}
 	return b.store(ctx, strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), lane, payload)
 }
@@ -102,26 +101,32 @@ const actionToken = "action_token"
 
 var tokenShape = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
-func (b *Bot) withoutToken(d delivery, payload []byte) ([]byte, error) {
+func withoutTokens(payload []byte) ([]byte, error) {
 	if !bytes.Contains(payload, []byte(actionToken)) {
 		return payload, nil
 	}
-	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
-		b.MaySearch(d.subject(), d.Event.ActionToken)
-	}
-	var all, event map[string]json.RawMessage
-	err := json.Unmarshal(payload, &all)
-	if err == nil {
-		err = json.Unmarshal(all["event"], &event)
-	}
-	if err != nil {
+	var all any
+	from := json.NewDecoder(bytes.NewReader(payload))
+	from.UseNumber()
+	if err := from.Decode(&all); err != nil {
 		return nil, err
 	}
-	delete(event, actionToken)
-	if all["event"], err = json.Marshal(event); err != nil {
-		return nil, err
-	}
+	dropTokens(all)
 	return json.Marshal(all)
+}
+
+func dropTokens(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		delete(v, actionToken)
+		for _, inner := range v {
+			dropTokens(inner)
+		}
+	case []any:
+		for _, inner := range v {
+			dropTokens(inner)
+		}
+	}
 }
 
 func (b *Bot) takesPart(ctx context.Context, s access.Subject, lane string) (known bool, err error) {
@@ -131,6 +136,10 @@ func (b *Bot) takesPart(ctx context.Context, s access.Subject, lane string) (kno
 }
 
 func (b *Bot) store(ctx context.Context, id, lane string, payload []byte) error {
+	payload, err := withoutTokens(payload)
+	if err != nil {
+		return err
+	}
 	if _, err := b.DB.Exec(ctx, "insert into slack_events (id, lane, payload) values ($1, $2, $3) on conflict do nothing", id, lane, payload); err != nil {
 		return err
 	}
