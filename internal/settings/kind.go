@@ -158,7 +158,7 @@ func (k Kind) mergeCredential(was, given Credential) (Credential, error) {
 			continue
 		}
 		value := strings.TrimSpace(given[f.Name])
-		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1 || !f.fits(value)) {
+		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1 || control.MatchString(value) || !f.fits(value)) {
 			return nil, f.wrong()
 		}
 		if value == "" {

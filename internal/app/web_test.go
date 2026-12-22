@@ -36,6 +36,8 @@ func TestTheSettingsOfThePages(t *testing.T) {
 		{map[string]string{"ADMIN_PUBLIC_URL": "http://lumi.example.com"}, "ADMIN_PUBLIC_URL must be"},
 		{map[string]string{"ADMIN_PUBLIC_URL": "https://lumi.example.com/settings"}, "ADMIN_PUBLIC_URL must be"},
 		{with(nil, "ADMIN_OIDC_EMAIL_DOMAINS"), "ADMIN_OIDC_EMAIL_DOMAINS belong together"},
+		{with(map[string]string{"ADMIN_OIDC_EMAIL_DOMAINS": "example.com, @example.org"}), "ADMIN_OIDC_EMAIL_DOMAINS must be domains"},
+		{with(map[string]string{"ADMIN_OIDC_EMAIL_DOMAINS": ","}), "ADMIN_OIDC_EMAIL_DOMAINS must be domains"},
 		{with(map[string]string{"ADMIN_OIDC_ISSUER": "http://login.example.com"}), "ADMIN_OIDC_ISSUER must be"},
 		{map[string]string{"ADMIN_PASSWORD_LOGIN": "false"}, "leaves no way to sign in"},
 		{map[string]string{"ADMIN_PASSWORD_LOGIN": "no"}, "must be true or false"},
