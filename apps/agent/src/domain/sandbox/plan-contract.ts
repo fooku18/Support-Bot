@@ -23,12 +23,19 @@ export interface PlanChange {
   noSymbolsBecause?: string;
 }
 
+export interface PlannedCheck {
+  cwd: string;
+  command: string;
+  /** Only CI can run it: the sandbox lacks what it needs. */
+  ciOnly?: boolean;
+}
+
 export interface PlanContract {
   goal: string;
   deliverable?: 'merge_request' | 'sandbox_only';
   acceptance: AcceptanceCase;
   changes: PlanChange[];
-  checks: Array<{ cwd: string; command: string }>;
+  checks: PlannedCheck[];
   outOfScope?: string[];
   assumptions: string[];
   notes?: string;
@@ -81,15 +88,21 @@ export function normalizePlan(plan: PlanContract): PlanContract {
         callers: symbol.callers.map((caller) => ({ ...caller, path: workspacePath(caller.path) })),
       })),
     })),
-    checks: plan.checks.map((check) => ({ ...check, cwd: workspacePath(check.cwd) })),
+    // Without `ciOnly: false`, so a plan that spells it out hashes like one that doesn't.
+    checks: plan.checks.map(({ cwd, command, ciOnly }) => ({
+      cwd: workspacePath(cwd),
+      command,
+      ...(ciOnly ? { ciOnly } : {}),
+    })),
   };
 }
 
 const checkoutOf = (file: string) => file.split('/')[0] ?? '';
 const code = (value: string) => `\`${value.replace(/`/g, "'").replace(/[\r\n]+/g, ' ')}\``;
 const bullets = (items: string[], mark = '-') => items.map((item) => `${mark} ${item}`).join('\n');
-const checkLine = (check: { cwd: string; command: string }) =>
-  `${code(check.command)} in ${code(check.cwd)}`;
+const checkLine = (check: PlannedCheck) => `${code(check.command)} in ${code(check.cwd)}`;
+const sandboxChecks = (plan: PlanContract) => plan.checks.filter((check) => !check.ciOnly);
+const ciOnlyChecks = (plan: PlanContract) => plan.checks.filter((check) => check.ciOnly);
 
 const changedCallers = (plan: PlanContract) => [
   ...new Set(
@@ -158,6 +171,15 @@ export async function checkPlan(
   const files = new Set(plan.changes.map((change) => change.file));
   for (const file of files) inCheckout(file, 'change');
   for (const check of plan.checks) inCheckout(check.cwd, 'check cwd', false);
+  // publish needs a check that passed on each checkout it publishes.
+  if (plan.deliverable !== 'sandbox_only')
+    for (const slug of new Set(plannedFiles(plan).map(checkoutOf))) {
+      const checks = plan.checks.filter((check) => checkoutOf(check.cwd) === slug);
+      if (checks.length > 0 && checks.every((check) => check.ciOnly))
+        problems.push(
+          `every check of ${code(slug)} is ciOnly, and publish needs one that passed: add one that runs before publication, such as its CI job with ci_job or a smaller check in the sandbox.`,
+        );
+    }
 
   for (const change of plan.changes) {
     if (change.symbols.length === 0 && !change.noSymbolsBecause)
@@ -228,6 +250,12 @@ function deliverableLabel(plan: PlanContract): string {
   return plan.deliverable === 'sandbox_only' ? 'Sandbox only' : 'Merge request per repository';
 }
 
+const goalLine = (plan: PlanContract) => `*Goal:* ${plan.goal}`;
+
+/** The plan as posted again when neither it nor its gaps changed since it was last shown. */
+export const renderUnchangedPlan = (plan: PlanContract) =>
+  `${goalLine(plan)}\n\nThe plan is unchanged.`;
+
 export function renderPlanForSlack(
   plan: PlanContract,
   searches: SymbolSearch[],
@@ -235,7 +263,23 @@ export function renderPlanForSlack(
   /** The thread's checkouts: each planned repository's merge request target is shown. */
   checkouts?: CheckoutRecord[],
 ): string {
-  const lines = [`*Goal:* ${plan.goal}`, `*Deliverable:* ${deliverableLabel(plan)}`];
+  const lines = [goalLine(plan), '*Changes*'];
+  const areas = new Map<string, Set<string>>();
+  for (const change of plan.changes) {
+    const area = areaOf(change.file);
+    areas.set(area, (areas.get(area) ?? new Set()).add(change.what));
+  }
+  for (const [area, whats] of areas) lines.push(`• ${code(area)}: ${sentence([...whats])}`);
+  if (plan.assumptions.length > 0)
+    lines.push(`*Defaults I chose (reply to change one):* ${sentence(plan.assumptions)}`);
+  if (plan.outOfScope?.length) lines.push(`*Not in scope:* ${sentence(plan.outOfScope)}`);
+  lines.push(describeAcceptanceCase(plan.acceptance));
+  for (const [title, checks] of [
+    ['Checks in the sandbox', sandboxChecks(plan)],
+    ['Checks in CI only', ciOnlyChecks(plan)],
+  ] as const)
+    if (checks.length > 0) lines.push(`*${title}:* ${sentence(checks.map(checkLine))}`);
+  lines.push(`*Deliverable:* ${deliverableLabel(plan)}`);
   if (checkouts !== undefined && plan.deliverable !== 'sandbox_only') {
     const planned = new Set(plannedFiles(plan).map(checkoutOf));
     const targets = checkouts
@@ -243,18 +287,6 @@ export function renderPlanForSlack(
       .map((record) => `${code(record.slug)}: MR into ${code(record.baseBranch)}`);
     if (targets.length > 0) lines.push(`*Targets:* ${sentence(targets)}`);
   }
-  lines.push('*Changes*');
-  const areas = new Map<string, Set<string>>();
-  for (const change of plan.changes) {
-    const area = areaOf(change.file);
-    areas.set(area, (areas.get(area) ?? new Set()).add(change.what));
-  }
-  for (const [area, whats] of areas) lines.push(`• ${code(area)}: ${sentence([...whats])}`);
-  lines.push(describeAcceptanceCase(plan.acceptance));
-  if (plan.checks.length > 0) lines.push(`*Checks:* ${sentence(plan.checks.map(checkLine))}`);
-  if (plan.outOfScope?.length) lines.push(`*Not in scope:* ${sentence(plan.outOfScope)}`);
-  if (plan.assumptions.length > 0)
-    lines.push(`*Defaults I chose (reply to change one):* ${sentence(plan.assumptions)}`);
   const checked = searches.filter((search) => search.matches <= MAX_LISTED_CALLERS);
   const broad = searches.filter((search) => search.matches > MAX_LISTED_CALLERS);
   const files = new Set(checked.flatMap((search) => search.listed));
@@ -276,6 +308,14 @@ export function renderPlanForSlack(
       `*Not checked:* ${unchecked.length} caller ${unchecked.length === 1 ? 'gap' : 'gaps'}; the implementer gets the list.`,
     );
   return lines.join('\n');
+}
+
+/** What the run that carries out the plan is told about its CI-only checks; empty without any. */
+export function renderCiOnlyChecks(plan: PlanContract): string {
+  const checks = ciOnlyChecks(plan);
+  return checks.length > 0
+    ? `## Checks in CI only\n\nThe sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n${bullets(checks.map(checkLine))}`
+    : '';
 }
 
 const table = (cell: string) => cell.replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -337,7 +377,9 @@ export function renderPlanForImplementer(
   const list = (title: string, items: string[] = []) => {
     if (items.length > 0) parts.push(`## ${title}\n\n${bullets(items)}`);
   };
-  list('Checks', plan.checks.map(checkLine));
+  list('Checks', sandboxChecks(plan).map(checkLine));
+  const ciOnly = renderCiOnlyChecks(plan);
+  if (ciOnly) parts.push(ciOnly);
   list('Not in scope', plan.outOfScope);
   list('Defaults chosen', plan.assumptions);
   if (plan.notes) parts.push(`## Notes\n\n${plan.notes}`);

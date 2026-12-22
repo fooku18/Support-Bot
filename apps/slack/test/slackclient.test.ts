@@ -19,6 +19,7 @@ import {
   fetchRepliesPage,
   type SlackDeps,
 } from '../src/slackclient.js';
+import { SLACK_MARKDOWN_CHARS } from '../../agent/src/domain/delivery/long-answer.js';
 import { flattenOwnAnswer } from '../../agent/src/contracts/slack-message-content.js';
 
 describe('Slack reply payload', () => {
@@ -184,6 +185,32 @@ describe('answer footer', () => {
       },
     ]);
     expect(flattenOwnAnswer({ text: args.text, blocks: args.blocks })).toBe('Which market?');
+  });
+
+  it('posts a question as long as Slack takes in one block, uncut and with its buttons', async () => {
+    const post = vi.fn(async () => ({ ok: true, message: { ts: '1.000004' } }));
+    const webClient = { chat: { postMessage: post } } as unknown as WebClient;
+    const line = '*Checks in CI only:* `a | b` & <x> in `group__app`; more.\n';
+    const text = line.repeat(Math.floor(SLACK_MARKDOWN_CHARS / line.length)).trimEnd();
+    await postMessage(
+      { webClient, botUserId: 'UBOT' },
+      {
+        channel: 'CTEST',
+        thread_ts: '1.000004',
+        text,
+        choices: {
+          runId: '0a1b2c3d-0000-4000-8000-000000000001',
+          toolCallId: 'call-1',
+          options: ['Confirm plan', 'Change it'],
+        },
+        delivery: { operationId: 'out-1-question', revision: 1, answer: true },
+      },
+    );
+    const args = (post.mock.calls[0] as unknown as [{ blocks: unknown[] }])[0];
+    expect(args.blocks).toEqual([
+      { type: 'markdown', text },
+      expect.objectContaining({ type: 'actions', block_id: 'call-1' }),
+    ]);
   });
 
   it('puts the feedback buttons under a final answer, outside text and context', async () => {

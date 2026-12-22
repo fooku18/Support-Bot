@@ -111,7 +111,12 @@ export function validateCodingPlan(plan: unknown): PlanContract | null {
 
   if (!Array.isArray(plan.checks)) return null;
   for (const check of plan.checks) {
-    if (!isRecord(check) || !isNonEmptyString(check.cwd) || !isNonEmptyString(check.command))
+    if (
+      !isRecord(check) ||
+      !isNonEmptyString(check.cwd) ||
+      !isNonEmptyString(check.command) ||
+      (check.ciOnly !== undefined && typeof check.ciOnly !== 'boolean')
+    )
       return null;
   }
   if (!isStringArray(plan.assumptions, true)) return null;

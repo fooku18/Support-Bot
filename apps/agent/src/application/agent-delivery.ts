@@ -137,12 +137,18 @@ function interruptionNotice(
 }
 
 /** The cards that show exactly what the requester approves with a button. */
-const APPROVAL_CARDS: readonly unknown[] = ['slack_cross_post', 'mcp_call', 'confirm_review'];
+const APPROVAL_CARDS: readonly unknown[] = [
+  'propose_plan',
+  'slack_cross_post',
+  'mcp_call',
+  'confirm_review',
+];
 
 /**
  * A question's notice. An approval card is posted whole, never as a cut
  * preview: the tools keep theirs below Slack's limit (a cross-post message has
- * at most 2,000 characters, an MCP call's and a review's card 8,000).
+ * at most 2,000 characters, a plan 2,500 and its reply 800, an MCP call's and a
+ * review's card 8,000).
  */
 function questionText(
   question: NonNullable<Inspection['suspended']>,

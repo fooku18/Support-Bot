@@ -163,6 +163,13 @@ describe('validateCodingPlan', () => {
       }),
     ).toBeNull();
     expect(validateCodingPlan({ ...valid, checks: [{ cwd: SLUG }] })).toBeNull();
+    // A plan stored before ciOnly existed has none.
+    const check = { cwd: SLUG, command: 'npm test' };
+    for (const ciOnly of [undefined, true, false]) {
+      const marked = { ...valid, checks: [ciOnly === undefined ? check : { ...check, ciOnly }] };
+      expect(validateCodingPlan(marked)).toEqual(marked);
+    }
+    expect(validateCodingPlan({ ...valid, checks: [{ ...check, ciOnly: 'yes' }] })).toBeNull();
     expect(validateCodingPlan({ ...valid, assumptions: undefined })).toBeNull();
   });
 });

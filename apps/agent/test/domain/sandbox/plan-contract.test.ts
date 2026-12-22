@@ -10,6 +10,7 @@ import {
   planDrift,
   renderPlanForImplementer,
   renderPlanForSlack,
+  renderUnchangedPlan,
   searchBase,
   unpublishedPlanCheckouts,
   workspacePath,
@@ -281,6 +282,48 @@ describe('checkPlan', () => {
   });
 });
 
+describe('CI-only checks', () => {
+  const text = (file: string) => ({
+    file,
+    what: 'x',
+    symbols: [],
+    noSymbolsBecause: 'Only a comment in the file changes.',
+  });
+  const ci = (cwd: string) => ({ cwd, command: 'composer test', ciOnly: true });
+  const run = (cwd: string) => ({ cwd, command: 'npm test' });
+  const problems = async (extra: Partial<PlanContract>) =>
+    (
+      await checkPlan(
+        normalizePlan(plan([], { changes: [text(`${APP}/a.md`), text(`${WEB}/b.md`)], ...extra })),
+        new Set([APP, WEB]),
+        async () => null,
+      )
+    ).problems;
+
+  it('refuses a merge request plan whose only checks of a changed checkout are ciOnly', async () => {
+    expect(await problems({ checks: [run(APP), ci(`${WEB}/api`), ci(WEB)] })).toEqual([
+      expect.stringMatching(/^every check of `group__web` is ciOnly.*ci_job or a smaller check/),
+    ]);
+  });
+
+  it.each([
+    ['another check of the checkout can run', { checks: [run(APP), ci(WEB), run(WEB)] }],
+    ['the plan lists no check for the checkout', { checks: [run(APP)] }],
+    ['the checkout has no change', { changes: [text(`${APP}/a.md`)], checks: [run(APP), ci(WEB)] }],
+    [
+      'the change stays in the sandbox',
+      { deliverable: 'sandbox_only' as const, checks: [ci(APP)] },
+    ],
+  ])('accepts them when %s', async (_case, extra) => {
+    expect(await problems(extra)).toEqual([]);
+  });
+
+  it('a spelled-out ciOnly: false is the same plan', () => {
+    const spelled = plan([], { checks: [{ ...run(APP), ciOnly: false }] });
+    expect(JSON.stringify(normalizePlan(spelled))).toBe(JSON.stringify(normalizePlan(plan([]))));
+  });
+});
+
 describe('workspacePath', () => {
   it.each([
     ['/workspace/group__app/a.ts', 'group__app/a.ts'],
@@ -315,13 +358,13 @@ describe('rendering', () => {
     expect(renderPlanForSlack(full, searches, [])).toBe(
       [
         '*Goal:* Show prices in euros.',
-        '*Deliverable:* Merge request per repository',
         '*Changes*',
         '• `group__app/src`: Format cents as euros.; Show the euro total.',
-        describeAcceptanceCase(CASE),
-        '*Checks:* `npm test` in `group__app`',
-        '*Not in scope:* Other currencies.',
         '*Defaults I chose (reply to change one):* Two decimals.',
+        '*Not in scope:* Other currencies.',
+        describeAcceptanceCase(CASE),
+        '*Checks in the sandbox:* `npm test` in `group__app`',
+        '*Deliverable:* Merge request per repository',
         '*Callers checked:* 2 files for 1 symbols; changed with the plan: `group__app/src/cart.ts`.',
       ].join('\n'),
     );
@@ -346,27 +389,45 @@ describe('rendering', () => {
     });
     const checkouts = [record(APP, 'develop'), record(WEB, 'main')];
     // Only the planned repository: the web checkout has no change.
-    expect(renderPlanForSlack(full, searches, [], checkouts).split('\n').slice(0, 3)).toEqual([
-      '*Goal:* Show prices in euros.',
-      '*Deliverable:* Merge request per repository',
-      '*Targets:* `group__app`: MR into `develop`',
-    ]);
+    expect(renderPlanForSlack(full, searches, [], checkouts)).toContain(
+      '\n*Deliverable:* Merge request per repository\n*Targets:* `group__app`: MR into `develop`\n*Callers checked:*',
+    );
     const both = {
       ...full,
       changes: [...full.changes, { ...full.changes[0]!, file: `${WEB}/slot.js` }],
     };
     expect(renderPlanForSlack(both, searches, [], checkouts)).toContain(
-      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Changes*',
+      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Callers checked:*',
     );
     // A caller that needs a change in another repository is planned there too.
     const needsChange = plan([formatPrice([caller(`${WEB}/slot.js`, true)])]);
     expect(renderPlanForSlack(needsChange, searches, [], checkouts)).toContain(
-      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Changes*',
+      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Callers checked:*',
     );
     // A sandbox-only plan opens no merge request.
     expect(
       renderPlanForSlack({ ...full, deliverable: 'sandbox_only' }, searches, [], checkouts),
     ).not.toContain('MR into');
+  });
+
+  it('Slack and the implementer get the CI-only checks apart from the ones to run', () => {
+    const checks = [...full.checks, { cwd: `${WEB}/api`, command: 'composer test', ciOnly: true }];
+    expect(renderPlanForSlack({ ...full, checks }, searches, [])).toContain(
+      '\n*Checks in the sandbox:* `npm test` in `group__app`\n*Checks in CI only:* `composer test` in `group__web/api`\n',
+    );
+    const handed = renderPlanForImplementer({ ...full, checks }, searches, []);
+    expect(handed).toContain(
+      "## Checks\n\n- `npm test` in `group__app`\n\n## Checks in CI only\n\nThe sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n- `composer test` in `group__web/api`\n\n## Not in scope",
+    );
+    const none = renderPlanForSlack({ ...full, checks: checks.slice(1) }, searches, []);
+    expect(none).not.toContain('Checks in the sandbox');
+    expect(renderPlanForImplementer(full, searches, [])).not.toContain('CI only');
+  });
+
+  it('an unchanged plan is its goal and the note that nothing changed', () => {
+    expect(renderUnchangedPlan(full)).toBe(
+      '*Goal:* Show prices in euros.\n\nThe plan is unchanged.',
+    );
   });
 
   it('Slack counts only listed callers of a checked search and names a search too broad to check', () => {

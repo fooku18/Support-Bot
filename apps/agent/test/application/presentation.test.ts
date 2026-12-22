@@ -550,7 +550,7 @@ describe('native presentation', () => {
     expect(send.mock.calls[2]![0].text).toMatch(/^This run stopped before it could answer/);
   });
 
-  it.each(['slack_cross_post', 'mcp_call', 'confirm_review'])(
+  it.each(['propose_plan', 'slack_cross_post', 'mcp_call', 'confirm_review'])(
     'posts the approval card of %s whole, and without buttons if Slack would cut it',
     async (tool) => {
       const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
