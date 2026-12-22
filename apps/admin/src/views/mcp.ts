@@ -1,5 +1,6 @@
 import { inventoryFingerprint, inventoryNames, hasInventory } from '../mcp-reviewed.js';
 import {
+  MAX_MCP_WHEN_TO_USE_CHARS,
   MCP_CHECKS,
   type McpInventoryTool,
   type McpServerConfig,
@@ -147,6 +148,59 @@ export function mcpLimitsCard(
       }
       Resets at 00:00 UTC.
     </p>
+  </section>`;
+}
+function whenToUseCard(context: PageContext, detail: McpDetail, action: string, revision: Raw) {
+  const texts = new Map(Object.entries(detail.server.whenToUse));
+  const offered = new Set(enabledMcpTools(detail));
+  const visitor = context.visitor === true;
+  const tools = visitor ? [...texts.keys()] : [...new Set([...offered, ...texts.keys()])];
+  const listed = detail.status !== null && hasInventory(detail.status);
+  if (tools.length === 0) return html``;
+  const name = (tool: string) =>
+    html`<span class="id">${tool}</span
+      >${offered.has(tool) || !listed ? '' : html` <span class="badge">Not offered</span>`}`;
+  return html`<section class="card" id="when-to-use">
+    <div class="card-h">
+      <h2>${icon('prompt')}When to use</h2>
+      <p>
+        Tells the assistant what each tool is for, in every channel using this server. It never sees
+        the server’s own descriptions.
+      </p>
+    </div>
+    ${
+      visitor
+        ? html`<div class="list">
+            ${tools.map(
+              (tool) =>
+                html`<div class="row">
+                  <span class="row-main"
+                    ><span class="row-title">${name(tool)}</span
+                    ><span class="row-meta">${texts.get(tool)}</span></span
+                  >
+                </div>`,
+            )}
+          </div>`
+        : html`<form method="post" action="${action}">
+            <div class="card-b stack">
+              ${revision}
+              ${tools.map(
+                (tool) =>
+                  html`<input type="hidden" name="was_${tool}" value="${texts.get(tool) ?? ''}" />
+                    <label
+                      >${name(tool)}<input
+                        name="tool_${tool}"
+                        maxlength="${MAX_MCP_WHEN_TO_USE_CHARS}"
+                        value="${texts.get(tool) ?? ''}"
+                    /></label>`,
+              )}
+              <p class="muted small">
+                One sentence: when the tool helps, and what it leaves out. Leave empty to remove it.
+              </p>
+            </div>
+            <div class="card-f"><button>${icon('save')}Save when to use</button></div>
+          </form>`
+    }
   </section>`;
 }
 const checkNames = {
@@ -340,6 +394,7 @@ export function mcpDetailPage(
                 </div>
               </form>`
         }
+        ${whenToUseCard(context, d, `${url}/when-to-use`, revision)}
         ${mcpLimitsCard(context, 'workspace', `${url}/limit`, [{ detail: d, limits }])}
       </div>
       <div>

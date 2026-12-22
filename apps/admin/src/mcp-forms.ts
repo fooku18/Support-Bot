@@ -83,6 +83,21 @@ export async function saveMcpForm(
       });
       return 'New channels setting saved.';
     }
+    if (action === 'when-to-use') {
+      const { server } = await store.mcp.detail(teamId, id);
+      const texts = new Map(Object.entries(server.whenToUse));
+      for (const [field, text] of Object.entries(body)) {
+        const tool = field.slice(5);
+        if (!field.startsWith('tool_') || text === body[`was_${tool}`]) continue;
+        if (typeof text === 'string' && text.trim()) texts.set(tool, text);
+        else texts.delete(tool);
+      }
+      await store.mcp.update(actor, teamId, id, {
+        ...revisions,
+        whenToUse: Object.fromEntries(texts),
+      });
+      return 'When to use saved.';
+    }
     if (action !== 'permissions') throw new StoreError('Unknown form.', 404);
     const detail = await store.mcp.detail(teamId, id);
     const status = currentStatus(detail);

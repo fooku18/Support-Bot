@@ -106,6 +106,7 @@ describe('settings migrations', () => {
     // The store as the first version of 0022 left it, with a budget of a deleted channel.
     const db = new DatabaseSync(target);
     db.exec(`DROP TABLE mcp_usage; DROP TABLE channel_mcp_limits; DROP TABLE workspace_mcp_limits;
+      ALTER TABLE mcp_servers DROP COLUMN when_to_use_json;
       ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels;
       DROP TABLE workspace_cross_posts; DROP TABLE channel_cross_posts; DROP TABLE channel_schedules; DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
       CREATE TABLE cost_budgets (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
@@ -119,7 +120,7 @@ describe('settings migrations', () => {
       DELETE FROM schema_migrations WHERE id IN ('0023-split-cost-budgets', '0024-channel-schedules',
         '0025-channel-owned-skills', '0026-channel-cross-posts', '0027-workspace-cross-posts',
         '0028-mcp-new-channels', '0029-mcp-client-credentials',
-        '0030-mcp-daily-limits');`);
+        '0030-mcp-daily-limits', '0031-mcp-when-to-use');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {
@@ -173,6 +174,7 @@ describe('settings migrations', () => {
     // The store as 0026 left it, with per-channel switches on in one workspace.
     const db = new DatabaseSync(target);
     db.exec(`DROP TABLE mcp_usage; DROP TABLE channel_mcp_limits; DROP TABLE workspace_mcp_limits;
+      ALTER TABLE mcp_servers DROP COLUMN when_to_use_json;
       ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels;
       DROP TABLE workspace_cross_posts;
       INSERT INTO channel_cross_posts VALUES ('T0123456789', 'C0SECOND', 1), ('T0123456789', 'C0123456789', 1);
@@ -180,7 +182,7 @@ describe('settings migrations', () => {
       ALTER TABLE mcp_server_credentials DROP COLUMN token_url;
       ALTER TABLE mcp_server_credentials DROP COLUMN client_id;
       DELETE FROM schema_migrations WHERE id IN ('0027-workspace-cross-posts', '0028-mcp-new-channels', '0029-mcp-client-credentials',
-        '0030-mcp-daily-limits');`);
+        '0030-mcp-daily-limits', '0031-mcp-when-to-use');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {
@@ -228,10 +230,11 @@ describe('settings migrations', () => {
     await store.close();
     const db = new DatabaseSync(target);
     db.exec(`DROP TABLE mcp_usage; DROP TABLE channel_mcp_limits; DROP TABLE workspace_mcp_limits;
+      ALTER TABLE mcp_servers DROP COLUMN when_to_use_json;
       ALTER TABLE mcp_server_credentials DROP COLUMN auth_kind;
       ALTER TABLE mcp_server_credentials DROP COLUMN token_url;
       ALTER TABLE mcp_server_credentials DROP COLUMN client_id;
-      DELETE FROM schema_migrations WHERE id IN ('0029-mcp-client-credentials', '0030-mcp-daily-limits');`);
+      DELETE FROM schema_migrations WHERE id IN ('0029-mcp-client-credentials', '0030-mcp-daily-limits', '0031-mcp-when-to-use');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {

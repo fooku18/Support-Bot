@@ -377,6 +377,7 @@ export async function runChannel(
     if (!model) throw new Error('channel run model unavailable');
     const binding = await options.services(identity, stop.signal);
     const pins = (await options.mcp?.accept(initial, identity, stop.signal)) ?? [];
+    const mcpInstructions = await options.mcp?.instructions(initial, identity, pins, stop.signal);
     const serviceReads = createReadServiceTools({
       ...binding,
       enabled: new Set([...binding.enabled].filter((name) => name !== 'webFetch')),
@@ -428,6 +429,7 @@ export async function runChannel(
           skills,
           memory: await options.channelInstructions(identity),
         }),
+        ...(mcpInstructions ? [mcpInstructions] : []),
         run.instructions,
       ].join('\n\n'),
       ...limits,

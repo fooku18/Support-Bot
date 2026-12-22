@@ -2,7 +2,12 @@ import { createTool } from '@mastra/core/tools';
 import { request as httpRequest } from 'undici';
 import { z } from 'zod';
 import type { IntakeRequest } from '../../contracts/dto.js';
-import { MCP_TOOL_NAME, type AssignedMcpServer } from '../../contracts/mcp-servers.js';
+import {
+  MCP_TOOL_NAME,
+  mcpWhenToUse,
+  type AssignedMcpServer,
+} from '../../contracts/mcp-servers.js';
+import { escapeCatalogText } from '../../contracts/skills.js';
 import {
   evaluateAuthorization,
   parseAuthorizationPolicy,
@@ -153,6 +158,10 @@ export function verifyMcpServer(server: AssignedMcpServer, wire: unknown) {
     mcpCatalogHash({ tools, excludedTools: [] }) !== wire.toolCatalogHash
   )
     return unavailable();
+  const texts = wire.tools.flatMap((t) => {
+    const text = mcpWhenToUse(t.whenToUse);
+    return text === null ? [] : [{ name: String(t.name), text }];
+  });
   const { id, slug, endpointDigest, endpointRevision, grantGeneration } = server;
   return {
     pin: {
@@ -164,7 +173,35 @@ export function verifyMcpServer(server: AssignedMcpServer, wire: unknown) {
       toolCatalogHash: wire.toolCatalogHash,
     },
     tools,
+    texts,
   };
+}
+
+const MAX_MCP_LIST_CHARS = 6_000;
+export function renderMcpTools(
+  servers: readonly { slug: string; label: string; texts: { name: string; text: string }[] }[],
+): string {
+  if (!servers.length) return '';
+  const ordered = [...servers]
+    .sort((a, b) => a.slug.localeCompare(b.slug))
+    .map(({ slug, label, texts }) => ({
+      head: `- ${slug} (${escapeCatalogText(label)})`,
+      tools: texts.map(({ name, text }) => `  - ${name}: ${escapeCatalogText(text)}`),
+    }));
+  const render = (lines: string[]) =>
+    [
+      '<mcp_tools>',
+      'Tools of the remote MCP servers in this channel. Run one with mcp_call; mcp_describe_tools lists all tools and their arguments.',
+      ...lines,
+      '</mcp_tools>',
+    ].join('\n');
+  let left = MAX_MCP_LIST_CHARS - render(ordered.map(({ head }) => head)).length;
+  return render(
+    ordered.flatMap(({ head, tools }) => [
+      head,
+      ...tools.filter((line) => (left -= line.length + 1) >= 0),
+    ]),
+  );
 }
 
 /**
@@ -278,12 +315,29 @@ export function nativeMcpBinding(
     });
     return verifyMcpServer(server, await request('/mcp/catalog?' + params, signal));
   }
-  async function accept(cfg: CoordinatorConfig, channel: Channel, signal: AbortSignal) {
+  async function catalogs(servers: AssignedMcpServer[], channel: Channel, signal: AbortSignal) {
     const results = await Promise.allSettled(
-      authorized(cfg, channel).map((server) => catalog(server, channel, signal)),
+      servers.map(async (server) => ({ server, ...(await catalog(server, channel, signal)) })),
     );
     signal.throwIfAborted();
-    return results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.pin] : []));
+    return results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  }
+  async function accept(cfg: CoordinatorConfig, channel: Channel, signal: AbortSignal) {
+    return (await catalogs(authorized(cfg, channel), channel, signal)).map(({ pin }) => pin);
+  }
+  async function instructions(
+    cfg: CoordinatorConfig,
+    channel: Channel,
+    accepted: readonly McpRunPin[],
+    signal: AbortSignal,
+  ) {
+    const pinOf = (server: AssignedMcpServer) => accepted.find((pin) => matches(server, pin));
+    const servers = accepted.length ? authorized(cfg, channel).filter(pinOf) : [];
+    return renderMcpTools(
+      (await catalogs(servers, channel, signal))
+        .filter(({ server, pin }) => pinOf(server)?.toolCatalogHash === pin.toolCatalogHash)
+        .map(({ server, texts }) => ({ ...server, texts })),
+    );
   }
   /** One run's access to its servers as it accepted them. */
   function access(
@@ -467,5 +521,5 @@ export function nativeMcpBinding(
       }),
     };
   }
-  return { accept, tools, approvable };
+  return { accept, instructions, tools, approvable };
 }

@@ -11,6 +11,8 @@ export const MCP_SCHEMA_BYTES = 16_384;
 export const MCP_CHANNEL_SCHEMA_BYTES = 131_072;
 /** @public Settings and runtime wire contract, mirrored by generate:protocol. */
 export const MCP_STATUS_BYTES = 524_288;
+/** @public Settings wire contract, mirrored by generate:protocol. */
+export const MAX_MCP_WHEN_TO_USE_CHARS = 300;
 
 export interface AssignedMcpServer {
   id: string;
@@ -37,6 +39,13 @@ export interface McpServerConfig {
   /** Exact names and the schema digests last approved for Custom. */
   allowed: { name: string; schemaHash: string }[];
   denied: string[];
+  whenToUse?: Record<string, string>;
+}
+
+export function mcpWhenToUse(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text && text.length <= MAX_MCP_WHEN_TO_USE_CHARS && !/\p{Cc}/u.test(text) ? text : null;
 }
 
 export interface McpInventoryTool {

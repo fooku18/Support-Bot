@@ -467,6 +467,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A ticked query tool answers a direct question in an assigned channel; a script that calls it gets an error, and the server never receives `confirmed`.
 - **Boundaries.** The app cannot tell whether a server really refuses writes.
 
+### Tell the assistant when to use an MCP tool
+
+- **Ask.** Write for each tool of a remote MCP server when it helps, so that the assistant picks it without being told.
+- **Variants.** A tool with or without a text; a text edited while a request runs or waits; a tool that is no longer offered; a server that is down; a changed endpoint; more texts than fit in the list.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Connections**, open the MCP server, write the texts under **When to use** and press **Save when to use**.
+- **Source of truth.** [Tell the assistant when to use a tool](mcp.md#tell-the-assistant-when-to-use-a-tool).
+- **Prerequisites.** Remote MCP servers switched on, a server that offers tools and is assigned to the channel, and an administrator.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/mcp-servers.test.ts test/app.test.ts test/migrations.test.ts` covers the form, the refused texts, a save that keeps the revision and the last check, and the cleared texts of a new endpoint. T1 `npm test --workspace @support-agent/agent -- test/integrations/mcp-runtime.test.ts test/application/mcp-binding.test.ts test/application/studio.test.ts test/application/channel-runs.test.ts` covers new texts on an open connection, an invalid text that keeps its server, and the sorted, escaped and capped list, also in Studio, webhook and scheduled runs. T3 `application` (`mcp-failing-sibling-and-mid-run-revocation`, `mcp-approval-sends-the-stored-call-once-after-the-click`) reads the list from the model requests of real runs, also after a resume.
+
+  **Live acceptance.** No gateway scenario covers the texts.
+
+- **Observable success.** A question that fits a text, without naming the tool, makes the assistant call that tool.
+- **Boundaries.** The assistant still decides itself. The server's own descriptions are never shown to it.
+
 ### Approve an expensive MCP call
 
 - **Ask.** Ask a question whose query the MCP server calls expensive, see what it would cost, and decide whether it runs.

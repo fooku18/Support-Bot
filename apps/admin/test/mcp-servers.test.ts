@@ -139,6 +139,53 @@ it('changes Give to new channels without a new check or a change of permissions'
   ).rejects.toMatchObject({ status: 409 });
 });
 
+it('saves "When to use" texts without a new check and clears them with a new endpoint', async () => {
+  const s = await create();
+  expect(s.whenToUse).toEqual({});
+  await db.mcp.switch(actor, true);
+  await assign(channel, [s.id]);
+  await db.mcp.report(s.id, report(1, [inventory('get_org_chart')]));
+  const before = await db.mcp.detail(team, s.id),
+    document = await db.currentDocument();
+  const save = (whenToUse: unknown, more: object = {}) =>
+    db.mcp.update(actor, team, s.id, { expectedConfigRevision: 1, whenToUse, ...more });
+  await save({ get_org_chart: ' Find  a\nteam. ', gone_tool: 'Kept.' });
+  const whenToUse = { get_org_chart: 'Find a team.', gone_tool: 'Kept.' };
+  expect(await db.mcp.detail(team, s.id)).toEqual({
+    ...before,
+    server: { ...before.server, whenToUse },
+  });
+  expect((await db.mcp.list())[0]).toMatchObject({ whenToUse });
+  expect(await db.currentDocument()).toEqual(document);
+  await save(whenToUse, { giveToNewChannels: true });
+  expect(await db.mcp.detail(team, s.id)).toMatchObject({
+    server: { configRevision: 1, grantGeneration: 1, giveToNewChannels: true, whenToUse },
+  });
+  for (const invalid of [
+    null,
+    [],
+    'text',
+    { get_org_chart: '' },
+    { get_org_chart: 1 },
+    { get_org_chart: 'x'.repeat(301) },
+    { get_org_chart: 'bell\u0007' },
+    { 'not a name': 'Text.' },
+  ])
+    await expect(save(invalid)).rejects.toMatchObject({ status: 400 });
+  expect(await save(whenToUse, { label: 'Renamed' })).toMatchObject({
+    configRevision: 2,
+    whenToUse,
+  });
+  expect(
+    await db.mcp.update(actor, team, s.id, {
+      expectedConfigRevision: 2,
+      expectedEndpointRevision: 1,
+      endpoint: 'https://other.example.org/mcp',
+      token,
+    }),
+  ).toMatchObject({ endpointRevision: 2, whenToUse: {} });
+});
+
 it('binds ciphertext to its owner and fences tokens, selection and readiness on endpoint change', async () => {
   const s = await create();
   await db.mcp.switch(actor, true);

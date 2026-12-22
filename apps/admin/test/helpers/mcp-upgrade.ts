@@ -25,12 +25,14 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0028-mcp-new-channels',
     '0029-mcp-client-credentials',
     '0030-mcp-daily-limits',
+    '0031-mcp-when-to-use',
   ];
   await db.transaction(async () => {
     for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])
       await db.exec(`DROP TABLE ${table}`);
     for (const column of ['auth_kind', 'token_url', 'client_id'])
       await db.exec(`ALTER TABLE mcp_server_credentials DROP COLUMN ${column}`);
+    await db.exec('ALTER TABLE mcp_servers DROP COLUMN when_to_use_json');
     await db.exec('ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels');
     await db.exec('DROP TABLE workspace_cross_posts');
     await db.exec('DROP TABLE channel_cross_posts');
@@ -133,6 +135,9 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
       token_url: null,
       client_id: null,
     },
+  ]);
+  expect((await db.query('SELECT DISTINCT when_to_use_json FROM mcp_servers')).rows).toEqual([
+    { when_to_use_json: '{}' },
   ]);
   // 0030: no server starts with a limit.
   for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])

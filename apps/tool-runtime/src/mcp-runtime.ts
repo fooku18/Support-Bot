@@ -211,8 +211,11 @@ export class McpRuntime {
         void e.dispose?.().catch(() => {});
         this.entries.delete(id);
       }
-    for (const [id, config] of active)
-      if (!this.entries.has(id)) this.entries.set(id, { config, checked: 0 });
+    for (const [id, config] of active) {
+      const e = this.entries.get(id);
+      if (e) e.config.whenToUse = config.whenToUse;
+      else this.entries.set(id, { config, checked: 0 });
+    }
   }
   async tick() {
     await this.reconcile();
@@ -408,7 +411,7 @@ export class McpRuntime {
       b.grantGeneration !== e.config.grantGeneration
     )
       return;
-    return { binding: b, live: b.ready ? e.live : undefined };
+    return { binding: b, live: b.ready ? e.live : undefined, whenToUse: e.config.whenToUse };
   }
   async catalog(teamId: unknown, channelId: unknown, id: unknown, retained?: Set<string>) {
     const value = await this.binding(teamId, channelId, id, retained);
@@ -421,7 +424,12 @@ export class McpRuntime {
         toolCatalogHash: null,
         tools: [],
       };
-    return { ...value.binding, toolCatalogHash: value.live.hash, tools: value.live.catalog.tools };
+    const texts = new Map(Object.entries(value.whenToUse ?? {}));
+    return {
+      ...value.binding,
+      toolCatalogHash: value.live.hash,
+      tools: value.live.catalog.tools.map((tool) => ({ ...tool, whenToUse: texts.get(tool.name) })),
+    };
   }
   async call(raw: unknown, signal: AbortSignal, retained?: Set<string>) {
     const refused = { status: 'not_run', refused: 'binding', output: 'MCP binding unavailable' };

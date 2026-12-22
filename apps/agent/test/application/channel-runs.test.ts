@@ -208,6 +208,7 @@ describe('webhook runs', () => {
     let checked = false;
     client.post.mockImplementation(async () => {
       const built = factory.mock.calls[0]![0];
+      expect(built.instructions).toContain('<mcp_tools>synthetic</mcp_tools>');
       await expectOwnMcpInstance(
         built,
         built.codeMode!.execute_typescript as unknown as Parameters<typeof expectOwnMcpInstance>[1],

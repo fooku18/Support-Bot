@@ -6,6 +6,7 @@ import { z } from 'zod';
 export function scriptMarkingMcp() {
   return {
     accept: async () => [],
+    instructions: async () => '<mcp_tools>synthetic</mcp_tools>',
     tools: (...args: unknown[]) => ({
       mcp_call: createTool({
         id: 'mcp_call',
