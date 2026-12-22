@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
+	"lumi/internal/crash"
 	"lumi/internal/settings"
 )
 
@@ -80,7 +80,7 @@ func (b *Toolbox) Check(ctx context.Context, one settings.Connection) error {
 	}
 	limited, cancel := context.WithTimeout(ctx, longestProbe)
 	defer cancel()
-	_, err = safely(func() (any, error) { return nil, kind.Probe(limited, one, credential) })
+	_, err = crash.Safely(func() (any, error) { return nil, kind.Probe(limited, one, credential) })
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -116,7 +116,7 @@ func (b *Toolbox) checkAll(ctx context.Context) {
 		}
 		return
 	}
-	var checks sync.WaitGroup
+	var checks crash.Group
 	slots := make(chan struct{}, probesAtOnce)
 	for _, one := range all {
 		slots <- struct{}{}

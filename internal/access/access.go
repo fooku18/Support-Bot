@@ -71,6 +71,7 @@ const (
 type Guard struct {
 	settings  *settings.Store
 	transport *slacktransport.Transport
+	operator  Operator
 	now       func() time.Time
 	mu        sync.Mutex
 	confirmed map[string]time.Time
@@ -80,12 +81,26 @@ func NewGuard(s *settings.Store, t *slacktransport.Transport, now func() time.Ti
 	return &Guard{settings: s, transport: t, now: now, confirmed: map[string]time.Time{}}
 }
 
+type Operator func(ctx context.Context, team, channel string) (settings.Channel, error)
+
+func ForOperator(s *settings.Store, t *slacktransport.Transport, now func() time.Time, channel Operator) *Guard {
+	reading := *t
+	reading.ReadOnly = true
+	g := NewGuard(s, &reading, now)
+	g.operator = channel
+	return g
+}
+
 func (g *Guard) DuringRun(ctx context.Context, s Subject) (settings.Channel, error) {
 	channel, _, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
 	return channel, err
 }
 
 func (g *Guard) check(ctx context.Context, s Subject, member, source time.Duration) (settings.Channel, string, error) {
+	if g.operator != nil {
+		channel, err := g.operator(ctx, s.Team, s.Channel)
+		return channel, "", err
+	}
 	channel, err := g.settings.Channel(ctx, s.Team, s.Channel)
 	if err != nil {
 		return channel, "", err

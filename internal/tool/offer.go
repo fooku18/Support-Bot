@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"lumi/internal/crash"
 	"lumi/internal/settings"
 )
 
@@ -77,7 +78,7 @@ func (b *Toolbox) toolsOf(ctx context.Context, one settings.Connection) (Integra
 	if err != nil || kind.Combine != nil {
 		return kind, nil, err
 	}
-	tools, err := safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
+	tools, err := crash.Safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
 	return kind, tools, err
 }
 

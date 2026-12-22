@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/keyed"
@@ -132,7 +133,7 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 		return false
 	}
 	if err == nil {
-		err = b.handle(ctx, id, payload)
+		err = crash.Guard(func() error { return b.handle(ctx, id, payload) })
 	}
 	if err == nil || ctx.Err() != nil {
 		return true

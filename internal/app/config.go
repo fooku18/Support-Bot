@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -10,10 +11,12 @@ import (
 	"strings"
 
 	"lumi/internal/coding"
+	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/netguard"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
+	"lumi/internal/secretbox"
 )
 
 type Config struct {
@@ -114,7 +117,30 @@ func (c Config) Outside() *http.Client {
 func FromEnvironment() (Config, error) {
 	c, err := ReadConfig(os.Getenv, os.ReadFile)
 	c.holdSecrets()
-	return c, err
+	return c, errors.Join(err, c.check())
+}
+
+func (c Config) check() error {
+	var problems []error
+	if c.DatabaseURL != "" {
+		problems = append(problems, db.CheckURL(c.DatabaseURL))
+	}
+	if c.EncryptionKey != "" {
+		if _, err := secretbox.New(c.EncryptionKey); err != nil {
+			problems = append(problems, fmt.Errorf("ENCRYPTION_KEY: %w", err))
+		}
+	}
+	if c.Models != "" && c.DefaultModel != "" {
+		_, err := llm.Open(c.Models, c.DefaultModel, c.Connections, http.DefaultClient, nil)
+		problems = append(problems, err)
+	}
+	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+		problems = append(problems, errors.New("LISTEN must be an address such as :8080 or 127.0.0.1:8080"))
+	}
+	if c.SlackAppToken != "" && !strings.HasPrefix(c.SlackAppToken, "xapp-") {
+		problems = append(problems, errors.New("SLACK_APP_TOKEN must be the app-level token, which begins with xapp-"))
+	}
+	return errors.Join(problems...)
 }
 
 func (c *Config) holdSecrets() {

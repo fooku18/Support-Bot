@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +26,11 @@ import (
 	"lumi/internal/tool"
 	"lumi/internal/usage"
 )
+
+func Check(_ context.Context, _ Config, log *slog.Logger) error {
+	log.Info("the settings are complete; the database and the network were not tried")
+	return nil
+}
 
 func Migrate(ctx context.Context, c Config, log *slog.Logger) error {
 	d, err := db.Open(ctx, c.DatabaseURL)
@@ -47,12 +51,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	defer d.Close()
-	pending, err := d.Pending(ctx)
-	if err != nil {
-		return fmt.Errorf("the database does not answer: %w", err)
-	}
-	if len(pending) > 0 {
-		return fmt.Errorf("the database lacks %s; run `lumi migrate` first", strings.Join(pending, ", "))
+	if err := usable(ctx, d, log); err != nil {
+		return err
 	}
 	box, err := secretbox.New(c.EncryptionKey)
 	if err != nil {
@@ -114,6 +114,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
+	if err := arrive(ctx, d, log); err != nil {
+		return err
+	}
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}
@@ -125,9 +128,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go tools.Watch(ctx, tool.CheckEvery)
+	go keepGoing(ctx, log, "the check of connections", func(ctx context.Context) { tools.Watch(ctx, tool.CheckEvery) })
+	go keepGoing(ctx, log, "deleting old data", func(ctx context.Context) { forget(ctx, d, log) })
 	if work != nil {
-		go work.Tend(ctx)
+		go keepGoing(ctx, log, "the care of sandboxes", work.Tend)
 		defer work.Wait()
 	}
 	working.Store(true)
@@ -147,6 +151,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause
 	}
+	leave(d, log)
 	return nil
 }
 

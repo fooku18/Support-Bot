@@ -2,6 +2,7 @@
   "layers": [
     [
       "internal/spec",
+      "internal/crash",
       "internal/redact",
       "internal/secretbox",
       "internal/netguard",

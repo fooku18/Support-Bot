@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
@@ -48,8 +49,19 @@ type view struct {
 
 func New(ctx context.Context, d *db.DB, guard *access.Guard, log *slog.Logger) *Board {
 	b := &Board{db: d, guard: guard, log: log, views: map[string]*view{}}
-	b.group = keyed.New(ctx, b.tend)
+	b.group = keyed.New(ctx, b.work)
 	return b
+}
+
+func (b *Board) work(ctx context.Context, id string) (again bool) {
+	again, err := crash.Safely(func() (bool, error) { return b.tend(ctx, id), nil })
+	if err != nil {
+		b.log.Error("showing the progress of a run crashed", "run", id, "error", err)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.views, id)
+	}
+	return again
 }
 
 func (b *Board) Wait() { b.group.Wait() }

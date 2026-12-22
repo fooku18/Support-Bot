@@ -57,6 +57,9 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	cancel()
 	took := e.Now().Sub(start)
 	j.worked += took
+	if e.Trace != nil {
+		e.Trace(request, reply)
+	}
 	switch {
 	case err == nil:
 	case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
@@ -91,7 +94,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		Messages: j.messages(),
 		NoTools:  j.Steps == j.limits.Steps-1 || left < min(lastStepNeeds, j.limits.Work/2),
 		Effort:   j.Effort,
-		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
+		For:      llm.Caller{Purpose: j.purpose(), Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
 	}
 	for _, t := range offered.Tools {
 		r.Tools = append(r.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})

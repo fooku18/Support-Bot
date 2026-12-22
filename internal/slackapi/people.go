@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/crash"
 	"lumi/internal/slacktransport"
 )
 
@@ -39,7 +40,7 @@ func NewPeople(now func() time.Time) *People {
 func (p *People) Of(ctx context.Context, c *Client, team string, ids []string) map[string]User {
 	ctx, cancel := context.WithTimeout(ctx, allLookups)
 	defer cancel()
-	var wait sync.WaitGroup
+	var wait crash.Group
 	for _, id := range ids {
 		if _, ok := p.recall(team, id); !ok {
 			wait.Go(func() { p.look(ctx, c, team, id) })

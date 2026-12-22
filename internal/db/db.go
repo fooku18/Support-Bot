@@ -21,10 +21,23 @@ type Querier interface {
 
 var ErrNotFound = pgx.ErrNoRows
 
-func Open(ctx context.Context, url string) (*DB, error) {
+func CheckURL(url string) error {
+	_, err := parseURL(url)
+	return err
+}
+
+func parseURL(url string) (*pgxpool.Config, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, errors.New("the database URL is not valid; expected postgres://user:password@host:5432/name")
+		return nil, errors.New("DATABASE_URL is not valid; expected postgres://user:password@host:5432/name")
+	}
+	return config, nil
+}
+
+func Open(ctx context.Context, url string) (*DB, error) {
+	config, err := parseURL(url)
+	if err != nil {
+		return nil, err
 	}
 	config.MaxConns = 32
 	config.ConnConfig.RuntimeParams["application_name"] = "lumi"
