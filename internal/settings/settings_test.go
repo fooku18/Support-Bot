@@ -216,7 +216,7 @@ func TestCrossPosting(t *testing.T) {
 }
 
 func TestANewChannelStartsWithTheDefaultTools(t *testing.T) {
-	spec.Covers(t, "SET-8", "SET-9", "SET-13")
+	spec.Covers(t, "SET-8", "SET-9", "SET-13", "SET-27")
 	b := newBench(t)
 	off := false
 	oldest := b.connect(forge, "Oldest")
@@ -231,9 +231,11 @@ func TestANewChannelStartsWithTheDefaultTools(t *testing.T) {
 	_, err = b.Assign(t.Context(), admin, team, channel, map[string]string{"plain": ""})
 	b.must(err)
 	b.must(b.choose(channel, func(c *settings.Choices) { c.Instructions = "Answer in verse." }))
+	b.must(b.MarkTest(t.Context(), admin, team, channel, true))
 	b.must(b.TurnOff(t.Context(), admin, team, channel))
 	b.equal("enabled", b.channel(channel).Enabled, false)
 	b.turnOn(channel)
+	b.equal("test channel after off and on", b.channel(channel).Test, true)
 	b.equal("tools after off and on", b.tools(channel), []string{"forge Old"})
 	b.equal("instructions after off and on", b.channel(channel).Instructions, "Answer in verse.")
 
@@ -352,6 +354,7 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 		_, err := b.Assign(t.Context(), admin, team, channel, map[string]string{"forge": c.ID})
 		return err
 	})
+	b.must(b.choose(channel, func(c *settings.Choices) { c.Instructions = "Log in with DB_PASSWORD=typed-here." }))
 	twice(func() error { return b.TurnOff(t.Context(), admin, team, channel) })
 	b.must(b.ResetChannel(t.Context(), admin, team, channel))
 	b.must(b.DeleteConnection(t.Context(), admin, team, c.ID))
@@ -368,15 +371,19 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 		}
 	}
 	b.equal("actions", actions, []string{"workspace.pair", "workspace.settings", "workspace.crossPost", "workspace.trustedBots", "channel.enable", "channel.test",
-		"channel.settings", "tool.create", "tool.update", "tool.assignments", "channel.disable", "channel.delete", "tool.delete", "workspace.remove"})
+		"channel.settings", "tool.create", "tool.update", "tool.assignments", "channel.settings", "channel.disable", "channel.delete", "tool.delete", "workspace.remove"})
 	b.equal("who", all[8].Actor, "user:other")
 	b.equal("target", all[6].Target, team+"/"+channel)
 	b.equal("change of the channel", string(all[6].Detail), `{"instructions": {"to": "Mine.", "from": ""}}`)
-	var update struct{ Changed []string }
+	var update struct {
+		Changed  []string
+		Settings json.RawMessage
+	}
 	b.must(json.Unmarshal(all[8].Detail, &update))
 	b.equal("changed fields", update.Changed, []string{"projects", "token"})
+	b.equal("changed settings", string(update.Settings), `{"projects": {"to": ["group/a", "group/b"], "from": null}}`)
 	raw, _ := json.Marshal(all)
-	if strings.Contains(string(raw), "synthetic-") || strings.Contains(string(raw), "first-token") {
+	if strings.Contains(string(raw), "synthetic-") || strings.Contains(string(raw), "first-token") || strings.Contains(string(raw), "typed") {
 		t.Errorf("a credential is in the records: %s", raw)
 	}
 }

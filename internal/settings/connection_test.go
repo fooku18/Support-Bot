@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"lumi/internal/db"
+	"lumi/internal/redact"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -94,6 +95,40 @@ func TestACredentialIsStoredForOneConnection(t *testing.T) {
 	}
 }
 
+func TestAConnectionWithoutAUsableCredential(t *testing.T) {
+	spec.Covers(t, "SET-26")
+	for name, credential := range map[string]any{"damaged": []byte("damaged"), "lost": nil} {
+		b := newBench(t)
+		c := b.connect(forge, "Forge")
+		_, err := b.db.Exec(t.Context(), "update connections set credential = $2 where id = $1", c.ID, credential)
+		b.must(err)
+		off, label := false, "Broken"
+		c, err = b.SaveConnection(t.Context(), admin, team, c.ID, forge, settings.Edit{Enabled: &off, Label: &label})
+		b.must(err)
+		b.equal(name+": on", c.Enabled, false)
+		b.equal(name+": label", c.Label, "Broken")
+		_, err = b.SaveConnection(t.Context(), admin, team, c.ID, forge, settings.Edit{Settings: map[string]any{"host": "new.example.com"}})
+		b.refused(err, "Access token is missing.")
+		c, err = b.SaveConnection(t.Context(), admin, team, c.ID, forge, settings.Edit{Credential: settings.Credential{"token": "synthetic-again"}})
+		b.must(err)
+		opened, err := b.Open(c)
+		b.must(err)
+		b.equal(name+": credential", opened, settings.Credential{"token": "synthetic-again"})
+	}
+}
+
+func TestStoredCredentialsAreHiddenBeforeTheirFirstUse(t *testing.T) {
+	spec.Covers(t, "TOL-13")
+	b := newBench(t)
+	c := b.connect(forge, "Forge")
+	_, err := b.db.Exec(t.Context(), "update connections set enabled = false, credential = $2 where id = $1", c.ID, box(t, "0a").Seal(`{"token":"stored before the start"}`, c.ID))
+	b.must(err)
+	_, err = b.db.Exec(t.Context(), "update workspaces set bot_token = $2 where team_id = $1", team, box(t, "0a").Seal("paired before the start", team))
+	b.must(err)
+	b.must(b.HoldCredentials(t.Context()))
+	b.equal("result", redact.Text("stored before the start, paired before the start"), "[redacted], [redacted]")
+}
+
 func TestAChannelHasOneConnectionOfAKind(t *testing.T) {
 	spec.Covers(t, "SET-17", "SET-18")
 	b := newBench(t)
@@ -161,4 +196,12 @@ func TestAConnectionShowsWhetherItWorks(t *testing.T) {
 	}
 	b.must(b.RecordCheck(t.Context(), old, "refused"))
 	b.equal("problem after a late check of the old credential", current().Problem, "")
+
+	uses := b.connect(plain, "Plain")
+	b.must(b.RecordCheck(t.Context(), uses, "refused"))
+	b.must(b.Pair(t.Context(), admin, paired, "second-token"))
+	b.must(b.RecordCheck(t.Context(), uses, "refused"))
+	uses, err = b.Connection(t.Context(), team, uses.ID)
+	b.must(err)
+	b.equal("problem after pairing again and a late check of the old token", uses.Problem, "")
 }

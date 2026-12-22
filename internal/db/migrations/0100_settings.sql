@@ -38,6 +38,7 @@ create table run_connections (
   run_id uuid not null references runs on delete cascade,
   kind text not null,
   connection_id text not null,
+  settings jsonb not null,
   primary key (run_id, kind)
 );
 

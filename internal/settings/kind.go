@@ -98,6 +98,27 @@ func (k Kind) field(name string, secret bool) bool {
 	return slices.ContainsFunc(k.Fields, func(f Field) bool { return f.Name == name && f.Secret == secret })
 }
 
+func (k Kind) merge(stored map[string]any, held Credential, e Edit, fresh bool) (map[string]any, Credential, error) {
+	settings, credential := stored, held
+	var err error
+	if fresh || len(e.Settings) > 0 {
+		if settings, err = k.mergeSettings(stored, e.Settings); err != nil {
+			return nil, nil, err
+		}
+	}
+	if fresh || len(e.Settings) > 0 || len(e.Credential) > 0 {
+		if credential, err = k.mergeCredential(held, e.Credential); err != nil {
+			return nil, nil, err
+		}
+		if k.Check != nil {
+			if err := k.Check(settings, credential); err != nil {
+				return nil, nil, invalid("%s", err)
+			}
+		}
+	}
+	return settings, credential, nil
+}
+
 func (k Kind) mergeSettings(was, given map[string]any) (map[string]any, error) {
 	for name := range given {
 		if !k.field(name, false) {

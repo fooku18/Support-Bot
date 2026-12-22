@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/db"
+	"lumi/internal/redact"
 	"lumi/internal/secretbox"
 )
 
@@ -52,7 +54,11 @@ func Record(ctx context.Context, tx pgx.Tx, actor, action, target string, detail
 	if detail == nil {
 		detail = map[string]any{}
 	}
-	_, err := tx.Exec(ctx, "insert into audit (actor, action, target, detail) values ($1, $2, $3, $4)", actor, action, target, detail)
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "insert into audit (actor, action, target, detail) values ($1, $2, $3, $4)", actor, action, target, redact.Text(string(raw)))
 	return err
 }
 
@@ -69,9 +75,9 @@ func (s *Store) change(ctx context.Context, do func(tx pgx.Tx) error) (bool, err
 func difference(was, now any) map[string]any {
 	before, after := fields(was), fields(now)
 	out := map[string]any{}
-	for name, value := range after {
-		if before[name] != value {
-			out[name] = map[string]any{"from": before[name], "to": value}
+	for name := range union(before, after) {
+		if !reflect.DeepEqual(before[name], after[name]) {
+			out[name] = map[string]any{"from": before[name], "to": after[name]}
 		}
 	}
 	return out

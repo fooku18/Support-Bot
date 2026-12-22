@@ -93,10 +93,10 @@ func (s *Store) UsableIn(ctx context.Context, team, channel, run string) ([]Conn
 			select c.* from connections c join channel_connections used on used.connection_id = c.id
 			where used.team_id = $1 and used.channel_id = $2 and c.enabled
 		), fixed as (
-			insert into run_connections (run_id, kind, connection_id) select $3::uuid, kind, id from usable on conflict do nothing
+			insert into run_connections (run_id, kind, connection_id, settings) select $3::uuid, kind, id, settings from usable on conflict do nothing
 		)
 		select `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.kind = c.kind
-		where r.connection_id is null or r.connection_id = c.id order by c.kind`, team, channel, run)
+		where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings order by c.kind`, team, channel, run)
 }
 
 func (s *Store) Open(c Connection) (Credential, error) {
@@ -121,8 +121,26 @@ func (s *Store) seal(id string, c Credential) []byte {
 	if len(c) == 0 {
 		return nil
 	}
+	for _, value := range c {
+		redact.Hold(value)
+	}
 	raw, _ := json.Marshal(c)
 	return s.box.Seal(string(raw), id)
+}
+
+func (s *Store) HoldCredentials(ctx context.Context) error {
+	workspaces, err := s.Workspaces(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range workspaces {
+		s.BotToken(ctx, w.TeamID)
+	}
+	all, err := connections(ctx, s.db, "select "+connectionColumns+" from connections c")
+	for _, c := range all {
+		s.Open(c)
+	}
+	return err
 }
 
 type Edit struct {
@@ -189,19 +207,14 @@ func (s *Store) SaveConnection(ctx context.Context, actor, team, id string, kind
 		if err := was.Read(&stored); err != nil {
 			return err
 		}
-		settings, err := kind.mergeSettings(stored, e.Settings)
-		if err != nil {
-			return err
-		}
 		held, _ := s.Open(was)
-		credential, err := kind.mergeCredential(held, e.Credential)
+		settings, credential, err := kind.merge(stored, held, e, fresh)
 		if err != nil {
 			return err
 		}
-		if kind.Check != nil {
-			if err := kind.Check(settings, credential); err != nil {
-				return invalid("%s", err)
-			}
+		sealed := was.sealed
+		if !maps.Equal(held, credential) {
+			sealed = s.seal(id, credential)
 		}
 		if now.Settings, err = json.Marshal(settings); err != nil {
 			return err
@@ -214,17 +227,17 @@ func (s *Store) SaveConnection(ctx context.Context, actor, team, id string, kind
 		if fresh {
 			action = "tool.create"
 			_, err = tx.Exec(ctx, "insert into connections (id, team_id, kind, label, note, settings, credential, enabled) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-				id, team, kind.Name, now.Label, now.Note, now.Settings, s.seal(id, credential), now.Enabled)
+				id, team, kind.Name, now.Label, now.Note, now.Settings, sealed, now.Enabled)
 		} else if bytes.Equal(fieldsOf(stored), fieldsOf(settings)) && maps.Equal(held, credential) {
 			_, err = tx.Exec(ctx, "update connections set label = $2, note = $3, enabled = $4 where id = $1", id, now.Label, now.Note, now.Enabled)
 		} else {
 			_, err = tx.Exec(ctx, `update connections set label = $2, note = $3, enabled = $4, settings = $5, credential = $6,
-				version = version + 1, problem = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, s.seal(id, credential))
+				version = version + 1, problem = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
 		}
 		if err != nil {
 			return err
 		}
-		return Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "enabled": now.Enabled, "changed": changed})
+		return Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "enabled": now.Enabled, "changed": changed, "settings": difference(stored, settings)})
 	})
 	if err != nil {
 		return Connection{}, err
