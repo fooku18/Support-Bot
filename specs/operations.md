@@ -1,0 +1,61 @@
+# Operations
+
+What an operator can rely on when the bot starts, runs, fails, stops and moves,
+and `lumi ask`, which answers one question on the terminal. How to do it stands in
+[docs/operations.md](../docs/operations.md).
+
+## Start
+- **OPS-1** A server whose settings are missing or wrong does not start. One message names every wrong setting and what it has to be, and never shows the value of a secret.
+- **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the old version is stopped.
+- **OPS-3** The server does not start on a database that does not answer or lacks a migration, and says what to do. On a database that a newer version has migrated it starts and names in the log what it does not know, so the version before can be rolled back to.
+- **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, the log names the others.
+- **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it.
+
+## State
+- **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer.
+- **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
+- **OPS-8** The log is JSON, one object a line. It holds IDs, names of tools and numbers, and nothing people, models or tools wrote.
+
+## While it runs
+- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. Every other request goes on, and the log has the place in the code.
+- **OPS-10** A bug that crashes the handling of a message, a click or a form is treated like any other failure of it: the bot tries again, then gives up and tells the person.
+- **OPS-11** Work in the background that crashes, such as the check of connections, starts again a minute later.
+- **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
+
+## Stop
+- **OPS-13** On SIGTERM the server takes nothing new, finishes a write that has begun, and ends. Everything else goes on after the start. It takes no longer than the write, which is two minutes at most.
+
+## What is deleted
+- **OPS-14** Handled events of Slack are deleted after 7 days. Slack repeats an event for an hour at most.
+- **OPS-15** What a conversation holds for the model (messages, files, results of tools) is deleted 90 days after its last request. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request and the answer stay, and so do the settings of the thread.
+
+## Backup
+- **OPS-16** A copy of the database is a complete backup, also when it is taken while the server works. Credentials in it are encrypted; the key is not in it.
+- **OPS-17** A server that starts on a restored copy continues nothing that was open in it, because it may have been finished after the backup: no answer is posted twice and no write repeated. The log names each thread. New requests in these threads work as always.
+
+## `lumi ask`
+- **OPS-18** `lumi ask` runs one question as the bot would run it and prints the answer with its trace as Markdown: the instructions, the tools, every step, each tool call with its input, result and time, and tokens, price and seconds. `-json` prints the same as JSON.
+- **OPS-19** With `-channel` it runs with the settings, notes and connections of that channel, without it with the standard instructions, the default model and no connection. `-model` and `-effort` take the place of what is set.
+- **OPS-20** It posts nothing to Slack and offers the model no tool that changes something. A question of the model ends it and is printed.
+- **OPS-21** It works beside a running server, which never sees its request. Afterwards nothing of it is left in the database but its rows in the ledger, where its purpose is `ask`.
+- **OPS-22** When there is no answer, it prints the reason and ends with status 1.
+
+## Files for the operator
+- **OPS-23** The files in `deploy/` name only settings the program knows, every setting it needs, and a sandbox template it accepts.
+
+## Dropped
+- Fence, drain and lease before a deploy, with their endpoints and the limits on what survives it. Every step is stored, so a deploy is a restart (D3).
+- `native-provision` and `native-upgrade`, the seal of the schema and the refusal of a database that already exists. `lumi migrate` does both, as often as it is called.
+- Waiting 90 seconds for the migrations. They run before the server in the same pod or stack, so there is nothing to wait for.
+- A database role of its own for the server, required. An operator can still give `lumi migrate` the owner and the server a role that only reads and writes rows; the document says how.
+- The database reached through a socket, `NATIVE_PG_HOST` and its six companions. `DATABASE_URL` says all of it, TLS and the certificate included.
+- Mastra Studio: the chat in the browser, its traces, logs and metrics, its store and its maintenance. `lumi ask` shows more of one request than its traces did, and the log and the ledger have the numbers of all. Nobody but developers used it.
+- Traces and metrics in a database of their own (`NATIVE_OBSERVABILITY_*`). They were read in Studio only.
+- `config-check` for eight roles. There is one server (OPS-2), and the proxy checks itself (EGR-18).
+- `sandbox-check`, a test of the cluster with a report. The first sandbox does the same, and its failure names the reason (SBX-33); the operator's document says what to try.
+- `gitlab-probe`. The check of a connection says whether GitLab takes its token (SVC), and the first clone says it of the project.
+- The switches of the rollout: `CODING_MODE`, `FOLLOWUPS`, `WEBHOOKS` and the rest (D6).
+- Images for each role and the promotion record `main-pair`. There are two images, built from one commit and published together with the same tag.
+- Backups of the settings alone, with their own script and rotation. Settings and conversations are in one database.
+- Comparing every row and right of a database after it was restored. PostgreSQL checks what it restores, and a server without its tables does not start (OPS-3).
+- Keeping conversations for ever. The model read the last 40 messages only; what is older than 90 days costs space and holds private data nobody uses.
