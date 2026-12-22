@@ -27,6 +27,7 @@ const (
 
 const (
 	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
+	overtakenPrefix  = "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\n"
 	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
 	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
 	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
@@ -92,7 +93,7 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 			r.AnswerTS = ts
 			return e.close(ctx, r)
 		}
-		if r.kind().Yields && r.State == stateAnswered && r.Outcome != outcomeCanceled {
+		if try > 1 && r.kind().Yields && r.State == stateAnswered && r.Outcome != outcomeCanceled {
 			waits, dberr := e.store.mentionWaits(ctx, r)
 			if dberr != nil {
 				return dberr

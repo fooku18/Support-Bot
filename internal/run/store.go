@@ -198,19 +198,25 @@ func moved(tag pgconn.CommandTag, err error) error {
 	return err
 }
 
+type correction struct {
+	Text      string `db:"text"`
+	Overtaken bool   `db:"overtaken"`
+}
+
 func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 	t := turn{Message: llm.Message{Role: llm.User, Run: r.ID}}
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, "with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, text) select text from taken order by source_ts", r.ID)
-		if err != nil {
-			return err
-		}
-		texts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		texts, err := db.All[correction](ctx, tx, `with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, text)
+			select text, exists (select 1 from corrections where run_id = $1 and read and source_ts > taken.source_ts) as overtaken from taken order by source_ts`, r.ID)
 		if err != nil || len(texts) == 0 {
 			return err
 		}
-		for _, text := range texts {
-			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: correctionPrefix + text})
+		for _, c := range texts {
+			prefix := correctionPrefix
+			if c.Overtaken {
+				prefix = overtakenPrefix
+			}
+			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: prefix + c.Text})
 		}
 		return appendTurn(ctx, tx, r.ConversationID, seq, t)
 	})

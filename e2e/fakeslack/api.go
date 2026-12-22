@@ -63,12 +63,16 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if fault != nil && fault.Hold != nil {
 		s.mu.Unlock()
+		hungUp := r.Context().Done()
+		if fault.Deaf {
+			hungUp = nil
+		}
 		select {
 		case <-fault.Hold:
-		case <-r.Context().Done():
+		case <-hungUp:
 		}
 		s.mu.Lock()
-		if *fault == (Fault{Hold: fault.Hold}) {
+		if *fault == (Fault{Hold: fault.Hold, Deaf: fault.Deaf}) {
 			fault = nil
 		}
 	}

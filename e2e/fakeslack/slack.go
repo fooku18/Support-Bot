@@ -101,6 +101,7 @@ type Fault struct {
 	Location    string
 	AfterEffect bool
 	Hold        <-chan struct{}
+	Deaf        bool
 }
 
 type Slack struct {

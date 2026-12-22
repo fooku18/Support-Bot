@@ -336,7 +336,17 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	if press(b.finished("two"), rig.Colleague).HasTool("change") {
 		t.Error("a press of somebody else gives tools that change something")
 	}
-	root := b.finished("three")
+	root := b.finished("both")
+	press(root, rig.Colleague)
+	rig.Eventually(t, "the colleague's answer", func() bool {
+		return len(b.Own(root)) == 2 && b.count("select count(*) from runs where state <> 'done'") == 0
+	})
+	next, tried := b.offered(rig.Requester, b.Own(root)[1], "wrong", ""), len(b.model.Requests())
+	b.take(rig.Requester, next, "Try again")
+	if !b.requests(tried + 1)[tried].HasTool("change") {
+		t.Error("after a press of somebody else the person who asked has lost the tools of the first run")
+	}
+	root = b.finished("three")
 	followUp := b.say(rig.Requester, root, "STUB_REPLY followed")
 	answer := b.posted(root, "followed")
 	b.until(followUp, "done")
@@ -356,6 +366,33 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	b.handled()
 	if got := b.startedBy(root); len(got) != 2 {
 		t.Errorf("three presses started %d runs", len(got)-1)
+	}
+}
+
+func TestAnsweringAnAppAgain(t *testing.T) {
+	spec.Covers(t, "FBK-19")
+	b := newBench(t, lookup(), change(func() {}))
+	b.answersNewMessages("")
+	b.trust(alerts)
+	for text, first := range map[string]string{"Checkout is down": run.Alert, "<@" + fakeslack.BotUser + "> look": run.BotMention} {
+		b.model.SetScript(nil)
+		root := b.app(alerts, "", text+" STUB_REPLY one")
+		answer := b.posted(root, "one")
+		b.until(root, "done")
+		offer, asked := b.offered(rig.Colleague, answer, "wrong", ""), len(b.model.Requests())
+		b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+			return &fakemodel.Reply{Content: fakemodel.Text("CUT").Content, StopReason: "max_tokens"}
+		})
+		b.take(rig.Colleague, offer, "Try again")
+		if r := b.requests(asked + 1)[asked]; r.HasTool("ask_user") || r.HasTool("change") || !r.HasTool("lookup") {
+			t.Errorf("after a run of the kind %s the next has the tools %v", first, r.Tools)
+		}
+		if notice := b.posted(root, "output limit"); labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Text, "Try again") {
+			t.Errorf("%q with the buttons %s", notice.Text, labels(notice.Buttons()))
+		}
+		if got := b.startedBy(root); len(got) != 2 || got[0].Kind != first || got[1].User != alerts {
+			t.Errorf("the runs of the message: %+v", got)
+		}
 	}
 }
 

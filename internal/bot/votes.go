@@ -201,11 +201,10 @@ func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 		}
 		return Then{Do: func(ctx context.Context) { b.tell(ctx, c, notice) }}, nil
 	}
-	kind := run.AgainReads
-	if c.User == r.UserID && r.MayChange() {
-		kind = run.Again
+	kind, err := t.Improve(ctx, r, c.User, run.Start{Text: improvePrompt(reason, i.Note), Model: i.Model, Effort: i.Effort, ReadTo: c.At})
+	if err != nil {
+		return Then{}, err
 	}
-	_, err = t.Improve(ctx, r, run.Start{Kind: kind, Text: improvePrompt(reason, i.Note), Model: i.Model, Effort: i.Effort, ReadTo: c.At})
 	b.Log.Info("answer tried again", "run", r.ID, "reason", i.Reason, "model", i.Model, "effort", i.Effort, "kind", kind)
 	return Then{Wake: []string{r.ConversationID}, Do: func(ctx context.Context) {
 		if _, err := b.Guard.DuringRun(ctx, r.Subject()); access.Deleted(err) {
