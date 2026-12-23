@@ -176,6 +176,65 @@ func TestSearchIsAskedForAndRead(t *testing.T) {
 	}
 }
 
+func TestASearchThatEndsInTheNextReply(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-33")
+	page := fakemodel.Page{URL: "https://www.example.com/release", Title: "Release 1"}
+	for stop, beside := range map[string][]fakemodel.Block{
+		"pause_turn": nil,
+		"tool_use":   {{Type: "tool_use", ID: "toolu_1", Name: "lookup", Input: json.RawMessage(`{"q":"x"}`)}},
+	} {
+		b := newBench(t, strings.ReplaceAll(entry("claude"), `"route"`, `"webSearch":true,"route"`))
+		b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+			switch len(b.fake.Requests()) {
+			case 1:
+				return &fakemodel.Reply{StopReason: stop, Content: append([]fakemodel.Block{{Type: "search_call", ID: "srvtoolu_1", Text: "release 1 date"}}, beside...)}
+			case 2:
+				return &fakemodel.Reply{StopReason: "end_turn", Content: []fakemodel.Block{{Type: "search_result", ToolUseID: "srvtoolu_1", Pages: []fakemodel.Page{page}}, {Type: "text", Text: "It came out in May.", Cites: []fakemodel.Page{page}}}}
+			}
+			return nil
+		})
+		r := llm.Request{Searches: 1, Tools: tools("lookup"), Messages: []llm.Message{said("1", "when was release 1?")}}
+		b.keep(&r, "1", b.send("claude", r))
+		reply := b.send("claude", r)
+		if found := reply.Blocks[0]; found.Kind != llm.Search || found.ID != "srvtoolu_1" || len(found.Sources) != 1 || found.Sources[0].URL != page.URL || reply.Usage.Searches != 1 {
+			t.Errorf("%s: the reply lacks the pages found: %+v", stop, reply)
+		}
+		b.keep(&r, "1", reply)
+		r.Messages = append(r.Messages, said("2", "thanks"))
+		b.send("claude", r)
+		if raw := string(b.last().Raw); !strings.Contains(raw, `"tool_use_id":"srvtoolu_1"`) || !strings.Contains(raw, "encrypted_content") {
+			t.Errorf("%s: Claude does not get its search back: %s", stop, raw)
+		}
+	}
+}
+
+func TestBlocksThatComeWholeWithTheStart(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-33")
+	b := newBench(t, fourRoutes)
+	whole := []string{
+		`{"signature":"c2ln","thinking":"hm","type":"thinking"}`,
+		`{"citations":[{"type":"web_search_result_location","url":"https://www.example.com/release","encrypted_index":"x"}],"text":"It came out in May.","type":"text"}`,
+		`{"id":"toolu_0","input":{"q":"first"},"name":"change","type":"tool_use"}`,
+	}
+	call := claudeCall(`{"q":"second"}`, "tool_use")
+	call[0] = strings.Replace(call[0], `"role":"assistant"`, `"role":"assistant","content":[`+strings.Join(whole, ",")+`]`, 1)
+	b.open(fourRoutes, direct(b.fake), everywhere(b, transcript(call...)))
+	reply := b.send("claude", llm.Request{Messages: []llm.Message{said("1", "go")}})
+	var got []string
+	for i, block := range reply.Blocks {
+		got = append(got, fmt.Sprint(block.Kind, " ", block.Text, block.ID, string(block.Input)))
+		if i < len(whole) && string(block.Native) != whole[i] {
+			t.Errorf("%s is kept as %s", whole[i], block.Native)
+		}
+	}
+	want := []string{"reasoning ", "text It came out in May. ([example.com](https://www.example.com/release))", `call toolu_0{"q":"first"}`, `call toolu_1{"q":"second"}`}
+	if !slices.Equal(got, want) {
+		t.Errorf("the reply has\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestCommentaryIsNoAnswer(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MDL-5")
