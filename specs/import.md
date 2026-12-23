@@ -24,13 +24,18 @@ SQLite file into an empty database of this version, credentials included.
 - **IMP-12** Written feedback, also of a channel that was reset.
 - **IMP-13** The record of changes with who, when and what, below the entry of the import itself. Left out are entries that only the old services needed: which one read a credential, the state of a connection, the compiled configuration.
 - **IMP-14** The model requests with time, channel, thread, person, outcome, tokens and cost, so that usage does not start at zero. The cost of each day, channel, model and run is what it was. A cost that was unknown stays unknown; a request that the provider refused cost nothing, as here.
+- **IMP-27** Skills, those of a channel too, with their state and revision, and which channels chose one.
+- **IMP-28** The monthly budgets of workspaces and channels. What the old version spent this month counts (BUD-2).
+- **IMP-29** MCP servers, like other connections (IMP-8), with their tool permissions, the tools that are new since the last save (MCP-16), the sentences under **When to use** and **Give to new channels**. A selected tool needs no new review as long as the server offers it unchanged (MCP-15). Until the server has listed its tools here, none of them is offered.
+- **IMP-30** The daily limits of MCP tools, and the calls that were made: those of today go on counting.
 
 ## What does not
-- **IMP-15** Whatever the old store holds comes over or is named in the report with its number and the reason: every table, and every record of a workspace or channel that was removed.
+- **IMP-15** Whatever the old store holds comes over or is named in the report with its number and the reason: every table, and every record of a workspace or channel that was removed. The report also names what the other database of the TypeScript version keeps, because the import never reads that one.
 - **IMP-16** A connection of a kind this version does not have, or with a setting it refuses, does not come over. The report names it, the reason and the channels that used it.
 - **IMP-17** A credential that does not open although others do was stored with an earlier key, for another owner, or is damaged. Its workspace or connection comes over without it, and the report says to install the app again or to enter the credential.
 - **IMP-18** A model the deployment does not offer comes over and is named, see UIX-22. A schedule whose pattern means nothing here comes over switched off and is named with the pattern.
 - **IMP-19** The report says that a channel shared with another organization waits for one confirmation by an administrator (ACC-11), and how to give it, because the old store does not know which ones are.
+- **IMP-31** When the switch for all remote MCP servers was off, they come over turned off, and the report says so. Otherwise the import would open what an administrator had closed.
 - **IMP-25** A note, a list of trusted bots, a connection, a webhook or an API token that is damaged does not come over. The report names each one, and everything else comes.
 
 ## Failures
@@ -43,24 +48,17 @@ SQLite file into an empty database of this version, credentials included.
 ## Limits
 - **IMP-24** A year of a busy deployment, 200,000 model requests and 100,000 changes, takes less than two minutes.
 
-## Still to come
-This version has a place for these records, but the import does not take them over yet.
-The report says so for each (IMP-15), and an operator enters again what they want to
-keep. The function that takes them over belongs into `internal/settings/legacy`, one for
-each kind of record.
-
-| Old tables | Capability |
-| --- | --- |
-| `skills`, `channel_skills` | [skills](skills.md) |
-| `workspace_budgets`, `channel_budgets` | [budgets](budgets.md) |
-| `mcp_servers`, `mcp_server_credentials`, `mcp_reviewed_inventory`, `channel_mcp_servers`, `workspace_mcp_limits`, `channel_mcp_limits`, `mcp_usage`, `mcp_settings` | [mcp](mcp.md) |
-
 ## Dropped
-- Conversations, runs, plans, checkouts, mutes and follow-ups. They are in another database, in the form of another program. The bot reads a thread from Slack again when somebody mentions it there, and an open merge request stays in GitLab.
-- Votes on answers. Each belongs to an answer of the old version, which does not come over.
-- Sessions. Everybody signs in once more.
+- Conversations, runs, plans, checkouts, mutes, follow-ups and the watch over merge requests. They are in another database, in the form of another program. The bot reads a thread from Slack again when somebody mentions it there, and an open merge request stays in GitLab.
+- Votes on answers. They say how good the answers of the old version were, and the list of voted answers fills again with those of this one.
+- Webhook deliveries that wait. The old version has to work them off before it stops; the report counts them.
+- Results of checks. The server checks every connection when it starts.
+- Sessions, failed sign-ins and installation links. Everybody signs in once more.
+- Forms and buttons that are open in Slack, and the replies to commands that were handled. Whoever needs one sends the command again.
+- The switch for cross-posting of a single channel. The switch of the workspace had taken its place in the old version already.
+- Costs of whole runs. They are older than the record of model requests, and no page showed them any more.
 - The compiled configurations. Nothing reads them here.
 - Tokens that a request read from the provider's cache. The old store never had them.
-- Columns that no page showed or that this version finds out itself: when a row was written last, the version of a credential, of the notes and of the configuration behind a change, whether the bot is a member of a channel, the account that set up a webhook or a schedule (the record of changes says it), the connection, instance and attempt of a model request, and the amount that a gateway billed for it.
+- Columns that no page showed or that this version finds out itself: when a row was written last, when a note was written first, the version of a credential, of an MCP server, of the notes and of the configuration behind a change, whether the bot is a member of a channel, who set up a webhook, a schedule, a skill or an MCP server (the record of changes says it), the connection, instance, attempt and place in its run of a model request, when its record arrived, and the amount that a gateway billed for it.
 - What was requested through Mastra Studio. It did not count for the figures or a budget.
 - An import into a database that is in use, or a second one that adds what changed since. Settings would need rules for who wins; an empty database needs none.
