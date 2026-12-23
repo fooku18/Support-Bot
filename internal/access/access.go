@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,10 @@ type Subject struct {
 func (s Subject) OfThread() Subject {
 	s.Source = s.Thread
 	return s
+}
+
+func (s Subject) Person() bool {
+	return strings.HasPrefix(s.User, "U") || strings.HasPrefix(s.User, "W")
 }
 
 type Denied struct {

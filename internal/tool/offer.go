@@ -26,7 +26,10 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 	if err != nil {
 		return Offered{}, err
 	}
-	offered := Offered{Tools: append(slices.Clone(without.from(b.Own)), now.tools...)}
+	offered := Offered{Tools: append(slices.Clone(without.from(b.Own)), now.tools...), System: now.system}
+	if now.searches {
+		offered.Searches = 1
+	}
 	for _, one := range now.combining {
 		reads := b.reads(now, team, channel, run, without, one)
 		if len(reads.Tools) > 0 {
@@ -36,45 +39,79 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 	}
 	var missing []string
 	for _, m := range now.missing {
-		b.Log.Warn("connection left out", "run", run, "connection", m.id, "kind", m.kind.Name, "error", m.why)
-		missing = append(missing, m.kind.Title)
+		b.Log.Warn("connection left out", "run", run, "connection", m.one.ID, "kind", m.kind.Name, "error", m.why)
+		missing = append(missing, m.name())
 	}
 	if len(missing) > 0 {
-		offered.System = []string{fmt.Sprintf(unavailable, strings.Join(missing, ", "))}
+		offered.System = append(offered.System, fmt.Sprintf(unavailable, strings.Join(missing, ", ")))
 	}
 	return offered, nil
 }
 
 type assigned struct {
 	tools     []Tool
+	system    []string
+	searches  bool
 	combining []settings.Connection
 	missing   []missing
 }
 
 type missing struct {
-	id   string
+	one  settings.Connection
 	kind Integration
 	why  error
+}
+
+func (m missing) name() string {
+	if m.kind.Together == nil {
+		return m.kind.Title
+	}
+	return m.kind.Title + " " + m.one.Label
 }
 
 func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, without Without) (assigned, error) {
 	usable, err := b.Settings.UsableIn(ctx, team, channel, run)
 	var now assigned
+	together := map[string][]Opened{}
 	for _, one := range usable {
-		kind, its, err := b.toolsOf(ctx, one)
+		kind, credential, err := b.ready(one)
+		var its []Tool
+		if err == nil && kind.Tools != nil {
+			its, err = safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
+		}
 		switch {
 		case err != nil:
-			now.missing = append(now.missing, missing{one.ID, kind, err})
+			now.missing = append(now.missing, missing{one, kind, err})
 		case kind.Combine != nil:
 			now.combining = append(now.combining, one)
+		case kind.Together != nil:
+			together[kind.Name] = append(together[kind.Name], Opened{one, credential})
 		default:
 			now.tools = append(now.tools, noted(one, without.from(its)...)...)
+			now.searches = now.searches || kind.Searches
+		}
+	}
+	for _, kind := range b.Kinds {
+		all := together[kind.Name]
+		if len(all) == 0 {
+			continue
+		}
+		shared, err := safely(func() (Shared, error) { return kind.Together(ctx, all) })
+		if err != nil {
+			for _, one := range all {
+				now.missing = append(now.missing, missing{one.Connection, kind, err})
+			}
+			continue
+		}
+		now.tools = append(now.tools, without.from(shared.Tools)...)
+		if shared.System != "" {
+			now.system = append(now.system, shared.System)
 		}
 	}
 	return now, err
 }
 
-func (b *Toolbox) toolsOf(ctx context.Context, one settings.Connection) (Integration, []Tool, error) {
+func (b *Toolbox) ready(one settings.Connection) (Integration, settings.Credential, error) {
 	kind, known := b.kind(one.Kind)
 	if !known {
 		return kind, nil, errors.New("this version of the bot has no such kind")
@@ -83,11 +120,7 @@ func (b *Toolbox) toolsOf(ctx context.Context, one settings.Connection) (Integra
 		return kind, nil, errors.New(one.Problem)
 	}
 	credential, err := b.open(kind, one)
-	if err != nil || kind.Combine != nil {
-		return kind, nil, err
-	}
-	tools, err := safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
-	return kind, tools, err
+	return kind, credential, err
 }
 
 func noted(one settings.Connection, tools ...Tool) []Tool {

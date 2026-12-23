@@ -22,6 +22,7 @@ type thread struct {
 	Truncated bool              `json:"truncated"`
 	Names     map[string]string `json:"names,omitempty"`
 	files     []attached
+	read      []slackapi.Message
 }
 
 type attached struct {
@@ -84,6 +85,7 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 		}
 		request = &m
 	}
+	t.read = earlier
 	t.choose(earlier, rd.bot)
 	if request != nil {
 		t.files = attachedTo(*request)

@@ -117,7 +117,7 @@ func parseNetwork(entry string) (netip.Prefix, error) {
 	return p.Masked(), err
 }
 
-func (d Destinations) host(name string) bool {
+func (d Destinations) Host(name string) bool {
 	return slices.ContainsFunc(d.hosts, func(h string) bool {
 		return h == name || strings.HasPrefix(h, ".") && strings.HasSuffix(name, h)
 	})

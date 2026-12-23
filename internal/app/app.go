@@ -68,7 +68,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store.Timed = timer.Poke
 	people := slackapi.NewPeople(time.Now)
 	searches := slacktool.NewActions(time.Now)
-	services := integrations(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
+	services := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	served := map[string]http.Handler{}
 	if c.Pages.URL != "" {

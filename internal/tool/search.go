@@ -16,9 +16,10 @@ import (
 )
 
 type Offered struct {
-	Tools   []Tool
-	System  []string
-	InReach []string
+	Tools    []Tool
+	System   []string
+	Searches int
+	InReach  []string
 }
 
 const (

@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"slices"
 
 	"lumi/internal/codemode"
+	"lumi/internal/db"
 	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/integrations/cloudflare"
@@ -12,6 +14,8 @@ import (
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/integrations/optimizely"
 	"lumi/internal/integrations/slacktool"
+	"lumi/internal/integrations/web"
+	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -19,7 +23,7 @@ import (
 	"lumi/internal/trigger"
 )
 
-func integrations(slack slacktool.Slack) []tool.Integration {
+func integrations(c Config, d *db.DB, models *llm.Catalog, slack slacktool.Slack) []tool.Integration {
 	return []tool.Integration{
 		slacktool.Integration(slack),
 		gitlabtool.Integration(httpClient()),
@@ -28,6 +32,8 @@ func integrations(slack slacktool.Slack) []tool.Integration {
 		cloudflare.Integration(httpClient()),
 		opsgenie.Integration(httpClient()),
 		optimizely.Integration(httpClient()),
+		web.Reading(web.Pages{Reader: c.pageReader(), DB: d, Refused: c.refused}),
+		web.Searching(slices.ContainsFunc(models.All(), func(m llm.Model) bool { return m.WebSearch })),
 		codemode.Integration(slack.Log),
 	}
 }
@@ -47,7 +53,7 @@ func kinds(box *tool.Toolbox) []settings.Kind {
 func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 	return func(t tool.Tool) bool {
 		switch t.Name {
-		case progress.Checklist:
+		case progress.Checklist, web.Fetch:
 			return r.Unattended()
 		case slacktool.Search:
 			return r.Unattended() || !searches.Allow(r.Subject())
@@ -62,6 +68,7 @@ func offer(box *tool.Toolbox, searches *slacktool.Actions, timer *trigger.Schedu
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
 		if r.Unattended() {
+			offered.Searches = 0
 			return offered, err
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)

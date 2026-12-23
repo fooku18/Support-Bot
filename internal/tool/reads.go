@@ -37,7 +37,7 @@ func (s Reads) Call(ctx context.Context, by Request, call, name string, input js
 	if err != nil {
 		return Result{}, err
 	}
-	by.Call, by.Input, by.Answer, by.Script = by.Call+"/"+call, input, nil, true
+	by.Call, by.Input, by.Answer, by.Script, by.MayAsk = by.Call+"/"+call, input, nil, true, false
 	return by.dispatcher.Call(ctx, tools, name, by)
 }
 
