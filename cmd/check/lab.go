@@ -27,10 +27,23 @@ const (
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 	sandboxFile = "deploy/sandbox/Dockerfile"
 	records     = "/state"
-
-	interpreter = " -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/"
-	goFlags     = "-buildvcs=false" + interpreter + "ssa=-race=false" + interpreter + "frontend=-race=false" + interpreter + "backend/...=-race=false"
 )
+
+var withoutRaceDetector = []string{
+	"github.com/tetratelabs/wazero/internal/engine/wazevo/ssa",
+	"github.com/tetratelabs/wazero/internal/engine/wazevo/frontend",
+	"github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...",
+	"golang.org/x/crypto/pbkdf2",
+	"golang.org/x/crypto/scrypt",
+}
+
+func goFlags() string {
+	flags := "-buildvcs=false"
+	for _, pkg := range withoutRaceDetector {
+		flags += " -gcflags=" + pkg + "=-race=false"
+	}
+	return flags
+}
 
 const enter = `set -e
 head -c "$1" | tar -xf -
@@ -99,7 +112,7 @@ func (j job) run() (string, error) {
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-v", "lumi-check-state:" + records,
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
-		"-e", "GOFLAGS=" + goFlags,
+		"-e", "GOFLAGS=" + goFlags(),
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
 	if j.Docker {
