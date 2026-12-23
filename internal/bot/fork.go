@@ -72,6 +72,9 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 	}
 	start := run.Start{Kind: run.Mention, EventKey: "fork:" + c.Key, Text: slackapi.Bounded(c.Text), InBudget: true,
 		Subject: access.Subject{Team: c.Team, Channel: c.Channel, Thread: root, Source: root, User: c.User}}
+	if b.Searches != nil {
+		b.Searches.GoOn(start.Subject, c.Subject)
+	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		t, err := run.Lock(ctx, tx, c.Subject)
 		if err != nil {

@@ -38,10 +38,15 @@ type Config struct {
 	People    *slackapi.People
 	Kinds     []settings.Kind
 	PublicURL string
-	MaySearch func(by access.Subject, token string)
+	Searches  Searches
 	OnCode    func(ctx context.Context, q db.Querier, conversation string) (bool, error)
 	Log       *slog.Logger
 	Now       func() time.Time
+}
+
+type Searches interface {
+	Keep(by access.Subject, token string)
+	GoOn(in, from access.Subject)
 }
 
 type Bot struct {
@@ -119,8 +124,8 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 	if kind == kindNew {
 		lane = id
 	}
-	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
-		b.MaySearch(s, d.Event.ActionToken)
+	if b.Searches != nil && tokenShape.MatchString(d.Event.ActionToken) {
+		b.Searches.Keep(s, d.Event.ActionToken)
 	}
 	return b.store(ctx, id, lane, payload)
 }

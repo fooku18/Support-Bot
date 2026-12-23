@@ -88,5 +88,11 @@
     "file": "internal/bot/fork.go",
     "old": "late.notice = forkUnsure",
     "new": "late.notice = noticeRefused"
+  },
+  "FRK-16": {
+    "break": "the new thread waits for another mention before it can search",
+    "file": "internal/bot/fork.go",
+    "old": "b.Searches.GoOn(start.Subject, c.Subject)",
+    "new": "b.Searches.GoOn(c.Subject, c.Subject)"
   }
 }
