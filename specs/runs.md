@@ -33,7 +33,6 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-17** At most 16 runs work at the same time. Others wait their turn; none is refused.
 
 ## Dropped
-- Refusing a request while eight others run. A request now waits its turn, so nobody has to send it again.
-- The private notice that the bot is being updated. A run continues after a restart by itself.
-- "I was updated and am continuing.", posted after an update. The run goes on with the status message it has, so there is nothing to tell.
+- Refusing a request while many others run. It waits its turn, so nobody has to send it again.
+- Telling people that the bot is being updated. A run continues after a restart by itself, with the status message it has.
 - Refusing a run because the channel's settings changed between the message and its start. It runs with the settings of its first step.

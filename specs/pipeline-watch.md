@@ -64,13 +64,12 @@ requester" is the person whose request published last.
 - **WCH-33** While a pipeline runs, the sandbox of its thread is not removed for idling, so that a repair finds everything set up. Another thread that needs the place still gets it.
 
 ## Dropped
-- `accept`, and items a person had to accept before a merge request became ready. The bot holds nothing back any more that a person would have to accept. If a job fails that fails on the target branch too, the thread is told, and **Mark as ready** in GitLab is one click.
-- Proving line by line that a failure is the same as on the target branch, from the messages of the known test runners. It knew few of them, and "inconclusive" was the usual result. The model reads both logs.
-- Not repairing at all when every failed job also fails on the target branch. A second failure in the same job went unnoticed. The repair says what it found.
-- `CI_FIX_MAX_ATTEMPTS`, `CODING_MR_DRAFT`, `CODING_MR_REVIEWERS`, `CODING_MR_STATUS` and `CODING_MR_DIGESTS`. Three repairs were the usual setting. Drafts and the status message are always there, comments come only when somebody asks for them, and reviewers belong to the connection, because they differ between GitLab groups.
+- `accept`, and items a person has to accept before a merge request becomes ready. If a job fails that fails on the target branch too, the thread is told, and **Mark as ready** in GitLab is one click.
+- Proving line by line that a failure is the same as on the target branch, from the messages of the known test runners. "Inconclusive" was the usual result. The model reads both logs.
+- Not repairing at all when every failed job also fails on the target branch. A second failure in the same job would go unnoticed. The repair says what it found.
+- Settings for the number of repairs, drafts, the status message and digests. Three repairs were the usual setting. Drafts and the status message are always there, and comments come only when somebody asks for them.
 - Repairs with a conversation of their own, and none in a thread with several repositories. The conversation of the thread knows what was asked, and the tools of a repair reach nothing beyond the confirmed plan.
-- Two more attempts for a repair that failed because the settings could not be read. There is no separate settings service.
 - "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
-- "The CI watch ends." in every message, and "and its CI watch" in the private note that a run is active (CTL-35). Nobody has to know that there is a watch. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
+- Telling people that there is a watch, or that it ends. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
 - Restricting `watch !7` to the person who asked for the merge request. The thread belongs to everybody in it.
-- Following merge requests that the TypeScript version opened. They are finished or closed [before the cutover](../docs/cutover.md#before-the-day). For one that stays open, people look at the pipeline in GitLab, or have a new thread open a new one.
+- Following a merge request the database does not know, such as one from before the [cutover](../docs/cutover.md#before-the-day), which is finished or closed there. For one that stays open, people look at the pipeline in GitLab, or have a new thread open a new one.

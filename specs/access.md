@@ -23,6 +23,6 @@ which workspaces and channels it serves; Slack decides who is a member.
 - **ACC-9** During a run a confirmed membership is reused for 60 seconds and a confirmed request message for 10 seconds, because Slack limits how often it answers.
 
 ## Dropped
-- The compiled policy document with roles and permissions. Every member of an enabled channel had the same rights, so the channel's own settings say everything.
+- Roles and permissions for the members of a channel. All of them have the same rights, so the channel's own settings say everything.
 - Telling somebody whose request was deleted that its result cannot be shown. Who deletes a request does not wait for its answer.
 - Telling a colleague who answered a question of the bot that the result cannot be shown. Who asked for the work is told.

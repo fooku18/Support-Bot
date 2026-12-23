@@ -27,6 +27,3 @@ Datadog. It never acknowledges, closes or pages.
 
 ## Limits
 - **OPG-13** A log entry has at most 300 characters and a name 200. An answer that is too large loses its last entries, and says that it was shortened.
-
-## Dropped
-- A limit of eight requests for one answer. No answer needs more.

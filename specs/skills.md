@@ -25,7 +25,7 @@ skills of its own.
 - **SKL-12** The skills of a channel are written by administrators and by the members of the channel (UIX-44). Everybody else can read them, also while Slack does not say who is in the channel (UIX-51), and the page says why not more.
 - **SKL-13** Saving or deleting a skill that a colleague changed meanwhile changes nothing. The page then shows the current skill and keeps the instructions the person had edited.
 - **SKL-14** The record of changes (SET-20) shows who created, changed, deleted or chose a skill, with the texts before and after.
-- **SKL-15** The API reads and writes skills, those of a channel too, and the choices of a channel, with the paths and names of the TypeScript version.
+- **SKL-15** The API reads and writes skills, those of a channel too, and the choices of a channel, with the addresses and names in [operations](../docs/operations.md#api).
 
 ## Failures
 
@@ -34,11 +34,10 @@ skills of its own.
 - **SKL-18** At most 16 skills count in a channel, because each request carries their descriptions. A change that would give any channel of the workspace more, also one that is turned off, is refused and names the channel.
 
 ## Dropped
-- Ending a run whose skill changed, and starting the model's conversation in the thread afresh with a notice. The run goes on with the current text (SKL-8), so nobody has to ask again and the thread keeps what the model already found out.
-- Withdrawing open questions in all threads of a workspace when a skill for all channels changes. The answer is still useful, and the model reads the new skill when it goes on.
+- Ending a run whose skill changed, or starting the conversation afresh. The run goes on with the current text (SKL-8), so nobody has to ask again and the thread keeps what the model already found out.
+- Withdrawing open questions when a skill for all channels changes. The answer is still useful, and the model reads the new skill when it goes on.
 - Leaving skills out of repairs of a pipeline. A repair works in the thread with its conversation, follows the channel's instructions, and its skills are the longer part of them.
-- The limit of 50 skills in a workspace. It kept the compiled configuration below 1 MiB, and each skill of a channel took one place from everybody else.
-- The limit of 6,000 characters for the list the model reads. 16 descriptions of 256 characters bound it as well.
-- The roles `skills-<24-hex>` with a permission for each skill, and with them the limit of 64 different sets of skills in a deployment. A channel's skills follow from the settings, which are read again for each request to the model.
+- A limit for the skills of a workspace. Each skill of a channel would take one place from everybody else.
+- A limit for the list the model reads. 16 descriptions of 256 characters bound it.
 - Who created a skill, when, and who changed it last, as fields in the API. The record of changes says it.
-- Choosing or editing skills in Slack. It never could; `!config` leads to the pages (CMD-12).
+- Choosing or editing skills in Slack. `!config` leads to the pages (CMD-12).

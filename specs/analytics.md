@@ -22,7 +22,7 @@ each request to a model, see [models](models.md#usage).
 - **ANA-12** The first page of the settings shows the runs, the requesters, the model requests and the cost of the last seven days.
 
 ## Export
-- **ANA-13** `/costs.csv` and `GET /api/costs` give the ledger of a range by day, channel, purpose, model or route, for all channels, with the names of the TypeScript version. Both take an API token, the file also a session. No cell of the file is a formula.
+- **ANA-13** `/costs.csv` and `GET /api/costs` give the ledger of a range by day, channel, purpose, model or route, for all channels, with the names in [operations](../docs/operations.md#api). Both take an API token, the file also a session. No cell of the file is a formula.
 
 ## Failures
 - **ANA-14** A date, channel, page or grouping that does not exist is refused with what is possible.
@@ -33,9 +33,6 @@ each request to a model, see [models](models.md#usage).
 - **ANA-17** A chart shows at most 92 days. For a longer range the page says so and shows the rest.
 
 ## Dropped
-- `COST_RETENTION_DAYS`. Nobody has to choose: the default of 400 days stays.
-- Counting only the steps of a run in the cost, without the decisions about messages. The ledger knows their price now, and they are paid like the rest.
+- A setting for how long the figures are kept. 400 days serve everybody.
 - The connection of a model as a part of each row. A deployment reaches a route in one way only, which its configuration names.
-- `mode` as a grouping. It told answers from Mastra Studio, which is gone; `purpose` says what a request was for.
-- The instance that delivered a row and when it arrived. There is one process, and it writes the row itself.
 - A notice that the figures of an open page changed. Opening the page again shows them.

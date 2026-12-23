@@ -53,12 +53,6 @@ valid, affordable and counted whichever model reads it.
 
 ## Dropped
 - Starting a new conversation when the model or its connection changes. The conversation goes on (MDL-5), so nobody has to repeat what they said.
-- A failed run when an answer breaks off after its first words. Nothing of it was shown or run, so it is asked for again (MDL-21).
-- `NATIVE_OUTPUT_TOKENS_*`: the output limit belongs to a model and is set in its catalog entry.
-- `NATIVE_LENGTH_RETRIES`: two tries served every deployment.
-- `NATIVE_DEFAULT_CODING_EFFORT`: a channel's effort covers coding as well.
-- `NATIVE_MODEL_STUB`: tests replace the provider's host instead of a branch in the program.
-- Collecting usage in memory and sending it in batches to another service. It is stored where it arises, and none is lost in a restart.
-- One row per step beside one per request. The rows of a run's requests add up to the same.
-- Web search with Gemini on Vertex AI. Google does not allow its search together with tools, and the TypeScript version refused it too.
-- Refusing gateways by name patterns such as `localhost`. The operator sets the address, and HTTPS is still required.
+- An effort of its own for work on code. The channel's effort covers it as well.
+- Web search with Gemini on Vertex AI. Google does not allow its search together with tools.
+- Refusing gateways by name patterns such as `localhost`. The operator sets the address, and HTTPS is required anyway.

@@ -33,9 +33,3 @@ merge requests touch a service with an open incident?", in fewer steps.
 - **JSM-18** What a script returns and logs has at most 48,000 bytes, as any result in a conversation. Of more, the model gets nothing but the request to return only the data needed; half a value would mislead it.
 - **JSM-19** The result of one read in a script has at most 512 KiB. That is more than in a direct call, because it does not enter the conversation. A larger one is refused with the request to read less, never cut.
 - **JSM-20** At most 4 scripts run at the same time, so that they never hold more than about 300 MiB together: 64 MiB for each, first to remove its types and then to run it, and the results it has not taken yet. One more waits for its turn; most scripts only wait for reads and take a few seconds.
-
-## Dropped
-- The separate worker with its protocol, port, slots, health page, probe command, the check that its environment holds no credential, and the setting `CODE_MODE_URL`. Scripts run inside the server, so Code Mode is there whenever it is assigned and is never "unavailable". A script beyond the limit waits instead of being refused.
-- `warnings` next to `data`. A direct call and a script get the same result, so whatever a tool says about missing pages is in `data`.
-- The limits on calls waiting in the worker (64 calls, 4 MiB) and on nesting (64 levels). With 50 calls of at most 100,000 characters each there is nothing left to bound.
-- The receipt of completed reads in the run's inspection. The conversation holds the script and its result, and the log names the tools it read.

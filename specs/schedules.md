@@ -35,5 +35,4 @@ administrator is not a member.
 - **SCH-19** A run takes at most 25 model steps and 300 seconds, also where other runs may take longer (RUN-16), because it comes again and again and nobody in the channel can stop it.
 
 ## Dropped
-- Losing a run that a restart cuts off. Every step is stored, so it goes on.
-- One run at a time, in turns with webhooks. It held up one channel's report for another channel's.
+- One run at a time, in turns with webhooks. It would hold up one channel's report for another channel's.

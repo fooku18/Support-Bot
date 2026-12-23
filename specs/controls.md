@@ -65,11 +65,8 @@ started the run. "The thread" is one the bot has worked in.
 ## Dropped
 - Refusing a mention or a file while the bot works in the thread. They wait their turn.
 - Telling the whole thread that a run is active or a question waits. Only the person whose reply was not taken needs to know.
-- Withdrawing a question because the bot was updated or the channel's settings changed, with a notice that says so. The answer still counts (CTL-42), so nobody has to ask again.
+- Withdrawing a question because the bot was updated or the channel's settings changed. The answer still counts (CTL-42), so nobody has to ask again.
 - Going on with the instructions and notes a question was asked under. The run reads those of now, so a rule that a new version brings, and a note that was deleted, count at once.
-- Losing unread corrections when the bot restarts.
 - Refusing `continue` when nothing waits and nothing stopped. It is an ordinary message then, and the conversation goes on.
-- Refusing to try a request with files again. The conversation still holds them.
 - Refusing to try a request again whose message was edited. The text of the original request counts, as it does for the first run.
-- Following up only by mention for as long as an older request of the thread could be tried again. Once a later request is answered, replies work again.
 - `status` sending a stuck answer once more. The bot keeps trying by itself.

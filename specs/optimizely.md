@@ -26,7 +26,3 @@ Experimentation with a personal access token. It never writes.
 ## Limits
 - **OPT-14** A search returns 100 flags, a history 25 changes and a flag the conditions of 7 audiences. When there is more, the answer says so.
 - **OPT-15** An answer that is too large loses its least important entries, and says that it was shortened.
-
-## Dropped
-- A limit of ten requests for one answer. Every tool makes a fixed number of requests, so nothing could reach it.
-- Checking every address against a list of patterns before it is sent. Addresses are made from fixed paths, and SVC-1 and SVC-2 keep a value from leaving its place.

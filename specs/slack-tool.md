@@ -34,4 +34,4 @@ what the channel and the requester may see.
 - **SLT-19** A search has at most 512 characters and gives 20 hits on each of at most 3 pages, with 2,000 characters of each text.
 
 ## Dropped
-- Listing all channels or people. The old version did not offer it either.
+- Listing all channels or people. The search finds a message in every public channel (SLT-7) and a lookup finds a person (SLT-10). A list of channels is there for a cross-post only (XPO-26).

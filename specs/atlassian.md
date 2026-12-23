@@ -32,7 +32,4 @@ sees. It never writes.
 - **ATL-19** No document holds the bot up. Its text has at most 4 MB, twice what the service may send; the rest is left out and marked. The time to read it grows with its size and not faster, whatever it holds.
 
 ## Dropped
-- The list of admitted sites in the environment. The site is a name of an Atlassian Cloud site, and requests go only to `api.atlassian.com`, so there is nothing left to admit.
-- Cutting a comment after 2,000 characters. The end of a comment often holds the answer, and there was no way to read on.
-- Repeating a search with fewer results when a page of hits was too large. Twenty hits always fit.
-- The name of the operation in front of each result. The model knows which tool it called.
+- Cutting a comment after a number of characters. The end of a comment often holds the answer.

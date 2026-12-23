@@ -6,7 +6,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 
 ## Start
 - **OPS-1** A server whose settings are missing or wrong does not start. One message names every wrong setting, or the entry in it, and what it has to be, and never shows the value of a secret. Spaces and line ends around a value do not count.
-- **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the old version is stopped.
+- **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the running server is stopped.
 - **OPS-3** The server does not start on a database that does not answer or lacks a migration, and says what to do. On a database that a newer version has migrated it starts and names in the log what it does not know, so the version before can be rolled back to.
 - **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, it starts, and the settings say which connections need their credential again (SET-26).
 - **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it. It can run again, and twice at the same moment: what was done is not done again.
@@ -48,18 +48,11 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-24** The server works with a role that can only read and write rows, so an operator can keep the owner of the tables for `lumi migrate`.
 
 ## Dropped
-- Fence, drain and lease before a deploy, with their endpoints and the limits on what survives it. Every step is stored, so a deploy is a restart (D3).
-- `native-provision` and `native-upgrade`, the seal of the schema and the refusal of a database that already exists. `lumi migrate` does both, as often as it is called.
-- Waiting 90 seconds for the migrations. They run before the server in the same pod or stack, so there is nothing to wait for.
-- A database role of its own for the server, required. An operator can still give `lumi migrate` the owner and the server a role that only reads and writes rows; the document says how.
-- The database reached through a socket, `NATIVE_PG_HOST` and its six companions. `DATABASE_URL` says all of it, TLS and the certificate included.
-- The chat of Mastra Studio in the browser. Whoever wants to try a prompt or a setting without a post in Slack runs `lumi ask` with the channel (OPS-19), and gets the whole trace with the answer. It answers one question; a talk over several messages, with files, is tried in a test channel, which is in no figure (SET-27).
-- The dashboard of Mastra Studio with the timing, the steps, the tokens and the outcome of a run, also of one in Slack. The log has them for every run, found by its thread (OPS-7, OPS-27), and [Analytics](analytics.md) adds them up. A dashboard needs a store and care of its own, and only developers opened it.
-- Traces and metrics in a database of their own (`NATIVE_OBSERVABILITY_*`). They were read in Studio only.
-- `config-check` for eight roles. There is one server (OPS-2), and the proxy checks itself (EGR-18).
-- The switches of the rollout: `CODING_MODE`, `FOLLOWUPS`, `WEBHOOKS` and the rest (D6).
-- Images for each role and the promotion record `main-pair`. There are two images, built from one commit and published together with the same tag, after both were tried: the server as a Compose stack, the sandbox under gVisor.
-- A scan of the images that wrote a table into the log of the workflow and never stopped one. The gate checks the program and its libraries for known vulnerabilities, and that does stop.
-- Backups of the settings alone, with their own script and rotation. Settings and conversations are in one database.
+- Draining the work before a deploy. Every step is stored, so a deploy is a restart (D3).
+- A database role of its own for the server, required. An operator can give `lumi migrate` the owner and the server a role that only reads and writes rows; [operations](../docs/operations.md#postgresql) says how.
+- A chat in the browser. Whoever wants to try a prompt or a setting without a post in Slack runs `lumi ask` with the channel (OPS-19), and gets the whole trace with the answer. It answers one question; a talk over several messages, with files, is tried in a test channel, which is in no figure (SET-27).
+- A dashboard with the timing, the steps, the tokens and the outcome of a run, and a database of traces and metrics behind it (D55). The log has them for every run, found by its thread (OPS-7, OPS-27), and [Analytics](analytics.md) adds them up. A dashboard needs a store and care of its own.
+- A scan of the images that only reports. The gate checks the program and its libraries for known vulnerabilities, and that does stop.
+- Backups of the settings alone. Settings and conversations are in one database.
 - Comparing every row and right of a database after it was restored. PostgreSQL checks what it restores, and a server without its tables does not start (OPS-3).
-- Keeping conversations for ever. The model read the last 40 messages only; what is older than 90 days costs space and holds private data nobody uses.
+- Keeping conversations for ever. What is older than 90 days costs space and holds private data nobody uses.

@@ -31,6 +31,6 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 
 ## Dropped
 - Reading neither thread nor files in a channel shared with another organization. An administrator has to enable such a channel on purpose, and everybody in it sees the same messages; a bot that cannot see the question is of no use there.
-- A lookup of its own for the topic, which gave up after some seconds and after a rate limit. The answer to the check of access holds the topic already, so a request misses it less often.
-- A cut of the topic at 1,000 characters, and the removal of its control characters. Slack takes no topic of more than 250 characters, and the quotes keep a line break in it from beginning a line of its own.
-- The topic for a question with `lumi ask` (OPS-18), as Mastra Studio had none. The question comes from the terminal, and the operator can write into it what the topic says.
+- A lookup of its own for the topic. The answer to the check of access holds it already, so a request misses it less often.
+- A cut of the topic. Slack takes none of more than 250 characters, and the quotes keep a line break in it from beginning a line of its own.
+- The topic for a question with `lumi ask` (OPS-18). The question comes from the terminal, and the operator can write into it what the topic says.

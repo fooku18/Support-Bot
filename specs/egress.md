@@ -45,17 +45,10 @@ a way out for the code in a sandbox.
 - **EGR-22** A sandbox has 10 seconds to say where it wants to go, and the proxy tries for 10 seconds to get there.
 
 ## Dropped
-- Proxies for the bot's own requests to models, Slack and services (`egress-agent`, `egress-tools`, the networks of the Compose stack). The operator or an administrator names those hosts, and a credential is only used for the host it was stored with. Nobody noticed the proxies except when a host was missing in a second list.
-- The proxy for remote MCP servers. `internal/netguard` (EGR-14) checks the same things inside the server. Its list of admitted hosts and the closing of connections to removed servers are not needed: a call uses the connection as it is in the settings at that moment (TOL-3).
-- The second process that held the registry login. `lumi egress` holds it, because it already stands between the sandbox and the registry; an operator runs one proxy instead of two.
-- Letting every listed host have a private address. The owner of a public name could point it into the operator's network. An internal host is now named as such, and the log says so when one is missing there.
-- Two lists for build hosts and hosts of running apps. Both allowed the same; only a word in the log differed.
-- Settings for the number of connections, the idle time, the status port and the registry's service name. Nobody had a reason to change them; the service name comes from the registry and gives away nothing.
-- The numbers of open tunnels as a web page inside the container. A refusal for too many is in the log.
-- Logging every tunnel two or three times. One line at its end says host, sandbox, bytes and why it ended.
+- Proxies for the bot's own requests to models, Slack and services (D16). The operator or an administrator names those hosts, and a credential is only used for the host it was stored with.
+- Letting every listed host have a private address. The owner of a public name could point it into the operator's network. An internal host is named as such, and the log says so when one is missing there.
+- Settings for the number of connections and the idle time, and a page with the open tunnels. A refusal for too many is in the log.
 - Refusing a registry request that names another host or server name. Whatever it names, only this registry's allowed repositories can be read.
-- Limits of their own for manifests (4 MiB), stalled layers (60 seconds) and parallel requests to the registry. The limits of a connection hold there too, and Docker checks sizes and digests itself.
-- `config-check` for the proxies. The same checks run at the start and name every wrong entry (EGR-18).
-- Refusing a manifest the registry keeps in its storage, and a download with a content coding. Both are passed on, the first under EGR-11, the second with its coding named.
-- More than one registry with a login, and a login for Docker Hub. `lumi egress` signs in to one registry (EGR-10). Images of Docker Hub are pulled without a login, and Docker Hub limits those for each address: when many threads build at once, a pull can be refused with "toomanyrequests", which the model reads and tells. The way out is a copy of the image in the one private registry. The TypeScript version took such logins as a file inside the sandbox, where every command could read them, and could run one proxy for each registry.
-- Logins for private npm, Go or Python registries. The TypeScript version had none; private Go modules come as Git dependencies.
+- Limits of their own for manifests, stalled layers and parallel requests to the registry. The limits of a connection hold there too, and Docker checks sizes and digests itself.
+- More than one registry with a login, and a login for Docker Hub. `lumi egress` signs in to one registry (EGR-10). Images of Docker Hub are pulled without a login, and Docker Hub limits those for each address: when many threads build at once, a pull can be refused with "toomanyrequests", which the model reads and tells. The way out is a copy of the image in the one private registry.
+- Logins for private npm, Go or Python registries. Every command in the sandbox could read them. Private Go modules come as Git dependencies.

@@ -47,7 +47,6 @@ first. "The source" is the channel of the thread, "a destination" one of the oth
 - **XPO-33** A list of channels that is too long for the model loses the ends of topics and purposes first, and says so. When the names alone are too long, it is refused, because a part of it would look like all of it.
 
 ## Dropped
-- A table of all cards with a hash of each text. The card is stored with its question, and the post with its outcome.
 - A private note when Slack does not take the change of a card at once. The bot changes it as soon as Slack does, and until then its Post says that the channels are others now (XPO-24).
 - Giving up the channels that a restart interrupted. The requester confirmed them, so they get the message after it (XPO-11) instead of a new card.
 - Refusing a Save that lacks a group of ticks. Slack sends every group of the window, and the card shows the result before anything is posted.
