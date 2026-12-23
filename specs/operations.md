@@ -8,13 +8,13 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-1** A server whose settings are missing or wrong does not start. One message names every wrong setting and what it has to be, and never shows the value of a secret.
 - **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the old version is stopped.
 - **OPS-3** The server does not start on a database that does not answer or lacks a migration, and says what to do. On a database that a newer version has migrated it starts and names in the log what it does not know, so the version before can be rolled back to.
-- **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, the log names the others.
+- **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, it starts, and the settings say which connections need their credential again (SET-26).
 - **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it.
 
 ## State
 - **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer.
 - **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
-- **OPS-8** The log is JSON, one object a line. It holds IDs, names of tools and numbers, and nothing people, models or tools wrote.
+- **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
 ## While it runs
 - **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. Every other request goes on, and the log has the place in the code.
@@ -23,11 +23,11 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
 
 ## Stop
-- **OPS-13** On SIGTERM the server takes nothing new, finishes a write that has begun, and ends. Everything else goes on after the start. It takes no longer than the write, which is two minutes at most.
+- **OPS-13** On SIGTERM the server takes nothing new, finishes the change a tool has begun, and ends. Everything else goes on after the start: requests, answers, messages that came in between. So a stop takes a moment, or as long as that change, which is two minutes at most.
 
 ## What is deleted
 - **OPS-14** Handled events of Slack are deleted after 7 days. Slack repeats an event for an hour at most.
-- **OPS-15** What a conversation holds for the model (messages, files, results of tools) is deleted 90 days after its last request. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request and the answer stay, and so do the settings of the thread.
+- **OPS-15** What a conversation holds for the model (messages, files, results of tools) is deleted 90 days after its last request; a question of the bot that nobody answered in that time is given up. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request and the answer stay, and so do the settings of the thread.
 
 ## Backup
 - **OPS-16** A copy of the database is a complete backup, also when it is taken while the server works. Credentials in it are encrypted; the key is not in it.

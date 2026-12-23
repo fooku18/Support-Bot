@@ -45,7 +45,12 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	if i < 0 {
 		return refusal("There is no tool named %q here now. Use another one, or go on without it.", name), nil
 	}
-	return d.call(ctx, offered[i], r)
+	start := time.Now()
+	result, err := d.call(ctx, offered[i], r)
+	if err == nil {
+		d.Log.Info("tool call", "run", r.Run, "tool", name, "failed", result.Error, "bytes", len(result.Text), "ms", time.Since(start).Milliseconds())
+	}
+	return result, err
 }
 
 func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result, begun bool, err error) {

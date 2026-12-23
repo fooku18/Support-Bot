@@ -1,0 +1,377 @@
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"lumi/e2e/fakemodel"
+	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
+	"lumi/e2e/world"
+	"lumi/internal/db/dbtest"
+	"lumi/internal/spec"
+)
+
+func TestSettingsAreCheckedWithoutDatabaseAndNetwork(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-1", "OPS-2")
+	w := world.New(t)
+	w.Env["DATABASE_URL"], w.Env["HTTPS_PROXY"] = "postgres://lumi:synthetic-password@127.0.0.1:1/lumi", "http://127.0.0.1:1"
+	if got := w.Run("", "check"); got.Code != 0 || !strings.Contains(got.Err, "the settings are complete") {
+		t.Fatalf("good settings: %+v", got)
+	}
+	w.Env["ENCRYPTION_KEY"], w.Env["MODEL_CATALOG"] = "synthetic-short-key", ""
+	for _, command := range []string{"check", "serve"} {
+		got := w.Run("", command)
+		if got.Code != 1 || !strings.Contains(got.Err, "ENCRYPTION_KEY") || !strings.Contains(got.Err, "MODEL_CATALOG is not set") || strings.Contains(got.Err, "synthetic") {
+			t.Errorf("lumi %s with two wrong settings: %+v", command, got)
+		}
+	}
+}
+
+func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-3", "OPS-4")
+	w := world.New(t)
+	refused := func(why string) {
+		t.Helper()
+		if got := w.Run("", "serve"); got.Code != 1 || !strings.Contains(got.Err, why) {
+			t.Errorf("want a refusal with %q, got %+v", why, got)
+		}
+	}
+	good := maps.Clone(w.Env)
+	w.Env["DATABASE_URL"] = "postgres://lumi:synthetic-password@127.0.0.1:1/lumi?connect_timeout=2"
+	refused("check DATABASE_URL and that PostgreSQL runs")
+	w.Env = maps.Clone(good)
+	w.Env["ENCRYPTION_KEY"] = strings.Repeat("ab", 32)
+	refused("ENCRYPTION_KEY opens none of the stored credentials")
+	w.Env = good
+	name := ""
+	if err := w.DB.QueryRow(t.Context(), "delete from schema_migrations where name = (select max(name) from schema_migrations) returning name").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	refused("the database lacks " + name + "; run `lumi migrate` first")
+	if _, err := w.DB.Exec(t.Context(), "insert into schema_migrations (name) values ($1), ('9999_later')", name); err != nil {
+		t.Fatal(err)
+	}
+	if p := w.Start(); !strings.Contains(p.Log(), "9999_later") {
+		t.Error("the log does not name the migration of a newer version")
+	}
+}
+
+func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	w.Slack.AddUser(fakeslack.User{ID: "U0E2EP9999", Name: "marker-result"})
+	p := w.Start()
+	p.Until("the work to begin", func() bool { return strings.Contains(p.Log(), `"msg":"working"`) })
+	if alive, err := p.Get("/livez"); err != nil || alive != 200 {
+		t.Errorf("/livez: %d %v", alive, err)
+	}
+	if status, got, err := p.Read("/readyz"); err != nil || status != 200 || strings.TrimSpace(got) != `{"database":true,"slack":true,"working":true}` {
+		t.Errorf("/readyz: %d %s (%v)", status, got, err)
+	}
+	thread := w.Say(channel, user, "", "marker-question\nSTUB_TOOL slack_get_user {\"user\":\"U0E2EP9999\"}\nSTUB_REPLY marker-answer")
+	if text := w.Await(channel, thread, 1)[0].Plain(); !strings.Contains(text, "marker-result") || !strings.Contains(text, "marker-answer") {
+		t.Fatalf("answer: %s", text)
+	}
+	p.Until("the line of the request", func() bool { return strings.Contains(p.Log(), "request finished") })
+	var finished, called []map[string]any
+	for line := range strings.Lines(p.Log()) {
+		var one map[string]any
+		if err := json.Unmarshal([]byte(line), &one); err != nil {
+			t.Fatalf("a line of the log is not JSON: %s", line)
+		}
+		switch one["msg"] {
+		case "request finished":
+			finished = append(finished, one)
+		case "tool call":
+			called = append(called, one)
+		}
+	}
+	if len(finished) != 1 || len(called) != 2 {
+		t.Fatalf("%d lines for the request and %d for its call", len(finished), len(called))
+	}
+	want := map[string]any{"channel": channel, "thread": thread, "user": user, "kind": "mention", "outcome": "answer", "model": "sonnet", "steps": 3.0, "tools": 2.0, "tools_failed": 0.0}
+	for name, value := range want {
+		if finished[0][name] != value {
+			t.Errorf("%s is %v, want %v", name, finished[0][name], value)
+		}
+	}
+	for _, name := range []string{"input", "output", "took_s"} {
+		if n, _ := finished[0][name].(float64); n <= 0 {
+			t.Errorf("%s is %v", name, finished[0][name])
+		}
+	}
+	if called[1]["tool"] != "slack_get_user" || called[1]["run"] != finished[0]["run"] {
+		t.Errorf("the call: %v", called[1])
+	}
+	if strings.Contains(p.Log(), "marker-") {
+		t.Errorf("the log holds what somebody wrote:\n%s", p.Log())
+	}
+}
+
+func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-12")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	other, colleague := w.Channel("other")
+	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if strings.Contains(r.AllText(), "too large") {
+			return &fakemodel.Reply{Hold: time.Minute}
+		}
+		return nil
+	})
+	var thread string
+	for i := range 3 {
+		p := w.Start()
+		if i == 0 {
+			thread = w.Say(channel, user, "", "too large")
+		}
+		p.Until("the model request", func() bool { return len(w.Model.Requests()) == i+1 })
+		p.Kill()
+	}
+	w.Start()
+	if text := w.Await(channel, thread, 1)[0].Plain(); !strings.Contains(text, "Something went wrong") {
+		t.Errorf("answer: %s", text)
+	}
+	if n := len(w.Model.Requests()); n != 3 {
+		t.Errorf("%d model requests", n)
+	}
+	w.Await(other, w.Say(other, colleague, "", "STUB_REPLY still here"), 1)
+}
+
+func TestAStopIsQuickAndLosesNothing(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-13")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	begun := make(chan struct{}, 10)
+	w.Slack.SetFault(func(method string, params url.Values) *fakeslack.Fault {
+		if method != "chat.postMessage" || !strings.Contains(params.Encode(), "slow+answer") {
+			return nil
+		}
+		begun <- struct{}{}
+		return &fakeslack.Fault{Hold: make(chan struct{})}
+	})
+	p := w.Start()
+	slow := w.Say(channel, user, "", "STUB_REPLY slow answer")
+	<-begun
+	start := time.Now()
+	p.Stop()
+	if took := time.Since(start); took > patience.For(5*time.Second) {
+		t.Errorf("a stop while Slack takes an answer took %s", took)
+	}
+	w.Slack.SetFault(nil)
+	between := w.Say(channel, user, "", "STUB_REPLY sent in between")
+	w.Start()
+	w.Slack.Redeliver()
+	w.Await(channel, between, 1)
+	w.Await(channel, slow, 1)
+	time.Sleep(time.Second)
+	if n := len(w.Answers(channel, slow)); n != 1 {
+		t.Errorf("%d answers to the request whose answer was under way", n)
+	}
+}
+
+func TestABackupIsCompleteAndRepeatsNothing(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-16", "OPS-17")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	p := w.Start()
+	before := w.Say(channel, user, "", "STUB_REPLY the code is 4711")
+	w.Await(channel, before, 1)
+	open := w.Say(channel, user, "", "STUB_HOLD 3\nSTUB_REPLY finished after the backup")
+	p.Until("the open request", func() bool { return w.Asked("finished after the backup") })
+	p.Kill()
+	for _, table := range tables(t, w) {
+		var content string
+		if err := w.DB.QueryRow(t.Context(), "select coalesce(string_agg(t::text, ''), '') from "+table+" t").Scan(&content); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(content, fakeslack.BotToken) || strings.Contains(content, w.Env["ENCRYPTION_KEY"]) {
+			t.Errorf("everybody who has the backup can read a credential in %s", table)
+		}
+	}
+	backup := dbtest.Copy(t, w.DB)
+	p = w.Start()
+	w.Await(channel, open, 1)
+	p.Stop()
+	w.Env["DATABASE_URL"] = backup
+	restored := w.Start()
+	restored.Until("the thread in the log", func() bool {
+		return strings.Contains(restored.Log(), `"msg":"request of the backup not continued"`) && strings.Contains(restored.Log(), open)
+	})
+	w.Say(channel, user, before, "STUB_RECALL code is \\d+")
+	text := w.Await(channel, before, 2)[1].Plain()
+	if !strings.Contains(text, "code is 4711") {
+		t.Errorf("the restored conversation is lost: %s", text)
+	}
+	if n := len(w.Answers(channel, open)); n != 1 {
+		t.Errorf("%d answers to the request that was open in the backup", n)
+	}
+}
+
+type traced struct {
+	Outcome, Answer, Model, Channel string
+	ModelID                         string `json:"model_id"`
+	Seconds                         float64
+	Total                           struct{ Input, Output int64 }
+	Steps                           []struct {
+		Calls []struct {
+			Tool, Result string
+			Input        json.RawMessage
+			Seconds      float64
+		}
+	}
+	Requests     []struct{ Outcome string } `json:"model_requests"`
+	Instructions []string
+	Tools        []string
+}
+
+func TestAQuestionOnTheTerminal(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-18", "OPS-19", "OPS-20", "OPS-21")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	admin := world.Admin{World: w}
+	for _, err := range []error{admin.Prompt(channel, "Answer like a pirate."), admin.Model(channel, "opus")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Slack.AddUser(fakeslack.User{ID: "U0E2EP9999", Name: "somebody"})
+	p := w.Start()
+	w.Await(channel, w.Say(channel, user, "", "STUB_REPLY hello"), 1)
+	p.Until("the end of the request", func() bool {
+		return strings.Contains(p.Log(), "request finished") && len(w.Slack.Calls("reactions.remove")) == 1
+	})
+	posted, before := writes(w), rows(t, w)
+
+	question := "STUB_TOOL slack_get_user {\"user\":\"U0E2EP9999\"}\nSTUB_SYSTEM like a pirate\nSTUB_REPLY the end"
+	got := w.Run("", "ask", "-channel", channel, "-json", question)
+	var trace traced
+	if err := json.Unmarshal([]byte(got.Out), &trace); err != nil || got.Code != 0 {
+		t.Fatalf("%v: %+v", err, got)
+	}
+	if trace.Outcome != "answer" || !strings.Contains(trace.Answer, "the end") || !strings.Contains(trace.Answer, "STUB_SYSTEM like a pirate") {
+		t.Errorf("answer: %s", trace.Answer)
+	}
+	if trace.Model != "opus" || trace.ModelID != "claude-opus-5-5" || trace.Channel != channel || trace.Seconds <= 0 || trace.Total.Input == 0 || trace.Total.Output == 0 || len(trace.Requests) != 3 {
+		t.Errorf("trace: %+v", trace)
+	}
+	if len(trace.Steps) != 3 || len(trace.Steps[1].Calls) != 1 {
+		t.Fatalf("steps: %+v", trace.Steps)
+	}
+	call := trace.Steps[1].Calls[0]
+	if call.Tool != "slack_get_user" || !strings.Contains(call.Result, "somebody") || !strings.Contains(string(call.Input), "U0E2EP9999") || call.Seconds <= 0 {
+		t.Errorf("call: %+v", call)
+	}
+	if !strings.Contains(strings.Join(trace.Instructions, "\n"), "Answer like a pirate.") || !slices.Contains(trace.Tools, "slack_get_user") {
+		t.Errorf("what the model read: %v %v", trace.Instructions, trace.Tools)
+	}
+
+	got = w.Run(question, "ask", "-channel", channel, "-model", "sonnet", "-effort", "low", "-")
+	for _, part := range []string{"# Answer\n\nSTUB_TOOL_RESULT", "sonnet (claude-sonnet-5-5), effort low, 3 steps", "Loaded: slack_get_user", "Call of `slack_get_user`", "somebody", "| together |", "Answer like a pirate.", "Tools: "} {
+		if !strings.Contains(got.Out, part) {
+			t.Errorf("the Markdown lacks %q:\n%.2000s", part, got.Out)
+		}
+	}
+	if after := writes(w); !slices.Equal(after, posted) {
+		t.Errorf("lumi ask wrote to Slack: %v", after[len(posted):])
+	}
+	after := rows(t, w)
+	if after["model_requests"] != before["model_requests"]+6 {
+		t.Errorf("%d rows in the ledger, %d before", after["model_requests"], before["model_requests"])
+	}
+	delete(after, "model_requests")
+	delete(before, "model_requests")
+	if !maps.Equal(after, before) {
+		t.Errorf("rows left: %v, before %v", after, before)
+	}
+	var others int
+	if err := w.DB.QueryRow(t.Context(), "select count(*) from model_requests where purpose = 'ask'").Scan(&others); err != nil || others != 6 {
+		t.Errorf("%d rows with the purpose ask (%v)", others, err)
+	}
+	if n := strings.Count(p.Log(), "request finished"); n != 1 {
+		t.Errorf("the server saw %d requests", n)
+	}
+}
+
+func TestAQuestionWithoutAChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-19", "OPS-20", "OPS-22")
+	w := world.New(t)
+	got := w.Run("", "ask", "STUB_ASK Which project?")
+	if got.Code != 0 || !strings.Contains(got.Out, "# The model asks\n\nWhich project?") || !strings.Contains(got.Out, "claude-sonnet-5-5") {
+		t.Errorf("a question of the model: %d %s\n%.2000s", got.Code, got.Err, got.Out)
+	}
+	if strings.Contains(got.Out, "- `slack_") {
+		t.Error("without a channel there are tools of a connection")
+	}
+	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
+	if got := w.Run("", "ask", "go"); got.Code != 1 || !strings.Contains(got.Out, "# No answer") || !strings.Contains(got.Err, "no answer: ") {
+		t.Errorf("a refusal of the provider: %d %s\n%.2000s", got.Code, got.Err, got.Out)
+	}
+	for _, wrong := range []struct{ args, why string }{
+		{"-channel C0E2EC9999 go", "the bot is not turned on in the channel C0E2EC9999"},
+		{"-model gone go", "names no entry of MODEL_CATALOG"},
+		{"-effort huge go", "-effort must be one of low"},
+		{"", "there is no question"},
+	} {
+		if got := w.Run("", append([]string{"ask"}, strings.Fields(wrong.args)...)...); got.Code != 1 || !strings.Contains(got.Err, wrong.why) {
+			t.Errorf("lumi ask %s: %+v", wrong.args, got)
+		}
+	}
+	if n := writes(w); len(n) != 0 {
+		t.Errorf("lumi ask wrote to Slack: %v", n)
+	}
+}
+
+func writes(w *world.World) []string {
+	var out []string
+	for _, method := range []string{"chat.postMessage", "chat.postEphemeral", "chat.update", "chat.delete", "reactions.add", "reactions.remove", "assistant.threads.setStatus", "files.getUploadURLExternal", "files.completeUploadExternal"} {
+		for _, c := range w.Slack.Calls(method) {
+			out = append(out, fmt.Sprint(method, " ", c.At))
+		}
+	}
+	return out
+}
+
+func tables(t *testing.T, w *world.World) []string {
+	t.Helper()
+	found, err := w.DB.Query(t.Context(), "select quote_ident(tablename) from pg_tables where schemaname = 'public'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := pgx.CollectRows(found, pgx.RowTo[string])
+	if err != nil || len(names) < 10 {
+		t.Fatalf("tables: %v (%v)", names, err)
+	}
+	return names
+}
+
+func rows(t *testing.T, w *world.World) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, name := range tables(t, w) {
+		var n int
+		if err := w.DB.QueryRow(t.Context(), "select count(*) from "+name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out[name] = n
+	}
+	return out
+}

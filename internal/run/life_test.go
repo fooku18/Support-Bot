@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,5 +313,48 @@ func TestACrashInAGoroutineIsOneOfItsCaller(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "a bug in") || crash.Of(errors.New("x")) != nil {
 		t.Fatal("the text of the error shows the cause")
+	}
+}
+
+func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
+	spec.Covers(t, "OPS-13")
+	begun, finish := make(chan struct{}), make(chan struct{})
+	var changes atomic.Int32
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if last := r.Messages[len(r.Messages)-1].Blocks[0]; last.Kind == llm.Result {
+			return text("the change says " + last.Text)
+		}
+		return call("c1", "change", "{}")
+	}, change(func(ctx context.Context) (tool.Result, error) {
+		changes.Add(1)
+		close(begun)
+		<-finish
+		return tool.Result{Text: "made"}, ctx.Err()
+	}))
+	e, stop := b.engine()
+	s := b.ask(e, "go")
+	<-begun
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("the engine stopped in the middle of a change")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(finish)
+	<-stopped
+	if n := len(b.model.seen()); n != 1 || len(b.Own(s.Thread)) != 0 {
+		t.Fatalf("a stopped engine went on: %d model requests", n)
+	}
+	e, _ = b.engine()
+	if _, err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.answers(s, 1)[0], "the change says made")
+	if n := changes.Load(); n != 1 {
+		t.Fatalf("the change was made %d times", n)
 	}
 }

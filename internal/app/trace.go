@@ -23,6 +23,7 @@ type trace struct {
 	Question     string      `json:"question"`
 	Channel      string      `json:"channel,omitempty"`
 	Model        string      `json:"model"`
+	ModelID      string      `json:"model_id"`
 	Effort       string      `json:"effort,omitempty"`
 	Outcome      string      `json:"outcome"`
 	Answer       string      `json:"answer"`
@@ -125,7 +126,8 @@ func (t *trace) step(request llm.Request, reply llm.Reply) {
 
 func (t *trace) complete(ctx context.Context, tried run.Tried, d *db.DB) error {
 	t.called()
-	t.Model, t.Effort, t.Outcome, t.Answer, t.Seconds = t.models.Model(tried.Model).Name(), tried.Effort, tried.Outcome, tried.Answer, since(t.began)
+	model := t.models.Model(tried.Model)
+	t.Model, t.ModelID, t.Effort, t.Outcome, t.Answer, t.Seconds = model.Key, model.ID, tried.Effort, tried.Outcome, tried.Answer, since(t.began)
 	if q := tried.Question; q != nil {
 		t.Outcome, t.Answer = questioned, q.Text
 		if len(q.Choices) > 0 {
@@ -189,7 +191,7 @@ func (t *trace) markdown() string {
 	part := func(title, text string) { fmt.Fprintf(&b, "# %s\n\n%s\n\n", title, strings.TrimSpace(text)) }
 	part("Question", t.Question)
 	part(cmp.Or(map[string]string{answered: "Answer", questioned: "The model asks"}[t.Outcome], "No answer"), t.Answer)
-	model := t.Model
+	model := fmt.Sprintf("%s (%s)", t.Model, t.ModelID)
 	if t.Effort != "" {
 		model += ", effort " + t.Effort
 	}

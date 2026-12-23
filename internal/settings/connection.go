@@ -136,6 +136,9 @@ func (s *Store) HoldCredentials(ctx context.Context) error {
 	}
 	opened, closed := 0, 0
 	count := func(found bool, err error) {
+		if errors.Is(err, db.ErrNotFound) {
+			return
+		}
 		if err != nil {
 			closed++
 		} else if found {

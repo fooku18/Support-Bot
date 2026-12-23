@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -237,12 +238,18 @@ func (p *Process) Address() string {
 }
 
 func (p *Process) Get(path string) (int, error) {
+	status, _, err := p.Read(path)
+	return status, err
+}
+
+func (p *Process) Read(path string) (int, string, error) {
 	res, err := http.Get("http://" + p.Address() + path)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	res.Body.Close()
-	return res.StatusCode, nil
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return res.StatusCode, string(body), err
 }
 
 func (w *World) Say(channel, user, thread, text string) string {

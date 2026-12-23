@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -139,4 +141,26 @@ func TestOldDataIsDeletedEveryHour(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
+	spec.Covers(t, "OPS-6")
+	d := dbtest.New(t)
+	var working, connected atomic.Bool
+	state := health(d, &working, &connected, true)
+	ask := func(path string, status int, body string) {
+		t.Helper()
+		got := httptest.NewRecorder()
+		state.ServeHTTP(got, httptest.NewRequest("GET", path, nil))
+		if got.Code != status || strings.TrimSpace(got.Body.String()) != body {
+			t.Errorf("%s answers %d %s, want %d %s", path, got.Code, got.Body, status, body)
+		}
+	}
+	ask("/readyz", 200, `{"database":true,"slack":false,"working":false}`)
+	working.Store(true)
+	connected.Store(true)
+	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
+	d.Close()
+	ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
+	ask("/livez", 200, "")
 }
