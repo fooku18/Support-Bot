@@ -6,7 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,17 +22,24 @@ import (
 const local = "postgres://postgres:postgres@127.0.0.1:54330/postgres?sslmode=disable"
 
 var template = sync.OnceValues(func() (string, error) {
-	files, err := db.Migrations.ReadDir("migrations")
-	if err != nil {
-		return "", err
-	}
+	_, here, _, _ := runtime.Caller(0)
+	code := os.DirFS(filepath.Dir(filepath.Dir(here)))
 	all := sha256.New()
-	for _, f := range files {
-		sql, err := db.Migrations.ReadFile("migrations/" + f.Name())
+	for _, madeBy := range []struct {
+		dir   fs.FS
+		files string
+	}{{code, "*.go"}, {db.Migrations, "migrations/*.sql"}} {
+		files, err := fs.Glob(madeBy.dir, madeBy.files)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(all, "%s\n%s\n", f.Name(), sql)
+		for _, f := range files {
+			text, err := fs.ReadFile(madeBy.dir, f)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(all, "%s\n%s\n", f, text)
+		}
 	}
 	return "template_" + hex.EncodeToString(all.Sum(nil))[:16], nil
 })
