@@ -101,7 +101,7 @@ func New(t testing.TB) *World {
 	}
 	w.Settings = settings.New(w.DB, box)
 	w.Env = map[string]string{
-		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(),
+		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(), "TMPDIR": t.TempDir(),
 		"DATABASE_URL": url, "ENCRYPTION_KEY": encryptionKey, "SLACK_APP_TOKEN": fakeslack.AppToken,
 		"MODEL_CATALOG":     `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5"},{"key":"opus","route":"anthropic","model":"claude-opus-5-5","label":"Claude Opus 5.5"}]`,
 		"MODEL_DEFAULT_KEY": "sonnet", "NATIVE_ANTHROPIC_API_KEY": fakemodel.Key,
@@ -179,9 +179,23 @@ func launch(t testing.TB, cmd *exec.Cmd, env map[string]string) *Process {
 
 func (w *World) Start() *Process {
 	w.T.Helper()
+	rig.Eventually(w.T, "the end of the connections of servers that are gone", func() bool { return w.Slack.Connections() <= w.alive() })
 	p := w.Launch()
 	p.Until("the Slack connection", func() bool { return w.Slack.Connected() })
 	return p
+}
+
+func (w *World) alive() (n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, p := range w.all {
+		select {
+		case <-p.done:
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func (p *Process) Until(what string, ok func() bool) {
