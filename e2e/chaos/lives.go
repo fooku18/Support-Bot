@@ -81,7 +81,7 @@ func (l *life) request() string {
 	case 9, 10:
 		return `STUB_TOOL schedule_followup {"at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `","instruction":"STUB_REPLY later ` + token + `"}` + "\n" + reply
 	case 11, 12, 13:
-		return "Tell <#" + l.other + ">.\n" + `STUB_TOOL slack_cross_post {"channel":"<#` + l.other + `>","text":"shared ` + token + `"}` + "\n" + reply
+		return "Tell <#" + l.other + ">.\n" + `STUB_TOOL slack_cross_post {"channels":["<#` + l.other + `>"],"text":"shared ` + token + `"}` + "\n" + reply
 	case 14:
 		return reply + "\nSTUB_LONG 13000"
 	case 15:

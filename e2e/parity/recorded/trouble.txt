@@ -61,7 +61,7 @@
      text: Mention me to continue: at this point I act in this thread only on messages that mention me.
    signs: none
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
@@ -94,7 +94,7 @@
 +    (below: the messages posted since the previous request)
 +    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"Is there anything? STUB_REPLY never"},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> status"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    assistant:
      now it works

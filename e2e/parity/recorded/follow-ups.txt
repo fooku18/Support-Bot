@@ -62,7 +62,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #7
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
@@ -91,7 +91,7 @@
 -    (below: the thread's earlier messages)
 -    {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"at\":\"TIME\",\"instruction\":\"Look whether it is deployed. STUB_REPLY it is deployed\"}"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_TOOL_RESULT {\"scheduled\":\"<!date^TIME^{date_short_pretty} at {time}|TIME>\"}"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    assistant:
      it is deployed
@@ -124,7 +124,7 @@
 -    (below: the messages posted since the previous request)
 -    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"at\":\"TIME\",\"instruction\":\"Tell me only what is new.\\nSTUB_SILENT\"}"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    user:
      Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
@@ -162,7 +162,7 @@
    user:
      [gets Nothing will be posted. End now without an answer.]
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    user:
      Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).

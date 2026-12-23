@@ -46,6 +46,11 @@ var Decisions = []decision{
 	{"XPO-1", "the card is one text with the exact message in it",
 		swap("(?s)    text: (\\*\\*Post this as a new message in [^\n]*)\n\n    (`+)verbatim\n(.*?)\n\n    (Requested by [^\n]*)\n    Press \\*Post\\* to post it once, or \\*Cancel\\*\\.\n    markdown: .*?\n    Press \\*Post\\* to post it once, or \\*Cancel\\*\\.",
 			"    text and markdown: $1\n    $2\n$3\n    $4\n    Press **Post** to post it once, or **Cancel**.")},
+	{"XPO-21", "a call takes every channel of the request", swap(`(slack_cross_post \{)"channel":(`+json_+`)`, `$1"channels":[$2]`)},
+	{"XPO-26", "the model can list the channels of a described set",
+		swap(`(?m)^(  tools: .*slack_cross_post(?: slack_get_user)?(?: slack_lookup_user_by_email)?)((?: slack_(?:read|search)\w+)*(?: update_steps)?)$`, "$1 slack_member_channels$2")},
+	{"XPO-4", "the model learns when a new card is needed",
+		swap(`(only the requester's Post button posts it)\. (The answer)`, "$1, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. $2")},
 	{"TOL-15", "the model reads a result itself, not an envelope around it", rewrite(`(?:STUB_ASK_RESULT )?\{"(?:content|error)":`+json_+`(?:,"isError":(?:true|false))?\}`, opened)},
 	{"TOL-15", "the model reads why a call failed without the name of the tool in front",
 		swap(`failed \([a-z-]+\):\n +(?:slack_\w+: \w+: )?`, "")},
@@ -118,7 +123,7 @@ func threads(text string) string {
 	text = newest.ReplaceAllStringFunc(text, func(raw string) string {
 		lines := strings.Split(raw, "\n")
 		for i, line := range lines[2:] {
-			if line != "" {
+			if line != "" && !strings.HasPrefix(line, "    ") {
 				lines[2+i] = "  " + line
 			}
 		}

@@ -5,8 +5,9 @@
      section (mrkdwn): *What I can do here*
      Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
 @ XPO-17: a channel can be named in words, so # is not needed
+@ XPO-21: one approval covers several channels, named or described
 -    Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview.
-+    Ask me to share a summary in another public channel: name the channel, and I post it after you press Post on the preview.
++    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
      section (mrkdwn): *Tools here*
      Slack
      section (mrkdwn): *Not available here*
@@ -29,8 +30,9 @@
      section (mrkdwn): *What I can do here*
      Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
 @ XPO-17: a channel can be named in words, so # is not needed
+@ XPO-21: one approval covers several channels, named or described
 -    Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview.
-+    Ask me to share a summary in another public channel: name the channel, and I post it after you press Post on the preview.
++    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
      section (mrkdwn): *Tools here*
      Slack
      section (mrkdwn): *Not available here*
@@ -95,8 +97,9 @@
      section (mrkdwn): *What I can do here*
      Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
 @ XPO-17: a channel can be named in words, so # is not needed
+@ XPO-21: one approval covers several channels, named or described
 -    Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview.
-+    Ask me to share a summary in another public channel: name the channel, and I post it after you press Post on the preview.
++    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
      section (mrkdwn): *Tools here*
      Slack
      section (mrkdwn): *Not available here*

@@ -26,7 +26,11 @@ func TestACrossPostAcrossARestart(t *testing.T) {
 		t.Helper()
 		w.Await(channel, root, answers)
 		all := w.Model.Requests()
-		return all[len(all)-1].HasTool("slack_cross_post")
+		last := all[len(all)-1]
+		if last.HasTool("slack_cross_post") != last.HasTool("slack_member_channels") {
+			t.Error("the model has one of the two tools")
+		}
+		return last.HasTool("slack_cross_post")
 	}
 	p := w.Start()
 	if root := w.Say(source, user, "", "hello"); offered(source, root, 1) {
@@ -47,7 +51,7 @@ func TestACrossPostAcrossARestart(t *testing.T) {
 		t.Error("the model has the tool in a request without a mention")
 	}
 
-	w.Say(source, user, root, "Tell <#"+target+">.\nSTUB_TOOL slack_cross_post {\"channel\":\"<#"+target+">\",\"text\":\"Orders fail.\"}")
+	w.Say(source, user, root, "Tell <#"+target+">.\nSTUB_TOOL slack_cross_post {\"channels\":[\"<#"+target+">\"],\"text\":\"Orders fail.\"}")
 	card := func() (found fakeslack.Message) {
 		for _, m := range w.Slack.Thread(source, root) {
 			if m.MetadataType() == "lumi_question" {
@@ -76,11 +80,11 @@ func TestACrossPostAcrossARestart(t *testing.T) {
 		t.Errorf("%d posts", n)
 	}
 
-	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channel\":\"the incidents\",\"text\":\"Orders fail.\"}")
+	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channels\":[\"the incidents\"],\"text\":\"Orders fail.\"}")
 	if text := w.Await(source, root, 1)[0].Plain(); !strings.Contains(text, "pick it with Slack’s #channel autocomplete") {
 		t.Errorf("a name that no channel has: %s", text)
 	}
-	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channel\":\"Incidents\",\"text\":\"Orders fail.\"}")
+	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channels\":[\"Incidents\"],\"text\":\"Orders fail.\"}")
 	p.Until("the offer", func() bool { return len(card().Buttons()) == 1 })
 	w.Slack.Click(user, source, card().TS, card().Buttons()[0])
 	if text := w.Await(source, root, 1)[0].Plain(); !strings.Contains(text, `"candidates":[{"channel":"<#`+target+`>","label":"#incidents"}],"answer":"#incidents"`) || len(posts()) != 1 {

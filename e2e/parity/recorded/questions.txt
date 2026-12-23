@@ -78,7 +78,7 @@
 -  signs: none; came and went: :hourglass_flowing_sand: on #9
 +  signs: none; came and went: :hourglass_flowing_sand: on #8
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #questions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
@@ -104,7 +104,7 @@
      {"messages":[{"ts":"#2","date":"TIME","userId":"ben","botName":null,"text":"Take Austria. (for nobody)"},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> status"}],"omitted":0,"truncated":false,"names":{"ben":"ben","lumi":"lumi"}}
  request to claude-sonnet-5-5:
 @ CTL-41: after the answer of somebody else the run reads and plans nothing with the rights of the requester
-+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user channel_schedules channel_webhooks search_tools slack_cross_post update_steps
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user channel_schedules channel_webhooks search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    assistant:
      [calls ask_user {"question":"Which month?"}]
@@ -115,7 +115,7 @@
      Current time: TIME.]
  request to claude-sonnet-5-5:
 @ CTL-41: the next request has all tools again
-+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    assistant:
 @ CTL-11: the model reads who answered
