@@ -36,6 +36,7 @@ var withoutRaceDetector = []string{
 	"github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...",
 	"golang.org/x/crypto/pbkdf2",
 	"golang.org/x/crypto/scrypt",
+	"modernc.org/sqlite/lib",
 }
 
 func goFlags() string {

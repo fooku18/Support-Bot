@@ -407,9 +407,10 @@ whether a test notices a broken behaviour, not whether the code has races. A tes
 the whole program builds the program again each time, so a proof takes the test nearest
 to the code first and stops at the first one that fails.
 
-The race detector leaves out the compiler of wazero and scrypt. Both compute and
-start no goroutine. With it the first script of a test took 6 seconds instead of one
-and a password half a second, on a machine that has other work.
+The race detector leaves out the compiler of wazero, scrypt and the C code of SQLite
+that was translated to Go. They compute and start no goroutine of their own. With it the
+first script of a test took 6 seconds instead of one, a password half a second and the
+import of a large SQLite file 23 seconds instead of 14, on a machine that has other work.
 
 A test runs again only when what it is built from has changed, also one that starts
 containers. The gate does not notice a newer image behind the same tag;
