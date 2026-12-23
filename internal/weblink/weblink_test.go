@@ -10,6 +10,7 @@ import (
 )
 
 func TestWhereALinkBeginsAndEnds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-8")
 	for text, want := range map[string][]string{
 		"See <https://example.com/a?b=1&c=2|the page>, <https://www.example.org/x> and https://example.net/path/(v2). Also http://example.com/plain.": {
@@ -30,6 +31,7 @@ func TestWhereALinkBeginsAndEnds(t *testing.T) {
 }
 
 func TestOneFormOfAnAddress(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-8", "WEB-13")
 	for given, want := range map[string]string{
 		"https://EXAMPLE.com:443/a?q=1#frag":               "https://example.com/a?q=1",

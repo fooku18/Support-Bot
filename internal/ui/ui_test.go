@@ -123,6 +123,7 @@ func (s *site) roleOf(method, path string) (role, string) {
 }
 
 func TestWhatAMemberMayDo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-9")
 	s := open(t)
 	s.furnish()
@@ -190,6 +191,7 @@ func TestWhatAMemberMayDo(t *testing.T) {
 }
 
 func TestPagesShowTextAndRunNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-32", "UIX-33", "UIX-7")
 	s := open(t)
 	s.furnish()
@@ -235,6 +237,7 @@ func TestPagesShowTextAndRunNothing(t *testing.T) {
 }
 
 func TestOtherWebsitesChangeNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-7")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -253,6 +256,7 @@ func TestOtherWebsitesChangeNothing(t *testing.T) {
 }
 
 func TestOnlyHTTPS(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-8")
 	s := open(t)
 	for path, want := range map[string]int{"/login": http.StatusOK, "/api/installations": http.StatusUnauthorized, "/style.css": http.StatusOK} {
@@ -269,6 +273,7 @@ func TestOnlyHTTPS(t *testing.T) {
 }
 
 func TestAnErrorSaysNothingInternal(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-36")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -293,6 +298,7 @@ func TestAnErrorSaysNothingInternal(t *testing.T) {
 }
 
 func TestTheSizeOfARequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-40")
 	s := open(t)
 	b := s.signedIn(boss)

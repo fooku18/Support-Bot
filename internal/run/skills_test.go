@@ -50,6 +50,7 @@ func loadedSkills(r llm.Request) []string {
 }
 
 func TestTheModelSeesAndLoadsSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-5", "SKL-6", "SKL-7", "SKL-9")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		switch n {
@@ -95,11 +96,12 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 	}
 
 	next := b.Ask(rig.Colleague, s.Thread, "without a mention")
-	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
-		conversation, _, err := run.Accept(t.Context(), tx, run.Start{Subject: next, EventKey: next.Source, Kind: run.Reply, Text: "more"})
-		e.Wake(conversation)
+	var conversation string
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, run.Start{Subject: next, EventKey: next.Source, Kind: run.Reply, Text: "more"})
 		return err
 	}))
+	e.Wake(conversation)
 	b.answers(s, 2)
 	last := b.model.seen()[3]
 	contains(t, strings.Join(last.System, "\n\n"), "- triage: ")
@@ -109,6 +111,7 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 }
 
 func TestWithoutSkillsThereIsNothingToLoad(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-6")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("done") })
 	e, _ := b.engine()
@@ -121,6 +124,7 @@ func TestWithoutSkillsThereIsNothingToLoad(t *testing.T) {
 }
 
 func TestALoadedSkillCountsUntilItChanges(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-8")
 	const gone = "This skill was changed or taken away after you loaded it"
 	for name, take := range map[string]func(b *bench, k settings.Skill){

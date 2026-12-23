@@ -25,8 +25,7 @@ const (
 func init() {
 	if os.Getenv(removeTypes) != "" {
 		debug.SetMaxStack(64 << 20)
-		time.AfterFunc(longestParse, func() { os.Exit(1) })
-		if err := takeAtMost(memoryBytes); err != nil {
+		if err := takeAtMost(memoryBytes, longestParse); err != nil {
 			panic(err)
 		}
 		os.Exit(answerParent())

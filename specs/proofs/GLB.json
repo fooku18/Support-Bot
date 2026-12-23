@@ -129,7 +129,7 @@
     "break": "the program does not know the reads of a GitLab connection",
     "file": "internal/app/tools.go",
     "old": "gitlabtool.Integration(httpClient()),",
-    "new": "{Kind: gitlabtool.Kind, Tools: slacktool.Integration(guard).Tools},"
+    "new": "{Kind: gitlabtool.Kind, Tools: slacktool.Integration(slack).Tools},"
   },
   "GLB-23": {
     "break": "the beginning of a secret stays in front of a cut",

@@ -25,14 +25,16 @@ type account struct {
 
 const accessToken = "stub-access-token"
 
+var theKey = sync.OnceValue(func() *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
+
 func (m *Model) Account() string {
-	m.account.once.Do(func() {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			panic(err)
-		}
-		m.account.key = key
-	})
+	m.account.once.Do(func() { m.account.key = theKey() })
 	der, err := x509.MarshalPKCS8PrivateKey(m.account.key)
 	if err != nil {
 		panic(err)

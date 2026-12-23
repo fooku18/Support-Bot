@@ -53,6 +53,7 @@ func (b *bench) post(thread, event, text string) string {
 }
 
 func TestEarlierThreads(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-5", "SLT-11")
 	b := newBench(t)
 	b.Slack.Send(fakeslack.Draft{Channel: elsewhere, User: rig.Colleague, Text: "somewhere else"})
@@ -83,6 +84,7 @@ func TestEarlierThreads(t *testing.T) {
 }
 
 func TestThreadsWithWords(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-6")
 	b := newBench(t)
 	inReply := b.say(rig.Requester, "", "first")
@@ -121,6 +123,7 @@ func TestThreadsWithWords(t *testing.T) {
 }
 
 func TestTheLimitsOfAList(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-17")
 	b := newBench(t)
 	for i := range 60 {
@@ -182,6 +185,7 @@ func TestTheLimitsOfAList(t *testing.T) {
 }
 
 func TestALongSearchOfFirstMessages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-6", "SLT-17")
 	b := newBench(t)
 	b.say(rig.Colleague, "", "needle old")
@@ -203,6 +207,7 @@ func TestALongSearchOfFirstMessages(t *testing.T) {
 }
 
 func TestListsLeaveSlackTimeForTheChecks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-18")
 	b := newBench(t)
 	for i := range 40 {
@@ -224,6 +229,7 @@ func TestListsLeaveSlackTimeForTheChecks(t *testing.T) {
 }
 
 func TestAThreadIsDeletedDuringTheList(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-14")
 	b := newBench(t)
 	gone := b.say(rig.Colleague, "", "gone")

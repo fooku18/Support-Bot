@@ -42,6 +42,7 @@ func TestBackgroundWorkStartsAgain(t *testing.T) {
 }
 
 func TestTheLogNamesThePlaceOfACrash(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9")
 	var out strings.Builder
 	NewLog(&out).Error("run crashed", "run", "one", "error", fmt.Errorf("wrapped: %w", crash.Guard(func() error { panic("DB_PASSWORD=fake") })))
@@ -55,6 +56,7 @@ func TestTheLogNamesThePlaceOfACrash(t *testing.T) {
 }
 
 func TestARestoredCopyContinuesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-12", "OPS-17")
 	d := dbtest.New(t)
 	exec := func(sql string) {
@@ -112,6 +114,7 @@ func TestARestoredCopyContinuesNothing(t *testing.T) {
 }
 
 func TestWrongSettingsAreNamedTogether(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-1")
 	env := map[string]string{
 		"DATABASE_URL": "postgres://lumi:synthetic secret@db.example.com:x/lumi", "ENCRYPTION_KEY": "synthetic key", "MODEL_CATALOG": `[{"key":"opus","route":"nowhere","model":"m"}]`,
@@ -135,6 +138,7 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 }
 
 func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-1", "OPS-2")
 	const encode = "write @ as %40"
 	for _, one := range []struct{ name, value, want string }{
@@ -176,6 +180,7 @@ func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
 }
 
 func TestOldDataIsDeletedEveryHour(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-14", "ANA-15")
 	d, log := dbtest.New(t), slog.New(slog.DiscardHandler)
 	for _, sql := range []string{
@@ -198,6 +203,7 @@ func TestOldDataIsDeletedEveryHour(t *testing.T) {
 }
 
 func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-6")
 	d := dbtest.New(t)
 	state := &health{db: d, slack: true}
@@ -220,6 +226,7 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 }
 
 func TestACrashOfAPageIsAnError(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-10")
 	var out strings.Builder
 	pages := guarded(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

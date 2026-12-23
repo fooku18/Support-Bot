@@ -13,6 +13,7 @@ import (
 )
 
 func TestASandboxThatWasTakenOverHarmsNobodyElse(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-34")
 	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("the server asks an address the sandbox names")

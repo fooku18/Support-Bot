@@ -12,6 +12,7 @@ import (
 )
 
 func TestAReadOnlyTransportSendsNoWrite(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-20")
 	var asked []string
 	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

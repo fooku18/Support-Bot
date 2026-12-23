@@ -14,6 +14,7 @@ import (
 )
 
 func TestWorkspaces(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-6")
 	both(t, func(b *bench) {
 		b.change("update installations set installed_at = 1700000000000")
@@ -31,6 +32,7 @@ func TestWorkspaces(t *testing.T) {
 }
 
 func TestATrustedBotThatMeansNothingHere(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-15")
 	both(t, func(b *bench) {
 		b.change(`update installations set trusted_bot_senders_json = '[{"botId":"B0123456789","channelIds":[],"allChannels":true},{"botId":"B0000000001","channelIds":["C0123456789"]}]' where team_id = '` + team + "'")
@@ -39,6 +41,7 @@ func TestATrustedBotThatMeansNothingHere(t *testing.T) {
 }
 
 func TestChannels(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-7")
 	both(t, func(b *bench) {
 		b.run()
@@ -51,6 +54,7 @@ func TestChannels(t *testing.T) {
 }
 
 func TestConnections(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-8")
 	both(t, func(b *bench) {
 		b.change("update tool_instances set created_at = 1700000000000 where label = 'Main GitLab'")
@@ -85,6 +89,7 @@ func TestConnections(t *testing.T) {
 }
 
 func TestNotes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-9")
 	both(t, func(b *bench) {
 		b.change(`update channel_memory set entry_json = '{"id":2,"text":"The cache is Valkey.","creator":"U0123456789","editor":"U0000000002","channelId":"C0123456789","threadTs":"1700000000.000100","messageTs":"1700000000.000200","createdAt":1,"lastConfirmedAt":1700000000000}' where id = 2`)
@@ -103,6 +108,7 @@ func TestNotes(t *testing.T) {
 }
 
 func TestWebhooksAndSchedules(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-10")
 	both(t, func(b *bench) {
 		b.change("update channel_schedules set next_run_at = 1800000000000", "update channel_webhooks set created_at = 1700000000000")
@@ -123,6 +129,7 @@ func TestWebhooksAndSchedules(t *testing.T) {
 }
 
 func TestAccountsAndTokens(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-11")
 	both(t, func(b *bench) {
 		b.change("update admin_users set created_at = 1700000000000, last_login_at = 1700000000000 where name = 'casey'")
@@ -147,6 +154,7 @@ func TestAccountsAndTokens(t *testing.T) {
 }
 
 func TestTokensWithTheNumberOfAnother(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-11")
 	b := newBench(t, sqlite)
 	b.change("insert into api_tokens (name, hash, created_by, updated_at) values ('deploy-2', '"+strings.Repeat("ab", 32)+"', 'casey', 1)", "insert into api_tokens (name, hash, created_by, updated_at) values ('deploy', '"+strings.Repeat("cd", 32)+"', 'casey', 1)")
@@ -155,6 +163,7 @@ func TestTokensWithTheNumberOfAnother(t *testing.T) {
 }
 
 func TestFeedback(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-12")
 	both(t, func(b *bench) {
 		b.change("update feedback_reports set created_at = 1700000000000, channel_id = 'C0000000009' where thread_ts is null")
@@ -166,6 +175,7 @@ func TestFeedback(t *testing.T) {
 }
 
 func TestChanges(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-13")
 	both(t, func(b *bench) {
 		b.change(
@@ -188,6 +198,7 @@ func TestChanges(t *testing.T) {
 }
 
 func TestModelRequests(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-14")
 	both(t, func(b *bench) {
 		b.change("update provider_requests set status = 200, outcome = 'interrupted' where id = '00000000-0000-4000-9000-000000000003'", "update agent_step_estimates set estimate_usd = 0.5 where id = '00000000-0000-4000-9000-000000000009'",
@@ -205,6 +216,7 @@ func TestModelRequests(t *testing.T) {
 }
 
 func TestTablesNobodyKnows(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-15")
 	both(t, func(b *bench) {
 		b.change("create table new_things (id text)", "insert into new_things values ('one'), ('two')", "create table empty_things (id text)",
@@ -270,6 +282,7 @@ func TestRecordsOfAWorkspaceThatIsGone(t *testing.T) {
 }
 
 func TestDamagedRecords(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-25")
 	both(t, func(b *bench) {
 		b.change(
@@ -291,6 +304,7 @@ func TestDamagedRecords(t *testing.T) {
 }
 
 func TestNamesWithoutText(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-3", "IMP-17")
 	b := newBench(t, sqlite)
 	b.change("update installations set team_name = 'Se' || char(0) || 'cond' where team_id = 'T0000000002'", "update installations set team_name = '' where team_id = 'T0000000003'")
@@ -299,6 +313,7 @@ func TestNamesWithoutText(t *testing.T) {
 }
 
 func TestConnectionsThatStay(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-16")
 	both(t, func(b *bench) {
 		b.change(`update tool_instances set settings_json = '{"toolsets":"core","region":"eu"}' where kind = 'datadog'`, "update tool_instances set kind = 'runbooks' where label = 'Pages'",
@@ -315,6 +330,7 @@ func TestConnectionsThatStay(t *testing.T) {
 }
 
 func TestCredentialsOfAnEarlierKey(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-17")
 	both(t, func(b *bench) {
 		b.change("update tool_instances set credential_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where kind = 'datadog'",
@@ -333,6 +349,7 @@ func TestCredentialsOfAnEarlierKey(t *testing.T) {
 }
 
 func TestValuesThatMeanNothingHere(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-18")
 	both(t, func(b *bench) {
 		b.change("update channel_schedules set cron = '0 0 30 2 *' where name = 'paused'", "update model_assignments set model_key = 'older' where channel_id = ''")

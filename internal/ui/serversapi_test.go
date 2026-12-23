@@ -14,6 +14,7 @@ import (
 func number(value any) string { return fmt.Sprintf("%.0f", value) }
 
 func TestMCPServersByScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-37", "MCP-11")
 	s := open(t)
 	c := s.script()
@@ -142,6 +143,7 @@ func TestMCPServersByScript(t *testing.T) {
 }
 
 func TestClientCredentialsByScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-37", "MCP-1", "MCP-3")
 	s := open(t)
 	c := s.script()

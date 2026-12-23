@@ -71,6 +71,7 @@ func (b *bench) reads(result tool.Result, failed bool, words ...string) {
 }
 
 func TestACallThatDoesNotFitIsNotMade(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-10")
 	b := newBench(t)
 	made := 0
@@ -88,6 +89,7 @@ func TestACallThatDoesNotFitIsNotMade(t *testing.T) {
 }
 
 func TestPrivateDataIsAnnouncedFirst(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-11")
 	b := newBench(t)
 	order := ""
@@ -111,6 +113,7 @@ func TestPrivateDataIsAnnouncedFirst(t *testing.T) {
 }
 
 func TestSecretsInResultsAreHidden(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-12", "TOL-13")
 	b := newBench(t)
 	kind := settings.Kind{Name: "forge", Title: "Forge", Fields: []settings.Field{{Name: "token", Label: "Token", Secret: true}}}
@@ -140,6 +143,7 @@ func TestSecretsInResultsAreHidden(t *testing.T) {
 }
 
 func TestAWriteThatMayHaveHappenedIsNeverReportedAsNotMade(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-21")
 	b := newBench(t)
 	made := 0
@@ -192,6 +196,7 @@ func TestAWriteThatMayHaveHappenedIsNeverReportedAsNotMade(t *testing.T) {
 }
 
 func TestResultsAreBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-18")
 	b := newBench(t)
 	whole := strings.Repeat("ä", 24_000)
@@ -209,6 +214,7 @@ func TestResultsAreBounded(t *testing.T) {
 }
 
 func TestCallsHaveATimeLimit(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-19")
 	b := newBench(t)
 	var given time.Duration
@@ -238,6 +244,7 @@ func hidden(name, about string) tool.Tool {
 }
 
 func TestSearchFindsTheBestTools(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-6", "TOL-20", "TOL-8")
 	b := newBench(t)
 	always := hidden("update_steps", "Show the steps of a merge request in Slack.")
@@ -300,6 +307,7 @@ func TestSearchFindsTheBestTools(t *testing.T) {
 }
 
 func TestConnectionsAreCheckedAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-17")
 	if tool.CheckEvery != 5*time.Minute {
 		t.Errorf("connections are checked every %s", tool.CheckEvery)

@@ -133,6 +133,7 @@ func (b bench) refused(err error, words string) {
 }
 
 func TestPairingAgainKeepsTheSettings(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-1", "SET-2")
 	b := newBench(t)
 	_, err := b.SaveDefaults(t.Context(), admin, team, func(d *settings.Defaults) { d.Instructions = "Be brief." })
@@ -160,6 +161,7 @@ func TestPairingAgainKeepsTheSettings(t *testing.T) {
 }
 
 func TestAChannelInheritsWhatItDoesNotSet(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-3", "SET-12")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -185,6 +187,7 @@ func TestAChannelInheritsWhatItDoesNotSet(t *testing.T) {
 }
 
 func TestTrustedBots(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-5", "SET-23")
 	b := newBench(t)
 	_, err := b.SaveTrustedBots(t.Context(), admin, team, []settings.TrustedBot{{BotID: "B0000000001", Channels: []string{channel}}, {BotID: "B0000000002", Everywhere: true}})
@@ -211,6 +214,7 @@ func TestTrustedBots(t *testing.T) {
 }
 
 func TestCrossPosting(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-6")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -223,6 +227,7 @@ func TestCrossPosting(t *testing.T) {
 }
 
 func TestANewChannelStartsWithTheDefaultTools(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-8", "SET-9", "SET-13", "SET-27")
 	b := newBench(t)
 	off := false
@@ -254,6 +259,7 @@ func TestANewChannelStartsWithTheDefaultTools(t *testing.T) {
 }
 
 func TestAChannelIsNeverSeenOnWithoutItsTools(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-8")
 	b := newBench(t)
 	c := b.connect(forge, "Forge")
@@ -275,6 +281,7 @@ func TestAChannelIsNeverSeenOnWithoutItsTools(t *testing.T) {
 }
 
 func TestASharedChannelStartsWithoutTools(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-10")
 	b := newBench(t)
 	b.connect(forge, "Forge")
@@ -284,6 +291,7 @@ func TestASharedChannelStartsWithoutTools(t *testing.T) {
 }
 
 func TestAStaleChangeIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-22")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -296,6 +304,7 @@ func TestAStaleChangeIsRefused(t *testing.T) {
 }
 
 func TestLimitsOfWhatIsEntered(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-23", "SET-24")
 	b := newBench(t)
 	b.KnownModel = func(key string) bool { return key == "sonnet" }
@@ -324,6 +333,7 @@ func TestLimitsOfWhatIsEntered(t *testing.T) {
 }
 
 func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-20", "SET-21")
 	b := newBench(t)
 	twice := func(do func() error) {

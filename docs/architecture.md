@@ -623,11 +623,13 @@ The pipeline watch, repairs, comments and reviews do not exist yet. What they ca
 in `e2e/fakegit` that also takes pushes. `e2e/fakegitlab` reads its branches and can
 lose an answer before or after it did what was asked. `e2e/coding_test.go` goes from
 the message in Slack to the merge request and kills the server on the way.
-`internal/coding/docker_test.go` uses containers of the engine the gate runs in,
-`e2e/fakekube` is the API of a cluster. `go run ./e2e/sandbox <image> <runtime>` tries
-an image with the rights of the template for Kubernetes under any runtime Docker has,
-such as `runsc`; the workflow that publishes the images does it under gVisor. No test
-covers a real cluster or a real GitLab.
+`internal/coding/docker_test.go` uses containers of the engine the gate runs in: it
+has the build tag `docker`, and the gate gives the socket of the engine only to the
+tests with that tag. `e2e/fakekube` is the API of a cluster.
+`go run ./e2e/sandbox <image> <runtime>` tries an image with the rights of the template
+for Kubernetes under any runtime Docker has, such as `runsc`; the workflow that
+publishes the images does it under gVisor. No test covers a real cluster or a real
+GitLab.
 
 ## Code Mode
 

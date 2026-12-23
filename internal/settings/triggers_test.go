@@ -52,6 +52,7 @@ func timed(t *testing.T) (b bench, now *time.Time, woken *int) {
 }
 
 func TestWhomAScheduleRunsAs(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-7")
 	b, _, _ := timed(t)
 	by := settings.SlackMember(team, member)
@@ -84,6 +85,7 @@ func TestWhomAScheduleRunsAs(t *testing.T) {
 }
 
 func TestTheNextRunOfASchedule(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-4", "SCH-8", "SCH-9")
 	b, now, woken := timed(t)
 	one, err := b.AddTrigger(t.Context(), page, team, channel, settings.Schedule, schedule("Alerts", "List the alerts.", "0 9 * * *", "Europe/Berlin"))
@@ -128,6 +130,7 @@ func TestTheNextRunOfASchedule(t *testing.T) {
 }
 
 func TestRunNowWithoutBudget(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-8", "SCH-9")
 	b, _, _ := timed(t)
 	one, err := b.AddTrigger(t.Context(), page, team, channel, settings.Schedule, schedule("Alerts", "List the alerts.", "0 9 * * *", "UTC"))
@@ -142,6 +145,7 @@ func TestRunNowWithoutBudget(t *testing.T) {
 }
 
 func TestChangesOfSchedulesAreRecorded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-10")
 	b, _, _ := timed(t)
 	by := settings.SlackMember(team, member)
@@ -201,6 +205,7 @@ func TestChangesOfSchedulesAreRecorded(t *testing.T) {
 }
 
 func TestWhatIsNoSchedule(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-14", "SCH-15", "SCH-16")
 	b, _, _ := timed(t)
 	add := func(e settings.TriggerEdit) error {
@@ -261,6 +266,7 @@ func TestWhatIsNoSchedule(t *testing.T) {
 }
 
 func TestAWebhookKeepsItsAddress(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-6", "HOK-8", "HOK-14", "HOK-17")
 	b, _, _ := timed(t)
 	words := func(name, instructions string) settings.TriggerEdit {

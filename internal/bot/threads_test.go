@@ -21,6 +21,7 @@ func (b *bench) requestCount(want int) {
 }
 
 func TestAMutedThreadIsSilent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-28", "CMD-30", "CMD-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY one")
@@ -61,8 +62,9 @@ func TestAMutedThreadIsSilent(t *testing.T) {
 	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
 		return &fakemodel.Reply{Content: []fakemodel.Block{{Type: "text", Text: "CUT"}}, StopReason: "max_tokens"}
 	})
-	b.mention(rig.Requester, root, "too long")
+	cut := b.mention(rig.Requester, root, "too long")
 	b.posted(root, "Press Try again")
+	b.until(cut, "done")
 	b.model.SetScript(nil)
 	mute()
 	b.mention(rig.Requester, root, "retry")
@@ -73,6 +75,7 @@ func TestAMutedThreadIsSilent(t *testing.T) {
 }
 
 func TestControlsWorkInAMutedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-29")
 	b := newBench(t)
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -96,6 +99,7 @@ func TestControlsWorkInAMutedThread(t *testing.T) {
 	}
 	b.say(rig.Requester, root, "continue staging")
 	b.posted(root, "RESULT")
+	b.until(root, "done")
 	if !muted() {
 		t.Fatal("an answer ended the silence")
 	}
@@ -118,6 +122,7 @@ func TestControlsWorkInAMutedThread(t *testing.T) {
 }
 
 func TestRestartBeginsANewConversation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-31", "CMD-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY amber-582")
@@ -157,6 +162,7 @@ func TestRestartBeginsANewConversation(t *testing.T) {
 }
 
 func TestRestartWaitsForTheEnd(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-32")
 	b := newBench(t)
 	epoch := func() int { return b.count("select sum(epoch) from conversations") }
@@ -185,6 +191,7 @@ func TestRestartWaitsForTheEnd(t *testing.T) {
 }
 
 func TestThreadCommandsNeedTheirThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-33")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY one")

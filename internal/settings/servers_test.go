@@ -70,6 +70,7 @@ func (b bench) lastChange() settings.Change {
 }
 
 func TestAServerIsOnePlaceWithOneSlug(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-1", "MCP-3")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -101,6 +102,7 @@ func TestAServerIsOnePlaceWithOneSlug(t *testing.T) {
 }
 
 func TestWhichToolsAServerMayOffer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-12", "MCP-14", "MCP-15", "MCP-18")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -142,6 +144,7 @@ func TestWhichToolsAServerMayOffer(t *testing.T) {
 }
 
 func TestWhatChangesTheRevisionOfAServer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-37")
 	server := settings.Connection{ID: "con_1", Version: 1, Label: "Docs", Enabled: true}
 	before := server.Revision(settings.Server{})
@@ -159,6 +162,7 @@ func TestWhatChangesTheRevisionOfAServer(t *testing.T) {
 }
 
 func TestNewsOfAServer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-16", "MCP-17")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -194,6 +198,7 @@ func TestNewsOfAServer(t *testing.T) {
 }
 
 func TestTextsForTheAssistant(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-20", "MCP-21", "MCP-40")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -223,6 +228,7 @@ func (b bench) count(c settings.Connection, channel, tool string) (undo func() e
 }
 
 func TestDailyLimits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-30", "MCP-31", "MCP-32", "MCP-33", "MCP-42")
 	b := newBench(t)
 	now := time.Date(2026, 12, 23, 23, 59, 0, 0, time.UTC)
@@ -302,6 +308,7 @@ func TestDailyLimits(t *testing.T) {
 }
 
 func TestTwoCallsCannotShareTheLastOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-31")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -326,6 +333,7 @@ func TestTwoCallsCannotShareTheLastOne(t *testing.T) {
 }
 
 func TestACallWhileItsServerIsSaved(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-31")
 	b := newBench(t)
 	c := b.server("handbook")
@@ -351,6 +359,7 @@ func TestACallWhileItsServerIsSaved(t *testing.T) {
 }
 
 func TestTheServersOfAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-34", "MCP-35", "SET-17")
 	b := newBench(t)
 	first, second := b.server("first"), b.server("second")

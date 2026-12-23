@@ -32,11 +32,11 @@ const (
 func Integration(log *slog.Logger) tool.Integration {
 	return tool.Integration{
 		Kind:    settings.Kind{Name: "codeMode", Title: "Code Mode", About: "Runs a short script inside the assistant, without network or credentials, that combines reads of the channel's other tools into one result. It has nothing to do with coding.", Ask: "Can you compare these tool results?"},
-		Combine: func(reads tool.Reads) tool.Tool { return script(log, reads) },
+		Combine: func(reads tool.Reads) tool.Tool { return script(log, longest, reads) },
 	}
 }
 
-func script(log *slog.Logger, reads tool.Reads) tool.Tool {
+func script(log *slog.Logger, limit time.Duration, reads tool.Reads) tool.Tool {
 	functions, declared := declare(reads.Tools)
 	return tool.New(tool.Spec{
 		Name:        "execute_typescript",
@@ -46,7 +46,7 @@ func script(log *slog.Logger, reads tool.Reads) tool.Tool {
 	}, func(ctx context.Context, r tool.Request, in struct{ Code string }) (tool.Result, error) {
 		began := time.Now()
 		var used diary
-		ended, err := run(ctx, longest, in.Code, functions, func(ctx context.Context, call, name string, input json.RawMessage) (tool.Result, error) {
+		ended, err := run(ctx, limit, in.Code, functions, func(ctx context.Context, call, name string, input json.RawMessage) (tool.Result, error) {
 			result, err := reads.Call(ctx, r, call, name, input)
 			used.add(name, err == nil && !result.Error)
 			return result, err

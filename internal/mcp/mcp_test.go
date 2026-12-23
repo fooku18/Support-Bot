@@ -45,6 +45,7 @@ func says(t *testing.T, err error, want string) {
 }
 
 func TestToolsAndAnswersInBothForms(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-9")
 	for name, stream := range map[string]bool{"plain": false, "streamed": true} {
 		t.Run(name, func(t *testing.T) {
@@ -84,6 +85,7 @@ func TestToolsAndAnswersInBothForms(t *testing.T) {
 }
 
 func TestAServerAsksInTheMiddleOfAStream(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-9")
 	fake := fakemcp.New(token)
 	fake.Stream = true
@@ -132,6 +134,7 @@ func TestAStreamWithoutEndIsLeft(t *testing.T) {
 }
 
 func TestAnEndedSessionIsOpenedAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-14")
 	fake := fakemcp.New(token)
 	server := client(fakehost.New(t, fake))
@@ -154,6 +157,7 @@ func TestAnEndedSessionIsOpenedAgain(t *testing.T) {
 }
 
 func TestACallThatMustNotBeSentTwice(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-29")
 	fake := fakemcp.New(token)
 	server := client(fakehost.New(t, fake))
@@ -201,6 +205,7 @@ func TestAServerThatIsAskedTooOften(t *testing.T) {
 }
 
 func TestTheTokenStaysAtTheServer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-2")
 	var seen []string
 	web := fakehost.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +232,7 @@ func TestTheTokenStaysAtTheServer(t *testing.T) {
 }
 
 func TestWhatCannotBeReadIsAnError(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-16")
 	fake := fakemcp.New(token)
 	server := client(fakehost.New(t, fake))
@@ -254,6 +260,7 @@ func TestWhatCannotBeReadIsAnError(t *testing.T) {
 }
 
 func TestAnAnswerWithoutAResultIsNoEmptyResult(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-20")
 	fake := fakemcp.New(token)
 	server := client(fakehost.New(t, fake))
@@ -269,6 +276,7 @@ func TestAnAnswerWithoutAResultIsNoEmptyResult(t *testing.T) {
 }
 
 func TestAListOfToolsIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-16")
 	fake := fakemcp.New(token)
 	fake.Page = 2000
@@ -301,6 +309,7 @@ func TestAListOfToolsIsBounded(t *testing.T) {
 }
 
 func TestOnlyKnownVersionsAreSpoken(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-19")
 	for version, want := range map[string]string{
 		"2025-11-25": "",

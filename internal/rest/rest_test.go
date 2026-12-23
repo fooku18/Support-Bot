@@ -37,6 +37,7 @@ func (f inMemory) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestTheCredentialStaysInTheAPI(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-1")
 	var seen []string
 	web := fakehost.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,7 @@ func TestTheCredentialStaysInTheAPI(t *testing.T) {
 }
 
 func TestANameInAPathStaysOneName(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-2")
 	var seen []string
 	web := fakehost.New(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = append(seen, r.RequestURI) }))
@@ -156,6 +158,7 @@ func said(err error) string {
 }
 
 func TestAnErrorSaysWhatHappened(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-4")
 	for _, c := range []struct {
 		status int
@@ -267,6 +270,7 @@ type readerFunc func([]byte) (int, error)
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestABodyIsSentAsJSON(t *testing.T) {
+	t.Parallel()
 	var got, kind string
 	web := &http.Client{Transport: inMemory(func(r *http.Request) (int, http.Header, string) {
 		raw, _ := io.ReadAll(r.Body)
@@ -281,6 +285,7 @@ func TestABodyIsSentAsJSON(t *testing.T) {
 }
 
 func TestAnAnswerWithoutContentIsAnError(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-7")
 	web := &http.Client{Transport: inMemory(func(*http.Request) (int, http.Header, string) { return 200, nil, " null\n" })}
 	if err := service(web).Get(t.Context(), "/x", nil, new([]string)); said(err) != "Tracker gave an answer without content, so nothing is known" {

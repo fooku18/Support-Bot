@@ -48,6 +48,7 @@ func rows(t *testing.T, d *db.DB) []row {
 func list(string) (string, string) { return "", "" }
 
 func TestEveryRequestLeavesARow(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-18", "MDL-19")
 	d := dbtest.New(t)
 	step := 0
@@ -112,6 +113,7 @@ func TestEveryRequestLeavesARow(t *testing.T) {
 }
 
 func TestLostRowIsLogged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-20")
 	d := dbtest.New(t)
 	if _, err := d.Exec(t.Context(), "drop table model_requests"); err != nil {

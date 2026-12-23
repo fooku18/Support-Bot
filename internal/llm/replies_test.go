@@ -59,6 +59,7 @@ func geminiCall(finish string) []string {
 const openAIUsage = `"usage":{"input_tokens":105,"input_tokens_details":{"cached_tokens":90,"cache_write_tokens":5},"output_tokens":7}`
 
 func TestOnlyAFinishedReplyRunsItsCalls(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-9")
 	for _, c := range []struct {
 		key    string
@@ -114,6 +115,7 @@ func everywhere(b *bench, h http.Handler) hosts {
 }
 
 func TestInputThatNoProviderAcceptsIsCleaned(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-9")
 	b := newBench(t, fourRoutes)
 	b.open(fourRoutes, direct(b.fake), everywhere(b, transcript(claudeCall(`{"q":"cut \ud83d here \u0000","n":12345678901234567890}`, "tool_use")...)))
@@ -124,6 +126,7 @@ func TestInputThatNoProviderAcceptsIsCleaned(t *testing.T) {
 }
 
 func TestSearchIsAskedForAndRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-12", "MDL-13")
 	page := fakemodel.Page{URL: "https://www.example.com/release_(1)", Title: "Release 1"}
 	for _, key := range []string{"claude", "gpt", "vertex"} {
@@ -174,6 +177,7 @@ func TestSearchIsAskedForAndRead(t *testing.T) {
 }
 
 func TestCommentaryIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-5")
 	message := func(phase, text string) string {
 		return `{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"` + phase + `","content":[{"type":"output_text","text":"` + text + `"}]}}`
@@ -309,6 +313,7 @@ func TestBusyAndBrokenProvidersAreAskedAgain(t *testing.T) {
 }
 
 func TestFileRefusedWithinTheAnswerIsARefusal(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-18")
 	for key, event := range map[string]string{
 		"gpt":    `{"type":"response.failed","response":{"error":{"code":"image_parse_error","message":"The image could not be read."}}}`,
@@ -325,6 +330,7 @@ func TestFileRefusedWithinTheAnswerIsARefusal(t *testing.T) {
 }
 
 func TestOtherRefusalsAreFinal(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-22")
 	secret := "sk-" + strings.Repeat("abcd1234", 4)
 	for _, c := range []struct {
@@ -360,6 +366,7 @@ func TestOtherRefusalsAreFinal(t *testing.T) {
 }
 
 func TestLostResultIsReported(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-26")
 	for _, key := range fourKeys {
 		b := newBench(t, fourRoutes)

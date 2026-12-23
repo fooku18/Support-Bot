@@ -104,6 +104,7 @@ func (b *bench) toldNothing() {
 }
 
 func TestWhatIsMeantForTheBotStartsARun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-1", "REP-2", "REP-3")
 	b := newBench(t)
 	b.silentOn("thanks", 0)
@@ -132,6 +133,7 @@ func TestWhatIsMeantForTheBotStartsARun(t *testing.T) {
 }
 
 func TestNoModelWhereNothingIsToBeJudged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-4")
 	b := newBench(t)
 	root := b.finished("done")
@@ -162,11 +164,13 @@ func TestNoModelWhereNothingIsToBeJudged(t *testing.T) {
 }
 
 func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-5", "CTL-16", "CTL-35")
 	b := newBench(t)
 	b.silentOn("lunch", 0)
 	root := b.finished("first")
-	working := b.say(rig.Requester, root, "STUB_HOLD 2\nSTUB_REPLY second")
+	resume := b.model.Pause()
+	working := b.say(rig.Requester, root, "STUB_REPLY second")
 	b.requests(2)
 	remark := b.say(rig.Requester, root, "lunch?")
 	b.startsNothing(b.say(rig.Colleague, root, "lunch at one"), "a remark of a colleague")
@@ -179,6 +183,7 @@ func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
 	if got := b.startedBy(question); len(got) != 1 || got[0].State != "queued" {
 		t.Fatalf("the colleague's question: %+v", got)
 	}
+	resume()
 	if text := b.posted(root, "second").Plain(); strings.Contains(text, "arrived after I finished") {
 		t.Errorf("a remark corrected the run: %s", text)
 	}
@@ -187,7 +192,8 @@ func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
 		t.Error("👀 on a remark")
 	}
 	b.until(question, "done")
-	b.mention(rig.Requester, root, "STUB_HOLD 1\nSTUB_REPLY fourth")
+	b.model.Pause()
+	b.mention(rig.Requester, root, "STUB_REPLY fourth")
 	b.requests(4)
 	b.say(rig.Requester, root, "lunch now?")
 	b.handled()
@@ -195,6 +201,7 @@ func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
 }
 
 func TestAnApprovalNeedsAReplyToTheBot(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-6")
 	for name, c := range map[string]struct {
 		approval bool
@@ -231,6 +238,7 @@ func TestAnApprovalNeedsAReplyToTheBot(t *testing.T) {
 }
 
 func TestNewMessagesInAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-7", "REP-8")
 	b := newBench(t)
 	b.startsNothing(b.say(rig.Colleague, "", "STUB_REPLY no"), "a new message where they are off")
@@ -267,6 +275,7 @@ func TestNewMessagesInAChannel(t *testing.T) {
 }
 
 func TestAlerts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-9", "REP-17")
 	b := newBench(t, lookup())
 	b.answersNewMessages("")
@@ -294,13 +303,14 @@ func TestAlerts(t *testing.T) {
 			t.Errorf("after %s the thread says %s", text, own[0].Plain())
 		}
 	}
-	held := b.app(alerts, "", "STUB_HOLD 20")
+	held := b.app(alerts, "", "STUB_HOLD 60")
 	b.until(held, "working")
 	b.mention(rig.Requester, held, "stop")
 	b.posted(held, "Stopped by <@"+rig.Requester+">.")
 }
 
 func TestWhatIsNoMessage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-10", "REP-11")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -325,6 +335,7 @@ func TestWhatIsNoMessage(t *testing.T) {
 }
 
 func TestATrustedBotUsesTheBot(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-11", "REP-13", "REP-14")
 	b := newBench(t, change(func() {}))
 	b.trust(alerts)
@@ -348,7 +359,7 @@ func TestATrustedBotUsesTheBot(t *testing.T) {
 	}
 	b.app(alerts, root, "<@"+fakeslack.BotUser+"> !help")
 	b.app(alerts, root, "<@"+fakeslack.BotUser+"> stop")
-	held := b.app(alerts, root, "<@"+fakeslack.BotUser+"> STUB_HOLD 20")
+	held := b.app(alerts, root, "<@"+fakeslack.BotUser+"> STUB_HOLD 60")
 	b.until(held, "working")
 	b.app(alerts, root, "stop")
 	b.posted(root, "Stopped by an app.")
@@ -369,6 +380,7 @@ func TestATrustedBotUsesTheBot(t *testing.T) {
 }
 
 func TestAPersonWhoWritesThroughATrustedApp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-11")
 	b := newBench(t)
 	send := func() string {
@@ -384,6 +396,7 @@ func TestAPersonWhoWritesThroughATrustedApp(t *testing.T) {
 }
 
 func TestTrustIsCheckedWhileARunWorks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-12")
 	var calls atomic.Int32
 	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
@@ -419,6 +432,7 @@ func TestTrustIsCheckedWhileARunWorks(t *testing.T) {
 }
 
 func TestWhatNobodyAskedForChangesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-14")
 	b := newBench(t, lookup(), change(func() {}))
 	b.answersNewMessages("")
@@ -436,11 +450,12 @@ func TestWhatNobodyAskedForChangesNothing(t *testing.T) {
 const left = "The message before this request was left without an answer because this request came in"
 
 func TestAMentionTakesThePlace(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-15")
 	t.Run("of a run that works", func(t *testing.T) {
 		b := newBench(t, lookup())
 		root := b.finished("first")
-		b.model.SetScript(slowly(0, fakemodel.Tool("lookup", struct{}{}), &fakemodel.Reply{Content: fakemodel.Text("too late").Content, StopReason: "end_turn", Hold: 20 * time.Second}))
+		b.model.SetScript(inTurn(fakemodel.Tool("lookup", struct{}{}), &fakemodel.Reply{Content: fakemodel.Text("too late").Content, StopReason: "end_turn", Hold: time.Minute}))
 		reply := b.say(rig.Colleague, root, "how many orders?")
 		b.requests(3)
 		queued := b.say(rig.Requester, root, "and refunds?")
@@ -528,9 +543,12 @@ func TestAMentionTakesThePlace(t *testing.T) {
 		b := newBench(t)
 		b.trust(alerts)
 		root := b.finished("first")
-		reply := b.say(rig.Requester, root, "STUB_HOLD 1\nSTUB_REPLY second")
+		resume := b.model.Pause()
+		reply := b.say(rig.Requester, root, "STUB_REPLY second")
 		b.requests(2)
 		b.app(alerts, root, "<@"+fakeslack.BotUser+"> STUB_REPLY third")
+		b.handled()
+		resume()
 		b.posted(root, "second")
 		b.posted(root, "third")
 		if got := b.startedBy(reply); got[0].Outcome != "answer" {
@@ -540,6 +558,7 @@ func TestAMentionTakesThePlace(t *testing.T) {
 }
 
 func TestMentionsKeepTheirPlaces(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-16")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -564,16 +583,11 @@ func TestMentionsKeepTheirPlaces(t *testing.T) {
 }
 
 func TestADecisionHoldsUpNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-18", "REP-21")
 	b := newBench(t)
 	root := b.finished("first")
-	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
-		reply := fakemodel.Verdict(true)
-		if strings.Contains(newest(r), "slow") {
-			reply.Hold = 2 * time.Second
-		}
-		return reply
-	})
+	decide := b.undecidedOn("a slow one")
 	slow := b.say(rig.Requester, root, "a slow one")
 	b.decisions(1)
 	b.say(rig.Requester, root, "status")
@@ -583,6 +597,7 @@ func TestADecisionHoldsUpNothing(t *testing.T) {
 	if n := b.count("select count(*) from slack_events where handled_at is null"); n != 1 {
 		t.Fatalf("%d open events; the decision should still be open", n)
 	}
+	decide()
 	b.until(mention, "done")
 	b.startsNothing(slow, "a message that a later request has read")
 	if text := b.model.Requests()[1].AllText(); !strings.Contains(text, "a slow one") {
@@ -604,8 +619,9 @@ func (b *bench) undecidedOn(words string) (decide func()) {
 }
 
 func TestALaterRequestHasReadTheMessage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-21")
-	const long = "STUB_HOLD 3\nSTUB_REPLY later"
+	const long = "STUB_HOLD 60\nSTUB_REPLY later"
 	for name, c := range map[string]struct {
 		fresh bool
 		runs  int
@@ -625,7 +641,7 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 		}},
 		"an answer that is tried again": {false, 0, func(b *bench, root, _ string) {
 			offer := b.offered(rig.Colleague, b.Own(root)[0], "wrong", "")
-			b.model.SetScript(slowly(3 * time.Second))
+			b.model.Pause()
 			b.take(rig.Colleague, offer, "Try again")
 			b.requests(2)
 		}},
@@ -664,6 +680,7 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 }
 
 func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-32")
 	b := newBench(t, lookup())
 	root := b.finished("first")
@@ -708,6 +725,7 @@ func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
 }
 
 func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-19")
 	change := func(edit func(*settings.Choices)) func(b *bench, root, ts string) {
 		return func(b *bench, _, _ string) {
@@ -756,6 +774,7 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 }
 
 func TestStopAndCancelEndADecision(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-20")
 	for name, c := range map[string]struct {
 		fresh   bool
@@ -798,6 +817,7 @@ func TestStopAndCancelEndADecision(t *testing.T) {
 }
 
 func TestADecisionSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-22")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -815,6 +835,7 @@ func TestADecisionSurvivesARestart(t *testing.T) {
 }
 
 func TestTheMessageBelowANewOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-1")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -834,6 +855,7 @@ func TestTheMessageBelowANewOne(t *testing.T) {
 }
 
 func TestWithoutAVerdict(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-23", "REP-24")
 	broken := map[string]*fakemodel.Reply{
 		"the model fails":         {Status: 500},
@@ -890,6 +912,7 @@ func TestWithoutAVerdict(t *testing.T) {
 }
 
 func TestOnlyTheEndOfALongThreadIsRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-26")
 	b := newBench(t)
 	root := b.finished("opening words")
@@ -935,6 +958,7 @@ func (b *bench) judged(n int, age time.Duration) {
 }
 
 func TestHowManyMessagesAreJudged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-27")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -948,6 +972,7 @@ func TestHowManyMessagesAreJudged(t *testing.T) {
 }
 
 func TestHowManyRunsStartFromNewMessages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-27")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -976,6 +1001,7 @@ func TestHowManyRunsStartFromNewMessages(t *testing.T) {
 }
 
 func TestTwoBotsStopTalking(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-28")
 	b := newBench(t)
 	b.trust(alerts)
@@ -1018,6 +1044,7 @@ func TestTwoBotsStopTalking(t *testing.T) {
 }
 
 func TestAnOldMessageStartsNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-29")
 	b := newBench(t)
 	b.answersNewMessages("")
@@ -1041,6 +1068,7 @@ func TestAnOldMessageStartsNothing(t *testing.T) {
 type records struct{ problems }
 
 func TestTheLogNamesEveryVerdict(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-30")
 	log := &records{}
 	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
@@ -1070,6 +1098,7 @@ func TestTheLogNamesEveryVerdict(t *testing.T) {
 }
 
 func TestTheModelThatDecides(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-31")
 	b := newBench(t)
 	b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })

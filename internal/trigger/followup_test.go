@@ -62,13 +62,15 @@ func pending(h *house.House) int { return h.Count("select count(*) from followup
 func runs(h *house.House) int { return h.Count("select count(*) from runs where kind = 'followup'") }
 
 func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-2", "FUP-3")
 	h := house.New(t)
 	h.Model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
 	due := h.Clock.Now().Add(2 * time.Hour)
-	planned := h.Clock.Now()
 	root := h.Mention(rig.Requester, "", ask(wish{"at": iso(due), "instruction": "STUB_REPLY the deploy is done"}))
 	h.Posted(root, `{"scheduled":"`+date(due)+`"}`)
+	var planned time.Time
+	h.Must(h.DB.QueryRow(t.Context(), "select created_at from followups").Scan(&planned))
 	h.Say(rig.Colleague, root, "The deploy began at noon.")
 	h.Idle()
 	if h.Due(); runs(h) != 0 {
@@ -113,6 +115,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 }
 
 func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-3")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "STUB_LENGTH"))
@@ -128,6 +131,7 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 }
 
 func TestAFollowUpCanStaySilent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-4")
 	h := house.New(t)
 	root := plan(h, "", in(h, 2*time.Minute, "look again"))
@@ -188,6 +192,7 @@ func working(h *house.House, answer string) (goOn func()) {
 }
 
 func TestAMentionWhileAFollowUpWorks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-16")
 	h := house.New(t)
 	root := plan(h, "", in(h, 2*time.Minute, "look again"))
@@ -205,6 +210,7 @@ func TestAMentionWhileAFollowUpWorks(t *testing.T) {
 }
 
 func TestAFollowUpAnswersNoOtherMessage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "REP-21")
 	h := house.New(t)
 	decided, decide := make(chan struct{}), make(chan struct{})
@@ -229,17 +235,19 @@ func TestAFollowUpAnswersNoOtherMessage(t *testing.T) {
 }
 
 func TestARepeatedFollowUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-5", "FUP-10")
 	h := house.New(t)
-	hour := h.Clock.Now().UTC().Truncate(time.Hour).Add(time.Hour)
-	ends := h.Clock.Now().Add(4 * time.Hour)
+	began := h.Clock.Now()
+	ends := began.Add(4 * time.Hour)
 	root := plan(h, "", wish{"cron": "0 * * * *", "timezone": "UTC", "until": iso(ends), "instruction": "STUB_REPLY still open"})
 	next := func() (at time.Time) {
 		h.Must(h.DB.QueryRow(t.Context(), "select due_at from followups").Scan(&at))
 		return at.UTC()
 	}
-	if got := next(); got != hour {
-		t.Fatalf("first at %s, want %s", got, hour)
+	hour := next()
+	if hour != hour.Truncate(time.Hour) || hour.Before(began) || hour.Sub(h.Clock.Now()) > time.Hour {
+		t.Fatalf("first at %s, planned at %s", hour, began)
 	}
 	h.Clock.Advance(hour.Sub(h.Clock.Now()) + time.Minute)
 	h.Due()
@@ -266,6 +274,7 @@ func TestARepeatedFollowUp(t *testing.T) {
 }
 
 func TestALateFollowUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-10")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "STUB_REPLY a little late"))
@@ -285,6 +294,7 @@ func TestALateFollowUp(t *testing.T) {
 }
 
 func TestStopCancelsFollowUps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-6")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "x"))
@@ -341,6 +351,7 @@ func TestStopCancelsFollowUps(t *testing.T) {
 }
 
 func TestAMutedThreadSkipsFollowUps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-7")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "x"))
@@ -358,6 +369,7 @@ func TestAMutedThreadSkipsFollowUps(t *testing.T) {
 }
 
 func TestAFollowUpNeedsItsRequester(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-8", "FUP-13")
 	for name, revoke := range map[string]func(h *house.House, root string){
 		"left": func(h *house.House, _ string) { h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) },
@@ -402,6 +414,7 @@ func TestAFollowUpNeedsItsRequester(t *testing.T) {
 }
 
 func TestAFollowUpWaitsForTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-9")
 	h := house.New(t)
 	root := plan(h, "", in(h, 2*time.Minute, "STUB_REPLY its turn"))
@@ -420,6 +433,7 @@ func TestAFollowUpWaitsForTheThread(t *testing.T) {
 }
 
 func TestOneTimeOneRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-11")
 	h := house.New(t)
 	h.Mention(rig.Requester, "", ask(in(h, time.Hour, "STUB_REPLY once"))+"\nSTUB_HOLD 0.5")
@@ -455,8 +469,10 @@ func TestOneTimeOneRun(t *testing.T) {
 }
 
 func TestWhatCannotBePlanned(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-12", "FUP-14")
 	h := house.New(t)
+	toNextHour(h)
 	now := h.Clock.Now()
 	day := 24 * time.Hour
 	at := func(d time.Duration) wish { return wish{"at": iso(now.Add(d)), "instruction": "x"} }
@@ -483,7 +499,6 @@ func TestWhatCannotBePlanned(t *testing.T) {
 		"too soon":         {at(50 * time.Second), "The time must be at least one minute from now."},
 		"past":             {at(-time.Hour), "The time must be at least one minute from now."},
 		"too far":          {at(7*day + time.Hour), "The time must be at most 7 days from now."},
-		"soon enough":      {at(2 * time.Minute), date(now.Add(2 * time.Minute))},
 		"a week":           {at(7*day - time.Minute), date(now.Add(7*day - time.Minute))},
 		"without seconds":  {wish{"at": now.In(time.FixedZone("", 3600)).Add(time.Hour).Format("2006-01-02T15:04-07:00"), "instruction": "x"}, "scheduled"},
 		"no zone":          {wish{"cron": "0 9 * * *", "instruction": "x"}, "Give the `timezone`"},
@@ -505,6 +520,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 			t.Errorf("%s: %s\nwant %s", name, got, c.want)
 		}
 	}
+	plan(h, "", in(h, 2*time.Minute, "x"))
 	if n := pending(h); n != 6 {
 		t.Errorf("%d planned, want the 6 that are possible", n)
 	}
@@ -523,6 +539,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 }
 
 func TestTheSchedulerWakesUpByItself(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-2")
 	h := house.New(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -538,7 +555,7 @@ func TestTheSchedulerWakesUpByItself(t *testing.T) {
 	h.Must(err)
 	h.Timer.Poke()
 	rig.Eventually(t, "the run", func() bool { return runs(h) == 1 })
+	h.Idle()
 	cancel()
 	<-ended
-	h.Idle()
 }

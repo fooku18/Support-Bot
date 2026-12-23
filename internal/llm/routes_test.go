@@ -25,6 +25,7 @@ func everything(run string) llm.Message {
 }
 
 func TestEveryRouteGetsTheWholeConversation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-2", "MDL-4", "MDL-5")
 	for _, key := range fourKeys {
 		t.Run(key, func(t *testing.T) {
@@ -89,6 +90,7 @@ func plain(t *testing.T, raw string) string {
 }
 
 func TestConversationGoesOnWithAnotherModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-5")
 	b := newBench(t, fourRoutes)
 	b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -121,6 +123,7 @@ func TestConversationGoesOnWithAnotherModel(t *testing.T) {
 }
 
 func TestThinkingBehindAChangeIsLeftOut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-6")
 	for _, key := range []string{"claude", "vertex"} {
 		b := newBench(t, fourRoutes)
@@ -152,6 +155,7 @@ func TestThinkingBehindAChangeIsLeftOut(t *testing.T) {
 }
 
 func TestReasoningTheProviderRefusesIsSentNoMore(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-23")
 	for _, key := range fourKeys {
 		b := newBench(t, fourRoutes)
@@ -177,6 +181,7 @@ func TestReasoningTheProviderRefusesIsSentNoMore(t *testing.T) {
 }
 
 func TestGatewaysGetTheirAddressAndKey(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-2", "MDL-29")
 	fake := fakemodel.New(1)
 	at := func(url, auth string) llm.Connection { return llm.Connection{URL: url, Auth: auth, Key: fakemodel.Key} }
@@ -258,6 +263,7 @@ func TestServiceAccountRenewsItsToken(t *testing.T) {
 }
 
 func TestEffortFitsTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-7")
 	for _, c := range []struct{ route, model, effort, want string }{
 		{"anthropic", "claude-opus-5-6", "max", `"output_config":{"effort":"max"}`},
@@ -293,6 +299,7 @@ func TestEffortFitsTheModel(t *testing.T) {
 }
 
 func TestRequestsOfAConversationBeginAlike(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-8")
 	for _, key := range fourKeys {
 		b := newBench(t, fourRoutes)

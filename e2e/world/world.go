@@ -181,9 +181,23 @@ func launch(t testing.TB, cmd *exec.Cmd, env map[string]string) *Process {
 
 func (w *World) Start() *Process {
 	w.T.Helper()
+	rig.Eventually(w.T, "the end of the connections of servers that are gone", func() bool { return w.Slack.Connections() <= w.alive() })
 	p := w.Launch()
 	p.Until("the Slack connection", func() bool { return w.Slack.Connected() })
 	return p
+}
+
+func (w *World) alive() (n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, p := range w.all {
+		select {
+		case <-p.done:
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func (p *Process) Until(what string, ok func() bool) {
@@ -216,8 +230,8 @@ func (p *Process) end(signal os.Signal) {
 	p.cmd.Process.Signal(signal)
 	select {
 	case <-p.done:
-	case <-time.After(30 * time.Second):
-		p.t.Errorf("the process did not end within 30s after %v", signal)
+	case <-time.After(patience.For(30 * time.Second)):
+		p.t.Errorf("the process did not end after %v", signal)
 		p.cmd.Process.Kill()
 		<-p.done
 	}

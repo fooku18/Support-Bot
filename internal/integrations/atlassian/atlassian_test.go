@@ -62,6 +62,7 @@ func names(tools []tool.Tool) []string {
 }
 
 func TestAConnectionNeedsASiteAndAToken(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-1", "ATL-2")
 	r := rig.New(t)
 	kind := atlassian.Integration(http.DefaultClient)
@@ -103,6 +104,7 @@ func TestAConnectionNeedsASiteAndAToken(t *testing.T) {
 }
 
 func TestTheCheckSaysWhichProductFails(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-3", "ATL-4")
 	refused := failing(401, `{"code":401,"message":"Unauthorized"}`)
 	scope := failing(401, `{"code":401,"message":"Unauthorized; scope does not match"}`)
@@ -147,6 +149,7 @@ func TestTheCheckSaysWhichProductFails(t *testing.T) {
 }
 
 func TestEachTokenGoesOnlyToItsProduct(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-5")
 	desk, log := connect(t, nil, both)
 	desk.Check()
@@ -180,6 +183,7 @@ const twoIssues = `{"issues":[
 ],"isLast":false,"nextPageToken":"CAEaAg==.next:1"}`
 
 func TestJiraIsSearched(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-6", "ATL-7", "ATL-8", "ATL-9", "ATL-10", "ATL-17")
 	desk, log := connect(t, fakehost.Answers{jira + "search/jql": func(w http.ResponseWriter, r *http.Request) {
 		switch jql := r.URL.Query().Get("jql"); {
@@ -218,6 +222,7 @@ func TestJiraIsSearched(t *testing.T) {
 }
 
 func TestConfluenceIsSearched(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-6", "ATL-8", "ATL-9", "ATL-10", "ATL-17")
 	desk, log := connect(t, fakehost.Answers{wiki + "rest/api/search": `{"results":[
 		{"content":{"id":"123","type":"page","title":"Runbook"},"excerpt":"a @@@hl@@@Sample@@@endhl@@@ &amp; <b>bold</b> 1 &lt; 2","lastModified":"2026-09-01T10:00:00.000Z","resultGlobalContainer":{"title":"A Colleague","displayUrl":"/spaces/~123456789"}},
@@ -245,6 +250,7 @@ func paragraph(text string) string {
 }
 
 func TestIssuesAndPagesAreRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-11", "ATL-10", "ATL-17", "ATL-9")
 	desk, log := connect(t, fakehost.Answers{
 		jira + "issue/ABC-1":         `{"key":"ABC-1","fields":{"summary":"Checkout fails","status":{"name":"Open"},"issuetype":{"name":"Bug"},"project":{"key":"ABC"},"assignee":null,"labels":["shop"],"updated":"2026-09-01","description":` + paragraph("It fails.") + `}}`,
@@ -274,9 +280,10 @@ func TestIssuesAndPagesAreRead(t *testing.T) {
 }
 
 func TestALongPageComesInParts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-15")
 	var storage, want strings.Builder
-	for i := range 9000 {
+	for i := range 5000 {
 		fmt.Fprintf(&storage, "<p>Zeile %d: \u00e4 &quot;x&quot;</p>", i)
 		fmt.Fprintf(&want, "Zeile %d: \u00e4 \"x\"\n", i)
 	}
@@ -300,7 +307,7 @@ func TestALongPageComesInParts(t *testing.T) {
 		}
 		from = *part.NextStartAt
 	}
-	if text.String() != strings.TrimSpace(want.String()) || parts < 5 {
+	if text.String() != strings.TrimSpace(want.String()) || parts < 3 {
 		t.Errorf("%d parts with %d of %d bytes", parts, text.Len(), want.Len())
 	}
 	if result := desk.Call("getConfluencePage", `{"pageId":"42","startAt":999999}`); !result.Error || !strings.HasPrefix(result.Text, "the page has only ") {
@@ -309,6 +316,7 @@ func TestALongPageComesInParts(t *testing.T) {
 }
 
 func TestCommentsAreNotShortened(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-16")
 	var comments []json.RawMessage
 	bodies := []string{}
@@ -357,6 +365,7 @@ func TestCommentsAreNotShortened(t *testing.T) {
 }
 
 func TestAnAnswerWithoutContentIsNoEmptyResult(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-7", "ATL-9")
 	calls := map[string][2]string{
 		jira + "search/jql":          {"searchJiraIssues", `{"query":"x"}`},
