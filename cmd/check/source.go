@@ -120,12 +120,10 @@ func forLinux(name string, args ...string) (string, error) {
 	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
 }
 
-const enforceDeadCode = false
-
-func checkDeadCode() (string, error) {
-	out, err := forLinux("deadcode", append([]string{"-f", `{{range .Funcs}}{{println .Position .Name}}{{end}}`}, "./cmd/...", "./internal/...")...)
+func checkDeadCode() error {
+	out, err := forLinux("deadcode", "-f", `{{range .Funcs}}{{println .Position .Name}}{{end}}`, "./cmd/...", "./internal/...")
 	if err != nil {
-		return "", fmt.Errorf("deadcode:\n%s", out)
+		return fmt.Errorf("deadcode:\n%s", out)
 	}
 	var unused []string
 	for line := range strings.Lines(filepath.ToSlash(out)) {
@@ -134,18 +132,12 @@ func checkDeadCode() (string, error) {
 			continue
 		}
 		if helper, err := isForTests(path.Dir(file)); err != nil {
-			return "", err
+			return err
 		} else if !helper {
-			unused = append(unused, line)
+			unused = append(unused, line+": no command reaches this function; use it or delete it with its tests")
 		}
 	}
-	if enforceDeadCode || len(unused) == 0 {
-		for i, line := range unused {
-			unused[i] = line + ": no command reaches this function; use it or delete it with its tests"
-		}
-		return "", problems(unused)
-	}
-	return fmt.Sprintf("%d functions are not used by a command yet: %s", len(unused), strings.Join(unused, ", ")), nil
+	return problems(unused)
 }
 
 func isForTests(dir string) (bool, error) {

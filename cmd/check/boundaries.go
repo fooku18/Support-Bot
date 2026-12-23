@@ -13,9 +13,14 @@ import (
 )
 
 type boundaries struct {
-	Layers [][]string          `json:"layers"`
+	Layers []layer             `json:"layers"`
 	Only   map[string][]string `json:"only"`
 	Banned map[string]banned   `json:"banned"`
+}
+
+type layer struct {
+	Owns     string   `json:"owns"`
+	Packages []string `json:"packages"`
 }
 
 type banned struct {
@@ -70,7 +75,7 @@ func checkBoundaries() error {
 				bad = append(bad, fmt.Sprintf("%s: only %s may import %s", at, strings.Join(who, ", "), target))
 			}
 			if to := b.layer(target); to >= from && !sibling(pkg, target) {
-				bad = append(bad, fmt.Sprintf("%s: %s (layer %d) must not import %s (layer %d); pass what it needs as a function or an interface", at, pkg, from, target, to))
+				bad = append(bad, fmt.Sprintf("%s: %s (%s) must not import %s (%s); pass what it needs as a function or an interface", at, pkg, b.Layers[from].Owns, target, b.Layers[to].Owns))
 			}
 		}
 	}
@@ -78,7 +83,7 @@ func checkBoundaries() error {
 }
 
 func (b boundaries) layer(pkg string) int {
-	return slices.IndexFunc(b.Layers, func(names []string) bool { return matches(names, pkg) })
+	return slices.IndexFunc(b.Layers, func(l layer) bool { return matches(l.Packages, pkg) })
 }
 
 func matches(patterns []string, pkg string) bool {

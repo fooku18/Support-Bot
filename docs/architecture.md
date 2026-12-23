@@ -25,26 +25,11 @@ flowchart LR
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
-This is the whole of it. What belongs to a capability that
-[specs/README.md](../specs/README.md) calls `todo` does not exist yet.
-
 ## Packages
 
-`internal/` in layers. A package may import only lower layers; `cmd/check`
-enforces it from [boundaries.json](../boundaries.json).
-
-| Layer | Packages | Owns |
-| --- | --- | --- |
-| 9 | `app` | configuration and wiring: the only place that knows every package |
-| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI and API |
-| 7 | `coding/...` | plans, sandboxes, publication, what becomes of a merge request, reviews |
-| 6 | `progress`, `request`, `trigger`, `decide` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message, and the webhooks that start them; whether a message is meant for the bot |
-| 5 | `run`, `coding/publish` | the agent loop, conversations, recovery, delivery; what changes something in GitLab |
-| 4 | `integrations/...`, `codemode` | tools and the services behind them |
-| 3 | `tool` | what a tool is, and the only way to call one |
-| 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
-| 1 | `db`, `settings`, `usage`, `weblink`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `weblink` tells which web addresses a person sent; `settings`, `usage` and `weblink` stand above the others |
-| 0 | `crash`, `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
+`internal/` in layers, listed with what each one owns in
+[boundaries.json](../boundaries.json), the lowest first. A package may import only
+lower layers; `cmd/check` enforces it.
 
 ## The four gates
 
@@ -692,8 +677,8 @@ the assigned tools again for each call and goes through the dispatcher.
 
 `codemode` first starts the program itself again, only for this script, without
 its environment and with a limit on its memory, to remove the types with esbuild
-([D14](decisions.md#d14-types-are-removed-in-a-process-of-its-own)). Then it starts a fresh interpreter in one of four reserved blocks of memory.
-`guest.go` is the JavaScript that runs around the script. It writes calls, log
+([D4](decisions.md#d4-code-mode-inside-the-server)). Then it starts a fresh
+interpreter in one of four reserved blocks of memory. `guest.go` is the JavaScript that runs around the script. It writes calls, log
 lines and the result as lines of JSON to its standard output and reads answers
 from its standard input; `bridge.go` is the other end and trusts nothing it
 reads. An empty line there means that no answer has come yet, so the script can go

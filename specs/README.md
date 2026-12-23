@@ -37,48 +37,48 @@ One or two sentences: who uses it and for what.
 
 ## Capabilities
 
-Most used first. State: `todo`, `spec` (written, no code), `done`.
+Most used first.
 
-| Prefix | Spec | Covers | State |
-| --- | --- | --- | --- |
-| RUN | [runs](runs.md) | a request from message to answer, conversations, restart | done |
-| ACC | [access](access.md) | who may use what, checked at every step | done |
-| SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts | done |
-| CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | done |
-| CTX | [context](context.md) | the thread of a request, names of people | done |
-| FIL | [files](files.md) | attachments for the model | done |
-| MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
-| TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | done |
-| SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
-| SET | [settings](settings.md) | workspaces, channels, connections and the record of changes | done |
-| UIX | [ui](ui.md) | the settings pages: what they show and take; signing in, accounts, installation, API | done |
-| IMP | [import](import.md) | settings of the TypeScript version | done |
-| REP | [replies](replies.md) | messages without a mention, trusted bots | done |
-| GLB | [gitlab](gitlab.md) | GitLab reads | done |
-| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
-| DDG | [datadog](datadog.md) | Datadog reads | done |
-| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | done |
-| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
-| OPT | [optimizely](optimizely.md) | Optimizely reads | done |
-| SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | done |
-| WEB | [web](web.md) | page reads, web search, the private data latch | done |
-| MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | done |
-| JSM | [code-mode](code-mode.md) | scripts over read tools | done |
-| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
-| FRK | [fork](fork.md) | `!fork` | done |
-| FBK | [feedback](feedback.md) | votes and answering again | done |
-| FUP | [follow-ups](follow-ups.md) | something later in the same thread | done |
-| HOK | [webhooks](webhooks.md) | another system wakes the bot | done |
-| SCH | [schedules](schedules.md) | posts at fixed times | done |
-| XPO | [cross-post](cross-post.md) | a summary in another channel | done |
-| SKL | [skills](skills.md) | reusable instructions | done |
-| ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger | done |
-| BUD | [budgets](budgets.md) | monthly limits of workspaces and channels | done |
-| PLN | [plans](plans.md) | proposing and confirming a code change | done |
-| SBX | [sandbox](sandbox.md) | where code is changed and run | done |
-| PUB | [publish](publish.md) | merge requests of a task | done |
-| WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs, its comments in Slack | done |
-| MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | done |
-| REV | [review](review.md) | reviews as comments, and before publishing | done |
-| EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose | done |
-| OPS | [operations](operations.md) | start, stop, health, logs, crashes, `lumi ask`, backup | done |
+| Prefix | Spec | Covers |
+| --- | --- | --- |
+| RUN | [runs](runs.md) | a request from message to answer, conversations, restart |
+| ACC | [access](access.md) | who may use what, checked at every step |
+| SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts |
+| CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions |
+| CTX | [context](context.md) | the thread of a request, names of people |
+| FIL | [files](files.md) | attachments for the model |
+| MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records |
+| TOL | [tools](tools.md) | finding and calling tools, bounds, redaction |
+| SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors |
+| SET | [settings](settings.md) | workspaces, channels, connections and the record of changes |
+| UIX | [ui](ui.md) | the settings pages: what they show and take; signing in, accounts, installation, API |
+| IMP | [import](import.md) | settings of the TypeScript version |
+| REP | [replies](replies.md) | messages without a mention, trusted bots |
+| GLB | [gitlab](gitlab.md) | GitLab reads |
+| ATL | [atlassian](atlassian.md) | Jira and Confluence reads |
+| DDG | [datadog](datadog.md) | Datadog reads |
+| CFL | [cloudflare](cloudflare.md) | Cloudflare reads |
+| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status |
+| OPT | [optimizely](optimizely.md) | Optimizely reads |
+| SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people |
+| WEB | [web](web.md) | page reads, web search, the private data latch |
+| MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits |
+| JSM | [code-mode](code-mode.md) | scripts over read tools |
+| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` |
+| FRK | [fork](fork.md) | `!fork` |
+| FBK | [feedback](feedback.md) | votes and answering again |
+| FUP | [follow-ups](follow-ups.md) | something later in the same thread |
+| HOK | [webhooks](webhooks.md) | another system wakes the bot |
+| SCH | [schedules](schedules.md) | posts at fixed times |
+| XPO | [cross-post](cross-post.md) | a summary in another channel |
+| SKL | [skills](skills.md) | reusable instructions |
+| ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger |
+| BUD | [budgets](budgets.md) | monthly limits of workspaces and channels |
+| PLN | [plans](plans.md) | proposing and confirming a code change |
+| SBX | [sandbox](sandbox.md) | where code is changed and run |
+| PUB | [publish](publish.md) | merge requests of a task |
+| WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs, its comments in Slack |
+| MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment |
+| REV | [review](review.md) | reviews as comments, and before publishing |
+| EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose |
+| OPS | [operations](operations.md) | start, stop, health, logs, crashes, `lumi ask`, backup |

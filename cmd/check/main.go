@@ -88,7 +88,7 @@ func gate() error {
 	if err != nil {
 		return err
 	}
-	then := []step{{"lint", quiet(checkLint)}, {"dead code", checkDeadCode}, {"vulnerabilities", quiet(checkVulnerabilities)}, {"tests", tests.run}}
+	then := []step{{"lint", quiet(checkLint)}, {"dead code", quiet(checkDeadCode)}, {"vulnerabilities", quiet(checkVulnerabilities)}, {"tests", tests.run}}
 	last := []step{{"proofs", proofs.run}}
 	if withDocker := dockerTests.with(dockerProofs); withDocker.any() {
 		last = append(last, step{"tests that start containers", withDocker.run})
