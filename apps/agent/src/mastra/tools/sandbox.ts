@@ -2090,14 +2090,23 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               unchanged ? `\nThe stored plan no longer passes the check: send the full plan.` : '',
             );
           const count =
-            // The model sent no callers it could correct: new gaps show the plan in full.
-            checked.gaps.length > 0 && !unchanged
+            // "unchanged" keeps the gaps the user was last asked about. Others, such as
+            // callers in a repository cloned since, are the plan's to fix, as in a full plan.
+            checked.gaps.length > 0 && !(unchanged && isDeepStrictEqual(last?.gaps, checked.gaps))
               ? takePlanRefusal(paths, context.runId, 'caller', PLAN_CALLER_REFUSALS)
               : null;
           if (count !== null) {
+            const failed = 'A search that could not run is not a fault of the plan:';
+            const hint = unchanged
+              ? searchFailed
+                ? `\n${failed} if no other gap is listed, pass "${PLAN_UNCHANGED}" again; propose_plan retries it. Otherwise send the full plan with the other gaps fixed, and say in reply what changed.`
+                : '\nThe plan the user saw does not have these gaps: send the full plan with them fixed, and say in reply what changed.'
+              : searchFailed
+                ? `\n${failed} keep it as it is and fix only the other gaps; propose_plan retries it.`
+                : '';
             throw refuse(
               checked.gaps,
-              `${searchFailed ? '\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+              `${hint}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
           const hash = planSha256(JSON.stringify(plan));

@@ -962,24 +962,87 @@ describe('propose_plan', () => {
       expect(readPlanConfirmation(t.paths)?.plan).toEqual(changed);
     });
 
-    it('shows the plan in full for a new gap, without a refusal, and stores the gap', async () => {
+    describe('and callers the plan does not list', () => {
       const files = { 'log.js': 'console.log(1);\n' };
-      const callers = [{ path: `${SLUG}/src/index.js`, needsChange: false, why: 'It only logs.' }];
-      const [change] = CALLER_PLAN.changes;
-      const plan = {
+      const listed = (...paths: string[]) => ({
         ...CALLER_PLAN,
-        changes: [{ ...change, symbols: [{ ...change!.symbols[0], callers }] }],
-      };
-      const t = await asked(plan, { projects: [{ id: 77, path: 'group/second', files }] });
-      await t.call('clone_repository', { project: 'group/second' });
-      const shown = questionOf(await propose(t, 'unchanged', 'No.'));
-      expect(shown).toMatch(IN_FULL);
-      expect(shown).toContain('*Not checked:* 1 caller gap');
-      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
-      await answer(t, CONFIRM_PLAN, 'unchanged');
-      expect(readPlanConfirmation(t.paths)).toMatchObject({
-        plan,
-        unchecked: [expect.stringMatching(/log\.js/)],
+        changes: CALLER_PLAN.changes.map((change) => ({
+          ...change,
+          symbols: change.symbols.map((symbol) => ({
+            ...symbol,
+            callers: paths.map((path) => ({ path, needsChange: false, why: 'It only logs.' })),
+          })),
+        })),
+      });
+      const plan = listed(`${SLUG}/src/index.js`);
+      const second = /also matches `[^`]*second\/log\.js`/;
+      /** The repository with another caller is cloned only to answer the question. */
+      async function newCaller() {
+        const t = await asked(plan, { projects: [{ id: 77, path: 'group/second', files }] });
+        await t.call('clone_repository', { project: 'group/second' });
+        return t;
+      }
+
+      it('refuses them like a full plan and takes the corrected one', async () => {
+        const t = await newCaller();
+        const error = await propose(t, 'unchanged', 'No.').catch(String);
+        expect(error).toMatch(second);
+        expect(error).toMatch(/send the full plan with them fixed[^\n]*\nCaller check 1 of 3/);
+        expect(error).not.toContain('could not run');
+        expect(readPlanRun(t.paths, 'run-1').checked).toMatchObject({ plan, gaps: [] });
+        await expect(propose(t, plan, 'No.')).rejects.toThrow(/Caller check 2 of 3/);
+        const slug = /`([^`]*second)\/log\.js`/.exec(error as string)![1]!;
+        const fixed = listed(`${SLUG}/src/index.js`, `${slug}/log.js`);
+        expect(questionOf(await propose(t, fixed, 'One more caller.'))).not.toContain(
+          '*Not checked:*',
+        );
+      });
+
+      it('posts the plan with the gap once the refusals are used up, then without it', async () => {
+        const t = await newCaller();
+        for (const attempt of [1, 2, 3])
+          await expect(propose(t, 'unchanged', 'No.')).rejects.toThrow(
+            `Caller check ${attempt} of 3`,
+          );
+        const shown = questionOf(await propose(t, 'unchanged', 'No.'));
+        expect(shown).toMatch(IN_FULL);
+        expect(shown).toContain('*Not checked:* 1 caller gap');
+        await remark(t, 'unchanged');
+        expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+        await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+        await answer(t, CONFIRM_PLAN, 'unchanged');
+        expect(readPlanConfirmation(t.paths)).toMatchObject({
+          plan,
+          unchecked: [expect.stringMatching(second)],
+        });
+      });
+
+      it('keeps the short form for the same gaps without using up a refusal', async () => {
+        const t = await toolsFixture();
+        await t.call('clone_repository', { project: PROJECT });
+        for (let i = 0; i < 3; i++) await expect(propose(t, CALLER_PLAN)).rejects.toThrow();
+        expect(questionOf(await propose(t, CALLER_PLAN))).toContain('*Not checked:* 1 caller gap');
+        await remark(t, CALLER_PLAN);
+        // As if a refusal were left: none may be taken.
+        edit(t, 'plan-run.json', (run) => (run.refusals = {}));
+        expect(questionOf(await propose(t, 'unchanged', 'No.'))).toContain('it stays exactly');
+        expect(readPlanRun(t.paths, 'run-1').refusals).toEqual({});
+      });
+
+      it('lets "unchanged" be sent again after a search that could not run', async () => {
+        const t = await asked(plan);
+        let base = '0'.repeat(40);
+        const swap = () =>
+          edit(t, 'checkouts.json', ({ checkouts: [checkout] }) => {
+            [checkout.baseCommit, base] = [base, checkout.baseCommit];
+          });
+        swap();
+        const error = await propose(t, 'unchanged', 'No.').catch(String);
+        expect(error).toMatch(
+          /could not run, so its callers are not checked\.[\s\S]*not a fault of the plan: if no other gap is listed, pass "unchanged" again; propose_plan retries it\. Otherwise send the full plan with the other gaps fixed, and say in reply what changed\.\nCaller check 1 of 3/,
+        );
+        swap();
+        expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
       });
     });
 

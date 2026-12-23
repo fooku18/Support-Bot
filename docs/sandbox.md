@@ -581,10 +581,13 @@ The model is told to pass `"unchanged"` as the plan if the message asks for no
 change, and the full plan for any change, however small. `"unchanged"` stands
 for the plan the user was last asked about, which `plan-run.json` stores. The
 caller check, the gaps and the target branches run again on it. A new problem
-refuses the call and asks for the full plan. The call is also refused without a
-`reply`, or if the run has no stored plan, as in a new run. The harness can't
-tell whether the user did ask for a change, so the message says plainly that
-the plan stays as it was.
+refuses the call and asks for the full plan. So do gaps other than those the
+plan was last posted with, for example callers in a repository cloned to answer
+the question: they count towards the three refusals above, and after those the
+plan is posted in full with its gaps. The same gaps refuse nothing. The call is
+also refused without a `reply`, or if the run has no stored plan, as in a new
+run. The harness can't tell whether the user did ask for a change, so the
+message says plainly that the plan stays as it was.
 
 The Slack message opens with the reply. If the plan's full Slack message, its
 files and its gaps are those shown last, the plan is not posted again, also when
@@ -612,6 +615,9 @@ and the model has to propose the full plan again. A plan opened by an older vers
 stays open if [its question may still be answered](native-answer.md#settings-and-authorization-changes):
 its record has no plan, but its question carries the full one, which is stored
 once the user answers. The first answer then posts the plan in full again.
+After a rollback to a version without `"unchanged"`, a question asked with it
+can't be confirmed: nothing is carried out, and the plan has to be proposed
+again.
 
 When a repository solves the same problem in several established ways, the
 model is told to ask with `ask_user` which one to follow before it proposes.
