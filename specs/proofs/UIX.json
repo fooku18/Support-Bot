@@ -302,8 +302,8 @@
   "UIX-51": {
     "break": "while Slack does not answer, everybody counts as a member of the channel",
     "file": "internal/ui/members.go",
-    "old": "return \"\", refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
-    "new": "_ = s\n\t\treturn person.ID, nil"
+    "old": "return self, refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
+    "new": "_ = s\n\t\treturn self, nil"
   },
   "UIX-52": {
     "break": "a webhook whose address nobody saw stays",

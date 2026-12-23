@@ -119,7 +119,7 @@ Gone, with nothing to do for it:
 | `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Fixed limits |
 | `WEB_LOOKUP_TAINT_MODE` | Always as with `enforce`. Where it was `log` or `off`, people notice that a thread cannot search the web any more once the bot has read private data there |
 | `FOLLOWUPS`, `WEBHOOKS`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
-| The switch for remote MCP servers in **Application settings** | A server is used where an administrator gives it to a channel. **Turn off** on its page stops it. When the switch was off, the servers come over turned off |
+| The switch for remote MCP servers in **Application settings** | A server is used in the channels that were given it. **Turn off** on its page stops it. When the switch was off, the servers come over turned off |
 | `THREAD_REPLY_DECIDER_URL`, `THREAD_REPLY_DECIDER_MODEL`, `THREAD_REPLY_DECIDER_CLIENT_ID` | A model of the catalog decides, `THREAD_REPLY_MODEL` |
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |
 | `NATIVE_LENGTH_RETRIES`, `NATIVE_DEFAULT_CODING_EFFORT`, `TOOL_INSTANCE_PROBE_MS`, `COST_RETENTION_DAYS` | Fixed values |

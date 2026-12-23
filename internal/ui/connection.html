@@ -47,6 +47,15 @@
 <button class="quiet">Save</button>
 {{- end}}
 </form>
+<form method="post" action="{{$path}}/channel-members">
+<fieldset{{if not $.Admin}} disabled{{end}}>
+<label class="choice"><input type="checkbox" name="on" value="true"{{if .ForMembers}} checked{{end}}>
+<span><strong>Channel members can add this server</strong><span class="help">Members of a Slack channel who signed in with single sign-on add or remove this server on their channel’s Tools page, but Slack guests cannot. In a channel shared beyond the workspace only administrators do.</span></span></label>
+</fieldset>
+{{- if $.Admin}}
+<button class="quiet">Save</button>
+{{- end}}
+</form>
 {{- end}}
 </section>
 {{- with .Data.Server}}

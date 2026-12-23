@@ -43,6 +43,7 @@ type serverView struct {
 	Denied            []string          `json:"denied"`
 	WhenToUse         map[string]string `json:"whenToUse"`
 	GiveToNewChannels bool              `json:"giveToNewChannels"`
+	MembersCanAssign  bool              `json:"membersCanAssign"`
 	EndpointRevision  int64             `json:"endpointRevision"`
 	ConfigRevision    int64             `json:"configRevision"`
 }
@@ -81,7 +82,7 @@ func (u *UI) viewServer(c settings.Connection, s settings.Server) (serverDetail,
 	out := serverDetail{
 		Server: serverView{
 			ID: c.ID, TeamID: c.TeamID, Slug: stored.Slug, Label: c.Label, Endpoint: stored.Endpoint, Mode: map[bool]string{true: "auto", false: "custom"}[s.Auto],
-			Allowed: []allowedTool{}, Denied: []string{}, WhenToUse: map[string]string{}, GiveToNewChannels: s.NewChannels,
+			Allowed: []allowedTool{}, Denied: []string{}, WhenToUse: map[string]string{}, GiveToNewChannels: s.NewChannels, MembersCanAssign: s.ForMembers,
 			EndpointRevision: int64(crc32.ChecksumIEEE([]byte(c.ID + stored.Endpoint))), ConfigRevision: c.Revision(s),
 		},
 		Auth:     signingIn{"bearer", stored.TokenURL, stored.ClientID},
@@ -154,11 +155,11 @@ func (u *UI) apiServer(c *call) (any, error) {
 
 type serverFields struct {
 	Slug, Label, Endpoint, Token, TokenURL, ClientID, ClientSecret *string
-	GiveToNewChannels                                              *bool
+	GiveToNewChannels, MembersCanAssign                            *bool
 }
 
 func (in serverFields) edit() settings.ServerEdit {
-	e := settings.ServerEdit{Connection: settings.Edit{Label: in.Label, Settings: map[string]any{}, Credential: settings.Credential{}}, NewChannels: in.GiveToNewChannels}
+	e := settings.ServerEdit{Connection: settings.Edit{Label: in.Label, Settings: map[string]any{}, Credential: settings.Credential{}}, NewChannels: in.GiveToNewChannels, ForMembers: in.MembersCanAssign}
 	for name, given := range map[string]*string{"slug": in.Slug, "endpoint": in.Endpoint, "tokenUrl": in.TokenURL, "clientId": in.ClientID} {
 		if given != nil {
 			e.Connection.Settings[name] = *given
