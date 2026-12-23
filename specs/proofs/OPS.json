@@ -130,5 +130,11 @@
     "file": "internal/app/ask.go",
     "old": "t.Outcome != answered && t.Outcome != questioned {",
     "new": "t.Outcome == \"\" {"
+  },
+  "OPS-23": {
+    "break": "the program calls a setting by another name than the files",
+    "file": "internal/app/config.go",
+    "old": "{name: \"SANDBOX_PROXY\",",
+    "new": "{name: \"SANDBOX_GATEWAY\","
   }
 }

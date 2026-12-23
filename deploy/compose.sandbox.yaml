@@ -1,31 +1,25 @@
 services:
   lumi:
-    group_add: ['${DOCKER_GID:?the group of /var/run/docker.sock: stat -c %g /var/run/docker.sock}']
+    group_add: ['${DOCKER_GID:?set it in .env}']
     environment:
-      SANDBOX_IMAGE: ${SANDBOX_IMAGE:?the image of the sandbox, built from the same commit}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:?set it in .env}
       SANDBOX_NETWORK: lumi-sandboxes
       SANDBOX_PROXY: http://egress:3128
-    networks: [database, default, sandboxes]
-    tmpfs: !reset []
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - projects:/tmp
+    networks: [sandboxes]
+    volumes: [/var/run/docker.sock:/var/run/docker.sock]
 
   egress:
-    image: ${LUMI_IMAGE:-ghcr.io/fooku18/support-bot:main}
+    image: ${LUMI_IMAGE:?set it in .env}
     command: [egress]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      EGRESS_HOSTS: ${EGRESS_HOSTS:?hosts the sandboxes may reach}
+      EGRESS_HOSTS: ${EGRESS_HOSTS:?set it in .env}
       EGRESS_INTERNAL_HOSTS: ${EGRESS_INTERNAL_HOSTS:-}
     networks: [sandboxes, default]
     mem_limit: 1g
 
 networks:
   sandboxes: { internal: true, name: lumi-sandboxes }
-
-volumes:
-  projects:
