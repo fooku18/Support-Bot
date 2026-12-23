@@ -75,7 +75,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
-	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
+	store.KnownModel = lists(models)
 	guard := access.NewGuard(store, transport, time.Now)
 	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Address: c.Pages.URL, Log: log, Now: time.Now})
 	store.Timed = timer.Poke
@@ -212,6 +212,10 @@ func httpClient() *http.Client {
 	t.MaxIdleConnsPerHost = 32
 	t.ResponseHeaderTimeout = 5 * time.Minute
 	return &http.Client{Transport: t}
+}
+
+func lists(models *llm.Catalog) func(key string) bool {
+	return func(key string) bool { return models.Model(key).Key == key }
 }
 
 func catalog(c Config, d *db.DB, log *slog.Logger) (*llm.Catalog, error) {

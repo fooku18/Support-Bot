@@ -236,28 +236,37 @@ func cleanBots(bots []TrustedBot, self string) ([]TrustedBot, error) {
 	}
 	seen := map[string]bool{}
 	out := make([]TrustedBot, 0, len(bots))
-	for _, b := range bots {
-		channels := slices.Clone(b.Channels)
-		slices.Sort(channels)
-		b.Channels = append([]string{}, slices.Compact(channels)...)
-		switch {
-		case !botID.MatchString(b.BotID):
-			return nil, invalid("%q is no bot ID; it looks like B0123456789.", b.BotID)
-		case b.BotID == self:
-			return nil, invalid("The bot itself cannot be a trusted bot.")
-		case seen[b.BotID]:
-			return nil, invalid("%s is listed twice.", b.BotID)
-		case b.Everywhere == (len(b.Channels) > 0):
-			return nil, invalid("%s needs either its channels or all channels.", b.BotID)
+	for _, given := range bots {
+		b, err := given.Clean(self)
+		if err != nil {
+			return nil, err
 		}
-		for _, c := range b.Channels {
-			if !channelID.MatchString(c) {
-				return nil, invalid("%q is no channel ID; it looks like C0123456789.", c)
-			}
+		if seen[b.BotID] {
+			return nil, invalid("%s is listed twice.", b.BotID)
 		}
 		seen[b.BotID] = true
 		out = append(out, b)
 	}
 	slices.SortFunc(out, func(a, b TrustedBot) int { return strings.Compare(a.BotID, b.BotID) })
 	return out, nil
+}
+
+func (b TrustedBot) Clean(self string) (TrustedBot, error) {
+	channels := slices.Clone(b.Channels)
+	slices.Sort(channels)
+	b.Channels = append([]string{}, slices.Compact(channels)...)
+	switch {
+	case !botID.MatchString(b.BotID):
+		return b, invalid("%q is no bot ID; it looks like B0123456789.", b.BotID)
+	case b.BotID == self:
+		return b, invalid("The bot itself cannot be a trusted bot.")
+	case b.Everywhere == (len(b.Channels) > 0):
+		return b, invalid("%s needs either its channels or all channels.", b.BotID)
+	}
+	for _, c := range b.Channels {
+		if !channelID.MatchString(c) {
+			return b, invalid("%q is no channel ID; it looks like C0123456789.", c)
+		}
+	}
+	return b, nil
 }
