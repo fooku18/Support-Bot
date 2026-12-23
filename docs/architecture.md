@@ -433,7 +433,7 @@ A request, a correction and a typed answer are read with the same
 | what the model that decides reads or is told | `internal/decide` |
 | another event | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
-| a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent; its reply is what Slack shows, within 2.5 seconds; `forms.go` has the parts |
+| a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent, within 2.5 seconds: `Bot.submit` checks who sent it as for a click and shows a refusal or a `Mistake` in the form; `forms.go` has the parts |
 
 ## Commands
 

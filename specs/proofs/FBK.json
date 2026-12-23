@@ -84,10 +84,10 @@
     "new": "access.Deleted(err) && false {"
   },
   "FBK-15": {
-    "break": "a form that was not saved closes",
-    "file": "internal/bot/votes.go",
-    "old": "\tif err != nil {\n\t\tb.Log.Warn(\"reason of a vote not saved\"",
-    "new": "\tif err != nil && access.IsDenied(err) {\n\t\tb.Log.Warn(\"reason of a vote not saved\""
+    "break": "a form that was not saved does not say so",
+    "file": "internal/bot/forms.go",
+    "old": "cmp.Or(refusal(err), f.Failed)",
+    "new": "cmp.Or(refusal(err), \"\")"
   },
   "FBK-16": {
     "break": "a model that does not exist is taken",

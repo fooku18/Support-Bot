@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,62 @@ import (
 	"lumi/internal/slacktransport"
 )
 
+type Form struct {
+	Field   string
+	Failed  string
+	Members bool
+	Do      func(ctx context.Context, s Submission) (queued *Reply, err error)
+}
+
+type Submission struct {
+	access.Subject
+	Values map[string]map[string]Entry
+	at     place
+}
+
+type Entry struct {
+	Value    string `json:"value"`
+	Selected struct {
+		Value string `json:"value"`
+	} `json:"selected_option"`
+	Checked []struct {
+		Value string `json:"value"`
+	} `json:"selected_options"`
+}
+
+type Mistake struct{ Field, Text string }
+
+func (m Mistake) Error() string { return m.Text }
+
+func (b *Bot) OnForm(callback string, f Form) { b.forms[callback] = f }
+
+func (b *Bot) submit(ctx context.Context, f Form, i interaction) (any, error) {
+	s := Submission{Values: i.View.State.Values}
+	if err := json.Unmarshal([]byte(i.View.Metadata), &s.at); err != nil {
+		return nil, err
+	}
+	s.Subject = access.Subject{Team: i.Team.ID, Channel: s.at.Channel, Thread: s.at.Thread, User: i.User.ID}
+	_, err := b.Guard.DuringRun(ctx, s.Subject)
+	if err == nil && f.Members {
+		err = b.Guard.FullMember(ctx, s.Subject)
+	}
+	var queued *Reply
+	if err == nil {
+		queued, err = f.Do(ctx, s)
+	}
+	if m, ok := errors.AsType[Mistake](err); ok {
+		return wrong(m.Field, m.Text), nil
+	}
+	if why := cmp.Or(refusal(err), f.Failed); err != nil && why != "" {
+		b.Log.Warn("form not taken", "form", i.View.CallbackID, "error", err)
+		return wrong(f.Field, why), nil
+	}
+	if err == nil && queued != nil {
+		b.lanes.Wake(queued.lane())
+	}
+	return nil, err
+}
+
 type place struct {
 	Channel     string `json:"channel"`
 	Thread      string `json:"thread"`
@@ -24,11 +81,6 @@ type place struct {
 func placeOf(c Click) place {
 	thread, source, _ := strings.Cut(c.Value, ":")
 	return place{Channel: c.Channel, Thread: thread, Source: source}
-}
-
-func (s Submission) place() (p place, who access.Subject, err error) {
-	err = json.Unmarshal([]byte(s.Metadata), &p)
-	return p, access.Subject{Team: s.Team, Channel: p.Channel, Thread: p.Thread, User: s.User}, err
 }
 
 func (p place) metadata() string {
@@ -71,13 +123,6 @@ func refusal(err error) string {
 		return noticeRefused
 	}
 	return ""
-}
-
-func (b *Bot) mayChange(ctx context.Context, s access.Subject) error {
-	if _, err := b.Guard.DuringRun(ctx, s); err != nil {
-		return err
-	}
-	return b.Guard.FullMember(ctx, s)
 }
 
 func modal(callback, title, submit string, at place, blocks ...any) render.Block {

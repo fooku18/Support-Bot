@@ -19,7 +19,7 @@ const (
 func (b *Bot) addFeedback() {
 	b.OnCommand(Command{Name: "feedback", Args: "[text]", Short: "to the people who run me", Long: "send written feedback to the operators of this bot", Do: offerFeedback})
 	b.OnClick(sendFeedback, b.writeFeedback)
-	b.OnForm(feedbackForm, b.storeFeedback)
+	b.OnForm(feedbackForm, Form{Field: "feedback", Do: b.storeFeedback})
 }
 
 func offerFeedback(_ context.Context, c Call) (Work, error) {
@@ -65,33 +65,16 @@ func (b *Bot) draft(ctx context.Context, c Click, at place) (string, error) {
 	return text, nil
 }
 
-func (b *Bot) storeFeedback(ctx context.Context, s Submission) (any, error) {
-	at, who, err := s.place()
-	if err != nil {
-		return nil, err
+func (b *Bot) storeFeedback(ctx context.Context, s Submission) (*Reply, error) {
+	if s.at.Thread == s.at.Source {
+		s.Thread = ""
 	}
-	if _, err := b.Guard.DuringRun(ctx, who); err != nil {
-		if no := refusal(err); no != "" {
-			return wrong("feedback", no), nil
-		}
-		return nil, err
-	}
-	if at.Thread == at.Source {
-		who.Thread = ""
-	}
-	thanks := Reply{Subject: who, Private: true, Text: "Thanks, your feedback was sent."}
-	err = b.DB.Tx(ctx, func(tx pgx.Tx) error {
-		report := settings.Report{TeamID: s.Team, ChannelID: at.Channel, ThreadTS: who.Thread, SourceTS: at.Source, UserID: s.User, Text: s.text("feedback")}
+	thanks := &Reply{Subject: s.Subject, Private: true, Text: "Thanks, your feedback was sent."}
+	return thanks, b.DB.Tx(ctx, func(tx pgx.Tx) error {
+		report := settings.Report{TeamID: s.Team, ChannelID: s.Channel, ThreadTS: s.Thread, SourceTS: s.at.Source, UserID: s.User, Text: s.text("feedback")}
 		if err := settings.SaveReport(ctx, tx, report); err != nil {
 			return err
 		}
 		return thanks.queue(ctx, tx)
 	})
-	if no := refusal(err); no != "" {
-		return wrong("feedback", no), nil
-	}
-	if err == nil {
-		b.lanes.Wake(thanks.lane())
-	}
-	return nil, err
 }

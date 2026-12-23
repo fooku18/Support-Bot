@@ -32,7 +32,7 @@ func (b *Bot) addConfig() {
 	b.OnConfig(b.connections)
 	b.OnCommand(Command{Name: "config", Short: "channel settings", Long: "channel settings, including automatic thread replies", Do: b.config})
 	b.OnClick(editSettings, b.editSettings)
-	b.OnForm(settingsForm, b.saveSettings)
+	b.OnForm(settingsForm, Form{Field: "part1", Members: true, Do: b.saveSettings})
 }
 
 func (b *Bot) connections(ctx context.Context, c settings.Channel) (Part, error) {

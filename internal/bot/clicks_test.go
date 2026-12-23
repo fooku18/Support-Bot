@@ -59,9 +59,9 @@ func TestFormAnswersWhileSlackWaits(t *testing.T) {
 	spec.Covers(t, "CTL-25")
 	b := newBench(t)
 	b.stop()
-	b.add = func(intake *bot.Bot) { intake.OnForm("note", note) }
+	b.add = func(intake *bot.Bot) { intake.OnForm("note", bot.Form{Field: "text", Do: note}) }
 	b.start(run.Standard)
-	view, _ := json.Marshal(map[string]string{"callback_id": "note", "private_metadata": "meta"})
+	view, _ := json.Marshal(map[string]string{"callback_id": "note", "private_metadata": `{"channel":"` + rig.Channel + `"}`})
 	submit := func(text string) string {
 		answer := b.Slack.Submit(rig.Requester, view, map[string]map[string]any{
 			"text":  {"input": map[string]string{"type": "plain_text_input", "value": text}},
@@ -82,18 +82,18 @@ func TestFormAnswersWhileSlackWaits(t *testing.T) {
 	}
 }
 
-func note(ctx context.Context, s bot.Submission) (any, error) {
+func note(ctx context.Context, s bot.Submission) (*bot.Reply, error) {
 	text := s.Values["text"]["input"].Value
 	switch text {
 	case "":
-		return map[string]any{"response_action": "errors", "errors": map[string]string{"text": "Write something."}}, nil
+		return nil, bot.Mistake{Field: "text", Text: "Write something."}
 	case "broken":
 		return nil, errors.New("the database is away")
 	case "slow":
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	if s.User != rig.Requester || s.Metadata != "meta" || s.Values["scope"]["input"].Selected.Value != "channel" {
+	if s.User != rig.Requester || s.Channel != rig.Channel || s.Values["scope"]["input"].Selected.Value != "channel" {
 		return nil, errors.New("wrong submission")
 	}
 	return nil, nil

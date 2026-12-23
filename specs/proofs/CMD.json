@@ -31,9 +31,9 @@
   },
   "CMD-6": {
     "break": "the rights are not checked when a form is sent",
-    "file": "internal/bot/settingsform.go",
-    "old": "if err := b.mayChange(ctx, who); err != nil {",
-    "new": "if err := b.mayChange(ctx, who); err != nil && false {"
+    "file": "internal/bot/forms.go",
+    "old": "if err == nil && f.Members {",
+    "new": "if err == nil && !f.Members {"
   },
   "CMD-7": {
     "break": "a confirmation does not name who made the change",
@@ -97,9 +97,9 @@
   },
   "CMD-17": {
     "break": "a refused form closes without a word",
-    "file": "internal/bot/settingsform.go",
-    "old": "\tif no := refusal(err); no != \"\" {\n\t\treturn wrong(\"part1\", no), nil\n\t}\n\tif changed",
-    "new": "\tif no := refusal(err); no != \"\" {\n\t\treturn nil, nil\n\t}\n\tif changed"
+    "file": "internal/bot/forms.go",
+    "old": "return wrong(f.Field, why), nil",
+    "new": "return nil, nil"
   },
   "CMD-18": {
     "break": "the warning of a section is dropped",
@@ -146,7 +146,7 @@
   "CMD-25": {
     "break": "a report does not say in which thread it was written",
     "file": "internal/bot/feedback.go",
-    "old": "ThreadTS: who.Thread,",
+    "old": "ThreadTS: s.Thread,",
     "new": "ThreadTS: \"\","
   },
   "CMD-26": {

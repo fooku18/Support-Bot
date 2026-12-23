@@ -152,8 +152,8 @@
   "CTL-25": {
     "break": "a form that failed is acknowledged",
     "file": "internal/bot/clicks.go",
-    "old": "return form(ctx, Submission{Team: i.Team.ID, User: i.User.ID, Metadata: i.View.Metadata, Values: i.View.State.Values})",
-    "new": "reply, _ := form(ctx, Submission{Team: i.Team.ID, User: i.User.ID, Metadata: i.View.Metadata, Values: i.View.State.Values})\n\treturn reply, nil"
+    "old": "return b.submit(ctx, form, i)",
+    "new": "reply, _ := b.submit(ctx, form, i)\n\treturn reply, nil"
   },
   "CTL-26": {
     "break": "an edit that adds a mention runs the message again",
