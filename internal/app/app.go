@@ -85,7 +85,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store.Timed = timer.Poke
 	people := slackapi.NewPeople(time.Now)
 	searches := slacktool.NewActions(time.Now)
-	kinds := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
+	source := slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}
+	kinds := integrations(c, d, models, source)
 	ledger := &usage.Store{DB: d, Log: log}
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
@@ -132,7 +133,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, people, log).Compose,
-		Offer:      offer(tools, board, searches, timer, crosspost.Tool(guard, log)),
+		Offer:      offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log)),
 		Observer:   board,
 		Buttons:    bot.VoteButtons,
 	}

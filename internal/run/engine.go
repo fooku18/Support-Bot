@@ -226,8 +226,7 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 	}
 	if access.IsDenied(err) {
 		e.Log.Info("run ended without a post", "run", j.ID, "reason", err)
-		j.Outcome = outcomeCanceled
-		return e.close(ctx, j.Run)
+		return e.withhold(ctx, j.Run, outcomeCanceled, err)
 	}
 	failure, model := errors.AsType[*llm.Failure](err)
 	_, slack := errors.AsType[*slacktransport.Error](err)

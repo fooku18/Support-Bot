@@ -25,6 +25,8 @@ const (
 	retryHint     = "Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."
 	mentionHint   = "Mention me to try again."
 	OpenQuestion  = "A question is waiting in this thread. Answer it or reply `stop`."
+
+	NoticeWithheld = "I can’t show the result here, because access to this thread changed. Ask again in a new thread."
 )
 
 const (
@@ -90,8 +92,7 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		}
 		if access.IsDenied(err) {
 			e.Log.Info("answer withheld", "run", r.ID, "reason", err)
-			r.Outcome = outcomeWithheld
-			return e.close(ctx, r)
+			return e.withhold(ctx, r, outcomeWithheld, err)
 		}
 		if err == nil && r.State == stateAsking {
 			e.Log.Info("question asked", "run", r.ID)
@@ -123,6 +124,22 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		e.Sleep(ctx, pause)
 		wait = min(wait*2, 5*time.Minute)
 	}
+}
+
+func (e *Engine) withhold(ctx context.Context, r Run, outcome string, why error) error {
+	if r.Kind == Mention && !access.NotMember(why) && !access.Deleted(why) {
+		_, err := e.once(ctx, "withheld:"+r.ID, func(ctx context.Context) (posted, error) {
+			return posted{}, e.Guard.Tell(ctx, r.Subject(), NoticeWithheld)
+		}, nil)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			e.Log.Warn("the requester is not told that a result is withheld", "run", r.ID, "error", err)
+		}
+	}
+	r.Outcome = outcome
+	return e.close(ctx, r)
 }
 
 func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {

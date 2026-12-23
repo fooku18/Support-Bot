@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
 	"lumi/internal/integrations/crosspost"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -27,7 +29,15 @@ const (
 func newHouse(t *testing.T) *house.House {
 	t.Helper()
 	h := house.New(t)
-	h.Tools = func(run.Run) []tool.Tool { return []tool.Tool{crosspost.Tool(h.Guard, h.Log)} }
+	slack := func() slacktool.Slack {
+		return slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now}
+	}
+	h.Tools = func(run.Run) []tool.Tool { return []tool.Tool{crosspost.Tool(h.Guard, slack().Channels, h.Log)} }
+	h.Kinds = []tool.Integration{slacktool.Integration(slack())}
+	c, err := rig.Connect(t.Context(), h.Settings, slacktool.Kind, "Slack", nil, nil)
+	h.Must(err)
+	_, err = h.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{c.Kind: c.ID})
+	h.Must(err)
 	turn(h, true)
 	h.Slack.AddChannel(fakeslack.Channel{ID: incidents, Name: "incidents", Members: []string{rig.Outsider}})
 	return h
@@ -190,7 +200,7 @@ func TestWhereNothingIsPosted(t *testing.T) {
 		"unknown":        {"Tell <#" + unknown + ">.\n" + share(unknown, "News."), unavailable},
 		"this channel":   {"Tell <#" + rig.Channel + ">.\n" + share(rig.Channel, "News."), "That is this channel: answer here instead."},
 		"not named":      {share(incidents, "News."), notNamed},
-		"a name":         {named + share("#incidents", "News."), notNamed},
+		"a name":         {named + share("#incidents", "News."), "Which channel shall this go to?"},
 		"nothing":        {named + share(incidents, " <!here><!channel>\n"), "The summary is empty."},
 		"too long":       {named + share(incidents, strings.Repeat("ä", 1870)), "The summary is too long: the message may have at most 2,000 characters"},
 		"as long as may": {named + share(incidents, strings.Repeat("ä", 1800)), "Post this as a new message in"},
@@ -204,8 +214,8 @@ func TestWhereNothingIsPosted(t *testing.T) {
 	if n := len(there(h, incidents)); n != 0 {
 		t.Errorf("%d posts", n)
 	}
-	if log := h.Logged(); strings.Count(log, "msg=cross-post outcome=refused ") != 18 || !strings.Contains(log, "reason=channel_unavailable") {
-		t.Errorf("%d refusals in the log, want 18", strings.Count(log, "msg=cross-post outcome=refused "))
+	if log := h.Logged(); strings.Count(log, "msg=cross-post outcome=refused ") != 17 || !strings.Contains(log, "reason=channel_unavailable") {
+		t.Errorf("%d refusals in the log, want 17", strings.Count(log, "msg=cross-post outcome=refused "))
 	}
 }
 
@@ -346,5 +356,181 @@ func TestSlackRefusesThePost(t *testing.T) {
 	h.Posted(root, `{"posted":true,"channel":"<#`+incidents+`>","tell":"Tell the requester it was posted in <#`+incidents+`>."}`)
 	if n := len(there(h, incidents)); n != 2 {
 		t.Errorf("%d posts", n)
+	}
+}
+
+func offered(h *house.House, words string) (root string, question fakeslack.Message) {
+	h.T.Helper()
+	root = h.Mention(rig.Requester, "", "Tell the others.\n"+share(words, "News."))
+	return root, h.Posted(root, "Which channel shall this go to?")
+}
+
+func labels(m fakeslack.Message) (out []string) {
+	for _, b := range m.Buttons() {
+		out = append(out, b.Text)
+	}
+	return out
+}
+
+func searches(h *house.House) []fakeslack.Call { return h.Slack.Calls("assistant.search.context") }
+
+func TestAChannelNamedInWords(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-6", "XPO-16", "XPO-17")
+	h := newHouse(t)
+	const updates, more = "C0E2EC0201", "C0E2EC0202"
+	h.Slack.AddChannel(fakeslack.Channel{ID: updates, Name: "incident-updates"})
+	h.Slack.AddChannel(fakeslack.Channel{ID: more, Name: "incident-updates-eu"})
+	root, question := offered(h, " #incident  updates ")
+	if !house.Has(question.Plain(), "<#"+updates+">, <#"+more+">", "Nothing is posted yet") || !slices.Equal(labels(question), []string{"#incident-updates", "#incident-updates-eu"}) {
+		t.Fatalf("asked: %s, buttons %q", question.Plain(), labels(question))
+	}
+	if sent := searches(h); len(sent) != 1 || sent[0].Params.Get("query") != "incident updates" {
+		t.Errorf("searched: %v", sent)
+	}
+	press(h, rig.Requester, question, "#incident-updates-eu")
+	h.Posted(root, `{"candidates":[{"channel":"<#`+updates+`>","label":"#incident-updates"},{"channel":"<#`+more+`>","label":"#incident-updates-eu"}],"answer":"#incident-updates-eu","tell":"Nothing is posted yet. Call slack_cross_post again with the reference`)
+	root, question = offered(h, "updates-eu")
+	if got := labels(question); !slices.Equal(got, []string{"#incident-updates-eu"}) {
+		t.Errorf("one match has the buttons %q", got)
+	}
+	h.Say(rig.Requester, root, "no, <#"+updates+"|incident-updates>")
+	h.Posted(root, `"answer":"no, <#`+updates+`|incident-updates>"`)
+	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		channel := "updates-eu"
+		if text := r.AllText(); strings.Contains(text, `"posted":true`) {
+			return fakemodel.Text("It is there.")
+		} else if strings.Contains(text, `"candidates"`) {
+			channel = "<#" + more + ">"
+		}
+		return fakemodel.Tool("slack_cross_post", map[string]string{"channel": channel, "text": "News."})
+	})
+	root = h.Mention(rig.Requester, "", "Tell the others.")
+	press(h, rig.Requester, h.Posted(root, "Which channel shall this go to?"), "#incident-updates-eu")
+	card := h.Posted(root, "Post this as a new message in <#"+more+">?")
+	if n := len(there(h, updates)) + len(there(h, more)); n != 0 {
+		t.Errorf("%d posts before Post", n)
+	}
+	press(h, rig.Requester, card, "Post")
+	h.Posted(root, "It is there.")
+	h.Idle()
+	if in, other := len(there(h, more)), len(there(h, updates)); in != 1 || other != 0 {
+		t.Errorf("%d posts in the chosen channel, %d in the other one", in, other)
+	}
+	log := h.Logged()
+	if n := strings.Count(log, "msg=cross-post outcome=suggested "); n != 3 || strings.Contains(log, "e2e-action") {
+		t.Errorf("%d lines for 3 offers: %s", n, log)
+	}
+}
+
+func TestWhichChannelsAreOffered(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-18", "XPO-20")
+	h := newHouse(t)
+	add := func(id int, name string, c fakeslack.Channel) string {
+		c.ID, c.Name = fmt.Sprintf("C0E2EC0%03d", id), name
+		h.Slack.AddChannel(c)
+		return c.ID
+	}
+	everybody := []string{fakeslack.BotUser, rig.Requester}
+	hidden := []string{
+		add(300, "status-old", fakeslack.Channel{Archived: true}),
+		add(301, "status-partner", fakeslack.Channel{Members: everybody, Shared: true}),
+		add(302, "status-all", fakeslack.Channel{Members: everybody, Flags: map[string]any{"is_general": true}}),
+		add(303, "status-closed", fakeslack.Channel{Members: everybody, Flags: map[string]any{"is_private": true}}),
+		add(304, "status-elsewhere", fakeslack.Channel{FoundAt: "https://other.slack.com/archives/C0E2EC0304"}),
+		add(305, "status-message", fakeslack.Channel{FoundAt: "https://e2e.slack.com/archives/C0E2EC0305/p1700000000000100"}),
+	}
+	add(306, "status-then", fakeslack.Channel{Flags: map[string]any{"name": "now"}})
+	add(307, "status-"+strings.Repeat("a", 67)+"-one", fakeslack.Channel{})
+	add(308, "status-"+strings.Repeat("a", 67)+"-two", fakeslack.Channel{})
+	for i := range 9 {
+		hidden = append(hidden, add(400+i, fmt.Sprint("release-", i), fakeslack.Channel{Archived: true}))
+	}
+	last := add(409, "release-9", fakeslack.Channel{})
+	hidden = append(hidden, add(410, "release-10", fakeslack.Channel{}))
+	for i := range 4 {
+		add(500+i, fmt.Sprint("team-", i), fakeslack.Channel{})
+	}
+	add(600, "checkout", fakeslack.Channel{})
+	for words, want := range map[string][]string{
+		"CHECKOUT": {"#checkout"},
+		"status":   {"#now", "#status-" + strings.Repeat("a", 67)},
+		"release":  {"#release-9"},
+		"team":     {"#team-0", "#team-1", "#team-2"},
+	} {
+		root, question := offered(h, words)
+		if got := labels(question); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", words, got, want)
+		}
+		press(h, rig.Requester, question, want[0])
+		h.Posted(root, `"answer":"`+want[0]+`"`)
+	}
+	h.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "conversations.info" && p.Get("channel") == last {
+			return &fakeslack.Fault{Error: "internal_error"}
+		}
+		return nil
+	})
+	h.Posted(h.Mention(rig.Requester, "", share("release", "News.")), "I could not check the channels right now.")
+	h.Idle()
+	for _, id := range hidden {
+		for _, m := range h.Slack.Channel(rig.Channel) {
+			if m.FromApp() && strings.Contains(m.Plain(), id) {
+				t.Errorf("%s is named: %s", id, m.Plain())
+			}
+		}
+		for _, r := range h.Model.Requests() {
+			if strings.Contains(r.AllText(), id) {
+				t.Errorf("the model reads of %s", id)
+			}
+		}
+	}
+}
+
+func TestNoChannelToOffer(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-7", "XPO-19")
+	const hint = "Ask the requester to pick it with Slack’s #channel autocomplete"
+	fault := func(method string, f fakeslack.Fault) func(h *house.House) {
+		return func(h *house.House) {
+			h.Slack.SetFault(func(called string, _ url.Values) *fakeslack.Fault {
+				if called == method {
+					return &f
+				}
+				return nil
+			})
+		}
+	}
+	for what, c := range map[string]struct {
+		change   func(h *house.House)
+		words    string
+		want     string
+		searches int
+	}{
+		"nothing matches":         {func(*house.House) {}, "nowhere", hint, 1},
+		"no words":                {func(*house.House) {}, " # ", hint, 0},
+		"no Slack in the channel": {func(h *house.House) { h.Kinds = nil }, "incidents", hint, 0},
+		"no permission to search": {func(h *house.House) { h.Slack.Lack("search:read.public") }, "incidents", hint, 1},
+		"slack fails":             {fault("assistant.search.context", fakeslack.Fault{Status: 503}), "incidents", hint, 1},
+		"no link to the thread":   {fault("chat.getPermalink", fakeslack.Fault{Error: "message_not_found"}), "incidents", hint, 0},
+		"switched off":            {func(h *house.House) { turn(h, false) }, "incidents", "Cross-posting is off here.", 0},
+		"a guest asks": {func(h *house.House) {
+			h.Slack.AddUser(fakeslack.User{ID: rig.Requester, Name: "requester", Guest: true})
+		}, "incidents", "Only full members of this workspace", 0},
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := newHouse(t)
+			c.change(h)
+			root := h.Mention(rig.Requester, "", "Tell the others.\n"+share(c.words, "News."))
+			h.Posted(root, "STUB_TOOL_RESULT ", c.want)
+			h.Idle()
+			if n := len(searches(h)); n != c.searches {
+				t.Errorf("%d searches, want %d", n, c.searches)
+			}
+			if !strings.Contains(h.Logged(), "msg=cross-post outcome=refused ") {
+				t.Error("the refusal is not in the log")
+			}
+		})
 	}
 }

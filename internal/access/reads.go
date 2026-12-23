@@ -18,7 +18,7 @@ func (g *Guard) Readable(ctx context.Context, s Subject, channel string) error {
 		return err
 	}
 	slack := slackapi.New(g.transport, token)
-	there, err := placeOf(ctx, slack, channel)
+	there, _, err := placeOf(ctx, slack, channel)
 	if err != nil {
 		return err
 	}

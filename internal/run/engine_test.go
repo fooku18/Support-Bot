@@ -111,10 +111,15 @@ func (b *bench) engine() (*run.Engine, func()) {
 
 func (b *bench) accept(s access.Subject, text string) string {
 	b.T.Helper()
+	return b.start(run.Start{Subject: s, EventKey: s.Source, Text: text})
+}
+
+func (b *bench) start(s run.Start) string {
+	b.T.Helper()
 	var conversation string
 	b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) error {
 		var err error
-		conversation, _, err = run.Accept(context.Background(), tx, run.Start{Subject: s, EventKey: s.Source, Text: text})
+		conversation, _, err = run.Accept(context.Background(), tx, s)
 		return err
 	}))
 	return conversation
@@ -566,6 +571,82 @@ func TestAnswerIsWithheldOrKept(t *testing.T) {
 		e, _ := b.engine()
 		contains(t, b.answers(b.ask(e, "go"), 1)[0], "kept")
 	})
+}
+
+func TestWhoMentionedTheBotIsToldThatTheResultIsWithheld(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "ACC-13")
+	const note = "I can’t show the result here, because access to this thread changed. Ask again in a new thread."
+	left := func(b *bench) { b.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) }
+	for name, c := range map[string]struct {
+		kind   string
+		revoke func(b *bench)
+		calls  bool
+		notes  int
+	}{
+		"before a call":                    {run.Mention, disable, true, 1},
+		"before the answer":                {run.Mention, disable, false, 1},
+		"shared before the answer":         {run.Mention, func(b *bench) { b.Slack.SetShared(rig.Channel, true) }, false, 1},
+		"a reply without a mention":        {run.Reply, disable, false, 0},
+		"a button of somebody else":        {run.AgainOther, disable, false, 0},
+		"who left the channel":             {run.Mention, left, false, 0},
+		"a call of who left the channel":   {run.Mention, left, true, 0},
+		"a request that was deleted since": {run.Mention, func(b *bench) { b.Slack.Delete(rig.Channel, b.Slack.Channel(rig.Channel)[0].TS) }, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b *bench
+			b = newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
+				c.revoke(b)
+				b.Clock.Advance(61 * time.Second)
+				if c.calls {
+					return call("a", "lookup", "{}")
+				}
+				return text("the secret result")
+			}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+			e, _ := b.engine()
+			s := b.Ask(rig.Requester, "", "go")
+			e.Wake(b.start(run.Start{Subject: s, EventKey: s.Source, Kind: c.kind, Text: "go"}))
+			b.ended(s)
+			told := b.Slack.Ephemerals(rig.Requester)
+			if len(told) != c.notes || len(b.Own(s.Thread)) != 0 {
+				t.Fatalf("%d notes, want %d, and %d posts", len(told), c.notes, len(b.Own(s.Thread)))
+			}
+			if c.notes > 0 && told[0].Plain() != note {
+				t.Errorf("told: %s", told[0].Plain())
+			}
+		})
+	}
+}
+
+func TestTheNoteAboutAWithheldResultComesOnce(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "ACC-13")
+	var b *bench
+	b = newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
+		disable(b)
+		return text("the secret result")
+	})
+	never := make(chan struct{})
+	defer close(never)
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method != "chat.postEphemeral" {
+			return nil
+		}
+		return &fakeslack.Fault{AfterEffect: true, Hold: never}
+	})
+	e, stop := b.engine()
+	s := b.ask(e, "go")
+	rig.Eventually(t, "the note", func() bool { return len(b.Slack.Calls("chat.postEphemeral")) > 0 })
+	stop()
+	e, _ = b.engine()
+	_, err := e.Recover(context.Background())
+	b.Must(err)
+	if got := b.ended(s); got != "withheld" {
+		t.Errorf("outcome %q", got)
+	}
+	if n := len(b.Slack.Calls("chat.postEphemeral")); n != 1 {
+		t.Errorf("the note is sent %d times", n)
+	}
 }
 
 func TestDeletedRequestIsWithdrawn(t *testing.T) {

@@ -22,10 +22,13 @@ import (
 )
 
 const (
+	name         = "slack_cross_post"
 	post         = "Post"
 	cancel       = "Cancel"
 	mostText     = 2000
 	mostOfAnswer = 500
+	mostOffered  = 3
+	longestLabel = 75
 	threadPages  = 10
 	linkTime     = 5 * time.Second
 )
@@ -73,30 +76,39 @@ func refusal(err error) refused {
 }
 
 type card struct {
-	Target string `json:"target"`
-	Body   string `json:"body"`
-	Origin string `json:"origin"`
-	Link   string `json:"link"`
+	Target  string      `json:"target,omitempty"`
+	Body    string      `json:"body,omitempty"`
+	Origin  string      `json:"origin,omitempty"`
+	Link    string      `json:"link,omitempty"`
+	Offered []candidate `json:"offered,omitempty"`
+}
+
+type candidate struct {
+	Channel string `json:"channel"`
+	Label   string `json:"label"`
 }
 
 type input struct{ Channel, Text string }
 
+type Search func(ctx context.Context, r tool.Request, words string) (channels []string)
+
 type poster struct {
-	guard *access.Guard
-	log   *slog.Logger
+	guard  *access.Guard
+	search Search
+	log    *slog.Logger
 }
 
-func Tool(guard *access.Guard, log *slog.Logger) tool.Tool {
-	p := poster{guard, log}
+func Tool(guard *access.Guard, search Search, log *slog.Logger) tool.Tool {
+	p := poster{guard, search, log}
 	return tool.Asking(tool.Spec{
-		Name:        "slack_cross_post",
-		Description: "Post a short, self-contained summary as a new message in another public channel of this workspace, when the requester asks for it (for example to tell another team about an issue found here). The destination must be a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. For a bare channel name, ask the requester to pick the channel with # instead of guessing. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message on a card and must press " + post + "; you can't post it yourself. One channel per call. Private channels, direct messages and channels shared with other organizations are refused.",
+		Name:        name,
+		Description: "Post a short, self-contained summary as a new message in another public channel of this workspace, when the requester asks for it (for example to tell another team about an issue found here). The destination is a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. When the request only names the channel in words, pass those words: the tool posts nothing and asks the requester which of the matching channels they mean, or returns that a reference is needed. Never choose or guess the channel yourself. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message on a card and must press " + post + "; you can't post it yourself. One channel per call. Private channels, direct messages and channels shared with other organizations are refused.",
 		Writes:      true,
 		Public:      true,
 		Always:      true,
 		Unsure:      "Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again.",
 		Input: schema.Object(
-			schema.Need("channel", schema.String("The destination channel reference from the thread, e.g. <#C0123456789>").Between(0, 200)),
+			schema.Need("channel", schema.String("The destination channel reference from the thread, e.g. <#C0123456789>, or without one the words the requester used for the channel’s name").Between(0, 200)),
 			schema.Need("text", schema.String("The complete summary to post, standing on its own").Between(0, 4000)),
 		),
 	}, p.ask, p.post)
@@ -106,14 +118,18 @@ func (p poster) note(r tool.Request, outcome, target string, more ...any) {
 	p.log.Info("cross-post", append([]any{"outcome", outcome, "run", r.Run, "source", r.Channel, "destination", target, "requester", r.User}, more...)...)
 }
 
-var reference = regexp.MustCompile(`^\s*<?#?(C[A-Z0-9]{2,})(?:\|[^>]*)?>?\s*$`)
+var reference = regexp.MustCompile(`^\s*<?#?(C[A-Z0-9]{8,})(?:\|[^>]*)?>?\s*$`)
 
 func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Question, error) {
-	target := ""
+	target, outcome := "", "suggested"
+	var c card
+	var err error
 	if m := reference.FindStringSubmatch(in.Channel); m != nil {
-		target = m[1]
+		target, outcome = m[1], "prepared"
+		c, err = p.prepare(ctx, r, target, in.Text)
+	} else {
+		c, err = p.suggest(ctx, r, in.Channel)
 	}
-	c, err := p.prepare(ctx, r, target, in.Text)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -126,7 +142,10 @@ func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Questi
 	if err != nil {
 		return nil, err
 	}
-	p.note(r, "prepared", target)
+	p.note(r, outcome, target)
+	if target == "" {
+		return c.which(frozen), nil
+	}
 	return &tool.Question{Approval: true, Frozen: frozen, Choices: []string{post, cancel}, Text: strings.Join([]string{
 		"**Post this as a new message in <#" + target + ">?** Everyone who can see that public channel can read it.",
 		render.Verbatim(c.Body + "\n\n" + c.Origin),
@@ -135,12 +154,48 @@ func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Questi
 	}, "\n")}, nil
 }
 
+func (p poster) suggest(ctx context.Context, r tool.Request, words string) (c card, err error) {
+	found, err := p.guard.Destinations(ctx, r.Subject, mostOffered, func() []string { return p.search(ctx, r, words) })
+	for _, one := range found {
+		label := render.Head("#"+one.Name, longestLabel)
+		if !slices.ContainsFunc(c.Offered, func(other candidate) bool { return other.Label == label }) {
+			c.Offered = append(c.Offered, candidate{"<#" + one.ID + ">", label})
+		}
+	}
+	if err == nil && len(c.Offered) == 0 {
+		err = refused{notInThread}
+	}
+	return c, err
+}
+
+func (c card) which(frozen []byte) *tool.Question {
+	var channels, labels []string
+	for _, one := range c.Offered {
+		channels, labels = append(channels, one.Channel), append(labels, one.Label)
+	}
+	return &tool.Question{Frozen: frozen, Choices: labels, Text: "**Which channel shall this go to?** " + strings.Join(channels, ", ") +
+		"\nNothing is posted yet: you see the message first. If the right channel is missing, reply with it, picked with `#`."}
+}
+
+type choice struct {
+	Candidates []candidate `json:"candidates"`
+	Answer     string      `json:"answer"`
+	AnsweredBy string      `json:"answeredBy,omitempty"`
+	Tell       string      `json:"tell"`
+}
+
+func (c card) chosen(r tool.Request) (tool.Result, error) {
+	out := choice{Candidates: c.Offered, Answer: render.Head(r.Answer.Text, mostOfAnswer),
+		Tell: "Nothing is posted yet. Call " + name + " again with the reference of the channel they chose. If none is right, ask them to pick the channel with Slack’s #channel autocomplete."}
+	if r.Answer.By != r.User {
+		out.AnsweredBy = render.Person(r.Answer.By)
+	}
+	return tool.JSON(out)
+}
+
 var plainLink = regexp.MustCompile(`^https://[^<>|\s]+$`)
 
 func (p poster) prepare(ctx context.Context, r tool.Request, target, text string) (card, error) {
-	if target == "" {
-		return card{}, refused{notInThread}
-	}
 	slack, err := p.guard.Slack(ctx, r.Team)
 	if err != nil {
 		return card{}, err
@@ -207,6 +262,9 @@ func (p poster) post(ctx context.Context, r tool.Request, _ input) (tool.Result,
 	var c card
 	if err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {
 		return tool.Result{}, tool.NotDone("there is no card to this call")
+	}
+	if len(c.Offered) > 0 {
+		return c.chosen(r)
 	}
 	if !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != post {
 		p.note(r, "declined", c.Target)

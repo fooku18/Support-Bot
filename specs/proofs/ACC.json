@@ -70,5 +70,11 @@
     "file": "internal/settings/channel.go",
     "old": "set shared = $3, shared_confirmed = false where",
     "new": "set shared = $3 where"
+  },
+  "ACC-13": {
+    "break": "a result is withheld without a word",
+    "file": "internal/run/deliver.go",
+    "old": "if r.Kind == Mention && ",
+    "new": "if false && r.Kind == Mention && "
   }
 }

@@ -42,7 +42,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.
-- **CTL-23** When the first message of a thread is deleted, all requests in the thread are withdrawn, and a later one is refused.
+- **CTL-23** When the first message of a thread is deleted, all requests in the thread are withdrawn, and a later one is refused. Who had mentioned the bot in a reply is told (ACC-13).
 
 ## Buttons and forms
 - **CTL-24** A click is stored, then acknowledged, within Slack's 3 seconds, however long its handling takes. It takes effect once, also after a restart in between.
@@ -53,7 +53,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Failures
 - **CTL-27** A mention in a channel where the bot is off, or in a thread whose first message is gone, gets a private note: "I can’t take this request right now."
-- **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted.
+- **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted in the thread.
 - **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a change nobody confirmed it reads that the outcome is unknown. Secrets are removed from these results as from all others.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
 - **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.

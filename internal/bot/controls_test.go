@@ -518,9 +518,11 @@ func TestAPrivateNoteIsNotLost(t *testing.T) {
 			return &fault
 		})
 	}
-	answers(fakeslack.Fault{RetryAfter: 1})
+	answers(fakeslack.Fault{RetryAfter: 60})
 	b.mention(rig.Requester, root, "status")
-	rig.Eventually(t, "the refused note", func() bool { return tried.Load() > 0 })
+	rig.Eventually(t, "the refused note", func() bool {
+		return tried.Load() > 0 && b.count("select count(*) from effects where key like 'reply:%'") == 0
+	})
 	b.stop()
 	answers(fakeslack.Fault{Status: 503, AfterEffect: true})
 	b.start(run.Standard)

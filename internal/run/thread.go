@@ -298,6 +298,10 @@ func (t *Thread) Fork(ctx context.Context, at string, s Start) (conversation str
 	return conversation, err
 }
 
+func (r Run) Unshown() bool {
+	return r.Kind == Mention && r.Outcome == outcomeCanceled && r.Answer == ""
+}
+
 func Withdraw(ctx context.Context, tx pgx.Tx, s access.Subject) ([]Run, error) {
 	if _, err := tx.Exec(ctx, "delete from corrections c using runs r where r.id = c.run_id and r.team_id = $1 and r.channel_id = $2 and c.source_ts = $3 and not c.read", s.Team, s.Channel, s.Source); err != nil {
 		return nil, err

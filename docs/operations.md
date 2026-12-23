@@ -176,8 +176,8 @@ there is a line `request finished`:
 
 `outcome` is `answer`, `silent`, `stopped`, `canceled`, `unanswered`, `replaced` (a
 mention took its place), `failed` or `withheld`. The last two are worth a look: somebody
-read that something went wrong, or nothing at all. `trigger` is the ID of the schedule or
-webhook behind the request.
+read that something went wrong, that the result cannot be shown, or nothing at all.
+`trigger` is the ID of the schedule or webhook behind the request.
 
 To see what a request in Slack did, look for its `thread`: the digits at the end of a
 link to the first message of the thread, with a dot before the last six. The lines
@@ -815,6 +815,10 @@ pages find a member by e-mail address, for which the Slack app needs the scope
 Cross-posting is off until an administrator turns it on for a whole workspace. It
 then holds for every public channel in which the bot is on. When it is turned off, a
 card that is open already posts nothing.
+
+When somebody names the destination only in words, the bot offers matching public
+channels. For that it needs the [Slack](#slack) connection in the channel of the thread
+and its scope for searches. Without them it asks for the channel, picked with `#`.
 
 The Slack app may post in public channels that it has not joined only with the scope
 `chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
