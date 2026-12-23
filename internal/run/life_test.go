@@ -108,6 +108,18 @@ func TestACrashEndsOneRequest(t *testing.T) {
 	}
 }
 
+func TestACrashDropsNoCorrection(t *testing.T) {
+	spec.Covers(t, "CTL-17", "OPS-9")
+	var b *bench
+	b = newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
+		_, err := b.DB.Exec(ctx, "insert into corrections (run_id, source_ts, text) select id, '1700000000.000001', 'also this' from runs")
+		b.Must(err)
+		panic("a bug in the model")
+	})
+	e, _ := b.engine()
+	contains(t, b.answers(b.ask(e, "crash"), 1)[0], "Something went wrong and I couldn’t finish this.", "arrived after I finished")
+}
+
 func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
 	spec.Covers(t, "OPS-9", "HOK-13")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { panic("a bug in the model") })

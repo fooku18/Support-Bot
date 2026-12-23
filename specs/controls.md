@@ -20,7 +20,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-9** The model can ask the requester with `ask_user`. The question is posted in the thread, its options as buttons. Several choices at once, more than 25 options and options longer than 75 characters are listed as text.
 - **CTL-10** The run waits for the answer as long as it takes, also across restarts, and lets other runs work meanwhile.
 - **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. That message may also say `continue` or `retry`. Everybody else who may use the bot can answer with a mention and `continue <answer>`; a mention with only `continue` or `retry` is no answer of theirs. The model reads the answer, and who gave it if that was not the requester.
-- **CTL-40** Once somebody else has answered a question of a run, that run no longer searches Slack, reads no linked message and plans no follow-up. All three act with the rights of the requester, and whoever answered, a guest for example, may not be in the requester's channels. What the requester confirms with a press works as before.
+- **CTL-41** Once somebody else has answered a question of a run, that run no longer searches Slack, reads no linked message and plans no follow-up. All three act with the rights of the requester, and whoever answered, a guest for example, may not be in the requester's channels. What the requester confirms with a press works as before.
 - **CTL-12** A question takes one answer. The chosen option then stands where the buttons were. A later click gets a private note.
 - **CTL-13** When somebody else presses the button, that person is told privately that only the requester can answer. Unmentioned messages of others are no answer.
 - **CTL-14** A new request in the thread by mention ends an open question. The model reads that nobody answered it. A run that anything else starts in the thread waits until the question is answered or stopped. A plan that waits for its confirmation is not ended this way (PLN-8).
@@ -57,6 +57,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
 - **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.
 - **CTL-39** An answer that Slack does not take holds up the thread for six hours at most. `cancel` and `stop` drop it at once; when they end nothing else, only who sent them is told. An answer that is on its way at that moment may still appear.
+- **CTL-40** A private note that answers a message or a click arrives also when Slack fails or the bot restarts in between: the bot tries for two minutes. When Slack does not confirm it, it is not sent again, so that nobody reads it twice.
 
 ## Limits
 - **CTL-31** A question has at most 3,000 characters, and 12,000 together with options that are listed as text, so that Slack shows it whole. A longer one goes back to the model.

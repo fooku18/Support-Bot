@@ -135,7 +135,7 @@ func TestARejectedFormGetsSimpler(t *testing.T) {
 }
 
 func TestTheOptionsOfAQuestionNotifyNobody(t *testing.T) {
-	spec.Covers(t, "SLK-31")
+	spec.Covers(t, "SLK-33")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		return call("q", "ask_user", `{"question":"Which one, <!here>?","options":[{"label":"<!channel>"},{"label":"R&D"}]}`)
 	})
@@ -300,4 +300,23 @@ func TestAnAnswerWithoutItsFile(t *testing.T) {
 			t.Fatalf("gave up after %s", took)
 		}
 	})
+}
+
+func TestWhatTheDatabaseDoesNotStoreEndsTheRun(t *testing.T) {
+	spec.Covers(t, "RUN-20")
+	b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		if n == 1 {
+			return text("one\x00two")
+		}
+		return text("poison")
+	})
+	e, _ := b.engine()
+	contains(t, b.answers(b.ask(e, "go"), 1)[0], "one\uFFFDtwo")
+	_, err := b.DB.Exec(t.Context(), "alter table messages add check (blocks::text not like '%poison%')")
+	b.Must(err)
+	s := b.ask(e, "go")
+	contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.")
+	if outcome := b.ended(s); outcome != "failed" {
+		t.Fatalf("the run ended as %q", outcome)
+	}
 }

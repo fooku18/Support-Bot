@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func fingerprint(p proof, claims []claim) string {
@@ -39,28 +41,41 @@ func fingerprint(p proof, claims []claim) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-const slowProof = 20
+const (
+	slowProof = 20
+	provenFor = 30 * 24 * time.Hour
+)
 
-func cacheFile() string {
+func provenDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = os.TempDir()
 	}
-	return filepath.Join(dir, "lumi-check", "proofs.json")
+	return filepath.Join(dir, "lumi-check", "proven")
 }
 
-func loadCache() map[string]string {
-	out := map[string]string{}
-	if raw, err := os.ReadFile(cacheFile()); err == nil {
-		json.Unmarshal(raw, &out)
+func isProven(print string) bool {
+	now := time.Now()
+	return os.Chtimes(filepath.Join(provenDir(), print), now, now) == nil
+}
+
+func rememberProven(prints []string) error {
+	dir := provenDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
-	return out
-}
-
-func saveCache(cache map[string]string) {
-	raw, _ := json.Marshal(cache)
-	os.MkdirAll(filepath.Dir(cacheFile()), 0o755)
-	os.WriteFile(cacheFile(), raw, 0o644)
+	for _, print := range prints {
+		if err := os.WriteFile(filepath.Join(dir, print), nil, 0o644); err != nil {
+			return err
+		}
+	}
+	all, err := os.ReadDir(dir)
+	for _, one := range all {
+		if info, err := one.Info(); err == nil && time.Since(info.ModTime()) > provenFor {
+			os.Remove(filepath.Join(dir, one.Name()))
+		}
+	}
+	return err
 }
 
 func proveChanged() error {
@@ -72,15 +87,14 @@ func proveChanged() error {
 	if err != nil {
 		return err
 	}
-	cache := loadCache()
 	var ids []string
 	for id, p := range proofs {
-		if cache[id] != fingerprint(p, claims[id]) {
+		if !isProven(fingerprint(p, claims[id])) {
 			ids = append(ids, id)
 		}
 	}
+	fmt.Printf("     %d of %d proofs to replay, the others are proven for these files\n", len(ids), len(proofs))
 	if len(ids) == 0 {
-		fmt.Println("     no proof changed")
 		return nil
 	}
 	slices.SortFunc(ids, byNumber)
@@ -123,8 +137,8 @@ func replay(ids []string, explain bool) error {
 		"cat /proofs/list | xargs -P \"$(( $(nproc) / 2 + 1 ))\" -L 1 bash -c 'prove \"$1\" \"$2\" \"$3\"' _\n")
 	var list strings.Builder
 	var bad []string
-	cache := loadCache()
-	expected := map[string]string{}
+	var proven []string
+	expected, prints := map[string]string{}, map[string]string{}
 	for _, id := range ids {
 		p, ok := proofs[id]
 		if !ok || len(claims[id]) == 0 {
@@ -151,7 +165,7 @@ func replay(ids []string, explain bool) error {
 		slices.Sort(pkgs)
 		slices.Sort(tests)
 		fmt.Fprintf(&list, "%s %s ^(%s)$\n", id, strings.Join(slices.Compact(pkgs), ","), strings.Join(slices.Compact(tests), "|"))
-		expected[id] = p.Break
+		expected[id], prints[id] = p.Break, fingerprint(p, claims[id])
 	}
 	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "proofs"), 0o755), os.MkdirAll(filepath.Join(dir, "results"), 0o777), os.WriteFile(filepath.Join(dir, "proofs", "list"), []byte(quoteLines(list.String())), 0o644)); err != nil {
 		return err
@@ -177,20 +191,28 @@ func replay(ids []string, explain bool) error {
 		case !strings.Contains(text, "--- FAIL"):
 			bad = append(bad, fmt.Sprintf("%s: the test did not fail by itself\n%s", id, tail(text, 15)))
 		default:
-			cache[id] = fingerprint(proofs[id], claims[id])
+			proven = append(proven, prints[id])
 			if !explain {
 				continue
 			}
 			fmt.Printf("%s fails as it should when broken (%s):\n%s\n", id, expected[id], indent(tail(text, 12)))
 		}
 	}
+	seconds := map[string]int{}
+	var slow []string
 	for id := range expected {
 		took, _ := os.ReadFile(filepath.Join(dir, "results", id+".seconds"))
-		if seconds, _ := strconv.Atoi(strings.TrimSpace(string(took))); seconds > slowProof {
-			fmt.Printf("     note: the proof of %s takes %ds; let its test fail sooner\n", id, seconds)
+		if seconds[id], _ = strconv.Atoi(strings.TrimSpace(string(took))); seconds[id] > slowProof {
+			slow = append(slow, id)
 		}
 	}
-	saveCache(cache)
+	if len(slow) > 0 {
+		slowest := slices.MaxFunc(slow, func(a, b string) int { return cmp.Compare(seconds[a], seconds[b]) })
+		fmt.Printf("     note: %d proofs take more than %ds, %s the longest with %ds; a test that fails sooner helps\n", len(slow), slowProof, slowest, seconds[slowest])
+	}
+	if err := rememberProven(proven); err != nil {
+		fmt.Printf("     note: the next gate replays these proofs again: %v\n", err)
+	}
 	if len(bad) == 0 && !explain {
 		fmt.Printf("     %d requirements proven\n", len(expected))
 	}

@@ -94,10 +94,7 @@ func newBench(t *testing.T, read reading) *bench {
 		return nil
 	}}
 	b.subject = b.Ask(rig.Requester, "", "go")
-	s := b.subject
-	b.Must(b.DB.QueryRow(t.Context(), "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) returning id", s.Team, s.Channel, s.Thread).Scan(&b.conversation))
-	b.Must(b.DB.QueryRow(t.Context(), "insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request) values ($1, 'mention', $2, $3, $4, $5, $6, $1, 'go') returning id",
-		s.Source, b.conversation, s.Team, s.Channel, s.Thread, s.User).Scan(&b.run))
+	b.conversation, b.run = b.Begin(b.subject)
 	b.code, b.forge = b.connect("codeMode"), b.connect("forge")
 	b.connect("web")
 	return b

@@ -55,7 +55,7 @@ func again(w *world.World, p *world.Process, channel, user string, answer fakesl
 
 func TestInWhoseNameARunActs(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-33", "FBK-11", "FBK-20", "CTL-40", "SLT-8")
+	spec.Covers(t, "REP-33", "FBK-11", "FBK-20", "CTL-41", "SLT-8")
 	const (
 		colleague, app              = "U0E2EP0900", "B0E2EALERT"
 		link, search                = "slack_read_message", "slack_search_messages"

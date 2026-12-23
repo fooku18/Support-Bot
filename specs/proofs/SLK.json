@@ -180,6 +180,18 @@
     "new": "for range int(fileShown / time.Hour) {"
   },
   "SLK-31": {
+    "break": "every look for work tries again at once",
+    "file": "internal/progress/board.go",
+    "old": "return v == nil || over && v.working",
+    "new": "return v == nil || over || true"
+  },
+  "SLK-32": {
+    "break": "a click or message is refused while the database fails",
+    "file": "internal/bot/bot.go",
+    "old": "storeWithin = 10 * time.Second",
+    "new": "storeWithin = 0 * time.Second"
+  },
+  "SLK-33": {
     "break": "an option that looks like a mention notifies the channel",
     "file": "internal/run/question.go",
     "old": "render.Escape(strings.Join(q.Question.Choices, \"\\n- \"))",

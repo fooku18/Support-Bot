@@ -32,6 +32,7 @@ type Processes struct {
 	Caches map[string]bool
 	Broken error
 	Stuck  string
+	Dies   func() bool
 }
 
 type Process struct {
