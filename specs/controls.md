@@ -14,7 +14,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Trying again
 - **CTL-6** A run that ended without an answer has the button **Try again** below its notice. The button, `continue`, `retry` and `try again` run the request again, once: with its original text, as its requester.
 - **CTL-7** Only the requester can try a request again or drop it with `cancel`. When several stopped, the words mean the sender's own. `stop` and the deletion of the message drop it too.
-- **CTL-8** After such a run an unmentioned message starts nothing. The requester is told privately to mention the bot. A mention is answered; the model knows that the earlier request ended without an answer, and has no tools that change something. That stays so when this mention is tried again.
+- **CTL-8** After such a run an unmentioned message starts nothing. When it was meant for the bot (REP-1), the requester is told privately to mention the bot. A mention is answered; the model knows that the earlier request ended without an answer, and has no tools that change something. That stays so when this mention is tried again.
 
 ## Questions
 - **CTL-9** The model can ask the requester with `ask_user`. The question is posted in the thread, its options as buttons. Several choices at once, more than 25 options and options longer than 75 characters are listed as text.
@@ -27,16 +27,16 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-15** While another request waits in the thread, nothing is asked: the model is told to answer with what it has and to name the open point.
 
 ## Corrections
-- **CTL-16** While a run works or waits for its turn, a message of its requester corrects it: a mention, or, when a reply started the run and the channel's automatic replies are on, any reply. It gets 👀 and no answer of its own, and the model reads it before its next step.
-- **CTL-35** While a run that a mention started works or waits for its turn, a reply without a mention corrects nothing, because such a run may change something and a remark to a colleague must not steer that. Its requester is told privately to mention the bot or to reply `stop`.
+- **CTL-16** While a run works or waits for its turn, a message of its requester corrects it: a mention when a mention started the run, and when a reply started it, a reply that is meant for the bot (REP-1). It gets 👀 and no answer of its own, and the model reads it before its next step.
+- **CTL-35** While a run that a mention started works or waits for its turn, a reply without a mention corrects nothing, because such a run may change something and a remark to a colleague must not steer that. When the reply was meant for the bot, its requester is told privately to mention the bot or to reply `stop`.
 - **CTL-17** A correction that arrives after the last step is not lost silently: the answer ends with a line that says so.
 - **CTL-18** A correction nobody has read yet survives a restart and a question.
 - **CTL-19** A message with files corrects nothing. It is a request of its own and runs afterwards, like the mention of a colleague.
 
 ## Going on without a mention
-- **CTL-20** Once a run has ended, the next reply of its requester in the thread goes on with the conversation, also when it is sent to the channel as well. This needs the channel's automatic replies.
+- **CTL-20** Once a run has ended, the next reply in the thread that is meant for the bot goes on with the conversation, also when it is sent to the channel as well. Whose reply counts, and when, is in [replies](replies.md).
 - **CTL-36** A run that such a reply started has no tools that change something, also when it is tried again. A change needs a mention.
-- **CTL-21** Ignored without a mention: messages of other people and other apps, messages that start with `!`, replies in threads the bot has not worked in, new messages in the channel, and everything where the bot is off.
+- **CTL-21** Ignored without a mention: messages that start with `!`, replies in threads the bot has not worked in, new messages in a channel that does not answer them (SET-12), and everything where the bot is off.
 
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.

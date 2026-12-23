@@ -41,7 +41,7 @@ func (e *Engine) observer(r Run) Observer {
 }
 
 func (r Run) ReadTo() string {
-	if r.Unattended() {
+	if r.Unattended() || r.kind().Repeats {
 		return slackapi.Timestamp(r.CreatedAt)
 	}
 	return r.SourceTS

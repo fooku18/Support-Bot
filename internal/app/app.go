@@ -60,6 +60,14 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	replies, err := decider(c.ReplyModel, models)
+	if err != nil {
+		return err
+	}
+	ladder, err := bot.ParseLadder(c.Ladder, models)
+	if err != nil {
+		return err
+	}
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
 	store.KnownModel = lists(models)
@@ -112,6 +120,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Compose:    composer(c, d, guard, store, models, people, log).Compose,
 		Offer:      offer(tools, searches, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
+		Buttons:    bot.VoteButtons,
 	}
 	var work *coding.Service
 	if c.Sandboxes.Image != "" {
@@ -122,7 +131,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

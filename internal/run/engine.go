@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -21,13 +22,14 @@ type Limits struct {
 	Steps    int
 	Work     time.Duration
 	Parallel int
+	Unasked  int
 }
 
-var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16}
+var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
 
 const (
 	lastStepNeeds = 45 * time.Second
-	mostUnasked   = 4
+	mostInChannel = 4
 )
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
@@ -81,13 +83,14 @@ type Config struct {
 
 type Engine struct {
 	Config
-	store   store
-	slots   chan struct{}
-	unasked chan struct{}
-	group   *keyed.Group
-	ask     tool.Tool
-	mu      sync.Mutex
-	active  map[string]*active
+	store     store
+	slots     chan struct{}
+	unasked   chan struct{}
+	inChannel chan struct{}
+	group     *keyed.Group
+	ask       tool.Tool
+	mu        sync.Mutex
+	active    map[string]*active
 }
 
 type active struct {
@@ -96,7 +99,8 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), unasked: make(chan struct{}, mostUnasked), ask: AskUser(c.Now), active: map[string]*active{}}
+	e := &Engine{Config: c, store: store{c.DB}, ask: AskUser(c.Now), active: map[string]*active{}}
+	e.slots, e.unasked, e.inChannel = make(chan struct{}, c.Limits.Parallel), make(chan struct{}, c.Limits.Unasked), make(chan struct{}, mostInChannel)
 	e.group = keyed.New(ctx, e.serve)
 	return e
 }
@@ -169,28 +173,22 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 	if r.State == stateAnswered || r.State == stateAsking {
 		return e.deliver(ctx, r)
 	}
+	pools := []chan struct{}{e.slots}
+	if !r.kind().Asked {
+		pools = []chan struct{}{e.unasked, e.slots}
+	}
 	if r.InChannel() {
-		leave, err := enter(ctx, e.unasked)
-		if err != nil {
-			return err
+		pools = append([]chan struct{}{e.inChannel}, pools...)
+	}
+	for _, pool := range pools {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case pool <- struct{}{}:
 		}
-		defer leave()
+		defer func() { <-pool }()
 	}
-	leave, err := enter(ctx, e.slots)
-	if err != nil {
-		return err
-	}
-	defer leave()
 	return e.work(ctx, r)
-}
-
-func enter(ctx context.Context, slots chan struct{}) (leave func(), err error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case slots <- struct{}{}:
-		return func() { <-slots }, nil
-	}
 }
 
 type job struct {
@@ -250,6 +248,9 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
+		if err = e.choose(ctx, j); err != nil {
+			return err
+		}
 		if request, err = e.Compose(ctx, j.Run, j.channel); err != nil {
 			return err
 		}
@@ -294,11 +295,32 @@ func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Chan
 	}
 }
 
+func (e *Engine) choose(ctx context.Context, j *job) error {
+	ofThread, err := e.store.modelOf(ctx, j.ConversationID)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{j.channel.Model, ofThread, j.Model} {
+		if key != "" && e.Models.Model(key).Key == key {
+			j.channel.Model = key
+		}
+	}
+	j.channel.Effort = cmp.Or(j.Effort, j.channel.Effort)
+	return nil
+}
+
 func (e *Engine) begin(ctx context.Context, j *job, request []llm.Block) error {
 	j.Model, j.Effort = e.Models.Model(j.channel.Model).Key, j.channel.Effort
 	results, err := e.leftovers(ctx, j)
 	if err != nil {
 		return err
+	}
+	replaced, err := e.store.replacedBefore(ctx, j.Run)
+	if err != nil {
+		return err
+	}
+	if replaced {
+		request = append(request, llm.Block{Kind: llm.Text, Text: leftOpen})
 	}
 	turns := append(results, turn{Message: llm.Message{Role: llm.User, Blocks: request, Run: j.ID}})
 	if err := e.store.begin(ctx, j.Run, len(j.turns), turns...); err != nil {
@@ -345,12 +367,6 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
-	if j.kind().Quiet {
-		e.Log.Error("run ended without an answer; nothing is posted", "run", j.ID, "trigger", j.Origin, "why", notice)
-		r := j.Run
-		r.Outcome, j.State = outcome, stateDone
-		return e.close(ctx, r)
-	}
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
 	}

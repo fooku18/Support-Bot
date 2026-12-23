@@ -118,11 +118,12 @@ func TestASummaryGoesToAnotherChannel(t *testing.T) {
 }
 
 func TestOnlyTheRequestersPostPosts(t *testing.T) {
-	spec.Covers(t, "XPO-4", "XPO-16")
+	spec.Covers(t, "XPO-4", "XPO-16", "REP-6")
 	h := newHouse(t)
 	root, card := carded(h, "News.")
 	press(h, rig.Colleague, card, "Post")
 	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
+	h.Say(rig.Requester, root, "<@"+rig.Colleague+"> is this fine?")
 	h.Say(rig.Requester, root, "Post")
 	h.Posted(root, "Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post")
 	h.Idle()

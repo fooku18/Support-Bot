@@ -50,7 +50,7 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 		case progress.Checklist:
 			return r.Unattended()
 		case slacktool.Search:
-			return r.Unattended() || !searches.Allow(r.Subject())
+			return r.Unattended() || r.Borrowed() || !searches.Allow(r.Subject())
 		case slacktool.Link, slacktool.Threads:
 			return r.InChannel()
 		}
@@ -61,7 +61,7 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 func offer(box *tool.Toolbox, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) run.Offer {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
-		if r.Unattended() {
+		if r.Unattended() || r.Borrowed() || r.Subject().IsBot() {
 			return offered, err
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)

@@ -108,7 +108,7 @@ func (m manager) ask(ctx context.Context, r tool.Request, c change) (*tool.Quest
 		return nil, err
 	}
 	shown, err := json.Marshal(c)
-	return &tool.Question{Text: text, Choices: []string{apply, cancel}, Frozen: shown}, err
+	return &tool.Question{Text: text, Choices: []string{apply, cancel}, Approval: true, Frozen: shown}, err
 }
 
 func (m manager) question(c *change, now settings.Trigger, by settings.Editor) (string, error) {
