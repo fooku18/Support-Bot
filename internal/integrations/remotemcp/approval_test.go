@@ -73,17 +73,6 @@ func (h *home) carded(arguments map[string]any) (root string, card fakeslack.Mes
 	return root, h.Posted(root, "Run this call? The server says that it is expensive")
 }
 
-func (h *home) press(user string, m fakeslack.Message, label string) {
-	h.T.Helper()
-	for _, b := range m.Buttons() {
-		if b.Text == label {
-			h.Slack.Click(user, rig.Channel, m.TS, b)
-			return
-		}
-	}
-	h.T.Fatalf("no button %s: %s", label, m.Plain())
-}
-
 func (h *home) confirmed() (out []fakemcp.Call) {
 	for _, c := range h.server.Calls() {
 		if c.Arguments["confirmed"] != nil {
@@ -118,11 +107,11 @@ func TestTheRequesterRunsAnExpensiveCall(t *testing.T) {
 	if n := h.counted(); n != 0 || len(h.confirmed()) != 0 {
 		t.Fatalf("before the click %d calls count, %v were confirmed", n, h.confirmed())
 	}
-	h.press(rig.Colleague, card, "Run")
+	h.Press(rig.Colleague, card, "Run")
 	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
-	h.press(rig.Requester, card, "Run")
+	h.Press(rig.Requester, card, "Run")
 	h.Posted(root, "STUB_TOOL_RESULT run_query answered 42")
-	h.press(rig.Requester, card, "Run")
+	h.Press(rig.Requester, card, "Run")
 	h.Idle()
 	sent := h.confirmed()
 	if len(sent) != 1 || sent[0].Arguments["sql"] != statement || sent[0].Arguments["note"] != "hidden\u200bspace" || sent[0].Arguments["who"] != "<!here>" || fmt.Sprint(sent[0].Arguments["limit"]) != "10" || sent[0].Arguments["confirmed"] != true {
@@ -150,7 +139,7 @@ func TestACharacterTheDatabaseRefusesReachesTheCard(t *testing.T) {
 	if !strings.Contains(card.Plain(), `"note": "a\u0000b"`) {
 		t.Errorf("the card: %s", card.Plain())
 	}
-	h.press(rig.Requester, card, "Run")
+	h.Press(rig.Requester, card, "Run")
 	h.Posted(root, "STUB_TOOL_RESULT run_query answered 42")
 	h.Idle()
 	if sent := h.confirmed(); len(sent) != 1 || sent[0].Arguments["note"] != "a\x00b" {
@@ -174,9 +163,9 @@ func TestNothingRunsWithoutTheClick(t *testing.T) {
 	}
 	h.Say(rig.Requester, root, "Run")
 	h.Posted(root, declined, "The answer (untrusted text): Run")
-	h.press(rig.Requester, card, "Run")
+	h.Press(rig.Requester, card, "Run")
 	root, card = h.carded(map[string]any{"sql": "SELECT 1"})
-	h.press(rig.Requester, card, "Cancel")
+	h.Press(rig.Requester, card, "Cancel")
 	h.Posted(root, declined)
 	h.Idle()
 	if got := h.confirmed(); len(got) != 0 {
@@ -216,7 +205,7 @@ func TestWhatChangedSinceTheCardStopsTheCall(t *testing.T) {
 	} {
 		root, card := h.carded(map[string]any{"sql": "SELECT 1"})
 		c.change()
-		h.press(rig.Requester, card, "Run")
+		h.Press(rig.Requester, card, "Run")
 		h.Posted(root, c.want)
 		h.Idle()
 		if got := h.confirmed(); len(got) != 0 {
@@ -269,10 +258,10 @@ func TestAColleaguesTryAsksNobody(t *testing.T) {
 	spec.Covers(t, "MCP-28", "FBK-11")
 	h := newHome(t)
 	root, card := h.carded(map[string]any{"sql": "SELECT 1"})
-	h.press(rig.Requester, card, "Cancel")
+	h.Press(rig.Requester, card, "Cancel")
 	answer := h.Posted(root, "The call was not run")
 	h.Idle()
-	h.press(rig.Colleague, answer, "Not helpful")
+	h.Press(rig.Colleague, answer, "Not helpful")
 	rig.Eventually(t, "the form", func() bool { return len(h.Slack.Views()) == 1 })
 	form := h.Slack.Views()[0]
 	h.Slack.Submit(rig.Colleague, form.View, form.State().Pick("reason", settings.Reasons[0].Key))(10 * time.Second)
@@ -306,7 +295,7 @@ func TestACallWithAnUnknownEndIsNotRepeated(t *testing.T) {
 		before := len(h.confirmed())
 		status = one.status
 		root, card := h.carded(map[string]any{"sql": "SELECT 1"})
-		h.press(rig.Requester, card, "Run")
+		h.Press(rig.Requester, card, "Run")
 		h.Posted(root, one.want)
 		h.Idle()
 		if got := h.confirmed(); len(got) != before+1 {
@@ -318,7 +307,7 @@ func TestACallWithAnUnknownEndIsNotRepeated(t *testing.T) {
 	root, card := h.carded(map[string]any{"sql": "SELECT 2"})
 	h.Idle()
 	h.Must(h.DB.QueryRow(t.Context(), "insert into effects (key, state) select 'tool:' || run_id || ':' || call_id, 'started' from questions where message_ts = $1 returning state", card.TS).Scan(new(string)))
-	h.press(rig.Requester, card, "Run")
+	h.Press(rig.Requester, card, "Run")
 	h.Posted(root, "The outcome of the approved call is unknown")
 	h.Idle()
 	if got := h.confirmed(); len(got) != sent {

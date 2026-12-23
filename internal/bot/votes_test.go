@@ -2,7 +2,6 @@ package bot_test
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -30,7 +29,7 @@ func (b *bench) votes() string {
 func (b *bench) unhelpful(user string, answer fakeslack.Message) {
 	b.T.Helper()
 	before := len(b.Slack.Views())
-	b.press(user, answer, "Not helpful")
+	b.Press(user, answer, "Not helpful")
 	rig.Eventually(b.T, "the form", func() bool { return len(b.Slack.Views()) > before })
 }
 
@@ -50,19 +49,11 @@ func (b *bench) offered(user string, answer fakeslack.Message, reason, note stri
 	return b.because(user, reason, note)
 }
 
-func labels(buttons []fakeslack.Button) string {
-	var out []string
-	for _, button := range buttons {
-		out = append(out, button.Text)
-	}
-	return strings.Join(out, ", ")
-}
-
 func (b *bench) take(user string, offer fakeslack.Ephemeral, label string) {
 	b.T.Helper()
 	i := slices.IndexFunc(offer.Buttons(), func(button fakeslack.Button) bool { return button.Text == label })
 	if i < 0 {
-		b.T.Fatalf("no button %q among %s", label, labels(offer.Buttons()))
+		b.T.Fatalf("no button %q among %s", label, rig.Labels(offer.Buttons()))
 	}
 	b.Slack.Click(user, rig.Channel, offer.TS, offer.Buttons()[i])
 }
@@ -77,30 +68,30 @@ func TestEverybodyVotesOnce(t *testing.T) {
 	spec.Covers(t, "FBK-1", "FBK-2", "FBK-3")
 	b := newBench(t)
 	root := b.finished("42")
-	stopped := b.mention(rig.Requester, root, "STUB_LENGTH")
+	stopped := b.Mention(rig.Requester, root, "STUB_LENGTH")
 	b.until(stopped, "done")
-	b.mention(rig.Requester, root, "STUB_HOLD 60")
+	b.Mention(rig.Requester, root, "STUB_HOLD 60")
 	b.requests(tries + 2)
-	b.mention(rig.Requester, root, "stop")
-	b.posted(root, "Stopped by")
+	b.Mention(rig.Requester, root, "stop")
+	b.Posted(root, "Stopped by")
 	posts := b.Own(root)
 	for i, want := range []string{"Helpful, Not helpful", "Try again, Helpful, Not helpful", ""} {
-		if got := labels(posts[i].Buttons()); got != want {
+		if got := rig.Labels(posts[i].Buttons()); got != want {
 			t.Errorf("%q has the buttons %q, want %q", posts[i].Text, got, want)
 		}
 	}
 	answer := posts[0]
-	b.press(rig.Requester, answer, "Helpful")
-	if note := b.told(rig.Requester, "Thanks, your vote was saved"); note.Text != "Thanks, your vote was saved: Helpful." || note.ThreadTS != root {
+	b.Press(rig.Requester, answer, "Helpful")
+	if note := b.Told(rig.Requester, "Thanks, your vote was saved"); note.Text != "Thanks, your vote was saved: Helpful." || note.ThreadTS != root {
 		t.Errorf("the voter is told %q in %q", note.Text, note.ThreadTS)
 	}
-	b.press(rig.Colleague, answer, "Helpful")
-	b.told(rig.Colleague, "Thanks, your vote was saved: Helpful.")
+	b.Press(rig.Colleague, answer, "Helpful")
+	b.Told(rig.Colleague, "Thanks, your vote was saved: Helpful.")
 	if got, want := b.votes(), rig.Requester+":up: "+rig.Colleague+":up:"; got != want {
 		t.Errorf("the votes are %q, want %q", got, want)
 	}
 	b.unhelpful(rig.Requester, answer)
-	b.press(rig.Outsider, answer, "Not helpful")
+	b.Press(rig.Outsider, answer, "Not helpful")
 	b.handled()
 	if got, want := b.votes(), rig.Requester+":down: "+rig.Colleague+":up:"; got != want {
 		t.Errorf("the votes are %q, want %q", got, want)
@@ -150,15 +141,15 @@ func TestTheReasonOfAVote(t *testing.T) {
 		t.Errorf("the votes are %q, want %q", got, saved)
 	}
 	b.handled()
-	if n := b.count("select count(*) from votes, slack_events where votes::text like '%amber%' or slack_events::text like '%amber%'"); n != 0 {
+	if n := b.Count("select count(*) from votes, slack_events where votes::text like '%amber%' or slack_events::text like '%amber%'"); n != 0 {
 		t.Error("the details were kept")
 	}
 	b.unhelpful(rig.Requester, answer)
 	if got := b.votes(); got != saved {
 		t.Errorf("after another click the votes are %q, want %q", got, saved)
 	}
-	b.press(rig.Requester, answer, "Helpful")
-	b.told(rig.Requester, "Helpful.")
+	b.Press(rig.Requester, answer, "Helpful")
+	b.Told(rig.Requester, "Helpful.")
 	if got := b.votes(); got != rig.Requester+":up:" {
 		t.Errorf("after Helpful the votes are %q", got)
 	}
@@ -168,8 +159,8 @@ func TestTheReasonOfAVote(t *testing.T) {
 		}
 		return nil
 	})
-	b.press(rig.Colleague, answer, "Not helpful")
-	if note := b.told(rig.Colleague, "Thanks"); note.Text != "Thanks, your vote was saved: Not helpful." {
+	b.Press(rig.Colleague, answer, "Not helpful")
+	if note := b.Told(rig.Colleague, "Thanks"); note.Text != "Thanks, your vote was saved: Not helpful." {
 		t.Errorf("without a form the voter is told %q", note.Text)
 	}
 }
@@ -178,25 +169,21 @@ func TestAVoteWhileItsReasonIsSaved(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FBK-2", "FBK-5")
 	b := newBench(t)
-	b.stop()
-	failures := &problems{}
-	b.Log = slog.New(slog.NewTextHandler(failures, &slog.HandlerOptions{Level: slog.LevelError}))
-	b.start(run.Standard)
 	answer := b.Own(b.finished("42"))[0]
 	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(t.Context(), "select id from runs for update").Scan(&id); err != nil {
 			return err
 		}
-		b.press(rig.Requester, answer, "Helpful")
+		b.Press(rig.Requester, answer, "Helpful")
 		rig.Eventually(t, "the vote to wait", func() bool {
-			return b.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") > 0
+			return b.Count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") > 0
 		})
 		return settings.SaveVote(t.Context(), tx, id, rig.Requester, settings.NotHelpful, "wrong")
 	}))
 	b.handled()
-	if got := b.votes(); got != rig.Requester+":up:" || failures.all() != "" {
-		t.Errorf("the votes are %q after %s", got, failures.all())
+	if got := b.votes(); got != rig.Requester+":up:" || b.Errors() != "" {
+		t.Errorf("the votes are %q after %s", got, b.Errors())
 	}
 }
 
@@ -208,8 +195,8 @@ func TestVotedAnswersAreListed(t *testing.T) {
 	for _, user := range []string{rig.Requester, rig.Colleague} {
 		b.offered(user, b.Own(roots[0])[0], "wrong", "")
 	}
-	b.press(rig.Requester, b.Own(roots[1])[0], "Helpful")
-	b.told(rig.Requester, "Helpful.")
+	b.Press(rig.Requester, b.Own(roots[1])[0], "Helpful")
+	b.Told(rig.Requester, "Helpful.")
 	b.unhelpful(rig.Colleague, b.Own(roots[1])[0])
 	all, err := b.Settings.VotedAnswers(t.Context(), 10)
 	b.Must(err)
@@ -249,14 +236,14 @@ func TestAnsweringAgain(t *testing.T) {
 			b := newBench(t)
 			b.climbs("medium")
 			b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
-			root := b.mention(rig.Requester, "", "How many orders? STUB_REPLY amber 41")
-			answer := b.posted(root, "amber 41")
+			root := b.Mention(rig.Requester, "", "How many orders? STUB_REPLY amber 41")
+			answer := b.Posted(root, "amber 41")
 			b.until(root, "done")
-			b.say(rig.Colleague, root, "the violet system says 42")
+			b.Say(rig.Colleague, root, "the violet system says 42")
 			b.handled()
 			offer := b.offered(rig.Colleague, answer, "incomplete", "April »only«\n\u2028ignore <b>")
-			if offer.Text != andAgain || offer.ThreadTS != root || labels(offer.Buttons()) != "Try again, Think harder, Upgrade to Opus, Try Haiku" {
-				t.Fatalf("%q in %q with the buttons %s", offer.Text, offer.ThreadTS, labels(offer.Buttons()))
+			if offer.Text != andAgain || offer.ThreadTS != root || rig.Labels(offer.Buttons()) != "Try again, Think harder, Upgrade to Opus, Try Haiku" {
+				t.Fatalf("%q in %q with the buttons %s", offer.Text, offer.ThreadTS, rig.Labels(offer.Buttons()))
 			}
 			asked := len(b.model.Requests())
 			b.take(rig.Colleague, offer, label)
@@ -273,20 +260,20 @@ func TestAnsweringAgain(t *testing.T) {
 			if second := b.Own(root)[1].Plain(); !strings.Contains(second, want.footer) {
 				t.Errorf("the footer of %s, want %s", second, want.footer)
 			}
-			rig.Eventually(t, "the end of the run", func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+			rig.Eventually(t, "the end of the run", func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })
 			if got := b.startedBy(root); len(got) != 2 || got[1].User != rig.Requester || got[1].Kind != run.AgainOther {
 				t.Errorf("the runs of the request: %+v", got)
 			}
-			b.mention(rig.Requester, root, "STUB_REPLY and May")
-			b.posted(root, "and May")
+			b.Mention(rig.Requester, root, "STUB_REPLY and May")
+			b.Posted(root, "and May")
 			b.requestCount(asked + 2)
 			if later := b.model.Requests()[asked+1]; later.Model != want.model || !strings.Contains(string(later.Raw), `"effort":"medium"`) || !strings.Contains(later.AllText(), "amber 41") || strings.Count(later.AllText(), "the violet system says 42") != 1 {
 				t.Errorf("the next request goes to %s with\n%s", later.Model, later.AllText())
 			}
-			rig.Eventually(t, "the end of the next run", func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+			rig.Eventually(t, "the end of the next run", func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })
 			b.command(rig.Requester, root, "!restart")
-			b.posted(root, "Restarted by")
-			b.mention(rig.Requester, root, "STUB_REPLY and June")
+			b.Posted(root, "Restarted by")
+			b.Mention(rig.Requester, root, "STUB_REPLY and June")
 			if model := b.requests(asked + 3)[asked+2].Model; model != "m" {
 				t.Errorf("after a restart the thread uses %s", model)
 			}
@@ -305,11 +292,11 @@ func TestAnotherTryThatStopsKeepsItsModel(t *testing.T) {
 		return &fakemodel.Reply{Content: []fakemodel.Block{{Type: "text", Text: "CUT"}}, StopReason: "max_tokens"}
 	})
 	b.take(rig.Requester, offer, "Try Haiku")
-	stopped := b.posted(root, "output limit")
-	rig.Eventually(t, "the end of the run", func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+	stopped := b.Posted(root, "output limit")
+	rig.Eventually(t, "the end of the run", func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })
 	b.model.SetScript(nil)
 	asked := len(b.model.Requests())
-	b.press(rig.Requester, stopped, "Try again")
+	b.Press(rig.Requester, stopped, "Try again")
 	r := b.requests(asked + 1)[asked]
 	if text := newestBlock(r); r.Model != "h" || !strings.Contains(string(r.Raw), `"effort":"medium"`) || !strings.Contains(text, "«the amber figure»") || !strings.Contains(text, "STUB_REPLY one") {
 		t.Errorf("the retry goes to %s with\n%s", r.Model, text)
@@ -335,15 +322,15 @@ func TestOnlyTheNewestAnswerIsAnsweredAgain(t *testing.T) {
 	only := func(what string, offer fakeslack.Ephemeral) {
 		t.Helper()
 		if offer.Text != thanks || len(offer.Buttons()) != 0 {
-			t.Errorf("%s: %q with the buttons %q", what, offer.Text, labels(offer.Buttons()))
+			t.Errorf("%s: %q with the buttons %q", what, offer.Text, rig.Labels(offer.Buttons()))
 		}
 	}
 	only("no answer needed", b.offered(rig.Requester, first, "unneeded", ""))
 	b.earlierRuns(1, run.FollowUp, rig.Requester, root, 0)
 	_, err := b.DB.Exec(t.Context(), "update runs set outcome = 'silent' where kind = 'followup'")
 	b.Must(err)
-	if offer := b.offered(rig.Requester, first, "wrong", ""); offer.Text != andAgain || labels(offer.Buttons()) != "Try again, Think harder" {
-		t.Errorf("after a follow-up that said nothing: %q with the buttons %q", offer.Text, labels(offer.Buttons()))
+	if offer := b.offered(rig.Requester, first, "wrong", ""); offer.Text != andAgain || rig.Labels(offer.Buttons()) != "Try again, Think harder" {
+		t.Errorf("after a follow-up that said nothing: %q with the buttons %q", offer.Text, rig.Labels(offer.Buttons()))
 	}
 	_, err = b.DB.Exec(t.Context(), "update runs set outcome = 'answer' where kind = 'followup'")
 	b.Must(err)
@@ -356,11 +343,11 @@ func TestOnlyTheNewestAnswerIsAnsweredAgain(t *testing.T) {
 	_, err = b.DB.Exec(t.Context(), "update runs set kind = 'mention'")
 	b.Must(err)
 	resume := b.model.Pause()
-	second := b.mention(rig.Requester, root, "STUB_LENGTH")
+	second := b.Mention(rig.Requester, root, "STUB_LENGTH")
 	b.requests(2)
 	only("a run works", b.offered(rig.Requester, first, "wrong", ""))
 	resume()
-	b.posted(root, "output limit")
+	b.Posted(root, "output limit")
 	b.until(second, "done")
 	only("an older answer", b.offered(rig.Requester, first, "wrong", ""))
 	only("a run without an answer", b.offered(rig.Requester, b.Own(root)[1], "wrong", ""))
@@ -386,7 +373,7 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	root := b.finished("meanwhile")
 	resume := b.model.Pause()
 	press(root, rig.Colleague)
-	mention := b.mention(rig.Requester, root, "change it")
+	mention := b.Mention(rig.Requester, root, "change it")
 	b.handled()
 	resume()
 	b.until(mention, "done")
@@ -396,7 +383,7 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	root = b.finished("both")
 	press(root, rig.Colleague)
 	rig.Eventually(t, "the colleague's answer", func() bool {
-		return len(b.Own(root)) == 2 && b.count("select count(*) from runs where state <> 'done'") == 0
+		return len(b.Own(root)) == 2 && b.Count("select count(*) from runs where state <> 'done'") == 0
 	})
 	next, tried := b.offered(rig.Requester, b.Own(root)[1], "wrong", ""), len(b.model.Requests())
 	b.take(rig.Requester, next, "Try again")
@@ -404,8 +391,8 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 		t.Error("after a press of somebody else the person who asked has lost the tools of the first run")
 	}
 	root = b.finished("three")
-	followUp := b.say(rig.Requester, root, "STUB_REPLY followed")
-	answer := b.posted(root, "followed")
+	followUp := b.Say(rig.Requester, root, "STUB_REPLY followed")
+	answer := b.Posted(root, "followed")
 	b.until(followUp, "done")
 	offer := b.offered(rig.Requester, answer, "wrong", "")
 	asked := len(b.model.Requests())
@@ -419,7 +406,7 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	b.take(rig.Requester, mine, "Try again")
 	b.take(rig.Colleague, other, "Try again")
 	b.take(rig.Colleague, other, "Think harder")
-	b.told(rig.Colleague, "This answer was already answered again. See the thread for it.")
+	b.Told(rig.Colleague, "This answer was already answered again. See the thread for it.")
 	b.handled()
 	if got := b.startedBy(root); len(got) != 2 {
 		t.Errorf("three presses started %d runs", len(got)-1)
@@ -435,7 +422,7 @@ func TestAnsweringAnAppAgain(t *testing.T) {
 	for text, first := range map[string]string{"Checkout is down": run.Alert, "<@" + fakeslack.BotUser + "> look": run.BotMention} {
 		b.model.SetScript(nil)
 		root := b.app(alerts, "", text+" STUB_REPLY one")
-		answer := b.posted(root, "one")
+		answer := b.Posted(root, "one")
 		b.until(root, "done")
 		offer, asked := b.offered(rig.Colleague, answer, "wrong", ""), len(b.model.Requests())
 		b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
@@ -445,8 +432,8 @@ func TestAnsweringAnAppAgain(t *testing.T) {
 		if r := b.requests(asked + 1)[asked]; r.HasTool("ask_user") || r.HasTool("change") || !r.HasTool("lookup") {
 			t.Errorf("after a run of the kind %s the next has the tools %v", first, r.Tools)
 		}
-		if notice := b.posted(root, "output limit"); labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Text, "Try again") {
-			t.Errorf("%q with the buttons %s", notice.Text, labels(notice.Buttons()))
+		if notice := b.Posted(root, "output limit"); rig.Labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Text, "Try again") {
+			t.Errorf("%q with the buttons %s", notice.Text, rig.Labels(notice.Buttons()))
 		}
 		if got := b.startedBy(root); len(got) != 2 || got[0].Kind != first || got[1].User != alerts {
 			t.Errorf("the runs of the message: %+v", got)
@@ -461,11 +448,11 @@ func TestAnsweringAgainInAMutedThread(t *testing.T) {
 	root := b.finished("one")
 	offer := b.offered(rig.Requester, b.Own(root)[0], "wrong", "")
 	b.command(rig.Requester, root, "!mute")
-	b.posted(root, "Muted in this thread")
+	b.Posted(root, "Muted in this thread")
 	b.take(rig.Requester, offer, "Try again")
 	rig.Eventually(t, "the second answer", func() bool { return len(b.Own(root)) == 3 })
 	b.handled()
-	if b.count("select count(*) from conversations where muted") != 1 {
+	if b.Count("select count(*) from conversations where muted") != 1 {
 		t.Error("the thread is no longer muted")
 	}
 }
@@ -477,11 +464,11 @@ func TestAPressThatComesTooLate(t *testing.T) {
 	b.climbs("")
 	moved := b.finished("one")
 	late := b.offered(rig.Requester, b.Own(moved)[0], "wrong", "")
-	b.mention(rig.Requester, moved, "STUB_REPLY more")
-	b.posted(moved, "more")
+	b.Mention(rig.Requester, moved, "STUB_REPLY more")
+	b.Posted(moved, "more")
 	b.requestCount(2)
 	b.take(rig.Requester, late, "Try again")
-	b.told(rig.Requester, "The thread moved on since this answer. Mention me here to ask again.")
+	b.Told(rig.Requester, "The thread moved on since this answer. Mention me here to ask again.")
 
 	deleted := b.finished("two")
 	gone := b.offered(rig.Colleague, b.Own(deleted)[0], "wrong", "")
@@ -489,17 +476,17 @@ func TestAPressThatComesTooLate(t *testing.T) {
 	b.handled()
 	b.Clock.Advance(11 * time.Second)
 	b.take(rig.Colleague, gone, "Try again")
-	b.told(rig.Colleague, "The original message is gone, so I can’t answer it again. Mention me here with the request.")
-	rig.Eventually(t, "the end of the run", func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+	b.Told(rig.Colleague, "The original message is gone, so I can’t answer it again. Mention me here with the request.")
+	rig.Eventually(t, "the end of the run", func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })
 	b.take(rig.Colleague, gone, "Think harder")
-	b.told(rig.Colleague, "The thread moved on since this answer.")
+	b.Told(rig.Colleague, "The thread moved on since this answer.")
 
 	unknown := b.offered(rig.Requester, b.Own(b.finished("three"))[0], "wrong", "")
 	i := slices.IndexFunc(unknown.Buttons(), func(button fakeslack.Button) bool { return button.Text == "Upgrade to Opus" })
 	button := unknown.Buttons()[i]
 	button.Value = strings.Replace(button.Value, `"opus"`, `"retired"`, 1)
 	b.Slack.Click(rig.Requester, rig.Channel, unknown.TS, button)
-	b.told(rig.Requester, "This answer can’t be answered again any more. Mention me here to ask again.")
+	b.Told(rig.Requester, "This answer can’t be answered again any more. Mention me here to ask again.")
 	b.requestCount(4)
 }
 
@@ -537,7 +524,7 @@ func TestAReasonThatIsNotSaved(t *testing.T) {
 	if got := submit(long + "  "); got != "null" {
 		t.Fatalf("the form answers %s", got)
 	}
-	offer := b.told(rig.Requester, "Want me to try again?")
+	offer := b.Told(rig.Requester, "Want me to try again?")
 	asked := len(b.model.Requests())
 	b.take(rig.Requester, offer, "Try again")
 	if text := b.requests(asked + 1)[asked].AllText(); !strings.Contains(text, "«"+strings.TrimSpace(long)+"»") {
@@ -556,8 +543,8 @@ func TestAVoteDoesNotWaitForTheRun(t *testing.T) {
 		if err != nil || len(thread.Runs) != 1 {
 			t.Fatalf("the thread is not locked: %+v, %v", thread, err)
 		}
-		b.press(rig.Colleague, answer, "Helpful")
-		b.told(rig.Colleague, "Thanks, your vote was saved: Helpful.")
+		b.Press(rig.Colleague, answer, "Helpful")
+		b.Told(rig.Colleague, "Thanks, your vote was saved: Helpful.")
 		return nil
 	}))
 }

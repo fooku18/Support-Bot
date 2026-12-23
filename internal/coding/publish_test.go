@@ -3,11 +3,9 @@
 package coding_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,33 +19,14 @@ import (
 	"lumi/internal/spec"
 )
 
-type said struct {
-	mu   sync.Mutex
-	text bytes.Buffer
-}
-
-func (s *said) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.text.Write(p)
-}
-
-func (s *said) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.text.String()
-}
-
 type shop struct {
 	*bench
 	app *fakegitlab.Project
-	log *said
 }
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
-	s := &shop{bench: newBench(t), log: &said{}}
-	s.Log = slog.New(slog.NewTextHandler(s.log, nil))
+	s := &shop{bench: newBench(t)}
 	s.join()
 	s.project("group/app", map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
 	s.app = s.hub.Project("group/app")
@@ -256,7 +235,7 @@ func TestNoSecretIsPublished(t *testing.T) {
 	out.Text += s.publish(in)
 	raw, err := json.Marshal(s.hub.Requests(s.app))
 	s.Must(err)
-	for where, text := range map[string]string{"GitLab": string(raw), "the commit": s.git("git log " + s.branch()), "the log": s.log.String(), "the result": out.Text} {
+	for where, text := range map[string]string{"GitLab": string(raw), "the commit": s.git("git log " + s.branch()), "the log": s.Logged(), "the result": out.Text} {
 		if strings.Contains(text, secret) || strings.Contains(text, "synthetic-git-password") {
 			t.Errorf("%s holds a secret: %s", where, text)
 		}
@@ -1097,7 +1076,7 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			case strings.HasPrefix(q.last, "Wrote "):
 				return move{tool: "publish", in: change(nil)}
 			case strings.HasPrefix(q.last, "Published "):
-				f.posted(q.For.Thread, "✓ Publish merge request")
+				f.Posted(q.For.Thread, "✓ Publish merge request")
 				return says("")
 			case strings.Contains(q.last, "it is not known whether"):
 				return says("")
@@ -1108,24 +1087,24 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 	}
 	t.Run("published", func(t *testing.T) {
 		f, _ := begin(t)
-		root := f.mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		f.waits(root)
-		f.reply(rig.Requester, root, "Confirm plan")
-		f.posted(root, "I stopped before writing an answer.", "The change of", "https://gitlab.example.com/group/app/-/merge_requests/1")
+		f.Say(rig.Requester, root, "Confirm plan")
+		f.Posted(root, "I stopped before writing an answer.", "The change of", "https://gitlab.example.com/group/app/-/merge_requests/1")
 	})
 	t.Run("unknown", func(t *testing.T) {
 		f, _ := begin(t)
 		f.forge.git.SetLost(func(done bool) bool { return !done })
-		root := f.mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		f.waits(root)
-		f.reply(rig.Requester, root, "Confirm plan")
-		f.posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
+		f.Say(rig.Requester, root, "Confirm plan")
+		f.Posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
 	})
 	t.Run("stopped", func(t *testing.T) {
 		f, app := begin(t)
-		root := f.mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		stop := sync.OnceFunc(func() {
-			f.reply(rig.Colleague, root, "stop")
+			f.Say(rig.Colleague, root, "stop")
 			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
 		})
 		f.forge.git.SetLost(func(done bool) bool {
@@ -1135,8 +1114,8 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			return false
 		})
 		f.waits(root)
-		f.reply(rig.Requester, root, "Confirm plan")
-		f.posted(root, "Stopped by", "support-agent/")
+		f.Say(rig.Requester, root, "Confirm plan")
+		f.Posted(root, "Stopped by", "support-agent/")
 		f.quiet(root)
 		if n := len(f.hub.Requests(app)); n != 0 {
 			t.Errorf("a stopped run opened %d merge requests", n)

@@ -36,7 +36,7 @@ func (b *bench) choices() settings.Choices {
 func (b *bench) configure(user, thread string) (string, fakeslack.Ephemeral) {
 	b.T.Helper()
 	before := len(b.Slack.Ephemerals(user))
-	ts := b.mention(user, thread, "!config")
+	ts := b.Mention(user, thread, "!config")
 	rig.Eventually(b.T, "the answer to !config", func() bool { return len(b.Slack.Ephemerals(user)) > before })
 	if thread != "" {
 		ts = thread
@@ -167,10 +167,10 @@ func TestASavedFormSaysWhatChanged(t *testing.T) {
 		if answer := b.submit(rig.Requester, func(s fakeslack.State) { s.Type("part1", step.text) }); answer != "null" {
 			t.Fatal(answer)
 		}
-		b.posted(root, "changed this channel's settings.\n"+step.want)
+		b.Posted(root, "changed this channel's settings.\n"+step.want)
 	}
 	b.own(root, 3)
-	if n := b.count("select count(*) from audit where action = 'channel.settings' and actor = $1", "slack:"+fakeslack.TeamID+"/"+rig.Requester); n != 3 {
+	if n := b.Count("select count(*) from audit where action = 'channel.settings' and actor = $1", "slack:"+fakeslack.TeamID+"/"+rig.Requester); n != 3 {
 		t.Fatalf("%d changes recorded", n)
 	}
 }

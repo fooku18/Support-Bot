@@ -52,11 +52,11 @@ func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 			if !strings.Contains(q.last, "without updating the checklist") {
 				return says("replaced")
 			}
-			f.posted(q.For.Thread, "Implement changes (1 file)", "Verify changes", "Publish merge request")
+			f.Posted(q.For.Thread, "Implement changes (1 file)", "Verify changes", "Publish merge request")
 			return move{tool: "verify", in: object{"command": "true"}}
 		}
 		if q.step == 7 {
-			f.posted(q.For.Thread, "✓ Implement changes", "▸ *Verify changes*")
+			f.Posted(q.For.Thread, "✓ Implement changes", "▸ *Verify changes*")
 		}
 		if q.step > 7 {
 			return move{tool: "route_to_coding"}
@@ -64,11 +64,11 @@ func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 		return move{tool: "exec", in: object{"command": "true"}}
 	})
 	f.models("sonnet", "opus", "haiku")
-	root := f.mention(rig.Requester, "", "Please round the prices.")
-	question := f.posted(root, "**Goal:** Show prices with two decimals.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
+	question := f.Posted(root, "**Goal:** Show prices with two decimals.")
 	f.waits(root)
-	f.press(rig.Requester, question, "Confirm plan")
-	f.posted(root, "I used all 154 steps before I could finish.", "haiku")
+	f.Press(rig.Requester, question, "Confirm plan")
+	f.Posted(root, "I used all 154 steps before I could finish.", "haiku")
 	seen := f.requests()
 	first, planning, coding := seen[0], seen[2], seen[5]
 	if first.model != "sonnet" || !first.has("route_to_coding") || first.has("propose_plan") || !strings.Contains(first.system(), "at most 150 steps and 3600 seconds") {
@@ -104,14 +104,14 @@ func TestWhichModelPlansAndCodes(t *testing.T) {
 				return planner(written)(q)
 			})
 			f.models("sonnet", c.plans, c.codes)
-			root := f.mention(rig.Requester, "", "Please round the prices.")
+			root := f.Mention(rig.Requester, "", "Please round the prices.")
 			f.waits(root)
 			seen := f.requests()
 			if by := seen[len(seen)-1]; by.model != c.planner {
 				t.Errorf("planned by %s, want %s", by.model, c.planner)
 			}
-			f.mention(rig.Requester, root, "Confirm plan")
-			f.posted(root, "changed")
+			f.Mention(rig.Requester, root, "Confirm plan")
+			f.Posted(root, "changed")
 			seen = f.requests()
 			last := seen[len(seen)-1]
 			if last.model != c.coder || !strings.Contains(last.all(), "cloned group/app") {
@@ -125,16 +125,16 @@ func TestAModelChosenByAVotePlansAndCodes(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-16", "FBK-12")
 	f := newFlow(t, func(asked) move { return says("hello") })
-	root := f.mention(rig.Requester, "", "hi")
-	f.posted(root, "hello")
+	root := f.Mention(rig.Requester, "", "hi")
+	f.Posted(root, "hello")
 	f.quiet(root)
 	f.exec("update conversations set model = 'haiku'")
 	f.says(planner(written))
 	before := len(f.requests())
-	f.mention(rig.Requester, root, "Please round the prices.")
+	f.Mention(rig.Requester, root, "Please round the prices.")
 	f.waits(root)
-	f.reply(rig.Requester, root, "Confirm plan")
-	f.posted(root, "changed")
+	f.Say(rig.Requester, root, "Confirm plan")
+	f.Posted(root, "changed")
 	for _, q := range f.requests()[before:] {
 		if q.model != "haiku" {
 			t.Errorf("a request goes to %s", q.model)
@@ -152,13 +152,13 @@ func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
 		return proposes("The cart needs it too.", nil)
 	}))
 	f.models("sonnet", "sonnet", "haiku")
-	root := f.mention(rig.Requester, "", "Please round the prices.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
-	f.reply(rig.Requester, root, "Confirm plan")
+	f.Say(rig.Requester, root, "Confirm plan")
 	rig.Eventually(t, "the second plan", func() bool { return f.count("plans") == 2 })
 	f.waits(root)
 	before := len(f.requests())
-	f.reply(rig.Requester, root, "round down instead")
+	f.Say(rig.Requester, root, "round down instead")
 	rig.Eventually(t, "the feedback", func() bool { return len(f.requests()) > before })
 	if q := f.requests()[before]; q.model != "sonnet" || !q.has("propose_plan") || q.has("write_file") {
 		t.Errorf("the feedback goes to %s with%s", q.model, q.names())
@@ -173,32 +173,32 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 		yes  bool
 		want string
 	}{
-		"button": {func(f *flow, _ string, m fakeslack.Message) { f.press(rig.Requester, m, "Confirm plan") }, true, "The user confirmed the plan"},
-		"reply":  {func(f *flow, root string, _ fakeslack.Message) { f.reply(rig.Requester, root, "confirm plan.") }, true, "The user confirmed the plan"},
+		"button": {func(f *flow, _ string, m fakeslack.Message) { f.Press(rig.Requester, m, "Confirm plan") }, true, "The user confirmed the plan"},
+		"reply":  {func(f *flow, root string, _ fakeslack.Message) { f.Say(rig.Requester, root, "confirm plan.") }, true, "The user confirmed the plan"},
 		"with more": {func(f *flow, root string, _ fakeslack.Message) {
-			f.mention(rig.Requester, root, "Confirm plan\nround down")
+			f.Mention(rig.Requester, root, "Confirm plan\nround down")
 		}, true, "round down"},
 		"sent by an app": {func(f *flow, root string, _ fakeslack.Message) {
-			f.mention(rig.Requester, root, "Confirm plan *Sent using* <@U0E2EAPP01|App>")
+			f.Mention(rig.Requester, root, "Confirm plan *Sent using* <@U0E2EAPP01|App>")
 		}, true, "The user confirmed the plan"},
-		"change it": {func(f *flow, _ string, m fakeslack.Message) { f.press(rig.Requester, m, "Change it") }, false, "Change it"},
+		"change it": {func(f *flow, _ string, m fakeslack.Message) { f.Press(rig.Requester, m, "Change it") }, false, "Change it"},
 		"other words": {func(f *flow, root string, _ fakeslack.Message) {
-			f.reply(rig.Requester, root, "Confirm plan, but round down")
+			f.Say(rig.Requester, root, "Confirm plan, but round down")
 		}, false, "The user did not confirm the plan. Their answer (untrusted text): Confirm plan, but round down"},
 		"colleague": {func(f *flow, root string, _ fakeslack.Message) {
-			f.mention(rig.Colleague, root, "continue Confirm plan")
+			f.Mention(rig.Colleague, root, "continue Confirm plan")
 		}, false, "only the requester can confirm it. <@" + rig.Colleague + "> answered instead (untrusted text): Confirm plan"},
-		"colleague press": {func(f *flow, _ string, m fakeslack.Message) { f.press(rig.Colleague, m, "Confirm plan") }, false, ""},
+		"colleague press": {func(f *flow, _ string, m fakeslack.Message) { f.Press(rig.Colleague, m, "Confirm plan") }, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlow(t, planner(written))
-			root := f.mention(rig.Requester, "", "Please round the prices.")
-			plan := f.posted(root, "**Goal:** Show prices with two decimals.", "`group/app`: MR into `main`", "Acceptance case:", "1 files for 1 symbols", "press **Confirm plan**")
+			root := f.Mention(rig.Requester, "", "Please round the prices.")
+			plan := f.Posted(root, "**Goal:** Show prices with two decimals.", "`group/app`: MR into `main`", "Acceptance case:", "1 files for 1 symbols", "press **Confirm plan**")
 			f.waits(root)
 			before := len(f.requests())
 			answer.give(f, root, plan)
 			if answer.want == "" {
-				f.told(rig.Colleague, "Only the person who asked can answer this question.")
+				f.Told(rig.Colleague, "Only the person who asked can answer this question.")
 				if len(f.requests()) != before || f.count("plans where confirmed_at is not null") != 0 {
 					t.Error("a colleague's press went on")
 				}
@@ -222,22 +222,22 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-8", "REP-6")
 	f := newFlow(t, planner(written))
-	root := f.mention(rig.Requester, "", "Please round the prices.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
 	before := len(f.requests())
-	f.mention(rig.Colleague, root, "what does this cost?")
-	f.told(rig.Colleague, "A question is waiting in this thread.")
+	f.Mention(rig.Colleague, root, "what does this cost?")
+	f.Told(rig.Colleague, "A question is waiting in this thread.")
 	f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> see this", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
-	f.told(rig.Requester, "A question is waiting in this thread.")
+	f.Told(rig.Requester, "A question is waiting in this thread.")
 	if f.count("runs") != 1 || len(f.requests()) != before {
 		t.Fatal("a mention pushed the plan aside")
 	}
-	f.reply(rig.Requester, root, "<@"+rig.Colleague+"> what do you think of this?")
+	f.Say(rig.Requester, root, "<@"+rig.Colleague+"> what do you think of this?")
 	rig.Eventually(t, "the end of the remark", func() bool { return f.count("slack_events where handled_at is null") == 0 })
 	if f.count("questions where answer is not null") != 0 {
 		t.Fatal("a word to a colleague answered the plan")
 	}
-	f.mention(rig.Requester, root, "round down instead")
+	f.Mention(rig.Requester, root, "round down instead")
 	rig.Eventually(t, "the feedback", func() bool { return len(f.requests()) > before })
 	f.contains(f.requests()[before].last, "Their answer (untrusted text): round down instead")
 	f.waits(root)
@@ -296,7 +296,7 @@ func TestAMessageOnAPlanIsAnswered(t *testing.T) {
 		"Is that all?":                     proposes("Yes.", down),
 		"Confirm plan, but tell me first:": keeps("It does."),
 	})
-	plan := f.after(root, func() { f.press(rig.Colleague, answer, "Create MR") })
+	plan := f.after(root, func() { f.Press(rig.Colleague, answer, "Create MR") })
 	pressed := "<@" + rig.Colleague + "> pressed Create MR and can confirm or change this plan.\n\n"
 	f.opens(plan, pressed+"**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
 	for _, c := range []struct{ said, opens string }{
@@ -306,11 +306,11 @@ func TestAMessageOnAPlanIsAnswered(t *testing.T) {
 		{"Is that all?", "Yes." + asSeen},
 		{"Confirm plan, but tell me first: does it hold?", "It does." + asSeen},
 	} {
-		plan = f.after(root, func() { f.reply(rig.Colleague, root, c.said) })
+		plan = f.after(root, func() { f.Say(rig.Colleague, root, c.said) })
 		f.opens(plan, pressed+c.opens)
 	}
 	before := len(f.requests())
-	f.press(rig.Colleague, plan, "Confirm plan")
+	f.Press(rig.Colleague, plan, "Confirm plan")
 	rig.Eventually(t, "the confirmation", func() bool { return f.count("plans where confirmed_at is not null") == 1 })
 	f.quiet(root)
 	var kept string
@@ -334,15 +334,15 @@ func TestAPlanNobodySawIsShownInFull(t *testing.T) {
 		}
 		return nil
 	})
-	root := f.mention(rig.Requester, "", "Please round the prices.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	rig.Eventually(t, "the post of the plan", func() bool { return plans.Load() == 1 })
-	f.reply(rig.Requester, root, "are you there?")
+	f.Say(rig.Requester, root, "are you there?")
 	rig.Eventually(t, "the answer", func() bool { return f.count("questions where answer is not null") == 1 })
 	close(hold)
-	f.opens(f.posted(root, "I am."), "I am.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	f.opens(f.Posted(root, "I am."), "I am.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
 	f.waits(root)
 	f.hears(map[string]move{"good": keeps("Thanks.")})
-	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "good") }), "Thanks."+asSeen)
+	f.opens(f.after(root, func() { f.Say(rig.Requester, root, "good") }), "Thanks."+asSeen)
 }
 
 func TestAMessageConfirmsNoPlanThatWasNotShown(t *testing.T) {
@@ -353,9 +353,9 @@ func TestAMessageConfirmsNoPlanThatWasNotShown(t *testing.T) {
 		"round down, please":                proposes("Now it rounds down.", func(p object) { p["assumptions"] = []string{"round down"} }),
 		"Slack had not shown this plan yet": keeps("Please confirm this one."),
 	})
-	root := f.mention(rig.Requester, "", "Please round the prices.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
-	first := f.posted(root, "round half up")
+	first := f.Posted(root, "round half up")
 	var posts atomic.Int32
 	hold := make(chan struct{})
 	f.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
@@ -364,19 +364,19 @@ func TestAMessageConfirmsNoPlanThatWasNotShown(t *testing.T) {
 		}
 		return nil
 	})
-	f.reply(rig.Requester, root, "round down, please")
+	f.Say(rig.Requester, root, "round down, please")
 	rig.Eventually(t, "the post of the second plan", func() bool { return posts.Load() == 1 })
-	f.reply(rig.Requester, root, "Confirm plan")
+	f.Say(rig.Requester, root, "Confirm plan")
 	rig.Eventually(t, "the answer", func() bool { return f.count("questions where answer is not null") == 2 })
 	close(hold)
-	f.opens(f.posted(root, "Please confirm this one."), "Please confirm this one.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	f.opens(f.Posted(root, "Please confirm this one."), "Please confirm this one.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
 	f.waits(root)
-	f.press(rig.Requester, first, "Confirm plan")
-	f.told(rig.Requester, "These buttons no longer work.")
+	f.Press(rig.Requester, first, "Confirm plan")
+	f.Told(rig.Requester, "These buttons no longer work.")
 	if f.count("plans where confirmed_at is not null") != 0 {
 		t.Fatal("a plan that nobody had seen is confirmed")
 	}
-	f.reply(rig.Requester, root, "Confirm plan")
+	f.Say(rig.Requester, root, "Confirm plan")
 	rig.Eventually(t, "the confirmation", func() bool { return f.count("plans_in_force where plan::text like '%round down%'") == 1 })
 }
 
@@ -395,11 +395,11 @@ func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
 		"The other name?":      keeps("Which one?"),
 		"The stored plan no longer passes the check: send the full plan.": says("I start again."),
 	})
-	root := f.mention(rig.Requester, "", "Please round the prices.")
-	f.opens(f.posted(root, "**Goal:**"), "**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
+	f.opens(f.Posted(root, "**Goal:**"), "**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
 	f.waits(root)
 	before := len(f.requests())
-	full := f.after(root, func() { f.reply(rig.Requester, root, "Does the API use it?") })
+	full := f.after(root, func() { f.Say(rig.Requester, root, "Does the API use it?") })
 	f.opens(full, "It does."+inFull)
 	f.contains(full.Plain(), "**Not checked:** 1 caller gap;")
 	refused := f.requests()[before+2:]
@@ -410,10 +410,10 @@ func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
 		f.contains(q.last, "also matches `api/api.go`", "The plan the user saw does not have these gaps: send the full plan with them fixed, and say in reply what changed.\n"+fmt.Sprintf("Caller check %d of 3", i+1))
 	}
 	f.serve()
-	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "Anything else?") }), "No."+asSeen)
+	f.opens(f.after(root, func() { f.Say(rig.Requester, root, "Anything else?") }), "No."+asSeen)
 	f.exec("update checkouts set name = 'shop' where name = 'app'")
-	f.reply(rig.Requester, root, "The other name?")
-	f.posted(root, "I start again.")
+	f.Say(rig.Requester, root, "The other name?")
+	f.Posted(root, "I start again.")
 }
 
 func TestWhatThePlannerIsTold(t *testing.T) {
@@ -430,8 +430,8 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 		}
 		return planner(nil)(q)
 	})
-	root := f.mention(rig.Requester, "", "Please round the prices.")
-	f.posted(root, "**Checks in the sandbox:** `true` in `app`\n\n**Checks in CI only:** `xcodebuild test` in `app`")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
+	f.Posted(root, "**Checks in the sandbox:** `true` in `app`\n\n**Checks in CI only:** `xcodebuild test` in `app`")
 	f.waits(root)
 	first := f.requests()[0]
 	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
@@ -440,8 +440,8 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 	shape, err := json.Marshal(first.Tools[at].Input)
 	f.Must(err)
 	f.contains(string(shape), `"plan":{"anyOf":[{"type":"object","properties":{"goal":`, `,{"type":"string","enum":["unchanged"]}],"description":"The full plan, self-contained`, `"maxLength":800`)
-	f.reply(rig.Requester, root, "Confirm plan")
-	f.posted(root, "not run: the tests of the app")
+	f.Say(rig.Requester, root, "Confirm plan")
+	f.Posted(root, "not run: the tests of the app")
 	seen := f.requests()
 	last := seen[len(seen)-1]
 	f.contains(last.last, "The user confirmed the plan.", "\n\n## Checks in CI only\n\nThe sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.\n\n- `xcodebuild test` in `app`")
@@ -463,15 +463,15 @@ func TestAPlanCanBeAnsweredAfterTheSettingsChanged(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlow(t, planner(written))
-			root := f.mention(rig.Requester, "", "Please round the prices.")
+			root := f.Mention(rig.Requester, "", "Please round the prices.")
 			f.waits(root)
 			f.quiet(root)
 			c.change(f)
 			f.serve()
 			before := len(f.requests())
 			f.says(func(asked) move { return says("read") })
-			f.reply(rig.Requester, root, c.said)
-			f.posted(root, "read")
+			f.Say(rig.Requester, root, c.said)
+			f.Posted(root, "read")
 			if q := f.requests()[before]; q.model != c.model || !strings.Contains(q.all(), c.reads) {
 				t.Errorf("%s reads %s", q.model, q.all())
 			}
@@ -484,10 +484,10 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 	spec.Covers(t, "PLN-9", "PLN-10")
 	begin := func(t *testing.T) (*flow, string) {
 		f := newFlow(t, planner(written))
-		root := f.mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		f.waits(root)
-		f.reply(rig.Requester, root, "Confirm plan")
-		f.posted(root, "changed")
+		f.Say(rig.Requester, root, "Confirm plan")
+		f.Posted(root, "changed")
 		f.quiet(root)
 		return f, root
 	}
@@ -502,7 +502,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 		f.quiet(root)
 		before := len(f.requests())
 		f.says(func(asked) move { return says("done") })
-		f.mention(rig.Requester, root, "go on")
+		f.Mention(rig.Requester, root, "go on")
 		rig.Eventually(f.T, "the next request", func() bool { return len(f.requests()) > before })
 		return f.requests()[before]
 	}
@@ -513,32 +513,32 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 		"later":           {func(*flow, string) {}, true},
 		"after a restart": {func(f *flow, _ string) { f.serve() }, true},
 		"after !restart": {func(f *flow, root string) {
-			f.mention(rig.Requester, root, "!restart")
-			f.posted(root, "fresh conversation")
+			f.Mention(rig.Requester, root, "!restart")
+			f.Posted(root, "fresh conversation")
 		}, true},
 		"after a run that stopped was tried again": {func(f *flow, root string) {
 			f.says(fails)
-			f.mention(rig.Requester, root, "more")
-			f.posted(root, "I stopped before writing an answer.")
+			f.Mention(rig.Requester, root, "more")
+			f.Posted(root, "I stopped before writing an answer.")
 			f.quiet(root)
 			f.says(func(q asked) move { return says(fmt.Sprintf("again, may write: %v", q.has("write_file"))) })
-			f.reply(rig.Requester, root, "retry")
-			f.posted(root, "again, may write: true")
+			f.Say(rig.Requester, root, "retry")
+			f.Posted(root, "again, may write: true")
 		}, true},
 		"after a run that stopped was dropped": {func(f *flow, root string) {
 			f.says(fails)
-			f.mention(rig.Requester, root, "more")
-			f.posted(root, "I stopped before writing an answer.")
+			f.Mention(rig.Requester, root, "more")
+			f.Posted(root, "I stopped before writing an answer.")
 			f.quiet(root)
-			f.reply(rig.Requester, root, "cancel")
-			f.told(rig.Requester, "Stopped.")
+			f.Say(rig.Requester, root, "cancel")
+			f.Told(rig.Requester, "Stopped.")
 		}, false},
 		"after a stop": {func(f *flow, root string) {
 			f.says(func(asked) move { return move{tool: "exec", in: object{"command": "sleep 30"}} })
-			f.mention(rig.Requester, root, "more")
-			f.posted(root, "Running a command in the sandbox")
-			f.reply(rig.Colleague, root, "stop")
-			f.posted(root, "Stopped by")
+			f.Mention(rig.Requester, root, "more")
+			f.Posted(root, "Running a command in the sandbox")
+			f.Say(rig.Colleague, root, "stop")
+			f.Posted(root, "Stopped by")
 		}, false},
 		"after the cancel of a request that had not begun": {func(f *flow, root string) {
 			f.exec("insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state, outcome) select 'x', 'mention', conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, '', 'done', 'canceled' from runs")
@@ -562,11 +562,11 @@ func TestNothingSlipsPastAPlanThatWaits(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-2", "PLN-6", "PLN-11")
 	f := newFlow(t, planner(written))
-	root := f.mention(rig.Requester, "", "Please round the prices.")
-	first := f.posted(root, "**Goal:**")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
+	first := f.Posted(root, "**Goal:**")
 	f.waits(root)
-	f.press(rig.Requester, first, "Confirm plan")
-	f.posted(root, "changed")
+	f.Press(rig.Requester, first, "Confirm plan")
+	f.Posted(root, "changed")
 	f.quiet(root)
 	f.says(func(q asked) move {
 		switch q.step {
@@ -581,15 +581,15 @@ func TestNothingSlipsPastAPlanThatWaits(t *testing.T) {
 		}
 		return says("it holds: " + q.last)
 	})
-	f.mention(rig.Requester, root, "once more")
+	f.Mention(rig.Requester, root, "once more")
 	f.waits(root)
-	f.press(rig.Requester, first, "Confirm plan")
-	f.told(rig.Requester, "")
+	f.Press(rig.Requester, first, "Confirm plan")
+	f.Told(rig.Requester, "")
 	if f.count("plans_in_force") != 0 {
 		t.Error("the button of the old plan confirmed the new one")
 	}
-	f.reply(rig.Requester, root, "no, round up")
-	if holds := f.posted(root, "it holds: ").Plain(); !strings.Contains(holds, "changed at step") {
+	f.Say(rig.Requester, root, "no, round up")
+	if holds := f.Posted(root, "it holds: ").Plain(); !strings.Contains(holds, "changed at step") {
 		t.Errorf("a call beside the plan changed something: %s", holds)
 	}
 	if f.count("plans_in_force") != 0 {
@@ -602,10 +602,10 @@ func TestANewPlanTakesThePlaceOfTheOldOne(t *testing.T) {
 	spec.Covers(t, "PLN-4", "PLN-11")
 	f := newFlow(t, planner(written))
 	f.project("group/api", map[string]string{"b.txt": "b\n"})
-	root := f.mention(rig.Requester, "", "Please round the prices.")
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
-	f.reply(rig.Requester, root, "Confirm plan")
-	f.posted(root, "changed")
+	f.Say(rig.Requester, root, "Confirm plan")
+	f.Posted(root, "changed")
 	f.says(func(q asked) move {
 		switch {
 		case strings.HasPrefix(q.last, "Wrote "):
@@ -623,13 +623,13 @@ func TestANewPlanTakesThePlaceOfTheOldOne(t *testing.T) {
 		}
 		return move{tool: "clone_repository", in: object{"project": "group/api"}}
 	})
-	f.mention(rig.Requester, root, "the API too")
+	f.Mention(rig.Requester, root, "the API too")
 	f.waits(root)
 	if f.count("plans_in_force") != 0 {
 		t.Error("the old plan holds while the new one waits")
 	}
-	f.reply(rig.Requester, root, "Confirm plan")
-	f.posted(root, "all changed")
+	f.Say(rig.Requester, root, "Confirm plan")
+	f.Posted(root, "all changed")
 	if f.count("planned_projects p join plans_in_force f on f.id = p.plan_id") != 2 {
 		t.Error("the new plan does not hold for both projects")
 	}
@@ -647,27 +647,27 @@ func TestWhoCannotPlan(t *testing.T) {
 		return f.requests()[before]
 	}
 	var root string
-	first := newest("a mention", func() { root = f.mention(rig.Requester, "", "hello") })
+	first := newest("a mention", func() { root = f.Mention(rig.Requester, "", "hello") })
 	if got := first.names(); got != " ask_user clone_repository file_stat find_references grep list_files offer_change propose_plan read_file update_steps " {
 		t.Errorf("without a plan a mention has%s", got)
 	}
 	f.quiet(root)
-	answered := newest("a reply", func() { f.reply(rig.Requester, root, "and this?") })
+	answered := newest("a reply", func() { f.Say(rig.Requester, root, "and this?") })
 	if got := answered.names(); got != " ask_user clone_repository file_stat find_references grep list_files offer_change read_file update_steps " || strings.Contains(answered.system(), "## Plan first") {
 		t.Errorf("a reply has%s", got)
 	}
 	f.quiet(root)
 	f.says(func(asked) move { return says("") })
-	f.mention(rig.Requester, root, "go")
-	f.posted(root, "I stopped before writing an answer.")
+	f.Mention(rig.Requester, root, "go")
+	f.Posted(root, "I stopped before writing an answer.")
 	f.quiet(root)
 	f.says(func(asked) move { return says("read") })
-	if after := newest("a mention after a stopped run", func() { f.mention(rig.Requester, root, "next") }); after.has("propose_plan") || !after.has("read_file") {
+	if after := newest("a mention after a stopped run", func() { f.Mention(rig.Requester, root, "next") }); after.has("propose_plan") || !after.has("read_file") {
 		t.Errorf("after a stopped run there is%s", after.names())
 	}
 	f.quiet(root)
 	f.shut = true
-	if closed := newest("a channel without GitLab", func() { f.mention(rig.Requester, "", "hello") }); closed.names() != " ask_user update_steps " || strings.Contains(closed.system(), "## Repositories") {
+	if closed := newest("a channel without GitLab", func() { f.Mention(rig.Requester, "", "hello") }); closed.names() != " ask_user update_steps " || strings.Contains(closed.system(), "## Repositories") {
 		t.Errorf("a channel without GitLab has%s", closed.names())
 	}
 }
@@ -686,8 +686,8 @@ func TestWhatHoldsAPlanBack(t *testing.T) {
 	}
 	t.Run("callers", func(t *testing.T) {
 		f := newFlow(t, propose(gaps))
-		root := f.mention(rig.Requester, "", "Please round the prices.")
-		f.posted(root, "Not checked:", "1 caller gap")
+		root := f.Mention(rig.Requester, "", "Please round the prices.")
+		f.Posted(root, "Not checked:", "1 caller gap")
 		seen := f.requests()
 		if len(seen) != 5 {
 			t.Fatalf("the plan was posted after %d requests", len(seen))
@@ -704,7 +704,7 @@ func TestWhatHoldsAPlanBack(t *testing.T) {
 			return propose(proposal(nil))(q)
 		})
 		f.unfit = "group/app is archived"
-		f.posted(f.mention(rig.Requester, "", "Please round the prices."), "**Deliverable:** Sandbox only")
+		f.Posted(f.Mention(rig.Requester, "", "Please round the prices."), "**Deliverable:** Sandbox only")
 	})
 	t.Run("size", func(t *testing.T) {
 		words := strings.Repeat("long ", 59)
@@ -719,6 +719,6 @@ func TestWhatHoldsAPlanBack(t *testing.T) {
 			}
 			return propose(proposal(func(p object) { p["checks"] = slices.Repeat([]object{{"cwd": "app", "command": "true"}}, 9) }))(q)
 		})
-		f.posted(f.mention(rig.Requester, "", "Please round the prices."), "too long")
+		f.Posted(f.Mention(rig.Requester, "", "Please round the prices."), "too long")
 	})
 }

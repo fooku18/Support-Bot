@@ -287,8 +287,8 @@ func TestAnErrorSaysNothingInternal(t *testing.T) {
 	}
 	has(t, "the page", p.text(), "Something went wrong on the server. Its log says what.")
 	lacks(t, "the page", p.text(), "relation", "SQLSTATE", "select")
-	has(t, "the log", s.log.String(), `relation \"audit\" does not exist`, "path=/audit ")
-	lacks(t, "the log", s.log.String(), "synthetic-code")
+	has(t, "the log", s.Logged(), `relation \"audit\" does not exist`, "path=/audit ")
+	lacks(t, "the log", s.Logged(), "synthetic-code")
 	if p := b.open("/nothing"); p.Status != http.StatusNotFound || !strings.Contains(p.text(), "There is nothing at this address.") {
 		t.Errorf("an unknown page: %d %s", p.Status, p.text())
 	}

@@ -301,7 +301,8 @@ text for the model about an outcome nobody knows sets `Spec.Unsure`.
 nobody waits for), the buttons it puts below an answer (`Buttons`) and what a notice
 says about what the run did before it ended without an answer (`Aside`). Each field is
 optional. `run.Config.Parts` holds them in the order in which their tools, prompts and
-buttons appear.
+buttons appear. `internal/assembly` joins the engine, the bot, coding and what follows a
+merge request; the program and the tests (`house.Open`) both start them through it.
 
 ## Crashes, starts and copies
 

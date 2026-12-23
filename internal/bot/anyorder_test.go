@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"net/url"
 	"strings"
@@ -21,24 +20,6 @@ import (
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
-
-type problems struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-func (p *problems) Write(line []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.lines = append(p.lines, string(line))
-	return len(line), nil
-}
-
-func (p *problems) all() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return strings.Join(p.lines, "")
-}
 
 func TestAnyOrderOfMessagesAndClicks(t *testing.T) {
 	t.Parallel()
@@ -60,7 +41,7 @@ func (b *bench) voteAndPress(who, root string, roll func(int) int) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	soon(func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+	soon(func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })
 	own := b.Own(root)
 	if len(own) == 0 || len(own[len(own)-1].Buttons()) < 2 {
 		return
@@ -100,8 +81,6 @@ func anyOrder(t *testing.T, seed uint64) {
 		return tool.Result{Text: "changed"}, nil
 	})
 	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: []tool.Tool{lookup(), change}, add: func(*bot.Bot) {}}
-	bad := &problems{}
-	b.Log = slog.New(slog.NewTextHandler(bad, &slog.HandlerOptions{Level: slog.LevelError}))
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		reply := fakemodel.Text("final")
 		switch roll(8) {
@@ -131,7 +110,7 @@ func anyOrder(t *testing.T, seed uint64) {
 	})
 	b.start(run.Standard)
 	people := []string{rig.Requester, rig.Colleague}
-	root := b.mention(people[0], "", "begin")
+	root := b.Mention(people[0], "", "begin")
 	typed := []string{root}
 	var story []string
 	t.Cleanup(func() {
@@ -140,7 +119,7 @@ func anyOrder(t *testing.T, seed uint64) {
 		}
 		var runs string
 		b.DB.QueryRow(context.Background(), "select string_agg(concat_ws(' ', kind, event_key, user_id, state, outcome), E'\\n' order by created_at) from runs").Scan(&runs)
-		t.Logf("what happened\n%s\nthe runs\n%s\nerrors\n%s", strings.Join(story, "\n"), runs, bad.all())
+		t.Logf("what happened\n%s\nthe runs\n%s\nerrors\n%s", strings.Join(story, "\n"), runs, b.Errors())
 	})
 	for range 40 {
 		who := people[roll(2)]
@@ -149,9 +128,9 @@ func anyOrder(t *testing.T, seed uint64) {
 		story = append(story, fmt.Sprint(who, " ", what, " ", text))
 		switch what {
 		case 0, 1, 2:
-			typed = append(typed, b.mention(who, root, text))
+			typed = append(typed, b.Mention(who, root, text))
 		case 3, 4, 5:
-			typed = append(typed, b.say(who, root, text))
+			typed = append(typed, b.Say(who, root, text))
 		case 6:
 			typed = append(typed, b.Slack.Send(fakeslack.Draft{User: who, Channel: rig.Channel, Thread: root, Text: "see", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}}))
 		case 7:
@@ -192,9 +171,9 @@ func anyOrder(t *testing.T, seed uint64) {
 		}
 		return fakemodel.Tool("ask_user", map[string]any{"question": question, "options": []map[string]string{{"label": "one"}, {"label": "two"}}})
 	})
-	last := b.mention(people[0], root, "go")
+	last := b.Mention(people[0], root, "go")
 	b.until(last, "waiting")
-	b.say(people[0], root, "one")
+	b.Say(people[0], root, "one")
 	b.until(last, "done")
 	answers := map[string]int{}
 	for _, m := range b.Own(root) {
@@ -229,7 +208,7 @@ func anyOrder(t *testing.T, seed uint64) {
 			t.Errorf("%s was written %d times", call, n)
 		}
 	}
-	if text := bad.all(); text != "" {
+	if text := b.Errors(); text != "" {
 		t.Errorf("errors: %s", text)
 	}
 }

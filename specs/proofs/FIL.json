@@ -13,9 +13,9 @@
   },
   "FIL-3": {
     "break": "the page reader is not used",
-    "file": "internal/app/context.go",
-    "old": "out.Watch = reader.Video",
-    "new": "_ = reader.Video"
+    "file": "internal/app/reader.go",
+    "old": "return reader.Video",
+    "new": "return nil"
   },
   "FIL-4": {
     "break": "the bytes of a file are not stored",

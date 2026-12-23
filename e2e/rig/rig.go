@@ -72,6 +72,7 @@ type Rig struct {
 	Guard     *access.Guard
 	Clock     *Clock
 	Log       *slog.Logger
+	journal   Journal
 }
 
 func New(t testing.TB) *Rig {
@@ -89,9 +90,9 @@ func New(t testing.TB) *Rig {
 	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{HTTP: slack.Client(t), Base: slacktransport.DefaultBase}}
 	r.Settings = settings.New(r.DB, box)
 	r.Settings.Now = r.Clock.Now
-	var out io.Writer = io.Discard
+	out := io.Writer(&r.journal)
 	if testing.Verbose() {
-		out = os.Stderr
+		out = io.MultiWriter(out, os.Stderr)
 	}
 	r.Log = slog.New(slog.NewTextHandler(out, nil))
 	r.Guard = access.NewGuard(r.Settings, effect.New(r.DB, r.Clock.Now), r.Transport, r.Log, r.Clock.Now)

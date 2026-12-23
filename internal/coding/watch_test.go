@@ -27,7 +27,7 @@ func newRead(t *testing.T) *followed {
 func (w *followed) command(user, text, answer string) {
 	w.T.Helper()
 	before, posts := len(w.requests()), len(w.Own(w.root))
-	w.mention(user, w.root, text)
+	w.Mention(user, w.root, text)
 	rig.Eventually(w.T, "an answer to "+text, func() bool { return len(w.Own(w.root)) > posts })
 	w.quiet(w.root)
 	w.contains(bare(w.Own(w.root)[posts]), answer)
@@ -66,14 +66,14 @@ func TestSwitchingTheCommentsOnAndOff(t *testing.T) {
 		}
 		return says("got " + q.last)
 	})
-	w.mention(rig.Requester, w.root, "one more thing")
-	w.posted(w.root, "Which currency?")
+	w.Mention(rig.Requester, w.root, "one more thing")
+	w.Posted(w.root, "Which currency?")
 	w.waits(w.root)
 	w.command(rig.Requester, "watch !1", watchesNow)
 	w.waits(w.root)
 	w.command(rig.Requester, "stop watching", "no longer come to this thread: group/app!1.")
-	w.reply(rig.Requester, w.root, "euro")
-	w.posted(w.root, "got ", "euro")
+	w.Say(rig.Requester, w.root, "euro")
+	w.Posted(w.root, "got ", "euro")
 }
 
 func TestCommentsComeTogether(t *testing.T) {

@@ -88,7 +88,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 		"Scheduled follow-up: the requester <@" + rig.Requester + "> asked on " + utc(planned) + " for this at " + utc(due) + ". Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\nSTUB_REPLY the deploy is done",
 		"The deploy began at noon.",
 	}
-	if !house.Has(text, want...) {
+	if !rig.Has(text, want...) {
 		t.Errorf("the run does not know what it is about: %s", text)
 	}
 	if n := strings.Count(text, "The deploy began at noon."); n != 1 {
@@ -102,8 +102,8 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	if shown := h.Shown(); !slices.Equal(shown, []string{run.Mention}) {
 		t.Errorf("progress was shown for %v", shown)
 	}
-	if labels(post) != "Helpful, Not helpful" {
-		t.Errorf("it has the buttons %s", labels(post))
+	if rig.Labels(post.Buttons()) != "Helpful, Not helpful" {
+		t.Errorf("it has the buttons %s", rig.Labels(post.Buttons()))
 	}
 	h.Mention(rig.Requester, root, "STUB_REPLY after it")
 	h.Posted(root, "after it")
@@ -121,7 +121,7 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 	h.Clock.Advance(time.Hour + time.Second)
 	h.Due()
 	post := h.Posted(root, "My answer hit the model’s output limit")
-	if labels(post) != "Helpful, Not helpful" || strings.Contains(post.Plain(), "Try again") {
+	if rig.Labels(post.Buttons()) != "Helpful, Not helpful" || strings.Contains(post.Plain(), "Try again") {
 		t.Errorf("it can be tried again: %s", post.Plain())
 	}
 	h.Idle()

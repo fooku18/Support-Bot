@@ -204,7 +204,7 @@ func TestAReviewBecomesComments(t *testing.T) {
 		t.Errorf("places %q, want %q", places, want)
 	}
 	body := d.comments(7)[4]["body"].(string)
-	if len(d.gitlab.Notified()) != 0 || len(d.gitlab.Commands()) != 0 || strings.Contains(body, secret) || !house.Has(body, "team, see", "/approve", "[redacted]") {
+	if len(d.gitlab.Notified()) != 0 || len(d.gitlab.Commands()) != 0 || strings.Contains(body, secret) || !rig.Has(body, "team, see", "/approve", "[redacted]") {
 		t.Errorf("notified %v, commands %v, body %q", d.gitlab.Notified(), d.gitlab.Commands(), body)
 	}
 	for _, path := range d.writes() {
@@ -426,7 +426,7 @@ func TestAnEndedReviewNamesItsMergeRequests(t *testing.T) {
 	root := d.Mention(rig.Requester, "", "Review all.")
 	d.start(root)
 	notice := d.Posted(root, "Comments may already be on").Plain()
-	if !house.Has(notice, "group/project!11", "group/project!15", " and 1 more.") || strings.Contains(notice, "!16") || strings.Contains(notice, "!17") {
+	if !rig.Has(notice, "group/project!11", "group/project!15", " and 1 more.") || strings.Contains(notice, "!16") || strings.Contains(notice, "!17") {
 		t.Errorf("notice: %s", notice)
 	}
 	d.Model.SetScript(nil)

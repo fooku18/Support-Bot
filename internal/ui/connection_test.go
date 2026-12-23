@@ -132,7 +132,7 @@ func TestAConnectionIsCheckedAtOnce(t *testing.T) {
 	lacks(t, "without an answer the page", p.text(), "synthetic internals")
 	p = b.submit(p, "Save and check", "field_host", "other.example.com")
 	has(t, "a changed connection without an answer", p.text(), "Not checked yet", "Not checked since its last change.")
-	has(t, "the log", s.log.String(), "synthetic internals")
+	has(t, "the log", s.Logged(), "synthetic internals")
 }
 
 func TestTheListOfConnections(t *testing.T) {

@@ -50,7 +50,7 @@ not change it; port from it or drop it.
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
-| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process; `e2e/parity` holds conversations with a record of what both versions make of them |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process: Slack, database, settings and the helpers to write, press and read, and `e2e/house` puts the running bot into it; `e2e/parity` holds conversations with a record of what both versions make of them |
 
 # How to
 

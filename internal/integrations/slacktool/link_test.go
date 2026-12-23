@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"regexp"
 	"strings"
@@ -24,18 +23,16 @@ const elsewhere = "C0E2EC0002"
 type bench struct {
 	*rig.Desk
 	searches *slacktool.Actions
-	log      *bytes.Buffer
 }
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	r, log := rig.New(t), &bytes.Buffer{}
-	r.Log = slog.New(slog.NewTextHandler(log, nil))
+	r := rig.New(t)
 	searches := slacktool.NewActions(r.Clock.Now)
 	r.Slack.AddChannel(fakeslack.Channel{ID: elsewhere, Name: "incidents", Members: []string{fakeslack.BotUser, rig.Requester, rig.Colleague}})
 	return &bench{r.Use(slacktool.Integration(slacktool.Slack{
 		Guard: r.Guard, Settings: r.Settings, People: slackapi.NewPeople(r.Clock.Now), Actions: searches, Log: r.Log, Now: r.Clock.Now,
-	}), nil, nil), searches, log}
+	}), nil, nil), searches}
 }
 
 func (b *bench) open(link string) (text string, refused bool) {

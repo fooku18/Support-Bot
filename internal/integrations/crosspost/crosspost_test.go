@@ -58,17 +58,6 @@ func there(h *house.House, channel string) []fakeslack.Message {
 	return slices.DeleteFunc(h.Slack.Channel(channel), func(m fakeslack.Message) bool { return !m.FromApp() })
 }
 
-func press(h *house.House, user string, m fakeslack.Message, label string) {
-	h.T.Helper()
-	for _, b := range m.Buttons() {
-		if b.Text == label {
-			h.Slack.Click(user, rig.Channel, m.TS, b)
-			return
-		}
-	}
-	h.T.Fatalf("no button %s: %s", label, m.Plain())
-}
-
 func carded(h *house.House, text string) (root string, card fakeslack.Message) {
 	h.T.Helper()
 	root = h.Mention(rig.Requester, "", "Tell <#"+incidents+"|incidents>.\n"+share(incidents, text))
@@ -88,7 +77,7 @@ func TestASummaryGoesToAnotherChannel(t *testing.T) {
 		"<@U0E2EP0002|@colleague>, <@U0E2EP0003>, <!subteam^S0E2EG0001|@ops><!subteam^S0E2EG0001> and <@U0E2EP0001|<@U0E2EP0002>>: @herenow <!here><!channel|x><!group><! everyone\\|x><! subteam^S0E2EG0001>, @@here, a@here.example, key xoxb-" + "0123456789-SYNTHETIC0"
 	const want = start + "colleague, U0E2EP0003, ops and U0E2EP0002: @herenow , here, a@here.example, key [redacted]"
 	root, card := carded(h, written)
-	if !house.Has(card.Plain(), "````\n"+want+"\n\n"+attribution(root)+"\n````", "Everyone who can see that public channel can read it.", "Requested by <@"+rig.Requester+">. Source thread: "+fakeslack.Permalink(rig.Channel, root, "")) {
+	if !rig.Has(card.Plain(), "````\n"+want+"\n\n"+attribution(root)+"\n````", "Everyone who can see that public channel can read it.", "Requested by <@"+rig.Requester+">. Source thread: "+fakeslack.Permalink(rig.Channel, root, "")) {
 		t.Fatalf("the card:\n%s\nwant:\n%s", card.Plain(), want)
 	}
 	if b := card.Buttons(); len(b) != 2 || b[0].Text != "Post" || b[1].Text != "Cancel" {
@@ -97,7 +86,7 @@ func TestASummaryGoesToAnotherChannel(t *testing.T) {
 	if n := len(there(h, incidents)); n != 0 {
 		t.Fatal("it is posted before Post")
 	}
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Posted(root, `{"posted":true,"channel":"<#`+incidents+`>","link":"`)
 	h.Idle()
 	all := there(h, incidents)
@@ -132,21 +121,21 @@ func TestOnlyTheRequestersPostPosts(t *testing.T) {
 	spec.Covers(t, "XPO-4", "XPO-16", "REP-6")
 	h := newHouse(t)
 	root, card := carded(h, "News.")
-	press(h, rig.Colleague, card, "Post")
+	h.Press(rig.Colleague, card, "Post")
 	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
 	h.Say(rig.Requester, root, "<@"+rig.Colleague+"> is this fine?")
 	h.Say(rig.Requester, root, "Post")
 	h.Posted(root, "Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post")
 	h.Idle()
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Idle()
 	root, card = carded(h, "News.")
-	press(h, rig.Requester, card, "Cancel")
+	h.Press(rig.Requester, card, "Cancel")
 	h.Posted(root, "Nothing was posted: only the requester's Post button posts it.")
 	root, old := carded(h, "News.")
 	h.Mention(rig.Requester, root, "Something else, tell <#"+incidents+">.\n"+share(incidents, "Other news."))
 	h.Posted(root, "Other news.")
-	press(h, rig.Requester, old, "Post")
+	h.Press(rig.Requester, old, "Post")
 	h.Idle()
 	if all := there(h, incidents); len(all) != 0 {
 		t.Fatalf("posted: %s", all[0].Plain())
@@ -251,7 +240,7 @@ func TestTheChecksAreRepeatedBeforeThePost(t *testing.T) {
 			root, card := carded(h, "News.")
 			h.Idle()
 			c.change(h)
-			press(h, rig.Requester, card, "Post")
+			h.Press(rig.Requester, card, "Post")
 			h.Idle()
 			if n := h.Count("select count(*) from tool_results where result->>'text' like 'Nothing was posted. ' || $1 || '%'", c.want); n != 1 {
 				t.Errorf("%d refusals with %q in the thread %s", n, c.want, root)
@@ -272,7 +261,7 @@ func TestASourceThatIsSharedWhileTheCardIsOpen(t *testing.T) {
 	root, card := carded(h, "News.")
 	h.Idle()
 	h.Slack.SetShared(rig.Channel, true)
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Idle()
 	if n := len(there(h, incidents)); n != 0 {
 		t.Errorf("%d posts in the destination", n)
@@ -294,7 +283,7 @@ func TestAPostNobodyConfirms(t *testing.T) {
 		}
 		return nil
 	})
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Posted(root, unsure)
 	h.Idle()
 	if n := len(there(h, incidents)); n != 1 || !strings.Contains(h.Logged(), "msg=cross-post outcome=uncertain ") {
@@ -307,7 +296,7 @@ func TestAPostNobodyConfirms(t *testing.T) {
 	_, err := h.DB.Exec(context.Background(), "insert into effects (key, state) select 'tool:' || run_id || ':' || call_id, 'started' from questions where answer is null")
 	h.Must(err)
 	h.Start()
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Posted(root, unsure)
 	h.Idle()
 	if n := len(there(h, incidents)); n != 1 {
@@ -323,7 +312,7 @@ func TestSlackRefusesThePost(t *testing.T) {
 	try := func(want string) {
 		t.Helper()
 		root, card := carded(h, "News.")
-		press(h, rig.Requester, card, "Post")
+		h.Press(rig.Requester, card, "Post")
 		h.Posted(root, want)
 		h.Idle()
 	}
@@ -352,7 +341,7 @@ func TestSlackRefusesThePost(t *testing.T) {
 	}
 	fault(fakeslack.Fault{Hold: make(chan struct{})}, "chat.getPermalink")
 	root, card := carded(h, "News.")
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Posted(root, `{"posted":true,"channel":"<#`+incidents+`>","tell":"Tell the requester it was posted in <#`+incidents+`>."}`)
 	if n := len(there(h, incidents)); n != 2 {
 		t.Errorf("%d posts", n)
@@ -365,13 +354,6 @@ func offered(h *house.House, words string) (root string, question fakeslack.Mess
 	return root, h.Posted(root, "Which channel shall this go to?")
 }
 
-func labels(m fakeslack.Message) (out []string) {
-	for _, b := range m.Buttons() {
-		out = append(out, b.Text)
-	}
-	return out
-}
-
 func searches(h *house.House) []fakeslack.Call { return h.Slack.Calls("assistant.search.context") }
 
 func TestAChannelNamedInWords(t *testing.T) {
@@ -382,16 +364,16 @@ func TestAChannelNamedInWords(t *testing.T) {
 	h.Slack.AddChannel(fakeslack.Channel{ID: updates, Name: "incident-updates"})
 	h.Slack.AddChannel(fakeslack.Channel{ID: more, Name: "incident-updates-eu"})
 	root, question := offered(h, " #incident  updates ")
-	if !house.Has(question.Plain(), "<#"+updates+">, <#"+more+">", "Nothing is posted yet") || !slices.Equal(labels(question), []string{"#incident-updates", "#incident-updates-eu"}) {
-		t.Fatalf("asked: %s, buttons %q", question.Plain(), labels(question))
+	if !rig.Has(question.Plain(), "<#"+updates+">, <#"+more+">", "Nothing is posted yet") || rig.Labels(question.Buttons()) != "#incident-updates, #incident-updates-eu" {
+		t.Fatalf("asked: %s, buttons %q", question.Plain(), rig.Labels(question.Buttons()))
 	}
 	if sent := searches(h); len(sent) != 1 || sent[0].Params.Get("query") != "incident updates" {
 		t.Errorf("searched: %v", sent)
 	}
-	press(h, rig.Requester, question, "#incident-updates-eu")
+	h.Press(rig.Requester, question, "#incident-updates-eu")
 	h.Posted(root, `{"candidates":[{"channel":"<#`+updates+`>","label":"#incident-updates"},{"channel":"<#`+more+`>","label":"#incident-updates-eu"}],"answer":"#incident-updates-eu","tell":"Nothing is posted yet. Call slack_cross_post again with the reference`)
 	root, question = offered(h, "updates-eu")
-	if got := labels(question); !slices.Equal(got, []string{"#incident-updates-eu"}) {
+	if got := rig.Labels(question.Buttons()); got != "#incident-updates-eu" {
 		t.Errorf("one match has the buttons %q", got)
 	}
 	h.Say(rig.Requester, root, "no, <#"+updates+"|incident-updates>")
@@ -406,12 +388,12 @@ func TestAChannelNamedInWords(t *testing.T) {
 		return fakemodel.Tool("slack_cross_post", map[string]string{"channel": channel, "text": "News."})
 	})
 	root = h.Mention(rig.Requester, "", "Tell the others.")
-	press(h, rig.Requester, h.Posted(root, "Which channel shall this go to?"), "#incident-updates-eu")
+	h.Press(rig.Requester, h.Posted(root, "Which channel shall this go to?"), "#incident-updates-eu")
 	card := h.Posted(root, "Post this as a new message in <#"+more+">?")
 	if n := len(there(h, updates)) + len(there(h, more)); n != 0 {
 		t.Errorf("%d posts before Post", n)
 	}
-	press(h, rig.Requester, card, "Post")
+	h.Press(rig.Requester, card, "Post")
 	h.Posted(root, "It is there.")
 	h.Idle()
 	if in, other := len(there(h, more)), len(there(h, updates)); in != 1 || other != 0 {
@@ -460,10 +442,10 @@ func TestWhichChannelsAreOffered(t *testing.T) {
 		"team":     {"#team-0", "#team-1", "#team-2"},
 	} {
 		root, question := offered(h, words)
-		if got := labels(question); !slices.Equal(got, want) {
+		if got := rig.Labels(question.Buttons()); got != strings.Join(want, ", ") {
 			t.Errorf("%s: %q, want %q", words, got, want)
 		}
-		press(h, rig.Requester, question, want[0])
+		h.Press(rig.Requester, question, want[0])
 		h.Posted(root, `"answer":"`+want[0]+`"`)
 	}
 	h.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {

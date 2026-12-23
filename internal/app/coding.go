@@ -12,9 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/box/docker"
@@ -129,14 +126,4 @@ func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service,
 
 func sandboxClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
-}
-
-func createChange(work *coding.Service) bot.Action {
-	return func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
-		conversation, notice, err := work.Create(ctx, tx, c.Subject, c.Value)
-		if err != nil || notice != "" {
-			return bot.Then{Tell: notice}, err
-		}
-		return bot.Then{Wake: []string{conversation}}, nil
-	}
 }

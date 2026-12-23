@@ -182,8 +182,8 @@ func TestTheLogSaysWhyAFileIsLeftOut(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FIL-24")
 	b := newBench(t)
-	var log bytes.Buffer
-	b.composer.Log = slog.New(slog.NewTextHandler(&log, nil))
+	log := &rig.Journal{}
+	b.composer.Log = slog.New(slog.NewTextHandler(log, nil))
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "download" {
 			return &fakeslack.Fault{Error: "gone"}
@@ -194,10 +194,10 @@ func TestTheLogSaysWhyAFileIsLeftOut(t *testing.T) {
 	b.stop()
 	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[0], `mime=audio/mpeg bytes=3 reason="unsupported type"`) || !strings.Contains(lines[1], `mime=application/pdf bytes=5 reason="could not be read"`) {
-		t.Errorf("the log says\n%s", &log)
+		t.Errorf("the log says\n%s", log)
 	}
 	if strings.Contains(log.String(), "someone") {
-		t.Errorf("the log names a file:\n%s", &log)
+		t.Errorf("the log names a file:\n%s", log)
 	}
 }
 

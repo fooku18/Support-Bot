@@ -1,13 +1,11 @@
 package ui
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"html"
 	"io"
-	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 
 	"lumi/e2e/fakehost"
@@ -51,25 +48,7 @@ type site struct {
 	Person   *fakeoidc.Provider
 	Probe    func(context.Context, settings.Connection, settings.Credential) error
 	Server   *fakemcp.Server
-	log      safeText
 	server   *httptest.Server
-}
-
-type safeText struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *safeText) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *safeText) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
 }
 
 var forge = settings.Kind{Name: "forge", Title: "Forge", About: "Reads the forge.", Fields: []settings.Field{
@@ -92,7 +71,7 @@ func open(t *testing.T, change ...func(*Config)) *site {
 	s.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.UI.ServeHTTP(w, r) }))
 	s.server.StartTLS()
 	t.Cleanup(s.server.Close)
-	log := slog.New(slog.NewTextHandler(io.MultiWriter(&s.log), nil))
+	log := s.Log
 	c := Config{
 		Settings: s.Settings, Accounts: s.Accounts, Guard: s.Guard, Models: models, Usage: &usage.Store{DB: s.DB, Log: log}, Slack: s.Transport, People: slackapi.NewPeople(s.Clock.Now), Passwords: true, PublicURL: s.server.URL, Log: log, Now: s.Clock.Now,
 		SlackApp: SlackApp{fakeslack.ClientID, fakeslack.ClientSecret},

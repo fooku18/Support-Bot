@@ -2,23 +2,17 @@ package bot_test
 
 import (
 	"context"
-	"encoding/json"
-	"net/http/httptest"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"lumi/e2e/fakemodel"
-	"lumi/e2e/fakeslack"
+	"lumi/e2e/house"
 	"lumi/e2e/rig"
+	"lumi/internal/assembly"
 	"lumi/internal/bot"
 	"lumi/internal/decide"
-	"lumi/internal/llm"
-	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
-	"lumi/internal/slackapi"
 	"lumi/internal/tool"
 	"lumi/internal/usage"
 )
@@ -48,76 +42,15 @@ func newBench(t *testing.T, tools ...tool.Tool) *bench {
 func (b *bench) start(limits run.Limits) {
 	b.T.Helper()
 	b.model.Watch(b.T)
-	server := httptest.NewTLSServer(b.model.Handler())
-	b.T.Cleanup(server.Close)
-	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"},{"key":"haiku","route":"anthropic","model":"h","label":"Haiku"}]`, "sonnet",
-		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
-	b.Must(err)
+	models := house.Models(b.Rig, b.model, `[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"},{"key":"haiku","route":"anthropic","model":"h","label":"Haiku"}]`)
 	ladder, err := bot.ParseLadder(b.ladder, models)
 	b.Must(err)
-	free := &usage.Prices{HTTP: server.Client(), Gateway: func(string) (string, string) { return "", "" }}
-	models.Record = (&usage.Store{DB: b.DB, Prices: free, Log: b.Log}).Record
-	ctx, cancel := context.WithCancel(context.Background())
-	people := slackapi.NewPeople(b.Clock.Now)
-	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: people, Now: b.Clock.Now, Log: b.Log}
-	engine := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose,
-		Parts: []run.Part{rig.Offering(b.tools), {Buttons: bot.VoteButtons}},
-	})
-	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Models: models, Kinds: kinds,
-		Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
-	b.add(intake)
-	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
-		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
-	})
-	_, err = engine.Recover(ctx)
-	b.Must(err)
-	_, err = intake.Recover(ctx)
-	b.Must(err)
-	b.stop = func() {
-		cancel()
-		intake.Wait()
-		engine.Wait()
-	}
-	b.T.Cleanup(b.stop)
-}
-
-func (b *bench) say(user, thread, text string) string {
-	return b.Slack.Send(fakeslack.Draft{User: user, Channel: rig.Channel, Thread: thread, Text: text})
-}
-
-func (b *bench) mention(user, thread, text string) string {
-	return b.say(user, thread, "<@"+fakeslack.BotUser+"> "+text)
-}
-
-func (b *bench) posted(thread string, want ...string) fakeslack.Message {
-	b.T.Helper()
-	var found fakeslack.Message
-	rig.Eventually(b.T, "a post with "+strings.Join(want, ", "), func() bool {
-		for _, m := range b.Own(thread) {
-			if all(m.Plain(), want) {
-				found = m
-				return true
-			}
-		}
-		return false
-	})
-	return found
-}
-
-func (b *bench) told(user string, want ...string) fakeslack.Ephemeral {
-	b.T.Helper()
-	var found fakeslack.Ephemeral
-	rig.Eventually(b.T, "a private note to "+user+" with "+strings.Join(want, ", "), func() bool {
-		for _, e := range slices.Backward(b.Slack.Ephemerals(user)) {
-			if all(e.Plain(), want) {
-				found = e
-				return true
-			}
-		}
-		return false
-	})
-	return found
+	models.Record = (&usage.Store{DB: b.DB, Prices: &usage.Prices{Gateway: func(string) (string, string) { return "", "" }}, Log: b.Log}).Record
+	b.stop = house.Open(b.Rig, func(context.Context) assembly.Config {
+		return assembly.Config{Limits: limits, Parts: []run.Part{rig.Offering(b.tools)}, Bot: bot.Config{
+			Models: models, Kinds: kinds, Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, PublicURL: "https://lumi.example.com",
+		}}
+	}, func(all *assembly.Assembly) { b.add(all.Bot) })
 }
 
 func (b *bench) requests(count int) []fakemodel.Request {
@@ -129,18 +62,12 @@ func (b *bench) requests(count int) []fakemodel.Request {
 func (b *bench) handled() {
 	b.T.Helper()
 	rig.Eventually(b.T, "the handling of all messages", func() bool {
-		if b.Slack.Unacknowledged() > 0 {
-			return false
-		}
-		var open int
-		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from slack_events where handled_at is null").Scan(&open))
-		return open == 0
+		return b.Slack.Unacknowledged() == 0 && b.Count("select count(*) from slack_events where handled_at is null") == 0
 	})
 }
 
-func (b *bench) state(source string) string {
+func (b *bench) state(source string) (state string) {
 	b.T.Helper()
-	var state string
 	b.Must(b.DB.QueryRow(context.Background(), "select state from runs where source_ts = $1 order by created_at desc limit 1", source).Scan(&state))
 	return state
 }
@@ -148,9 +75,7 @@ func (b *bench) state(source string) string {
 func (b *bench) until(source, state string) {
 	b.T.Helper()
 	rig.Eventually(b.T, "the state "+state, func() bool {
-		var n int
-		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from runs where source_ts = $1 and state = $2", source, state).Scan(&n))
-		return n > 0
+		return b.Count("select count(*) from runs where source_ts = $1 and state = $2", source, state) > 0
 	})
 }
 
@@ -162,13 +87,4 @@ func (b *bench) never(what string, happened func() bool) {
 			b.T.Fatal(what)
 		}
 	}
-}
-
-func all(text string, want []string) bool {
-	for _, w := range want {
-		if !strings.Contains(text, w) {
-			return false
-		}
-	}
-	return true
 }

@@ -75,7 +75,7 @@ type bench struct {
 	free   bool
 	unfit  string
 	board  *progress.Board
-	lines  *said
+	lines  *rig.Journal
 	most   int
 	svc    *coding.Service
 	stop   context.CancelFunc
@@ -96,7 +96,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &said{}, most: 5, left: time.Hour, second: &reader{}}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &rig.Journal{}, most: 5, left: time.Hour, second: &reader{}}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })

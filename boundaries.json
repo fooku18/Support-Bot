@@ -52,6 +52,7 @@
     },
     { "owns": "plans, sandboxes, publication, what becomes of a merge request, reviews", "packages": ["internal/coding/..."] },
     { "owns": "Slack events, commands and messages; the settings pages and the API", "packages": ["internal/bot/...", "internal/ui/..."] },
+    { "owns": "the engine, the bot, coding and what follows a merge request, joined for the program and the tests", "packages": ["internal/assembly"] },
     { "owns": "configuration and wiring; it alone knows every package", "packages": ["internal/app/..."] }
   ],
   "only": {

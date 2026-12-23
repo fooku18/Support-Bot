@@ -72,10 +72,10 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	all := h.Model.Requests()
 	asked := all[len(all)-1]
 	system := asked.SystemText()
-	if !house.Has(system, "<channel_instructions>\nAnswer in verse.\n</channel_instructions>", `this channel's schedule "Alerts & <more>", which a channel member added, is due.`, "<schedule_instructions>\nList the open alerts.\n</schedule_instructions>") {
+	if !rig.Has(system, "<channel_instructions>\nAnswer in verse.\n</channel_instructions>", `this channel's schedule "Alerts & <more>", which a channel member added, is due.`, "<schedule_instructions>\nList the open alerts.\n</schedule_instructions>") {
 		t.Errorf("instructions: %s", system)
 	}
-	if text := asked.AllText(); !house.Has(text, "The schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
+	if text := asked.AllText(); !rig.Has(text, "The schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
 		t.Errorf("request: %s", text)
 	}
 	if !asked.HasTool("stay_silent") || asked.HasTool("ask_user") {
@@ -175,25 +175,6 @@ func manage(input map[string]any) string {
 	return "STUB_TOOL channel_schedules " + string(raw)
 }
 
-func labels(m fakeslack.Message) string {
-	var out []string
-	for _, b := range m.Buttons() {
-		out = append(out, b.Text)
-	}
-	return strings.Join(out, ", ")
-}
-
-func press(h *house.House, user string, m fakeslack.Message, label string) {
-	h.T.Helper()
-	for _, b := range m.Buttons() {
-		if b.Text == label {
-			h.Slack.Click(user, rig.Channel, m.TS, b)
-			return
-		}
-	}
-	h.T.Fatalf("no button %s: %s", label, m.Plain())
-}
-
 func TestASchedulesChangesNeedApply(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SCH-5", "SCH-7", "REP-6", "TOL-11")
@@ -203,7 +184,7 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 
 	root := h.Mention(rig.Requester, "", add)
 	asked := h.Posted(root, question...)
-	press(h, rig.Colleague, asked, "Apply")
+	h.Press(rig.Colleague, asked, "Apply")
 	h.Told(rig.Colleague, "")
 	if len(schedules(h)) != 0 {
 		t.Fatal("somebody else has added it")
@@ -212,13 +193,13 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 	h.Say(rig.Requester, root, "Apply")
 	h.Posted(root, "The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Apply")
 	root = h.Mention(rig.Requester, "", add)
-	press(h, rig.Requester, h.Posted(root, question...), "Cancel")
+	h.Press(rig.Requester, h.Posted(root, question...), "Cancel")
 	h.Posted(root, "The change was not applied")
 	if n := len(schedules(h)); n != 0 {
 		t.Fatalf("%d schedules without Apply", n)
 	}
 	root = h.Mention(rig.Requester, "", add)
-	press(h, rig.Requester, h.Posted(root, question...), "Apply")
+	h.Press(rig.Requester, h.Posted(root, question...), "Apply")
 	h.Posted(root, `"nextRun":"`)
 	one := schedules(h)[0]
 	if one.Creator != rig.Requester || one.Instructions != "List the ```open``` alerts." || one.Cron != "0 9 * * 1-5" || one.Zone != "Europe/Berlin" {
@@ -252,7 +233,7 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 		if c.done() {
 			t.Fatalf("%v happened before Apply", c.input)
 		}
-		press(h, rig.Colleague, asked, "Apply")
+		h.Press(rig.Colleague, asked, "Apply")
 		h.Posted(root, "STUB_TOOL_RESULT")
 		if !c.done() {
 			t.Fatalf("%v: %+v", c.input, schedules(h))
@@ -295,13 +276,13 @@ func TestOnlyWhatTheQuestionShowsIsChanged(t *testing.T) {
 	one := scheduled(h, "Alerts", "List them.", "0 9 * * *")
 	root := h.Mention(rig.Colleague, "", manage(map[string]any{"action": "edit", "id": one.ID, "name": "Alerts", "instructions": "List them.", "cron": "0 10 * * *"}))
 	asked := h.Posted(root, "New times: `0 10 * * *` (UTC)")
-	if house.Has(asked.Plain(), "New instructions") || house.Has(asked.Plain(), "New name") {
+	if rig.Has(asked.Plain(), "New instructions") || rig.Has(asked.Plain(), "New name") {
 		t.Fatalf("the question shows what stays the same: %s", asked.Plain())
 	}
 	name, instructions := "All alerts", "List all of them."
 	_, err := h.Settings.EditTrigger(t.Context(), settings.SlackMember(fakeslack.TeamID, rig.Requester), fakeslack.TeamID, rig.Channel, one.ID, settings.TriggerEdit{Name: &name, Instructions: &instructions})
 	h.Must(err)
-	press(h, rig.Colleague, asked, "Apply")
+	h.Press(rig.Colleague, asked, "Apply")
 	h.Posted(root, "STUB_TOOL_RESULT")
 	if now := schedules(h)[0]; now.Cron != "0 10 * * *" || now.Name != name || now.Instructions != instructions || now.Creator != rig.Requester {
 		t.Errorf("a change of the times also changes what somebody else wrote meanwhile: %+v", now)
@@ -362,9 +343,9 @@ func TestAScheduleAskedForWithoutAMention(t *testing.T) {
 		return len(own[len(own)-1].Buttons()) == 2 && strings.Contains(own[len(own)-1].Plain(), "Add the schedule")
 	})
 	own := h.Own(root)
-	press(h, rig.Colleague, own[len(own)-1], "Apply")
+	h.Press(rig.Colleague, own[len(own)-1], "Apply")
 	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
-	press(h, rig.Requester, own[len(own)-1], "Apply")
+	h.Press(rig.Requester, own[len(own)-1], "Apply")
 	h.Posted(root, `{"schedule":{"id":"`)
 	if all := schedules(h); len(all) != 1 || all[0].Creator != rig.Requester {
 		t.Errorf("after the click the channel has %+v", all)

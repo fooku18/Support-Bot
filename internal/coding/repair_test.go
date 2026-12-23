@@ -72,9 +72,9 @@ func TestAFailedJobIsRepairedInTheThread(t *testing.T) {
 	allowed["allow_failure"] = true
 	w.has("failed", failing(21, "test"), failing(22, "lint"), failing(23, "types"), failing(24, "docs"), allowed)
 	w.Must(rig.Choose(t.Context(), w.Settings, rig.Channel, func(c *settings.Choices) { c.AutoReplies = false }))
-	w.reply(rig.Colleague, w.root, "maybe the rounding is wrong")
+	w.Say(rig.Colleague, w.root, "maybe the rounding is wrong")
 	w.look(0)
-	w.posted(w.root, "published it")
+	w.Posted(w.root, "published it")
 	w.quiet(w.root)
 	w.published(2)
 	w.silent()
@@ -117,7 +117,7 @@ func TestThreeRepairsAreTheLimit(t *testing.T) {
 	if n := w.runs("repair"); n != 3 {
 		t.Errorf("%d repairs, want 3", n)
 	}
-	w.mention(rig.Requester, w.root, "try another way")
+	w.Mention(rig.Requester, w.root, "try another way")
 	rig.Eventually(t, "another publication", func() bool { return len(strings.Fields(w.git())) == 5 })
 	w.quiet(w.root)
 	w.has("failed", failing(30, "test"))
@@ -133,7 +133,7 @@ func TestOnePipelineStartsOneRepair(t *testing.T) {
 	w.says(func(asked) move { return says("The registry is down, so no change repairs it.") })
 	id := w.has("failed", failing(21, "test"))
 	w.look(0)
-	if m := w.posted(w.root, "The registry is down"); strings.Contains(m.Plain(), "Try again") {
+	if m := w.Posted(w.root, "The registry is down"); strings.Contains(m.Plain(), "Try again") {
 		t.Error("the repair offers to try again")
 	}
 	w.quiet(w.root)
@@ -168,7 +168,7 @@ func TestAJobThatFailsAgainIsANewFailure(t *testing.T) {
 	}
 	w.says(func(asked) move { return says("No change helps.") })
 	fails(22)
-	w.posted(w.root, "No change helps.")
+	w.Posted(w.root, "No change helps.")
 	w.quiet(w.root)
 	w.once("retry the job in GitLab")
 	fails(23)
@@ -188,7 +188,7 @@ func TestARepairThatFailsHasNoButtonToTryAgain(t *testing.T) {
 	w.says(func(asked) move { return says("") })
 	w.has("failed", failing(21, "test"))
 	w.look(0)
-	if m := w.posted(w.root, "I stopped before writing an answer."); strings.Contains(m.Plain(), "Try again") {
+	if m := w.Posted(w.root, "I stopped before writing an answer."); strings.Contains(m.Plain(), "Try again") {
 		t.Errorf("the repair offers to try again: %s", m.Plain())
 	}
 	w.look(time.Minute)
@@ -207,14 +207,14 @@ func TestARepairAsksBeforeItGoesAgainstTheRequest(t *testing.T) {
 	})
 	w.has("failed", failing(21, "test"))
 	w.look(0)
-	w.posted(w.root, "The test wants whole numbers.")
+	w.Posted(w.root, "The test wants whole numbers.")
 	w.waits(w.root)
 	w.contains(w.begun().last, "ask with ask_user before you publish")
 	w.look(time.Minute)
 	w.look(time.Minute)
 	w.shows("pipeline failed", "A question is open in this thread; I go on when it is answered.")
 	w.published(1)
-	w.reply(rig.Requester, w.root, "yes, change it")
+	w.Say(rig.Requester, w.root, "yes, change it")
 	rig.Eventually(t, "the repair", func() bool { return len(strings.Fields(w.git())) == 2 })
 	w.silent()
 }
@@ -229,14 +229,14 @@ func TestWhatKeepsARepairFromStarting(t *testing.T) {
 		"no plan": {func(w *followed) { w.exec("delete from questions where call_id in (select call_id from plans)") }, "the plan of this thread is no longer in force"},
 		"unpublished changes": {func(w *followed) {
 			w.says(func(q asked) move { return written(q) })
-			w.mention(rig.Requester, w.root, "try something, publish nothing")
-			w.posted(w.root, "changed")
+			w.Mention(rig.Requester, w.root, "try something, publish nothing")
+			w.Posted(w.root, "changed")
 			w.quiet(w.root)
 		}, "the isolated workspace of this thread holds changes that are not published"},
 		"a stopped request": {func(w *followed) {
 			w.says(func(asked) move { return says("") })
-			w.mention(rig.Requester, w.root, "go on")
-			w.posted(w.root, "Try again")
+			w.Mention(rig.Requester, w.root, "go on")
+			w.Posted(w.root, "Try again")
 			w.quiet(w.root)
 		}, "a request in this thread stopped before it was done"},
 		"a day later":      {func(w *followed) { w.Clock.Advance(25 * time.Hour) }, "the last publication is more than a day ago"},
@@ -245,8 +245,8 @@ func TestWhatKeepsARepairFromStarting(t *testing.T) {
 		"stop": {func(w *followed) {
 			w.has("running")
 			w.look(0)
-			w.mention(rig.Requester, w.root, "stop")
-			w.told(rig.Requester, "Stopped.")
+			w.Mention(rig.Requester, w.root, "stop")
+			w.Told(rig.Requester, "Stopped.")
 		}, "`stop` ended the repairs of this thread"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -274,8 +274,8 @@ func TestARepairWaitsForAnOpenQuestion(t *testing.T) {
 		}
 		return says("fine")
 	})
-	w.mention(rig.Requester, w.root, "one more thing")
-	w.posted(w.root, "Which currency?")
+	w.Mention(rig.Requester, w.root, "one more thing")
+	w.Posted(w.root, "Which currency?")
 	w.waits(w.root)
 	w.has("failed", failing(21, "test"))
 	w.look(0)
@@ -289,8 +289,8 @@ func TestARepairWaitsForAnOpenQuestion(t *testing.T) {
 	if w.runs("repair") != 0 {
 		t.Error("a repair was started beside a question")
 	}
-	w.reply(rig.Requester, w.root, "euro")
-	w.posted(w.root, "fine")
+	w.Say(rig.Requester, w.root, "euro")
+	w.Posted(w.root, "fine")
 	w.quiet(w.root)
 	w.look(5 * time.Minute)
 	if w.runs("repair") != 1 {
@@ -308,10 +308,10 @@ func TestStopEndsARepairAndTheNextOnes(t *testing.T) {
 	w.stored()
 	w.Must(w.pass())
 	rig.Eventually(t, "the repair", func() bool { return w.count("runs where kind = 'repair' and state = 'working'") == 1 })
-	w.mention(rig.Requester, w.root, "stop")
+	w.Mention(rig.Requester, w.root, "stop")
 	rig.Eventually(t, "the end of the repair", func() bool { return w.count("runs where outcome = 'canceled'") == 1 })
 	close(hold)
-	w.posted(w.root, "Stopped by")
+	w.Posted(w.root, "Stopped by")
 	w.quiet(w.root)
 	w.look(time.Minute)
 	w.has("failed", failing(22, "test"))
@@ -321,7 +321,7 @@ func TestStopEndsARepairAndTheNextOnes(t *testing.T) {
 		t.Errorf("%d repairs, want one", n)
 	}
 	w.says(planner(w.publisher("Round prices")))
-	w.mention(rig.Requester, w.root, "go on")
+	w.Mention(rig.Requester, w.root, "go on")
 	rig.Eventually(t, "a publication", func() bool { return len(strings.Fields(w.git())) == 2 })
 	w.quiet(w.root)
 	w.has("failed", failing(23, "test"))
@@ -388,8 +388,8 @@ func TestAMutedThreadShowsOnlyTheStatus(t *testing.T) {
 func (w *followed) beside(number int, channel string) {
 	w.T.Helper()
 	w.says(func(asked) move { return says("hello") })
-	other := w.mention(rig.Colleague, "", "hi")
-	w.posted(other, "hello")
+	other := w.Mention(rig.Colleague, "", "hi")
+	w.Posted(other, "hello")
 	w.quiet(other)
 	w.exec(`with r as (update runs set channel_id = $3 where thread_ts = $1 returning id, conversation_id),
 		p as (insert into plans (conversation_id, run_id, call_id, plan, checked, request) select conversation_id, id, 'x', '{}', '{}', '' from r returning id),

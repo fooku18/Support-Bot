@@ -32,7 +32,7 @@ func TestClickCountsOnce(t *testing.T) {
 		})
 	}
 	b.start(run.Standard)
-	answer := b.posted(b.mention(rig.Requester, "", "STUB_REPLY fine"), "fine")
+	answer := b.Posted(b.Mention(rig.Requester, "", "STUB_REPLY fine"), "fine")
 	b.Clock.Advance(2 * time.Minute)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "conversations.members" {
@@ -48,7 +48,7 @@ func TestClickCountsOnce(t *testing.T) {
 	}
 	b.Slack.SetFault(nil)
 	b.start(run.Standard)
-	b.told(rig.Requester, "counted")
+	b.Told(rig.Requester, "counted")
 	b.stop()
 	b.start(run.Standard)
 	b.never("the click counted twice", func() bool { return clicked.Load() != 1 })
@@ -104,18 +104,18 @@ func TestMessagesAndClicksWaitForTheDatabase(t *testing.T) {
 	spec.Covers(t, "SLK-32")
 	b := newBench(t)
 	b.model.SetScript(ask("staging", "production"))
-	root := b.mention(rig.Requester, "", "deploy?")
-	question := b.posted(root, "Which environment?")
+	root := b.Mention(rig.Requester, "", "deploy?")
+	question := b.Posted(root, "Which environment?")
 	b.until(root, "waiting")
 	rename := func(from, to string) {
 		_, err := b.DB.Exec(t.Context(), "alter table "+from+" rename to "+to)
 		b.Must(err)
 	}
 	rename("slack_events", "elsewhere")
-	b.press(rig.Requester, question, "staging")
-	b.mention(rig.Colleague, root, "status")
+	b.Press(rig.Requester, question, "staging")
+	b.Mention(rig.Colleague, root, "status")
 	time.Sleep(500 * time.Millisecond)
 	rename("elsewhere", "slack_events")
 	b.until(root, "done")
-	b.told(rig.Colleague, "in this thread")
+	b.Told(rig.Colleague, "in this thread")
 }

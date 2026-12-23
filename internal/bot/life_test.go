@@ -35,16 +35,16 @@ func TestACrashOfAHandlerIsAFailure(t *testing.T) {
 		}})
 	}
 	b.start(run.Standard)
-	b.mention(rig.Requester, "", "!once")
-	b.told(rig.Requester, "worked")
-	thread := b.mention(rig.Requester, "", "!always")
-	b.told(rig.Requester, "I can’t")
+	b.Mention(rig.Requester, "", "!once")
+	b.Told(rig.Requester, "worked")
+	thread := b.Mention(rig.Requester, "", "!always")
+	b.Told(rig.Requester, "I can’t")
 	b.handled()
 	if n := always.Load(); n != 2 {
 		t.Errorf("the handler that always crashes ran %d times, want 2", n)
 	}
-	b.mention(rig.Requester, thread, "STUB_REPLY still here")
-	b.posted(thread, "still here")
+	b.Mention(rig.Requester, thread, "STUB_REPLY still here")
+	b.Posted(thread, "still here")
 }
 
 func TestHandledEventsAreForgotten(t *testing.T) {

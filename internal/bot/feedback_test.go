@@ -30,9 +30,9 @@ func TestWrittenFeedback(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-24", "CMD-25", "CMD-26", "CMD-27")
 	b := newBench(t)
-	root := b.say(rig.Colleague, "", "a private matter")
-	source := b.mention(rig.Requester, root, "!feedback too slow,\n&lt;really&gt; ")
-	entry := b.told(rig.Requester, "Send feedback to the people who run this bot.")
+	root := b.Say(rig.Colleague, "", "a private matter")
+	source := b.Mention(rig.Requester, root, "!feedback too slow,\n&lt;really&gt; ")
+	entry := b.Told(rig.Requester, "Send feedback to the people who run this bot.")
 	draft := typed(b.form(rig.Requester, entry))
 	view := string(b.Slack.Views()[0].View)
 	if draft != "too slow,\n<really> " {
@@ -47,14 +47,14 @@ func TestWrittenFeedback(t *testing.T) {
 	if answer := b.submit(rig.Requester, func(s fakeslack.State) { s.Type("feedback", "too slow") }); answer != "null" {
 		t.Fatal(answer)
 	}
-	if note := b.told(rig.Requester, "Thanks, your feedback was sent."); note.ThreadTS != root {
+	if note := b.Told(rig.Requester, "Thanks, your feedback was sent."); note.ThreadTS != root {
 		t.Fatalf("thanked in %q", note.ThreadTS)
 	}
 	b.form(rig.Requester, entry)
 	if answer := b.submit(rig.Requester, func(fakeslack.State) {}); !strings.Contains(answer, "already sent") {
 		t.Fatal(answer)
 	}
-	b.mention(rig.Requester, "", "!feedback")
+	b.Mention(rig.Requester, "", "!feedback")
 	rig.Eventually(t, "the second button", func() bool { return len(b.Slack.Ephemerals(rig.Requester)) == 3 })
 	if draft := typed(b.form(rig.Requester, b.Slack.Ephemerals(rig.Requester)[2])); draft != "" {
 		t.Fatalf("the form holds %q", draft)
@@ -73,7 +73,7 @@ func TestWrittenFeedback(t *testing.T) {
 	if left := b.reports(); len(left) != 1 || left[0].ID != all[1].ID {
 		t.Fatalf("%+v", left)
 	}
-	if n := b.count("select count(*) from audit where action = 'feedback.delete' and detail::text not like '%second%'"); n != 1 {
+	if n := b.Count("select count(*) from audit where action = 'feedback.delete' and detail::text not like '%second%'"); n != 1 {
 		t.Fatal("the deletion is not recorded, or with the text")
 	}
 	_, err := b.DB.Exec(t.Context(), "delete from workspaces")
@@ -87,8 +87,8 @@ func TestLongFeedbackIsCutInTheForm(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-39")
 	b := newBench(t)
-	b.mention(rig.Requester, "", "!feedback "+strings.Repeat("🙂", 1500)+"end")
-	if got := typed(b.form(rig.Requester, b.told(rig.Requester, "Send feedback"))); got != strings.Repeat("🙂", 1500) {
+	b.Mention(rig.Requester, "", "!feedback "+strings.Repeat("🙂", 1500)+"end")
+	if got := typed(b.form(rig.Requester, b.Told(rig.Requester, "Send feedback"))); got != strings.Repeat("🙂", 1500) {
 		t.Fatalf("the form holds %d characters", len([]rune(got)))
 	}
 	if view := string(b.Slack.Views()[0].View); !strings.Contains(view, "Your text was cut to 3,000 characters.") {
