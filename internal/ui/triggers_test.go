@@ -232,6 +232,7 @@ func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
 	refused("somebody without an account in Slack", b, http.StatusForbidden, noAccount)
 	s.Slack.AddUser(fakeslack.User{Name: "nobody", Email: "colleague@example.com"})
 	refused("somebody for whom Slack leaves the ID out", b, http.StatusForbidden, noAccount)
+	s.Slack.AddUser(fakeslack.User{Name: "nobody"})
 	s.failing("users.lookupByEmail")
 	refused("while Slack finds nobody", b, http.StatusBadGateway, "Slack does not say whether you are one (missing_scope). Try again later.")
 	s.Slack.AddUser(fakeslack.User{ID: rig.Colleague, Name: "colleague", Email: "colleague@example.com"})
