@@ -291,8 +291,8 @@ workflows replaces them:
 
 Do the second and third step in the pull request that removes the TypeScript version, so
 that the gate runs on it. Without them both old workflows fail at `npm ci`; nothing is
-published then, and nothing is tested either. After the merge the new `images.yml` publishes the
-first pair by itself.
+published then, and nothing is tested either. After the merge the new `images.yml`
+publishes the first pair by itself.
 
 ## The TypeScript version in this repository
 
