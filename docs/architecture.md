@@ -146,7 +146,8 @@ request](#a-model-request).
 come from the settings of the moment, again for every request to the model. A
 loaded text that changed or does not count any more is replaced only in what is
 sent. The stored conversation keeps it, so nothing has to look for the threads that
-loaded a skill when somebody edits it.
+loaded a skill when somebody edits it. An `Apart` run has neither, because its answer
+leaves Slack (D61).
 
 **GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
 It only reads: every request it makes is a `GET`, whatever the caller passes.
@@ -513,8 +514,9 @@ flowchart LR
 - **What the thread shows** of a change comes from `Service.Calling`, which observes
   the calls of a run and pins the steps on its status message.
 
-- **Following** (D60). `Follower.Pass` runs every 30 seconds and asks the database which
-  merge requests are due. Nothing is subscribed or kept in memory: a merge request is
+- **Following** (D60). `Follower.Tend` passes every 30 seconds, asks the database which
+  merge requests are due and reads the To-Dos in every other pass. A GitLab that says
+  its rate limit is reached is asked nothing more in that pass. Nothing is subscribed or kept in memory: a merge request is
   followed because it stands in `publications`, and `followed` says what the thread was
   told, when to look again and how often the bot repaired. `look` reads GitLab without
   a lock, `judge` turns what it read into a verdict, and only then is the

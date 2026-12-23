@@ -18,8 +18,10 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if err != nil {
 		return tool.Offered{}, err
 	}
-	if j.skills, err = settings.ActiveSkills(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
-		return tool.Offered{}, err
+	if !j.Apart() {
+		if j.skills, err = settings.ActiveSkills(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
+			return tool.Offered{}, err
+		}
 	}
 	tools := slices.Clone(all.Tools)
 	if len(j.skills) > 0 {

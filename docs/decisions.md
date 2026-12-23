@@ -298,7 +298,7 @@ reading as well, for whatever was missed while the server was away.
 
 So nothing has to be set up. Merge requests are followed because the bot opened them. To
 find comments that name it, the bot reads the To-Dos of its own GitLab user, which cost
-one request for a channel instead of one for each merge request.
+two requests a minute for a GitLab user instead of one for each merge request.
 
 The bot repairs a failed pipeline three times at most until a person asks for something
 again. Three was the usual setting of the TypeScript version, and somebody has to look at
@@ -313,10 +313,16 @@ request last, because a run needs somebody whose access can be checked and taken
 An app that asked for that change is no such person, so then the comment is refused. The
 author of the comment only decides that it happens, and needs write access to the
 project for that. The answer is readable for everyone in the project. That is why the
-run gets nothing of the thread, no notes of the channel and no other service: what it
-does not know it cannot tell. The confirmed plan is the exception, because the change
+run gets nothing of the thread, no notes and no skills of the channel and no other
+service: what it does not know it cannot tell. A skill would be posted on GitLab for
+whoever asks for its text. The confirmed plan is the exception, because the change
 it belongs to is on GitLab already. For the same reason the reviewer of such a change
 does not get what was asked in Slack.
+
+Two things stay readable. The run follows the instructions an administrator wrote for
+the workspace and the channel, because without them the change would break their rules.
+And the sandbox of the thread can hold files that no commit has, such as the output of
+a command; whoever may push to the project can ask for them.
 
 It needs a plan somebody confirmed in the thread. A comment is approval for one narrow
 change to work that was agreed on, not for new work.
