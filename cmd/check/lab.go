@@ -23,6 +23,9 @@ const (
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 	sandboxFile = "deploy/sandbox/Dockerfile"
 	records     = "/state"
+
+	interpreter = " -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/"
+	goFlags     = "-buildvcs=false" + interpreter + "ssa=-race=false" + interpreter + "frontend=-race=false" + interpreter + "backend/...=-race=false"
 )
 
 const enter = `set -e
@@ -65,7 +68,7 @@ func (j job) run() (string, error) {
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-v", "lumi-check-state:" + records,
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
-		"-e", "GOFLAGS=-buildvcs=false",
+		"-e", "GOFLAGS=" + goFlags,
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
 	if j.Docker {
