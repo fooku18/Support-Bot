@@ -9,35 +9,23 @@ import (
 var taken = []string{
 	"installations", "workspace_cross_posts", "channels", "channel_reply_settings", "channel_new_threads", "channel_memory", "channel_memory_state",
 	"model_assignments", "planning_model_assignments", "coding_model_assignments", "effort_assignments", "prompt_assignments",
-	"tool_instances", "channel_tools", "channel_webhooks", "channel_schedules", "admin_users", "api_tokens", "feedback_reports",
-	"provider_requests", "agent_step_estimates", "audit", "schema_migrations",
+	"skills", "channel_skills", "workspace_budgets", "channel_budgets", "tool_instances", "channel_tools",
+	"mcp_settings", "mcp_servers", "mcp_server_credentials", "mcp_reviewed_inventory", "channel_mcp_servers", "workspace_mcp_limits", "channel_mcp_limits", "mcp_usage",
+	"channel_webhooks", "channel_schedules", "admin_users", "api_tokens", "feedback_reports", "provider_requests", "agent_step_estimates", "audit", "schema_migrations",
 }
 
 const (
-	notYet    = "the import does not take them over yet; enter again on the settings pages what you want to keep"
-	noBudget  = "the import does not take them over yet, so nothing limits the cost until somebody sets them again on the settings pages"
+	checked   = "the server checks every connection when it starts"
 	again     = "everybody signs in once more"
 	reopen    = "whoever has one open in Slack asks for it again"
 	commanded = "they belong to commands that were handled; what those changed comes over"
 )
 
 var staying = []struct{ table, one, many, why string }{
-	{"skills", "skill", "skills", notYet},
-	{"channel_skills", "skill chosen for a channel", "skills chosen for channels", notYet},
-	{"workspace_budgets", "monthly budget of a workspace", "monthly budgets of workspaces", noBudget},
-	{"channel_budgets", "monthly budget of a channel", "monthly budgets of channels", noBudget},
-	{"mcp_settings", "switch for remote MCP servers", "switches for remote MCP servers", notYet},
-	{"mcp_servers", "remote MCP server", "remote MCP servers", notYet},
-	{"mcp_server_credentials", "sign-in to a remote MCP server", "sign-ins to remote MCP servers", notYet},
-	{"mcp_reviewed_inventory", "reviewed list of tools of a remote MCP server", "reviewed lists of tools of remote MCP servers", notYet},
-	{"mcp_server_status", "result of a check of a remote MCP server", "results of checks of remote MCP servers", notYet},
-	{"channel_mcp_servers", "remote MCP server of a channel", "remote MCP servers of channels", notYet},
-	{"workspace_mcp_limits", "daily limit of a remote MCP server in a workspace", "daily limits of remote MCP servers in workspaces", notYet},
-	{"channel_mcp_limits", "daily limit of a remote MCP server in a channel", "daily limits of remote MCP servers in channels", notYet},
-	{"mcp_usage", "count of the calls of a remote MCP server", "counts of the calls of remote MCP servers", notYet},
 	{"answer_feedback", "vote on an answer", "votes on answers", "each belongs to an answer of the TypeScript version, and those do not come over"},
 	{"channel_webhook_deliveries", "webhook delivery that waits", "webhook deliveries that wait", "the TypeScript version has to work them off before it stops"},
-	{"tool_instance_status", "result of a check of a connection", "results of checks of connections", "the server checks every connection when it starts"},
+	{"tool_instance_status", "result of a check of a connection", "results of checks of connections", checked},
+	{"mcp_server_status", "result of a check of an MCP server", "results of checks of MCP servers", checked},
 	{"sessions", "session", "sessions", again},
 	{"login_failures", "failed sign-in that still counts", "failed sign-ins that still count", again},
 	{"oauth_states", "installation link that was not used", "installation links that were not used", "the settings pages make a new one"},
@@ -75,6 +63,14 @@ var orphans = []struct{ table, one, many, without string }{
 	{"channel_memory_state", "count of notes", "counts of notes", ofChannel},
 	{"channel_webhooks", "webhook", "webhooks", ofChannel},
 	{"channel_schedules", "schedule", "schedules", ofChannel},
+	{"skills", "skill", "skills", ofChannel},
+	{"channel_skills", "choice of a skill", "choices of a skill", ofChannel},
+	{"workspace_budgets", "monthly budget of a workspace", "monthly budgets of workspaces", ofWorkspace},
+	{"channel_budgets", "monthly budget of a channel", "monthly budgets of channels", ofChannel},
+	{"mcp_servers", "MCP server", "MCP servers", ofWorkspace},
+	{"channel_mcp_servers", "choice of an MCP server", "choices of an MCP server", ofChannel},
+	{"workspace_mcp_limits", "daily limit of an MCP tool", "daily limits of MCP tools", ofWorkspace},
+	{"channel_mcp_limits", "daily limit of an MCP tool in a channel", "daily limits of MCP tools in channels", ofChannel},
 }
 
 func (m *mover) leave(ctx context.Context) error {
@@ -122,5 +118,6 @@ func (m *mover) leave(ctx context.Context) error {
 			m.stays("The table %s with %s: this version does not know what it is for.", table, count(n, "row", "rows"))
 		}
 	}
+	m.stays("Conversations, follow-ups, plans, open questions, muted threads and the watch over merge requests: the TypeScript version keeps them in its other database, and this version starts without them.")
 	return nil
 }

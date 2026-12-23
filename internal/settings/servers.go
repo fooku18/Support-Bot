@@ -64,6 +64,9 @@ type Server struct {
 }
 
 func (s Server) Offers(t ServerTool) bool {
+	if !s.Listed {
+		return false
+	}
 	if s.Auto {
 		return t.Listed && t.Class == ReadOnly && !t.Denied
 	}
@@ -166,7 +169,7 @@ func (s *Store) ListTools(ctx context.Context, c Connection, found []FoundTool) 
 				as f(name text, class text, reason text, hash text, input json, reserved bool, confirms bool)
 			on conflict (connection_id, name) do update set class = excluded.class, reason = excluded.reason, hash = excluded.hash, input = excluded.input,
 				reserved = excluded.reserved, confirms = excluded.confirms, listed = true
-				where not t.listed or (t.class, t.reason, t.hash, t.confirms) is distinct from (excluded.class, excluded.reason, excluded.hash, excluded.confirms)`,
+				where not $3 or not t.listed or (t.class, t.reason, t.hash, t.confirms) is distinct from (excluded.class, excluded.reason, excluded.hash, excluded.confirms)`,
 			c.ID, raw, before != nil); err != nil {
 			return err
 		}

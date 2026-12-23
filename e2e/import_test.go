@@ -57,7 +57,7 @@ func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 		says, last string
 	}{
 		{[]string{"import", "--dry-run"}, "3 workspaces", "This was a dry run: nothing was changed. `lumi import` without --dry-run imports."},
-		{[]string{"import"}, "11 connections", "The import is complete."},
+		{[]string{"import"}, "13 connections", "The import is complete."},
 		{[]string{"import"}, "The settings were imported on ", "Nothing was changed."},
 	} {
 		report := w.Command(step.args...)

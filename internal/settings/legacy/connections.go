@@ -12,62 +12,47 @@ import (
 )
 
 type instance struct {
-	id, team, kind, label, note, host, settings, sealed string
-	enabled                                             bool
-	created                                             int64
+	id, team, kind, label, note, host string
+	given                             map[string]any
+	broken                            bool
+	sealed, owner, secret             string
+	enabled                           bool
+	created                           int64
 }
 
+const usedIn = "(select team_id, channel_id, kind, instance_id from channel_tools union all select team_id, channel_id, 'mcp', server_id from channel_mcp_servers)" + ofChannels
+
 func (m *mover) takeConnections(ctx context.Context) error {
-	users, err := m.users(ctx)
-	if err != nil {
+	m.users = map[string][]string{}
+	if err := m.each(ctx, "select a.instance_id, a.team_id, a.channel_id from "+usedIn+" order by a.team_id, c.name, a.channel_id", func(scan scanner) error {
+		var id, team, channel string
+		err := scan(&id, &team, &channel)
+		m.users[id] = append(m.users[id], m.channel(team, channel))
+		return err
+	}); err != nil {
 		return err
 	}
-	perKind := map[string]int{}
-	err = m.each(ctx, `select a.id, a.team_id, a.kind, a.label, coalesce(a.note, ''), coalesce(a.host, ''), a.settings_json, coalesce(a.credential_enc, ''), case when a.status = 'enabled' then 1 else 0 end, a.created_at
+	m.perKind = map[string]int{}
+	if err := m.each(ctx, `select a.id, a.team_id, a.kind, a.label, coalesce(a.note, ''), coalesce(a.host, ''), a.settings_json, coalesce(a.credential_enc, ''), case when a.status = 'enabled' then 1 else 0 end, a.created_at
 		from tool_instances a join installations i on i.team_id = a.team_id order by a.created_at, a.id`, func(scan scanner) error {
-		var c instance
-		if err := scan(&c.id, &c.team, &c.kind, &c.label, &c.note, &c.host, &c.settings, &c.sealed, &c.enabled, &c.created); err != nil {
+		c := instance{secret: "token"}
+		var stored string
+		if err := scan(&c.id, &c.team, &c.kind, &c.label, &c.note, &c.host, &stored, &c.sealed, &c.enabled, &c.created); err != nil {
 			return err
 		}
-		m.connections[c.id] = ""
-		used := "No channel uses it."
-		if channels := users[c.id]; len(channels) > 0 {
-			used = "Used in " + strings.Join(channels, ", ") + "."
-		}
-		at := slices.IndexFunc(m.Kinds, func(k settings.Kind) bool { return k.Name == c.kind })
-		if at < 0 {
-			m.stays("The connection %q of the kind %s: this version has no such kind. %s", c.label, c.kind, used)
-			return nil
-		}
-		kind := m.Kinds[at]
-		held, opens := m.credential(kind, c)
-		var fitting map[string]any
-		var credential settings.Credential
-		given, err := c.given(kind)
-		if err == nil {
-			fitting, credential, err = kind.Fit(given, held)
-		}
-		if err != nil {
-			m.stays("The connection %q (%s): %s %s", c.label, kind.Title, err, used)
-			return nil
-		}
-		switch {
-		case !opens:
-			m.stays("The credential of the connection %q (%s): %s. Enter it again.", c.label, kind.Title, unopened(c.sealed))
-		case len(held) > 0 && len(credential) == 0:
-			m.stays("The credential of the connection %q (%s): it does not look like one this version takes. Enter it again.", c.label, kind.Title)
-		}
-		m.connections[c.id] = c.team + "/" + c.kind
-		perKind[kind.Title]++
-		return m.putConnection(ctx, c, fitting, credential)
-	})
-	if err != nil {
+		c.owner, c.broken = c.id, json.Unmarshal([]byte(stored), &c.given) != nil
+		_, err := m.takeConnection(ctx, c)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := m.takeServers(ctx); err != nil {
 		return err
 	}
 	var parts []string
 	total := 0
 	for _, k := range m.Kinds {
-		if n := perKind[k.Title]; n > 0 {
+		if n := m.perKind[k.Name]; n > 0 {
 			parts = append(parts, count(n, k.Title, k.Title))
 			total += n
 		}
@@ -78,45 +63,62 @@ func (m *mover) takeConnections(ctx context.Context) error {
 	return nil
 }
 
-func (m *mover) users(ctx context.Context) (map[string][]string, error) {
-	out := map[string][]string{}
-	err := m.each(ctx, "select a.instance_id, a.team_id, a.channel_id from channel_tools a join channels c on c.team_id = a.team_id and c.channel_id = a.channel_id order by a.team_id, c.name, a.channel_id", func(scan scanner) error {
-		var id, team, channel string
-		err := scan(&id, &team, &channel)
-		out[id] = append(out[id], m.channel(team, channel))
-		return err
-	})
-	return out, err
+func (m *mover) takeConnection(ctx context.Context, c instance) (came bool, err error) {
+	m.connections[c.id] = ""
+	used := "No channel uses it."
+	if channels := m.users[c.id]; len(channels) > 0 {
+		used = "Used in " + strings.Join(channels, ", ") + "."
+	}
+	at := slices.IndexFunc(m.Kinds, func(k settings.Kind) bool { return k.Name == c.kind })
+	if at < 0 {
+		m.stays("The connection %q of the kind %s: this version has no such kind. %s", c.label, c.kind, used)
+		return false, nil
+	}
+	kind := m.Kinds[at]
+	held, opens := m.credential(kind, c)
+	fitting, credential, err := c.fit(kind, held)
+	if err != nil {
+		m.stays("The connection %q (%s): %s. %s", c.label, kind.Title, strings.TrimSuffix(err.Error(), "."), used)
+		return false, nil
+	}
+	switch {
+	case !opens:
+		m.stays("The credential of the connection %q (%s): %s. Enter it again.", c.label, kind.Title, unopened(c.sealed))
+	case len(held) > 0 && len(credential) == 0:
+		m.stays("The credential of the connection %q (%s): it does not look like one this version takes. Enter it again.", c.label, kind.Title)
+	}
+	m.connections[c.id] = c.team + "/" + c.kind
+	m.perKind[c.kind]++
+	return true, m.putConnection(ctx, c, fitting, credential)
 }
 
-func (c instance) given(kind settings.Kind) (map[string]any, error) {
-	var stored map[string]any
-	if json.Unmarshal([]byte(c.settings), &stored) != nil {
-		return nil, &settings.Invalid{Text: "Its settings " + damaged}
+func (c instance) fit(kind settings.Kind, held settings.Credential) (map[string]any, settings.Credential, error) {
+	if c.broken {
+		return nil, nil, &settings.Invalid{Text: "Its settings " + damaged}
 	}
 	given := map[string]any{}
-	maps.Copy(given, stored)
+	maps.Copy(given, c.given)
 	for _, f := range kind.Fields {
 		if f.Name == "host" || f.Name == "site" {
 			given[f.Name] = c.host
 		}
 	}
-	return given, nil
+	return kind.Fit(given, held)
 }
 
 func (m *mover) credential(kind settings.Kind, c instance) (held settings.Credential, opens bool) {
 	if c.sealed == "" {
 		return nil, true
 	}
-	plain, ok := unseal(m.key, c.sealed, c.id)
+	plain, ok := unseal(m.key, c.sealed, c.owner)
 	if !ok {
 		return nil, false
 	}
-	held = settings.Credential{"token": plain}
-	if !slices.ContainsFunc(kind.Fields, func(f settings.Field) bool { return f.Secret && f.Name == "token" }) {
+	held = settings.Credential{c.secret: plain}
+	if !slices.ContainsFunc(kind.Fields, func(f settings.Field) bool { return f.Secret && f.Name == c.secret }) {
 		held = settings.Credential{}
 		if json.Unmarshal([]byte(plain), &held) != nil {
-			held = settings.Credential{"token": plain}
+			held = settings.Credential{c.secret: plain}
 		}
 	}
 	for _, value := range held {
@@ -144,7 +146,7 @@ func (m *mover) putConnection(ctx context.Context, c instance, fitting map[strin
 
 func (m *mover) takeTools(ctx context.Context) error {
 	taken, broken := 0, 0
-	err := m.each(ctx, "select a.team_id, a.channel_id, a.kind, a.instance_id from channel_tools a join channels c on c.team_id = a.team_id and c.channel_id = a.channel_id join installations i on i.team_id = a.team_id", func(scan scanner) error {
+	err := m.each(ctx, "select a.team_id, a.channel_id, a.kind, a.instance_id from "+usedIn, func(scan scanner) error {
 		var team, channel, kind, id string
 		if err := scan(&team, &channel, &kind, &id); err != nil {
 			return err

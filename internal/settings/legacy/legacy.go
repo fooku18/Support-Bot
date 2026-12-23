@@ -37,6 +37,8 @@ type mover struct {
 	workspaces  map[string]string
 	channels    map[string]string
 	connections map[string]string
+	users       map[string][]string
+	perKind     map[string]int
 	missing     map[string][]string
 }
 
@@ -48,8 +50,11 @@ var records = []struct {
 	{"the trusted bots", (*mover).takeTrustedBots},
 	{"the channels", (*mover).takeChannels},
 	{"the notes", (*mover).takeNotes},
+	{"the skills", (*mover).takeSkills},
+	{"the budgets", (*mover).takeBudgets},
 	{"the connections", (*mover).takeConnections},
 	{"the tools of the channels", (*mover).takeTools},
+	{"the daily limits", (*mover).takeLimits},
 	{"the webhooks", (*mover).takeWebhooks},
 	{"the schedules", (*mover).takeSchedules},
 	{"the accounts", (*mover).takeAccounts},
@@ -62,6 +67,8 @@ var records = []struct {
 const (
 	actor  = "lumi import"
 	action = "settings.import"
+
+	ofChannels = " a join channels c on c.team_id = a.team_id and c.channel_id = a.channel_id join installations i on i.team_id = a.team_id"
 )
 
 var errUndo = errors.New("leave the database as it is")
@@ -180,7 +187,8 @@ func (m *mover) finish(ctx context.Context) error {
 func (m *mover) fits(ctx context.Context) error {
 	stored, opened := 0, 0
 	err := m.each(ctx, `select team_id, bot_token_enc from installations where bot_token_enc is not null
-		union all select id, credential_enc from tool_instances where credential_enc is not null`, func(scan scanner) error {
+		union all select id, credential_enc from tool_instances where credential_enc is not null
+		union all select `+ownerOfServer+`, k.bearer_enc from mcp_server_credentials k join mcp_servers a on a.id = k.server_id`, func(scan scanner) error {
 		var owner, sealed string
 		if err := scan(&owner, &sealed); err != nil {
 			return err

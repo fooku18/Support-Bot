@@ -1,0 +1,125 @@
+package legacy_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"lumi/e2e/fakehost"
+	"lumi/e2e/fakemcp"
+	"lumi/internal/integrations/remotemcp"
+	"lumi/internal/settings"
+	"lumi/internal/spec"
+)
+
+const (
+	searchInput  = `{"type":"object","title":"Search → <docs> & more","required":["query"],"properties":{"query":{"type":"string","minLength":1},"confirmed":{"type":"boolean"},"limit":{"type":"number","default":1.0,"maximum":1e21}}}`
+	searchOutput = `{"type":"object","properties":{"hits":{"type":"array"}}}`
+	listInput    = `{"type":"object","properties":{"id":{"type":"string"}}}`
+
+	oldHashOfSearch = "ce1c72591ab4447c0095573bd6909e673445cabb73d44ad05a413be7bbc96abb"
+	oldHashOfList   = "b3e265de605bd8c4b7a4fa9f1845115efd663a52a199b5341d3597249ebd6fa0"
+)
+
+func (b *bench) server(label string) settings.Connection {
+	b.Helper()
+	all, err := b.store().Connections(b.Context(), team)
+	b.must(err)
+	for _, c := range all {
+		if c.Kind == settings.Remote && c.Label == label {
+			return c
+		}
+	}
+	b.Fatalf("no MCP server %s", label)
+	return settings.Connection{}
+}
+
+func (b *bench) check(c settings.Connection, web *http.Client) error {
+	b.Helper()
+	held, err := b.store().Open(c)
+	b.must(err)
+	return remotemcp.Integration(b.store(), web, slog.New(slog.DiscardHandler)).Probe(b.Context(), c, held)
+}
+
+func (b *bench) offers(c settings.Connection) (offered, news string) {
+	b.Helper()
+	s, err := b.store().Server(b.Context(), c)
+	b.must(err)
+	for _, t := range s.Tools {
+		if s.Offers(t) {
+			offered += t.Name + " "
+		}
+	}
+	return strings.TrimSpace(offered), strings.Join(s.News(), ", ")
+}
+
+func TestServers(t *testing.T) {
+	spec.Covers(t, "IMP-29")
+	both(t, func(b *bench) {
+		b.change(
+			`update mcp_servers set created_at = 1700000000000, allowed_json = '[{"name":"list_docs","schemaHash":"changed"},{"name":"old_search","schemaHash":"`+oldHashOfList+`"},{"name":"search_docs","schemaHash":"`+oldHashOfSearch+`"}]' where slug = 'docs'`,
+			`update mcp_server_status set report_json = '{"configRevision":1,"ready":true,"detail":null,"checks":{},"inventory":[{"name":"search_docs","classification":"read_only","reason":null,"schemaHash":"`+oldHashOfSearch+`","inputSchemaBytes":40},
+				{"name":"delete_draft","classification":"name_blocked","reason":null,"schemaHash":"`+oldHashOfList+`","inputSchemaBytes":40},{"name":"list_docs","classification":"read_only","reason":null,"schemaHash":"`+oldHashOfList+`","inputSchemaBytes":40},
+				{"name":"new_docs","classification":"unannotated","reason":null,"schemaHash":"`+oldHashOfList+`","inputSchemaBytes":40},{"name":"drop_all","classification":"blocked","reason":"destructive","schemaHash":null,"inputSchemaBytes":40}]}'`,
+			`update mcp_reviewed_inventory set names_json = '["delete_draft","drop_all","list_docs","search_docs"]'`,
+			`update mcp_servers set mode = 'auto', denied_json = '["list_items"]', when_to_use_json = '{"find_item":"Questions about an item."}' where slug = 'shop'`,
+		)
+		b.run()
+		docs := b.server("Docs")
+		b.same("servers", b.rows("select label, created_at < '2024-01-01', auto, new_channels from connections join mcp_servers on connection_id = id order by label"), "Docs|true|false|true\nShop|false|true|false")
+		b.same("tools of a server that never answered", b.rows("select name, class, listed, new, denied, hint from mcp_tools where connection_id = $1 order by name", b.server("Shop").ID),
+			"find_item|unannotated|false|false|false|Questions about an item.\nlist_items|read_only|false|false|true|")
+
+		const news = "list_docs changed, review before use, new_docs is new, old_search disappeared"
+		offered, before := b.offers(docs)
+		b.same("offered before the server listed its tools", offered, "")
+		b.same("the news as they were", before, news)
+
+		tool := func(name, input, output string) fakemcp.Tool {
+			return fakemcp.Tool{Name: name, InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: map[string]any{"readOnlyHint": true}}
+		}
+		server := fakemcp.New("synthetic-mcp-bearer", tool("search_docs", searchInput, searchOutput), tool("list_docs", listInput, ""), tool("new_docs", listInput, ""))
+		b.must(b.check(docs, fakehost.New(b.T, server)))
+		offered, after := b.offers(docs)
+		b.same("offered without a new review", offered, "search_docs")
+		b.same("the news after the first list", after, news)
+		b.same("the tool", b.rows("select confirms, hint, input->'properties'->'query'->>'minLength' from mcp_tools where name = 'search_docs'"), "true|Questions about the product.|1")
+	})
+}
+
+func TestTheSwitchOfAllServers(t *testing.T) {
+	spec.Covers(t, "IMP-31")
+	both(t, func(b *bench) {
+		b.change("update mcp_settings set enabled = 0")
+		b.says(b.run(), "- Turn on the MCP servers that channels may use, each on its page. The switch for all of them was off in the TypeScript version, so they come over turned off.")
+		b.same("what is on", b.rows("select kind, enabled from connections where kind in ('mcp', 'gitlab') order by kind"), "gitlab|true\nmcp|false\nmcp|false")
+	})
+}
+
+func TestDailyLimits(t *testing.T) {
+	spec.Covers(t, "IMP-30")
+	both(t, func(b *bench) {
+		b.change("update mcp_usage set calls = 9, day = '" + time.Now().UTC().Format(time.DateOnly) + "'")
+		b.says(b.run(), "- 2 daily limits of MCP tools.", "- 9 calls of MCP tools in the last 30 days.")
+		docs := b.server("Docs").ID
+		for channel, most := range map[string]int{"": 100, alerts: 10} {
+			limits, err := b.store().Limits(b.Context(), docs, channel)
+			b.must(err)
+			if len(limits) != 1 || limits[0].Tool != "search_docs" || *limits[0].Most != most || limits[0].Calls != 9 {
+				b.Errorf("the limits of %q: %+v", channel, limits)
+			}
+		}
+		if _, err := b.store().CountCall(b.Context(), docs, alerts, "search_docs"); err != nil {
+			b.Errorf("the tenth call: %v", err)
+		}
+		_, err := b.store().CountCall(b.Context(), docs, alerts, "search_docs")
+		if reached, ok := errors.AsType[*settings.LimitReached](err); !ok || !reached.Channel {
+			b.Errorf("the eleventh call: %v", fmt.Sprint(err))
+		}
+	})
+}

@@ -23,7 +23,7 @@ func TestTheOldStoreStaysAsItIs(t *testing.T) {
 	folder := filepath.Dir(b.from.File)
 	before := unpacked(t)
 	b.must(os.Chmod(folder, 0o555))
-	b.says(b.run(), "11 connections")
+	b.says(b.run(), "13 connections")
 	b.must(os.Chmod(folder, 0o755))
 	after, err := os.ReadFile(b.from.File)
 	b.must(err)
@@ -55,7 +55,7 @@ func TestAFileThatChangesUnderTheImport(t *testing.T) {
 	spec.Covers(t, "IMP-1")
 	b := newBench(t, sqlite)
 	b.says(b.refused(meanwhile(func() { b.change("delete from admin_users") })), "was changed during the import; run it again")
-	b.says(b.run(), "11 connections")
+	b.says(b.run(), "13 connections")
 }
 
 func TestAFileWithChangesNextToIt(t *testing.T) {
@@ -73,7 +73,7 @@ func TestAFileWithChangesNextToIt(t *testing.T) {
 	b.must(os.Symlink(stopped, link))
 	report, err := b.try(func(i *legacy.Import) { i.From.File = link })
 	b.must(err)
-	b.says(report, "11 connections")
+	b.says(report, "13 connections")
 	b.same("the label", b.rows("select label from connections where kind = 'gitlab'"), "Fresh")
 	for file, was := range before {
 		now, err := os.ReadFile(file)
@@ -95,10 +95,10 @@ func TestARoleThatOnlyReads(t *testing.T) {
 	address.User = url.UserPassword(role, "synthetic")
 	b.from.DatabaseURL = address.String()
 
-	b.change("revoke select on skills from " + role)
-	b.says(b.refused(), "the rest of the old store cannot be counted", "permission denied for table skills")
-	b.change("grant select on skills to " + role)
-	b.says(b.run(), "11 connections", "4 skills")
+	b.change("revoke select on cost_runs from " + role)
+	b.says(b.refused(), "the rest of the old store cannot be counted", "permission denied for table cost_runs")
+	b.change("grant select on cost_runs to " + role)
+	b.says(b.run(), "13 connections", "4 skills")
 }
 
 func TestADryRun(t *testing.T) {
@@ -133,7 +133,7 @@ func TestTheReport(t *testing.T) {
 
 var secrets = []string{
 	"synthetic-bot-token-of-example", "synthetic-bot-token-of-second", "synthetic-gitlab-token", "synthetic-jira-token", "synthetic-confluence-token",
-	"synthetic-datadog-token", "synthetic-cloudflare-token", "synthetic-optimizely-token", "synthetic-old-gitlab-token",
+	"synthetic-datadog-token", "synthetic-cloudflare-token", "synthetic-optimizely-token", "synthetic-old-gitlab-token", "synthetic-mcp-bearer", "synthetic-client-secret",
 }
 
 func TestNoSecretIsShown(t *testing.T) {
@@ -142,6 +142,7 @@ func TestNoSecretIsShown(t *testing.T) {
 		b.change(
 			"update tool_instances set label = 'synthetic-gitlab-token', kind = 'runbooks' where kind = 'webSearch'",
 			"update tool_instances set label = 'synthetic-old-gitlab-token' where label = 'Old GitLab'",
+			"update mcp_servers set label = 'synthetic-client-secret', endpoint = 'https://mcp.internal/docs' where slug = 'docs'",
 			"update channel_schedules set name = 'synthetic-jira-token' where cron = '@daily'",
 			"update channels set name = 'synthetic-datadog-token' where channel_id = '"+alerts+"'",
 			"update coding_model_assignments set model_key = 'glpat-"+strings.Repeat("a1", 10)+"' where model_key = 'retired'",
@@ -229,7 +230,9 @@ func TestAWrongKey(t *testing.T) {
 		b.from.Key = strings.Repeat("d4", 32)
 		b.says(b.refused(), "ADMIN_STORE_KEY opens none of the stored credentials")
 		b.change("update installations set bot_token_enc = null", "update tool_instances set credential_enc = null")
-		b.says(b.run(), "The bot token of Example: the old store has none. Install the app there again.", "11 connections")
+		b.says(b.refused(), "ADMIN_STORE_KEY opens none of the stored credentials")
+		b.change("delete from mcp_server_credentials")
+		b.says(b.run(), "The bot token of Example: the old store has none. Install the app there again.", "13 connections")
 	})
 }
 
