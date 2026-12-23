@@ -147,6 +147,23 @@ func (k Kind) moved(was, now map[string]any, held, given Credential) error {
 	return nil
 }
 
+func (k Kind) Fit(given map[string]any, held Credential) (map[string]any, Credential, error) {
+	settings, err := k.mergeSettings(nil, given)
+	if err != nil {
+		return nil, nil, err
+	}
+	credential, err := k.mergeCredential(nil, held)
+	if err != nil || len(credential) == 0 {
+		return settings, nil, nil
+	}
+	if k.Check != nil {
+		if err := k.Check(settings, credential); err != nil {
+			return nil, nil, invalid("%s", err)
+		}
+	}
+	return settings, credential, nil
+}
+
 func (k Kind) mergeSettings(was, given map[string]any) (map[string]any, error) {
 	for name := range given {
 		if !k.field(name, false) {
