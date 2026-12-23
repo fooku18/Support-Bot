@@ -33,8 +33,31 @@
 <p class="help">Shared beyond the workspace: only an administrator changes the tools, because people outside read what they find.</p>
 {{- end}}
 </form>
-{{- else}}
+{{- else if not .Data.Servers}}
 <p class="card empty">There is no connection a channel could use. {{if .Admin}}Add one under <a href="/workspaces/{{.Data.TeamID}}/tools">Connections</a>.{{else}}An administrator adds them under Connections.{{end}}</p>
+{{- end}}
+{{- with .Data.Servers}}
+<form class="card" method="post" action="/workspaces/{{$.Data.TeamID}}/channels/{{$.Data.ChannelID}}/servers">
+<h2>MCP servers</h2>
+<p class="help">Remote servers whose tools the assistant may call here.{{if not $.Admin}} Only an administrator gives them to a channel.{{end}}</p>
+<input type="hidden" name="fingerprint" value="{{.Fingerprint}}">
+<fieldset{{if not $.Admin}} disabled{{end}}>
+{{- range .Servers}}
+<label class="choice"><input type="checkbox" name="server" value="{{.ID}}"{{if .Used}} checked{{end}}>
+<span><strong>{{.Label}}</strong>{{template "trouble" .}}</span></label>
+{{- end}}
+</fieldset>
+{{- if $.Admin}}
+<button>Save MCP servers</button>
+{{- end}}
+</form>
+{{- if .Limits}}
+<section class="card">
+<h2>Daily call limits</h2>
+<p class="help">How often this channel may call each tool per day (UTC). A call must be under the limit of its channel and of the workspace. {{if $.Admin}}Leave empty for no limit. 0 blocks the tool at once.{{else}}Only administrators change the limits.{{end}} Resets at 00:00 UTC.</p>
+{{template "limits" (list $ .Limits)}}
+</section>
+{{- end}}
 {{- end}}
 {{end}}
 

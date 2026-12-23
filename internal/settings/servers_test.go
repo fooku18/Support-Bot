@@ -274,11 +274,11 @@ func TestDailyLimits(t *testing.T) {
 	b.must(b.SetLimit(t.Context(), admin, team, c.ID, "", "query", nil))
 	allowed(second)
 	now = now.AddDate(0, 0, 30)
-	b.must(b.ForgetCalls(t.Context()))
+	b.listed(c, found("query", settings.Unmarked, "1"))
 	now = now.AddDate(0, 0, -30)
 	b.equal("kept for 30 days", shown(""), "query 2 of no limit;")
 	now = now.AddDate(0, 0, 31)
-	b.must(b.ForgetCalls(t.Context()))
+	b.listed(c, found("query", settings.Unmarked, "1"))
 	now = now.AddDate(0, 0, -31)
 	b.equal("forgotten after them", shown(""), "")
 }
@@ -313,13 +313,19 @@ func TestTheServersOfAChannel(t *testing.T) {
 	first, second := b.server("first"), b.server("second")
 	b.turnOn(channel)
 	b.equal("tools of a new channel", b.tools(channel), []string{})
-	_, err := b.Assign(t.Context(), admin, team, channel, map[string]string{first.ID: first.ID, second.ID: second.ID})
-	b.must(err)
+	give := func(ids ...string) error {
+		_, mark, err := b.ServersOf(t.Context(), team, channel)
+		b.must(err)
+		return b.AssignServers(t.Context(), admin, team, channel, mark, ids)
+	}
+	b.must(give(first.ID, second.ID))
 	b.equal("tools", b.tools(channel), []string{"mcp FIRST", "mcp SECOND"})
-	_, err = b.Assign(t.Context(), admin, team, channel, map[string]string{first.ID: second.ID})
+	_, err := b.Assign(t.Context(), admin, team, channel, map[string]string{first.ID: second.ID})
 	b.refused(err, "has no")
 	_, err = b.Assign(t.Context(), admin, team, channel, map[string]string{"mcp": second.ID})
 	b.refused(err, "has no mcp connection")
+	_, err = b.Assign(t.Context(), admin, team, channel, map[string]string{first.ID: ""})
+	b.refused(err, "in a list of their own")
 	_, mark, err := b.ServersOf(t.Context(), team, channel)
 	b.must(err)
 	b.must(b.AssignServers(t.Context(), admin, team, channel, mark, []string{second.ID}))
@@ -332,12 +338,10 @@ func TestTheServersOfAChannel(t *testing.T) {
 	b.must(b.TurnOn(t.Context(), admin, settings.Place{TeamID: team, ChannelID: "C0123456781", Name: "partners", Shared: true}))
 	b.equal("tools of a shared channel", b.tools("C0123456781"), []string{})
 
-	many := map[string]string{}
+	var many []string
 	for i := range 16 {
-		c := b.server(fmt.Sprintf("s%d", i))
-		many[c.ID] = c.ID
+		many = append(many, b.server(fmt.Sprintf("s%d", i)).ID)
 	}
-	_, err = b.Assign(t.Context(), admin, team, channel, many)
-	b.refused(err, "at most 16 MCP servers")
+	b.refused(give(append(many, second.ID)...), "at most 16 MCP servers")
 	b.equal("tools after too many", b.tools(channel), []string{"mcp SECOND"})
 }

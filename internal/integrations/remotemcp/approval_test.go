@@ -53,7 +53,11 @@ func (h *home) assign(kind settings.Kind, with map[string]any, credential settin
 	h.T.Helper()
 	c, err := rig.Connect(h.T.Context(), h.Settings, kind, "Docs", with, credential)
 	h.Must(err)
-	_, err = h.Settings.Assign(h.T.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{c.Slot(): c.ID})
+	if kind.Name == settings.Remote {
+		h.Must(rig.GiveServers(h.T.Context(), h.Settings, rig.Channel, c.ID))
+		return c
+	}
+	_, err = h.Settings.Assign(h.T.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{kind.Name: c.ID})
 	h.Must(err)
 	return c
 }
@@ -178,11 +182,9 @@ func TestWhatChangedSinceTheCardStopsTheCall(t *testing.T) {
 			h.Must(box.Check(t.Context(), h.docs))
 		}, "permissions or tools changed after the card was shown"},
 		"the server": {func() {
-			_, err := h.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{h.docs.ID: ""})
-			h.Must(err)
+			h.Must(rig.GiveServers(t.Context(), h.Settings, rig.Channel))
 		}, func() {
-			_, err := h.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{h.docs.ID: h.docs.ID})
-			h.Must(err)
+			h.Must(rig.GiveServers(t.Context(), h.Settings, rig.Channel, h.docs.ID))
 		}, `no tool named "mcp_call" here now`},
 	} {
 		root, card := h.carded(map[string]any{"sql": "SELECT 1"})

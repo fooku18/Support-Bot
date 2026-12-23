@@ -11,6 +11,7 @@ type Field struct {
 	Name     string
 	Label    string
 	Must     string
+	Hint     string
 	Like     string
 	Lower    bool
 	List     bool

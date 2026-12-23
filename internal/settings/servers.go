@@ -170,6 +170,10 @@ func (s *Store) ListTools(ctx context.Context, c Connection, found []FoundTool) 
 			c.ID, raw, before != nil); err != nil {
 			return err
 		}
+		day, _ := Day(s.Now().AddDate(0, 0, -keptCallDays))
+		if _, err := tx.Exec(ctx, "delete from mcp_calls where day < $1::date", day); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "update mcp_servers set listed_at = coalesce(listed_at, now()) where connection_id = $1", c.ID)
 		return err
 	})
@@ -457,12 +461,6 @@ func (s *Store) CountCall(ctx context.Context, connection, channel, tool string)
 	}, err
 }
 
-func (s *Store) ForgetCalls(ctx context.Context) error {
-	day, _ := Day(s.Now().AddDate(0, 0, -keptCallDays))
-	_, err := s.db.Exec(ctx, "delete from mcp_calls where day < $1::date", day)
-	return err
-}
-
 func (c Connection) Slot() string {
 	if c.Kind == Remote {
 		return c.ID
@@ -502,7 +500,7 @@ func (s *Store) AssignServers(ctx context.Context, actor, team, channel, fingerp
 		for _, id := range ids {
 			changes[id] = id
 		}
-		return assignAll(ctx, tx, actor, team, channel, changes)
+		return assignAll(ctx, tx, actor, team, channel, true, changes)
 	})
 	return err
 }

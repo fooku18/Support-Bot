@@ -74,11 +74,15 @@ func (u *UI) connections(v *visit) error {
 	if err != nil {
 		return err
 	}
+	stateOf, err := u.states(v.Context(), all)
+	if err != nil {
+		return err
+	}
 	order := []string{"bad", "warn", "good", "idle"}
 	rows := make([]connectionRow, 0, len(all))
 	for _, c := range all {
 		k, _ := u.kind(c.Kind)
-		rows = append(rows, connectionRow{c, u.stateOf(c), k.Title, count(len(c.Channels), "channel")})
+		rows = append(rows, connectionRow{c, stateOf(c), k.Title, count(len(c.Channels), "channel")})
 	}
 	slices.SortStableFunc(rows, func(a, b connectionRow) int {
 		return cmp.Or(cmp.Compare(slices.Index(order, a.State.Tone), slices.Index(order, b.State.Tone)), strings.Compare(a.Label, b.Label))
@@ -100,6 +104,7 @@ type connectionPage struct {
 	Fields  []field
 	Used    []link
 	Checked *time.Time
+	Server  *serverPage
 }
 
 func (u *UI) newConnection(v *visit) error {
@@ -191,15 +196,22 @@ func (u *UI) connection(v *visit) error {
 		return err
 	}
 	held, _ := u.Settings.Open(c)
-	now := u.stateOf(c)
+	stateOf, err := u.states(v.Context(), []settings.Connection{c})
+	if err != nil {
+		return err
+	}
+	now, trouble := stateOf(c), u.stateOf(c)
 	label := c.Label
 	c.Label, c.Note = v.Typed("label", c.Label), v.Typed("note", c.Note)
 	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), Checked: c.CheckedAt}
 	for _, id := range c.Channels {
 		data.Used = append(data.Used, link{Title: names.of(id), Path: v.base() + "/channels/" + id + "/tools"})
 	}
-	if now.Detail != "" {
-		data.Trouble = &now
+	if data.Server, err = u.serverPage(v, c); err != nil {
+		return err
+	}
+	if trouble.Detail != "" {
+		data.Trouble = &trouble
 	}
 	return v.show("connection", page{Title: label, Sub: kind.Title + ". " + kind.About, State: &now, Back: &link{Title: "Connections", Path: v.base() + "/tools"}, Data: data})
 }

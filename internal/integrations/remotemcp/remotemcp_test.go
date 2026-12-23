@@ -292,8 +292,11 @@ func TestTheListForTheModel(t *testing.T) {
 		c, err := rig.Connect(t.Context(), r.Settings, kind.Kind, "The <"+slug+">", map[string]any{"slug": slug, "endpoint": endpoint}, settings.Credential{"token": token})
 		r.Must(err)
 		r.Must(box.Check(t.Context(), c))
-		_, err = r.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{c.ID: c.ID})
-		r.Must(err)
+		given := []string{c.ID}
+		if used, _, err := r.Settings.ServersOf(t.Context(), fakeslack.TeamID, rig.Channel); err == nil {
+			given = append(given, used...)
+		}
+		r.Must(rig.GiveServers(t.Context(), r.Settings, rig.Channel, given...))
 		return c
 	}
 	first, broken := add("alpha"), add("broken")

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -268,11 +269,11 @@ func (s *Store) Assign(ctx context.Context, actor, team, channel string, tools m
 		if _, err := lockChoices(ctx, tx, team, channel); err != nil {
 			return err
 		}
-		return assignAll(ctx, tx, actor, team, channel, tools)
+		return assignAll(ctx, tx, actor, team, channel, false, tools)
 	})
 }
 
-func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, tools map[string]string) error {
+func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, servers bool, tools map[string]string) error {
 	rows, err := db.All[assignment](ctx, tx, "select slot, connection_id from channel_connections where team_id = $1 and channel_id = $2", team, channel)
 	if err != nil {
 		return err
@@ -286,6 +287,9 @@ func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, tool
 		id := tools[slot]
 		if id == was[slot] {
 			continue
+		}
+		if remote := slot == cmp.Or(id, was[slot]); remote != servers {
+			return invalid("An administrator gives MCP servers to a channel, in a list of their own.")
 		}
 		if err := assign(ctx, tx, team, channel, slot, id); err != nil {
 			return err

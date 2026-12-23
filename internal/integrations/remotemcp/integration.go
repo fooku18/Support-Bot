@@ -20,16 +20,19 @@ import (
 const (
 	longestAddress = 2048
 	longestSecret  = 1024
+	aboutSlug      = "The assistant names the server by it."
+	moving         = "A new endpoint needs the token or the client secret again. It clears the tool permissions, the texts and the list of tools."
+	forClients     = "Only for a server with client credentials (OAuth 2.0): give the token URL, the client ID and the client secret, and no bearer token."
 	oneWayIn       = "a server signs in either with a bearer token, or with a token URL, a client ID and a client secret, and keeps the way it was added with"
 	place          = "an address such as https://example.org/mcp: public HTTPS on port 443, without a login, a query or a fragment"
 )
 
 var form = []settings.Field{
-	{Name: "slug", Label: "Slug", Must: "1 to 63 lower-case letters, digits and hyphens, beginning with a letter", Like: `^[a-z][a-z0-9-]{0,62}$`, Fixed: true},
-	{Name: "endpoint", Label: "Endpoint", Must: place, Like: `^https://[!-~]+$`, Renews: true},
-	{Name: "tokenUrl", Label: "Token URL", Must: place, Like: `^https://[!-~]+$`, Renews: true, Optional: true},
+	{Name: "slug", Label: "Slug", Must: "1 to 63 lower-case letters, digits and hyphens, beginning with a letter", Like: `^[a-z][a-z0-9-]{0,62}$`, Fixed: true, Hint: aboutSlug},
+	{Name: "endpoint", Label: "Endpoint", Must: place, Like: `^https://[!-~]+$`, Renews: true, Hint: moving},
+	{Name: "tokenUrl", Label: "Token URL", Must: place, Like: `^https://[!-~]+$`, Renews: true, Optional: true, Hint: forClients},
 	{Name: "clientId", Label: "Client ID", Must: "1 to 512 printable characters without spaces", Like: `^[!-~]{1,512}$`, Renews: true, Optional: true},
-	{Name: "token", Label: "Bearer token", Must: "a bearer token: 16 or more letters, digits and . _ ~ + / -", Like: `^[A-Za-z0-9._~+/-]{16,}=*$`, Secret: true, Optional: true},
+	{Name: "token", Label: "Bearer token", Must: "16 or more letters, digits and . _ ~ + / -", Like: `^[A-Za-z0-9._~+/-]{16,}=*$`, Secret: true, Optional: true},
 	{Name: "clientSecret", Label: "Client secret", Must: "16 to 1024 printable characters without spaces", Like: `^[!-~]{16,}$`, Secret: true, Optional: true},
 }
 

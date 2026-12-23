@@ -36,6 +36,7 @@ type channelPage struct {
 	Stored      string
 	Draft       choices
 	Choices     []toolChoice
+	Servers     *channelServers
 }
 
 func (u *UI) showChannel(v *visit, tab string, fill func(*channelPage) error) error {
@@ -154,13 +155,24 @@ func (u *UI) channelTools(v *visit) error {
 			return err
 		}
 		p.Choices = u.toolChoices(v, all, p.ChannelID)
-		return nil
+		p.Servers, err = u.channelServers(v, all, p.ChannelID)
+		return err
 	})
+}
+
+func (u *UI) troubleOf(c settings.Connection) string {
+	if s := u.stateOf(c); s.Tone == "bad" || s.Tone == "idle" {
+		return cmp.Or(s.Detail, "the connection is turned off")
+	}
+	return ""
 }
 
 func (u *UI) toolChoices(v *visit, all []settings.Connection, channel string) []toolChoice {
 	var out []toolChoice
 	for _, kind := range u.kinds(all) {
+		if kind.Name == settings.Remote {
+			continue
+		}
 		one := toolChoice{Kind: kind}
 		for _, c := range all {
 			used := slices.Contains(c.Channels, channel)
@@ -170,9 +182,7 @@ func (u *UI) toolChoices(v *visit, all []settings.Connection, channel string) []
 			one.Options = append(one.Options, c)
 			if used {
 				one.Stored = c.ID
-				if s := u.stateOf(c); s.Tone == "bad" || s.Tone == "idle" {
-					one.Problem = cmp.Or(s.Detail, "the connection is turned off")
-				}
+				one.Problem = u.troubleOf(c)
 			}
 		}
 		one.Selected = one.Stored

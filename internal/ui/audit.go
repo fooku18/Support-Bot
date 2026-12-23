@@ -78,9 +78,9 @@ func (n names) facts(action string, detail map[string]any) []fact {
 	var out []fact
 	for _, name := range slices.Sorted(maps.Keys(detail)) {
 		if was, now, ok := pair(detail[name]); ok {
-			out = append(out, fact{name, n.words(was), n.words(now)})
+			out = append(out, fact{n.of(name), n.words(was), n.words(now)})
 		} else {
-			out = append(out, fact{name, "", n.words(detail[name])})
+			out = append(out, fact{n.of(name), "", n.words(detail[name])})
 		}
 	}
 	return out
