@@ -110,6 +110,13 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 	}, nil
 }
 
+func (m message) unaffordable(notice string) (Then, error) {
+	if m.IsBot() && m.Thread != m.Source {
+		return Then{}, nil
+	}
+	return Then{Say: &Reply{Subject: m.Subject, After: m.Source, Text: notice}}, nil
+}
+
 func (m message) mentionKind() string {
 	if m.IsBot() {
 		return run.BotMention

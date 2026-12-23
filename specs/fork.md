@@ -18,7 +18,7 @@ How a command is called, and who may, is in [commands](commands.md).
 - **FRK-7** When a tool has brought private data into the old thread, web lookups are limited in the new one as well (TOL-11).
 
 ## Failures
-- **FRK-8** Nothing is posted and only the sender is told: outside a thread, in a thread the bot has not worked in, with a file attached, without a prompt, and when the prompt begins with another channel.
+- **FRK-8** Nothing is posted and only the sender is told: outside a thread, in a thread the bot has not worked in, with a file attached, without a prompt, when the prompt begins with another channel, and when a [budget](budgets.md) is used up.
 - **FRK-9** One `!fork` makes one new message, one request and one link, also when Slack repeats it or a restart or a lost connection comes in between. While the bot looks for a message that Slack did not confirm, or waits because Slack limits its posts, it reacts to the thread as always.
 - **FRK-15** When Slack has not confirmed the new message after two minutes, the bot gives up. No request starts, and the sender is told that the message may still appear and that nothing runs in it.
 - **FRK-10** When Slack gives no link, the message says "a thread" and the answer "Continued in a new thread."

@@ -10,6 +10,18 @@
 <p class="empty">Nothing needs attention.</p>
 {{- end}}
 </section>
+<section class="card">
+<h2>Last 7 days</h2>
+{{- with .Data.Lately}}
+<dl class="tiles">
+<div><dt>Runs</dt><dd>{{grouped .Runs}}</dd><dd class="help">{{if .Threads}}In {{count .Threads "thread"}}{{else}}No thread{{end}}</dd></div>
+<div><dt>Requesters</dt><dd>{{grouped .Requesters}}</dd><dd class="help">People and bots</dd></div>
+<div><dt>Model requests</dt><dd>{{grouped .Requests}}</dd><dd class="help">{{grouped .NotCompleted}} did not complete</dd></div>
+{{template "cost-tile" .Cost}}
+</dl>
+<p class="help">{{day .Range.From}} to {{day .Range.To}} (UTC), without test channels. <a href="{{.Address}}">Analytics</a></p>
+{{- end}}
+</section>
 <section class="card rows">
 <h2>Workspaces</h2>
 {{- range .Data.Workspaces}}

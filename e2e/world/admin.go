@@ -2,7 +2,6 @@ package world
 
 import (
 	"context"
-	"errors"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
@@ -34,7 +33,10 @@ func (a Admin) Prompt(channel, text string) error {
 	return a.choose(channel, func(c *settings.Choices) { c.Instructions = text })
 }
 
-func (a Admin) Budget(string, string) error { return errors.New("channels have no budget yet") }
+func (a Admin) Budget(channel, usd string) error {
+	_, err := a.World.Settings.SetBudget(context.Background(), rig.Actor, fakeslack.TeamID, channel, usd, nil)
+	return err
+}
 
 func (a Admin) ModelID(key string) string { return models[key] }
 
