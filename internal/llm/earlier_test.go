@@ -181,10 +181,23 @@ func TestAnEarlierSearchIsRemembered(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTheWordsOfAnEarlierSearch(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-33")
+	const page = "https://www.example.com/release"
 	b := newBench(t, searchable)
-	b.send("gpt", b.searched("gpt", hosted(page.URL)))
+	for _, by := range []string{"claude", "gpt"} {
+		b.send(by, b.searched(by, hosted(page)))
+		if _, records := b.order(); len(records) != 1 || records[0].words != page {
+			t.Errorf("%s searched for an address: %+v", by, records)
+		}
+	}
+	opened := llm.Block{Kind: llm.Search, ID: "ws_1", Text: page, Route: "openai", Native: json.RawMessage(`{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"open_page","url":"` + page + `"}}`)}
+	b.send("gpt", llm.Request{Messages: []llm.Message{said("1", "go"), {Role: llm.Assistant, Run: "1", Blocks: []llm.Block{opened}}, said("2", "and now?")}})
 	if _, records := b.order(); !slices.Equal(records, []record{{"", pagesGone}}) || !strings.Contains(string(b.last().Raw), `"arguments":"{}"`) {
-		t.Errorf("a page that was opened: %+v", records)
+		t.Errorf("OpenAI opened a page: %+v", records)
 	}
 }
 

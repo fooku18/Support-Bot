@@ -32,6 +32,7 @@ const (
 type original struct {
 	Type      string
 	Citations []citation
+	Action    struct{ URL string }
 }
 
 type citation struct {
@@ -83,7 +84,8 @@ var notInID = regexp.MustCompile(`[^\w-]`)
 
 func earlier(rest []Message, at int) Block {
 	search := rest[0].Blocks[at]
-	found, ran := search, originalOf(search).Type == oaiFound
+	own := originalOf(search)
+	found, ran := search, own.Type == oaiFound
 	var texts []Block
 	replying := true
 	for i, m := range rest {
@@ -104,8 +106,7 @@ func earlier(rest []Message, at int) Block {
 		call.Text, call.Error = recorded(found, texts), found.Error
 	}
 	input := map[string]string{}
-	_, opened := webAddress(search.Text)
-	if words := line(search.Text, mostWords); words != "" && opened == "" {
+	if words := line(search.Text, mostWords); words != "" && search.Text != own.Action.URL {
 		input["query"] = words
 	}
 	raw, _ := encode(input)
