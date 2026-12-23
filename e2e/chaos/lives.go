@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +33,7 @@ func (l *life) live(ctx context.Context) {
 	for ctx.Err() == nil {
 		l.threads++
 		l.thread = ""
-		l.thread = l.mention(l.people[0], l.request())
+		l.ask(ctx, l.people[0])
 		for range 2 + l.roll.IntN(8) {
 			l.rest(ctx)
 			if ctx.Err() != nil {
@@ -80,8 +82,10 @@ func (l *life) request() string {
 		return "STUB_ASK What now, " + token + "?\n" + reply
 	case 9, 10:
 		return `STUB_TOOL schedule_followup {"at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `","instruction":"STUB_REPLY later ` + token + `"}` + "\n" + reply
-	case 11, 12, 13:
-		return "Tell <#" + l.other + ">.\n" + `STUB_TOOL slack_cross_post {"channels":["<#` + l.other + `>"],"text":"shared ` + token + `"}` + "\n" + reply
+	case 11:
+		return l.share(token, l.other) + reply
+	case 12, 13:
+		return l.share(token, append([]string{l.other}, l.far...)...) + reply
 	case 14:
 		return reply + "\nSTUB_LONG 13000"
 	case 15:
@@ -90,6 +94,11 @@ func (l *life) request() string {
 		return "STUB_LENGTH " + token
 	}
 	return hold + reply
+}
+
+func (l *life) share(token string, channels ...string) string {
+	return "Tell <#" + strings.Join(channels, ">, <#") + ">.\n" +
+		`STUB_TOOL slack_cross_post {"channels":["` + strings.Join(channels, `","`) + `"],"text":"shared ` + token + `"}` + "\n"
 }
 
 func (l *life) say(user, text string, mention bool) string {
@@ -112,6 +121,25 @@ func (l *life) say(user, text string, mention bool) string {
 
 func (l *life) mention(user, text string) string { return l.say(user, text, true) }
 
+var shares = regexp.MustCompile(`shared tok-[0-9-]+\.`)
+
+func (l *life) ask(ctx context.Context, who string) {
+	text := l.request()
+	l.thread = cmpOr(l.thread, l.mention(who, text))
+	card := shares.FindString(text)
+	if card == "" {
+		return
+	}
+	l.await(ctx, 8*time.Second, func() bool {
+		return slices.ContainsFunc(l.w.Slack.Thread(l.channel, l.thread), func(m fakeslack.Message) bool {
+			return m.FromApp() && strings.Contains(m.Plain(), card) && len(m.Buttons()) > 0
+		})
+	})
+	for range 3 {
+		l.press(ctx, who)
+	}
+}
+
 var words = []string{"stop", "cancel", "status", "continue", "retry", "try again", "continue with it", "stop", "cancel", "continue"}
 
 func (l *life) step(ctx context.Context) {
@@ -121,7 +149,7 @@ func (l *life) step(ctx context.Context) {
 	}
 	switch l.roll.IntN(20) {
 	case 0, 1, 2:
-		l.mention(who, l.request())
+		l.ask(ctx, who)
 	case 3, 4:
 		l.mention(who, "also this "+l.token())
 	case 5, 6, 7:
@@ -198,12 +226,17 @@ func (l *life) press(ctx context.Context, who string) {
 			break
 		}
 	}
-	if button.Text != "Not helpful" {
+	if button.Text != "Not helpful" && button.Text != "Change channels" {
 		return
 	}
 	l.await(ctx, 3*time.Second, func() bool { return l.form(trigger) != nil })
 	form := l.form(trigger)
 	if form == nil {
+		return
+	}
+	if button.Text == "Change channels" {
+		l.ledger.note(l.thread, "%s leaves one channel", who)
+		l.w.Slack.Submit(who, form.View, form.State().Check("channels_0", l.far[l.roll.IntN(len(l.far))]))(3 * time.Second)
 		return
 	}
 	l.ledger.note(l.thread, "%s says why it is not helpful", who)

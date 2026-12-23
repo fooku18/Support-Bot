@@ -76,7 +76,7 @@ func (s *Storm) judge(ctx context.Context) *verdict {
 	if v.runs, err = db.All[outcome](ctx, s.w.DB, selectOutcomes); err != nil {
 		s.w.T.Fatal(err)
 	}
-	for _, channel := range s.channels {
+	for _, channel := range slices.Concat(s.channels, s.far) {
 		for _, m := range s.w.Slack.Channel(channel) {
 			p := post{Message: m}
 			var meta struct {
@@ -290,44 +290,79 @@ func (v *verdict) ofTriggers() {
 }
 
 type written struct {
-	Run    string `db:"run"`
-	Thread string `db:"thread_ts"`
-	State  string `db:"state"`
-	Input  string `db:"question"`
-	Result string `db:"result"`
-	Told   string `db:"told"`
+	Run     string `db:"run"`
+	Thread  string `db:"thread_ts"`
+	Outcome string `db:"outcome"`
+	State   string `db:"state"`
+	Card    string `db:"card"`
+	Result  string `db:"result"`
+}
+
+type shared struct{ run, text, channel string }
+
+func (one written) says(channel string) string {
+	var told struct {
+		Posted bool
+		Result string
+	}
+	switch plain := json.Unmarshal([]byte(one.Result), &told) != nil; {
+	case one.State != "done", plain && strings.Contains(one.Result, "did not confirm"):
+		return "unknown"
+	case told.Posted:
+		return "there"
+	}
+	says := ""
+	for line := range strings.Lines(told.Result) {
+		if strings.HasPrefix(line, "Posted in:") {
+			says = "there"
+		} else if strings.HasPrefix(line, "Not confirmed by Slack") {
+			says = "unknown"
+		} else if strings.HasPrefix(line, "Not posted in:") {
+			says = "missing"
+		} else if strings.Contains(line, "<#"+channel+">") {
+			return says
+		}
+	}
+	return "missing"
 }
 
 func (v *verdict) ofWrites() {
-	rows, err := db.All[written](v.ctx, v.w.DB, `select r.id::text as run, r.thread_ts, e.state, coalesce(q.question::text, '') as question, coalesce(e.result::text, '') as result, coalesce(t.result->>'text', '') as told
-		from effects e join questions q on e.key = 'tool:' || q.run_id || ':' || q.call_id join runs r on r.id = q.run_id left join tool_results t on t.run_id = q.run_id and t.call_id = q.call_id where q.question->>'approval' = 'true'`)
+	rows, err := db.All[written](v.ctx, v.w.DB, `select r.id::text as run, r.thread_ts, r.outcome, e.state, q.question::text as card, coalesce(e.result->>'text', '') as result
+		from effects e join questions q on e.key = 'tool:' || q.run_id || ':' || q.call_id join runs r on r.id = q.run_id where q.question->>'approval' = 'true'`)
 	if err != nil {
 		v.w.T.Fatal(err)
 	}
-	known := map[string]written{}
-	for _, one := range rows {
-		if i := strings.Index(one.Input, "shared tok-"); i >= 0 {
-			known[one.Input[i:i+strings.Index(one.Input[i:], ".")+1]] = one
-		}
-	}
-	count := map[string]int{}
+	count, allowed := map[shared]int{}, map[shared]bool{}
 	for _, p := range v.posts {
-		if p.FromApp() && p.ThreadTS == "" && strings.HasPrefix(p.Text, "shared tok-") {
-			count[p.Text[:strings.Index(p.Text, ".")+1]]++
+		if p.event == "lumi_cross_post" {
+			count[shared{p.from.Run, p.Text, p.Channel}]++
 		}
 	}
-	for text, n := range count {
-		if one, ok := known[text]; n > 1 || !ok {
-			v.wrong(cmpOr(one.Thread, "writes"), "%q was posted %d times in another channel; a record exists: %v", text, n, ok)
+	for _, one := range rows {
+		var asked struct {
+			Frozen struct {
+				Chosen []string
+				Body   string
+			}
+		}
+		if err := json.Unmarshal([]byte(one.Card), &asked); err != nil {
+			v.w.T.Fatal(err)
+		}
+		notice := v.notice(one)
+		for _, channel := range asked.Frozen.Chosen {
+			at := shared{one.Run, asked.Frozen.Body, channel}
+			allowed[at] = true
+			if says, n := one.says(channel), count[at]; says == "there" && n != 1 || says == "missing" && n != 0 {
+				v.wrong(one.Thread, "run %s says that %q is %s in %s, where it stands %d times: %s", one.Run, at.text, says, channel, n, one.Result)
+			}
+			if count[at] > 0 && notice != "" && !strings.Contains(notice, "<#"+channel+">") {
+				v.wrong(one.Thread, "the notice of run %s does not name %s, where %q is: %s", one.Run, channel, at.text, notice)
+			}
 		}
 	}
-	for text, one := range known {
-		want := 0
-		if strings.Contains(one.Result, `\"posted\":true`) {
-			want = 1
-		}
-		if one.State == "done" && count[text] != want {
-			v.wrong(one.Thread, "run %s says it posted %q, which stands there %d times: %s", one.Run, text, count[text], one.Result)
+	for at, n := range count {
+		if n > 1 || !allowed[at] {
+			v.wrong("writes", "run %s posted %q %d times in %s; the pressed card had that channel: %v", at.run, at.text, n, at.channel, allowed[at])
 		}
 	}
 	var uncertain int
@@ -337,6 +372,15 @@ func (v *verdict) ofWrites() {
 	if uncertain > 0 {
 		v.ledger.note("weather", "%d effects were cut off and never looked at again", uncertain)
 	}
+}
+
+func (v *verdict) notice(one written) string {
+	event := map[string]string{"canceled": "lumi_notice", "stopped": "lumi_answer", "failed": "lumi_answer"}[one.Outcome]
+	i := slices.IndexFunc(v.posts, func(p post) bool { return event != "" && p.event == event && p.from.Run == one.Run })
+	if i < 0 {
+		return ""
+	}
+	return v.posts[i].Plain()
 }
 
 func (v *verdict) report() string {
