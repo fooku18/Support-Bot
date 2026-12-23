@@ -132,7 +132,7 @@ func (b *bench) start() {
 }
 
 func models(b *bench, provider llm.Provider) *llm.Catalog {
-	all, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m"},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet",
+	all, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m","webSearch":true},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet",
 		map[string]llm.Provider{"fake": provider}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	return all
