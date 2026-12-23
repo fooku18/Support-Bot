@@ -121,7 +121,7 @@ for some programs: 18 nested conditionals in 170 bytes take two seconds, 40 take
 months. Deep nesting overflows its stack, which ends the whole process. It also
 computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
 the server starts its own binary again for each script, with an empty
-environment, to remove the types. It is killed after 5 seconds, and Linux gives
+environment, to remove the types. It is killed after 5 seconds of work, and Linux gives
 it no more than 64 MiB on top of what a Go program needs. That costs 10 ms per
 script.
 
