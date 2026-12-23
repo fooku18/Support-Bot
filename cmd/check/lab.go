@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -206,6 +207,8 @@ func inside(args []string) error {
 	return nil
 }
 
+var overAnHour = regexp.MustCompile(`(?m)^(\S+) .*(hour|day|week|month|year)`)
+
 func sandboxImage() (string, error) {
 	text, err := os.ReadFile(sandboxFile)
 	if err != nil {
@@ -213,6 +216,10 @@ func sandboxImage() (string, error) {
 	}
 	sum := sha256.Sum256(text)
 	image := labSandbox + ":" + hex.EncodeToString(sum[:6])
+	ages, _ := command("docker", "ps", "--all", "--filter", "label="+labLabel, "--format", "{{.ID}} {{.RunningFor}}")
+	for _, leftByAKilledGate := range overAnHour.FindAllStringSubmatch(ages, -1) {
+		command("docker", "rm", "--force", "--volumes", leftByAKilledGate[1])
+	}
 	command("docker", "network", "prune", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
 	command("docker", "image", "prune", "--all", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
 	if _, err := command("docker", "image", "inspect", image); err == nil {
