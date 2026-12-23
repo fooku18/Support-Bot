@@ -1,15 +1,19 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,9 +33,37 @@ const (
 )
 
 const enter = `set -e
-tar -C /src --exclude=./.git --exclude=./apps --exclude=node_modules -cf - . | tar -C /work -xf -
+head -c "$1" | tar -xf -
 go build -o /tmp/check ./cmd/check
-exec /tmp/check inside "$1"`
+exec /tmp/check inside "$2"`
+
+func sources() ([]byte, error) {
+	files, err := command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!apps", ":!tests")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files:\n%s", files)
+	}
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	for name := range strings.SplitSeq(strings.TrimSuffix(files, "\x00"), "\x00") {
+		info, err := os.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), ModTime: info.ModTime()}); err != nil {
+			return nil, err
+		}
+		w.Write(data)
+	}
+	err = w.Close()
+	return out.Bytes(), err
+}
 
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }
 
@@ -57,13 +89,12 @@ func (j job) run() (string, error) {
 	if err := startPostgres(); err != nil {
 		return "", err
 	}
-	root, err := os.Getwd()
+	files, err := sources()
 	if err != nil {
 		return "", err
 	}
 	args := []string{
 		"run", "--rm", "--init", "--interactive", "--network", labNetwork,
-		"-v", root + ":/src:ro",
 		"-v", "lumi-check-build:/root/.cache/go-build",
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-v", "lumi-check-state:" + records,
@@ -78,10 +109,12 @@ func (j job) run() (string, error) {
 		}
 		args = append(args, "-v", "//var/run/docker.sock:/var/run/docker.sock", "-e", "LUMI_TEST_SANDBOX_IMAGE="+image)
 	}
-	cmd := exec.Command("docker", append(args, goImage(), "bash", "-c", enter, "check", string(order))...)
-	if _, err := cmd.StdinPipe(); err != nil {
+	cmd := exec.Command("docker", append(args, goImage(), "bash", "-c", enter, "check", strconv.Itoa(len(files)), string(order))...)
+	in, err := cmd.StdinPipe()
+	if err != nil {
 		return "", err
 	}
+	go in.Write(files)
 	out, err := cmd.CombinedOutput()
 	if text := strings.TrimSpace(string(out)); err == nil {
 		return text, nil
