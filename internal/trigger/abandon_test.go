@@ -14,6 +14,7 @@ import (
 func TestARestoredCopySkipsWhatIsDue(t *testing.T) {
 	spec.Covers(t, "OPS-17")
 	h := house.New(t)
+	planned := h.Clock.Now()
 	scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
 	root := plan(h, "", in(h, time.Hour, "look soon"))
 	plan(h, root, in(h, 20*time.Hour, "look tomorrow"))
@@ -27,7 +28,9 @@ func TestARestoredCopySkipsWhatIsDue(t *testing.T) {
 	if next := schedules(h)[0].NextRun; next == nil || !next.After(h.Clock.Now()) {
 		t.Errorf("the schedule goes on at %v", next)
 	}
-	h.Clock.Advance(20 * time.Hour)
+	toNextHour(h)
+	h.Due()
+	h.Clock.Advance(planned.Add(20*time.Hour + time.Minute).Sub(h.Clock.Now()))
 	h.Due()
 	if begun(h) != 1 || runs(h) != 1 {
 		t.Errorf("later %d schedules and %d follow-ups ran", begun(h), runs(h))
