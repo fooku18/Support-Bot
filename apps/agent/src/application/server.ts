@@ -247,9 +247,12 @@ export function startNativeAgentServer(options: {
         options.log.error(
           `native ingress failed route=${(req.url ?? '').split('?')[0]} reason=${reason(error)}`,
         );
-      res
-        .writeHead(known ? error.status : 503, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ error: known ? error.code : 'native_agent_unavailable' }));
+      res.writeHead(known ? error.status : 503, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          error: known ? error.code : 'native_agent_unavailable',
+          ...(known && error.unsent ? { unsent: true } : {}),
+        }),
+      );
     }
   }
   server.requestTimeout = 15000;

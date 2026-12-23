@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { startNativeAgentServer } from '../../src/application/server.js';
+import { CoordinatorError } from '../../src/application/errors.js';
 import type { NativeAgentService } from '../../src/application/agent-service.js';
 import { ReplyDecisionError } from '../../src/integrations/providers/reply-decider.js';
 
@@ -47,6 +48,18 @@ it('logs the route and error class of an unexpected failure, never its message',
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({ error: 'native_agent_unavailable' });
   expect(errors).toEqual(['native ingress failed route=/agents/thread reason=TypeError']);
+});
+
+it('says of a refusal that nothing was sent only when the agent marked it', async () => {
+  const refusal = new CoordinatorError(409, 'authorization_revoked');
+  const { post } = await serve(async () => {
+    throw refusal;
+  });
+  expect(await (await post('{}')).json()).toEqual({ error: 'authorization_revoked' });
+  refusal.unsent = true;
+  const response = await post('{}');
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: 'authorization_revoked', unsent: true });
 });
 
 it('logs the failing readiness stage and the cause code, never a message', async () => {

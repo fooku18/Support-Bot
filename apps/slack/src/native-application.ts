@@ -110,6 +110,10 @@ import {
   type MessageAuthor,
 } from '../../agent/src/contracts/message-author.js';
 import { SLACK_READ_TS } from '../../agent/src/contracts/slack-messages.js';
+import {
+  ANSWERED_ELSEWHERE,
+  INPUT_RECORD_UNCONFIRMED,
+} from '../../agent/src/contracts/refusals.js';
 
 const UNAVAILABLE_NOTICES: Record<string, string> = {
   native_capacity: 'I’m handling too many requests right now. Try again in a few minutes.',
@@ -134,8 +138,20 @@ function budgetRefusal(error: unknown) {
     : undefined;
 }
 
-/** The channel or its policy takes no request from the person who pressed. */
+const INPUT_RECORD_NOTICE =
+  'I can’t continue in this thread, because it has files from before 10 December. Ask again in a new thread and link this one.';
+const RESULT_WITHHELD_NOTICE =
+  'I can’t show the result here, because access to this thread or its files changed. Ask again in a new thread.';
+function inputRecordRefusal(error: unknown) {
+  return (
+    (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
+    error.code === INPUT_RECORD_UNCONFIRMED
+  );
+}
+
+/** Why a button's request can't start in its thread or channel. */
 const START_REFUSALS: Record<string, string> = {
+  [INPUT_RECORD_UNCONFIRMED]: INPUT_RECORD_NOTICE,
   origin_revoked: 'You can’t start requests in this channel.',
   authorization_revoked: 'You can’t start requests in this channel.',
 };
@@ -197,6 +213,7 @@ function questionExpired(error: unknown) {
 function refusalNotice(error: unknown) {
   const budget = budgetRefusal(error);
   if (budget) return budget;
+  if (inputRecordRefusal(error)) return INPUT_RECORD_NOTICE;
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
     return 'Only the person who asked can cancel this.';
   if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
@@ -438,7 +455,11 @@ class AuthorityDenied extends Error {
 }
 
 class NativeTransportRefusal extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    /** A presentation the agent refused before it claimed or sent anything. */
+    readonly unsent = false,
+  ) {
     super('native request refused');
   }
 }
@@ -495,7 +516,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   );
   const commands = new ChannelCommandHandler(admin, installations, (message) => log.warn(message));
   const pending = new Set<Promise<unknown>>();
-  const presentations = new Map<string, Promise<unknown>>();
+  /** The running presentations; `notify` is the person to tell when one shows nothing. */
+  const presentations = new Map<string, { work: Promise<unknown>; notify?: string }>();
   const answering = new Set<string>();
   const statuses = createRunStatuses();
   const startedAt = Date.now() / 1000;
@@ -528,8 +550,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     });
     if (!response.ok) {
       if (response.status === 409) {
-        const refusal = (await response.json()) as { error?: string };
-        if (typeof refusal.error === 'string') throw new NativeTransportRefusal(refusal.error);
+        const refusal = (await response.json()) as { error?: string; unsent?: unknown };
+        if (typeof refusal.error === 'string')
+          throw new NativeTransportRefusal(refusal.error, refusal.unsent === true);
       }
       throw new Error(`native transport refused (${response.status})`);
     }
@@ -922,6 +945,28 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       throw new Error('status history incomplete');
     };
   }
+  /**
+   * What the person who mentioned the bot is told about a presentation that
+   * showed nothing: refused before anything was claimed or sent, or its answer
+   * withheld. Undefined when another message answers or follows, and after
+   * any other end (a failure or an unknown send stays in the log).
+   */
+  function unshownNotice(result: unknown, error: unknown) {
+    const shown = result as { outcome?: unknown; duplicate?: unknown; reason?: unknown } | null;
+    const code =
+      error instanceof NativeTransportRefusal && error.unsent
+        ? error.code
+        : shown?.outcome === 'withheld' && !shown.duplicate && typeof shown.reason === 'string'
+          ? shown.reason
+          : undefined;
+    if (code === undefined || ANSWERED_ELSEWHERE.has(code)) return undefined;
+    return code === INPUT_RECORD_UNCONFIRMED ? INPUT_RECORD_NOTICE : RESULT_WITHHELD_NOTICE;
+  }
+  /**
+   * `notify`: the person whose mention asked for this presentation. They get
+   * one private message when it shows nothing ({@link unshownNotice}), except
+   * for a redelivered event's run (`duplicate`).
+   */
   function present(
     handle: { runId: string; owner: string; duplicate?: boolean },
     actor: string,
@@ -930,14 +975,25 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       fresh = false,
       react = true,
       recover = true,
-    }: { fresh?: boolean; react?: boolean; recover?: boolean } = {},
+      notify,
+    }: { fresh?: boolean; react?: boolean; recover?: boolean; notify?: string } = {},
   ) {
+    if (handle.duplicate) notify = undefined;
     const key = `${handle.runId}:${handle.owner}`;
     // A resumed segment (`fresh`) never joins a presentation that is still
     // finishing the previous segment: that one has already presented its
     // question, so joining it would leave the resumed segment unpresented.
-    if (!fresh && presentations.has(key)) return presentations.get(key)!;
-    const work = track(
+    const running = fresh ? undefined : presentations.get(key);
+    if (running) {
+      running.notify ??= notify;
+      return running.work;
+    }
+    const entry: { work: Promise<unknown>; notify?: string } = {
+      work: Promise.resolve(),
+      notify,
+    };
+    let unshown: string | undefined;
+    entry.work = track(
       (async () => {
         const reaction =
           react && !handle.duplicate && working.event.ts
@@ -955,7 +1011,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             );
           const result = await transport('/agents/present', { ...handle, actor });
           presented = true;
+          unshown = unshownNotice(result, undefined);
           return result;
+        } catch (error) {
+          unshown = unshownNotice(undefined, error);
+          throw error;
         } finally {
           const rootTs = working.event.thread_ts ?? working.event.ts;
           await statuses.clear(
@@ -977,13 +1037,18 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             `native presentation unavailable run_id=${handle.runId} reason=${error instanceof NativeTransportRefusal ? error.code : error instanceof Error ? error.name : 'unknown'}; retained state requires explicit status`,
           );
         })
-        // A newer presentation of the run keeps its entry.
-        .finally(() => {
-          if (presentations.get(key) === work) presentations.delete(key);
+        .finally(async () => {
+          // Removed first: a mention from here on starts its own presentation.
+          // A newer presentation of the run keeps its entry.
+          if (presentations.get(key) === entry) presentations.delete(key);
+          const { event, installation } = working;
+          const rootTs = event.thread_ts ?? event.ts;
+          if (unshown && entry.notify && rootTs)
+            await refuse(installation, event.channel, entry.notify, rootTs, unshown);
         }),
     );
-    presentations.set(key, work);
-    return work;
+    presentations.set(key, entry);
+    return entry.work;
   }
   const inputs = nativeInputHandler({ token, installations });
   const expected = Buffer.from(`Bearer ${token}`);
@@ -1650,6 +1715,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     via: 'button' | 'reply',
     /** An unmentioned reply: the agent refuses it if the thread was muted meanwhile. */
     unprompted = false,
+    /** The person whose mention answers: see `present`. */
+    notify?: string,
   ) {
     const adapter = createNativeAgentAdapter({
       baseUrl,
@@ -1672,14 +1739,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       );
       // Muted after the reply's thread check: the reply stays silent.
       if (error instanceof NativeAgentRefusal && error.code === 'thread_muted') return false;
+      if (unprompted && inputRecordRefusal(error)) return false;
       // The agent posts why, once, and ends the question.
       if (questionExpired(error))
-        void present(current, who.actor, { event, installation }, { fresh: true });
+        void present(current, who.actor, { event, installation }, { fresh: true, notify });
       else await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
       return false;
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
-    void present(current, who.actor, { event, installation }, { fresh: true });
+    void present(current, who.actor, { event, installation }, { fresh: true, notify });
     return true;
   }
 
@@ -1706,6 +1774,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         installation,
         'reply',
         unprompted,
+        unprompted ? undefined : request.userId,
       );
     log.info(
       `question answer refused reason=plan_reply_not_forwardable run_id=${current.runId} message_ts=${event.ts}`,
@@ -2405,6 +2474,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       identity: installation.identity,
       slack: installation.slack,
     });
+    /** Whom to tell when the result can't be shown: only a mention's writer. */
+    const notify = newThread || expectedOwner ? undefined : decision.request.userId;
     const command = controlText(decision.request)
       .replace(botUserMention(installation.identity.botUserId), '')
       .trim();
@@ -2506,7 +2577,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               ...(event.action_token ? { actionToken: event.action_token } : {}),
               eventId,
             })) as { runId: string; owner: string };
-            void present(handle, decision.request.userId, { event, installation });
+            void present(handle, decision.request.userId, { event, installation }, { notify });
             return;
           }
           if (!suspended) throw new Error('no native question awaits an answer');
@@ -2557,6 +2628,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           {
             fresh: resumed,
             react: resumed,
+            notify,
           },
         );
       } else if (
@@ -2622,7 +2694,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           accepted,
           decision.request.userId,
           { event, installation },
-          { recover: Boolean(accepted.duplicate) },
+          { recover: Boolean(accepted.duplicate), notify },
         );
       }
     } catch (error) {
@@ -2657,6 +2729,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         !botUserMention(installation.identity.botUserId).test(decision.request.text)
       )
         return;
+      // Nobody asked the bot: an unmentioned reply stays silent, as when muted.
+      if (expectedOwner && inputRecordRefusal(error)) {
+        log.info(
+          `automatic reply refused reason=${INPUT_RECORD_UNCONFIRMED} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+        );
+        return;
+      }
       if (newThread) {
         if (!(error instanceof NativeAgentRefusal) || error.code === 'native_agent_fenced')
           throw error;

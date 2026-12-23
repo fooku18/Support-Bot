@@ -39,6 +39,10 @@ function fixture(
      * given back with an unsent attempt, and not taken since.
      */
     unsent?: boolean;
+    /** The outcome of the run's answer, if it has one. */
+    delivered?: 'retained' | 'uncertain' | 'delivered' | 'withheld';
+    /** What the inspection throws instead of answering. */
+    refused?: Error;
   },
   answerPolicyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
@@ -53,6 +57,18 @@ function fixture(
       return { rows: inspection.actions ?? [], rowCount: inspection.actions?.length ?? 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
+    if (sql.includes("k.action='ack:' || n.action")) {
+      const taken = (inspection.actions ?? []).map((a) => a.action);
+      const open = taken.filter((a) => /^notice:/.test(a) && !taken.includes(`ack:${a}`));
+      // The answer counts only when the query reads its outcome.
+      if (
+        sql.includes("native_agents.deliveries WHERE run_id=$1 AND outcome <> 'retained'") &&
+        inspection.delivered &&
+        inspection.delivered !== 'retained'
+      )
+        open.push('delivery');
+      return { rows: open, rowCount: open.length };
+    }
     if (/NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
       return inspection.unsent ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('INSERT INTO native_agents.actions')) {
@@ -99,7 +115,10 @@ function fixture(
       result: async () => {
         throw new CoordinatorError(409, 'input_provenance_changed_start_fresh_thread');
       },
-      inspect: async () => ({ delivery: null, actions: [], ...inspection }) as never,
+      inspect: async () => {
+        if (inspection.refused) throw inspection.refused;
+        return { delivery: null, actions: [], ...inspection } as never;
+      },
       ...(answerable ? { answerable } : {}),
       ...(admitFailureNotice ? { admitFailureNotice } : {}),
     },
@@ -468,6 +487,126 @@ describe('native presentation', () => {
       outcome: 'delivered',
     });
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  describe('a refusal before anything was claimed or sent', () => {
+    const refused = (code: string, status = 409) => new CoordinatorError(status, code);
+    const present = async (f: ReturnType<typeof fixture>) => {
+      const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+      const error = await f.service.present(runId, 'UOWNER', owner, send).then(
+        () => {
+          throw new Error('presented');
+        },
+        (thrown: unknown) => thrown as Error & { unsent?: true },
+      );
+      expect(send).not.toHaveBeenCalled();
+      expect(f.actions).toEqual([]);
+      return error;
+    };
+
+    it('is thrown as before and marked unsent, from the inspection or the check after it', async () => {
+      const error = refused('input_provenance_changed_start_fresh_thread');
+      const thrown = await present(fixture({ active: false, refused: error }));
+      expect(thrown).toBe(error);
+      expect(thrown.unsent).toBe(true);
+      const checked = await present(
+        fixture({ active: false }, undefined, undefined, undefined, async () => {
+          throw refused('authorization_revoked');
+        }),
+      );
+      expect(checked).toMatchObject({ code: 'authorization_revoked', unsent: true });
+      const cancelled = await present(
+        fixture({ active: false, cancelled: true }, undefined, undefined, undefined, async () => {
+          throw refused('origin_revoked');
+        }),
+      );
+      expect(cancelled).toMatchObject({ code: 'origin_revoked', unsent: true });
+    });
+
+    it.each(['stale_owner', 'stale_or_wrong_owner', 'cancelled_no_replay'])(
+      'is not marked for %s: another message answers',
+      async (code) => {
+        const thrown = await present(fixture({ active: false, refused: refused(code) }));
+        expect(thrown).toMatchObject({ code });
+        expect(thrown.unsent).toBeUndefined();
+      },
+    );
+
+    it('is not marked for a run that still executes', async () => {
+      const thrown = await present(fixture({ active: true }));
+      expect(thrown).toMatchObject({ code: 'native_run_still_active' });
+      expect(thrown.unsent).toBeUndefined();
+    });
+
+    it.each([
+      ['an outage', new Error('connect ECONNREFUSED')],
+      ['a timeout', Object.assign(new Error('timed out'), { name: 'TimeoutError' })],
+      ['a service that is closing', refused('native_agent_closing', 503)],
+    ])('is not marked for %s', async (_name, error) => {
+      expect((await present(fixture({ active: false, refused: error }))).unsent).toBeUndefined();
+    });
+
+    it('is marked after a confirmed question, and not after a notice whose send is unknown', async () => {
+      const after = (...actions: string[]) =>
+        present(
+          fixture({
+            active: false,
+            refused: refused('authorization_revoked'),
+            actions: actions.map((action) => ({ action })),
+          }),
+        );
+      expect((await after('notice:question:call-1', 'ack:notice:question:call-1')).unsent).toBe(
+        true,
+      );
+      expect((await after('notice:question:call-1')).unsent).toBeUndefined();
+      expect((await after('notice:failure')).unsent).toBeUndefined();
+    });
+
+    it.each([
+      ['delivered', undefined],
+      ['uncertain', undefined],
+      ['withheld', undefined],
+      ['retained', true],
+    ] as const)('of a cancelled run with a %s answer has unsent=%s', async (delivered, unsent) => {
+      const thrown = await present(
+        fixture(
+          { active: false, cancelled: true, delivered },
+          undefined,
+          undefined,
+          undefined,
+          async () => {
+            throw refused('origin_revoked');
+          },
+        ),
+      );
+      expect(thrown).toMatchObject({ code: 'origin_revoked' });
+      expect(thrown.unsent).toBe(unsent);
+    });
+
+    // The revoked run stops at its next check and retains nothing, so no
+    // other message follows.
+    it('is marked for a run that still executes when its access was revoked', async () => {
+      const thrown = await present(
+        fixture({ active: true, refused: refused('authorization_revoked') }),
+      );
+      expect(thrown).toMatchObject({ code: 'authorization_revoked', unsent: true });
+    });
+
+    it('is not marked once the notice is claimed', async () => {
+      let checks = 0;
+      const f = fixture({ active: false }, undefined, undefined, undefined, async () => {
+        if (++checks > 1) throw refused('authorization_revoked');
+        return {};
+      });
+      const send = vi.fn<NativeAgentSender>();
+      const thrown = await f.service
+        .present(runId, 'UOWNER', owner, send)
+        .catch((error: unknown) => error);
+      expect(thrown).toMatchObject({ code: 'authorization_revoked' });
+      expect((thrown as CoordinatorError).unsent).toBeUndefined();
+      expect(f.actions.map((a) => a[1])).toEqual(['notice:failure']);
+      expect(send).not.toHaveBeenCalled();
+    });
   });
 
   it('logs the refused result and the failure notice it posts instead', async () => {

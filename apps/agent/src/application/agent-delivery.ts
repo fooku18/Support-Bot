@@ -2,6 +2,7 @@ import { CANCEL_NOTICE, RETRY_HINT, reviewCommentsNotice } from '../domain/deliv
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
 import { digest, fail, notSent, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
+import { ANSWERED_ELSEWHERE } from '../contracts/refusals.js';
 import {
   claimAction,
   recordAction,
@@ -324,6 +325,33 @@ export function createNativeAgentDelivery(
       throw error;
     }
   }
+  /**
+   * Marks a refusal of `runId`'s presentation before it claimed or sent
+   * anything as `unsent`, so its caller may tell the requester. Not after a
+   * notice whose send was never confirmed, nor after an answer that is no
+   * longer `retained` (a cancelled run may have one): either may have arrived.
+   */
+  async function markUnsent(runId: string, error: unknown) {
+    if (
+      !(error instanceof CoordinatorError) ||
+      error.status !== 409 ||
+      ANSWERED_ELSEWHERE.has(error.code)
+    )
+      return;
+    const maybeSent = await options.pool
+      .query(
+        `SELECT 1 FROM native_agents.actions n WHERE n.run_id=$1
+           AND (n.action LIKE 'notice:question:%' OR n.action IN ('notice:failure','notice:cancel'))
+           AND NOT EXISTS (SELECT 1 FROM native_agents.actions k
+                            WHERE k.run_id=n.run_id AND k.action='ack:' || n.action)
+         UNION ALL
+         SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome <> 'retained'
+         LIMIT 1`,
+        [runId],
+      )
+      .catch(() => null);
+    if (maybeSent?.rowCount === 0) error.unsent = true;
+  }
   const retries = new Map<string, { attempt: number; timer?: NodeJS.Timeout }>();
   function retryLater({ run_id: runId, owner, accepted }: IdentityRow) {
     const send = options.send;
@@ -432,6 +460,10 @@ export function createNativeAgentDelivery(
             ).rowCount
           )
             return this.deliver(runId, actor, owner, send);
+          const refusedUnsent = async (error: unknown): Promise<never> => {
+            await markUnsent(runId, error);
+            throw error;
+          };
           const inspected: Inspection = cancelledBefore
             ? {
                 delivery: null,
@@ -447,7 +479,7 @@ export function createNativeAgentDelivery(
                 ],
                 active: false,
               }
-            : await inspect(runId, actor, owner);
+            : await inspect(runId, actor, owner).catch(refusedUnsent);
           if (inspected.delivery) return this.deliver(runId, actor, owner, send);
           // A run still executing here has no outcome yet. A notice would claim
           // one and make its later answer undeliverable.
@@ -462,7 +494,7 @@ export function createNativeAgentDelivery(
             !inspected.actions.some((a) => a.action === CONTINUATION_REFUSED)
           )
             return { preempted: true };
-          const cfg = await authorize(r, 'task.read');
+          const cfg = await authorize(r, 'task.read').catch(refusedUnsent);
           // A question needs an answer, and an answer runs only while the
           // run's answer policy holds. Once that changed it could never be
           // answered, so the run ends with the failure notice instead.

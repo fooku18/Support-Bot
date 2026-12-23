@@ -84,6 +84,8 @@ export function setupSandboxService(
       return { rows: owned ? [{}] : [], rowCount: Number(owned) };
     }
     if (sql.startsWith('SELECT r.input_receipts')) return { rows: [], rowCount: 0 };
+    // No run of the thread read files under the old record.
+    if (sql.includes("a.action='input-acquire'")) return { rows: [], rowCount: 0 };
     // `!mute`: an unmuted thread.
     if (sql.startsWith('SELECT 1 FROM native_agents.thread_state'))
       return { rows: [], rowCount: 0 };

@@ -4,6 +4,7 @@ import {
   type ModelEffort,
   type ResolvedModel,
 } from '../../contracts/model-catalog.js';
+import { INPUT_RECORD_UNCONFIRMED } from '../../contracts/refusals.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { forkOfThread } from './forks.js';
@@ -38,6 +39,16 @@ export async function recordAction(
     'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
     [runId, action, actor],
   );
+}
+
+/** Refuses a thread in which a run read files under the old record (`input-acquire`). */
+export async function requireInputRecords(db: Pick<PoolClient, 'query'>, taskKey: string) {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM native_agents.requests r JOIN native_agents.actions a USING (run_id)
+      WHERE r.task_key=$1 AND a.action='input-acquire' LIMIT 1`,
+    [taskKey],
+  );
+  if (rowCount) fail(INPUT_RECORD_UNCONFIRMED);
 }
 
 export async function claimAction(
@@ -486,12 +497,12 @@ export function createNativeAgentStorage(pool: Pool) {
   ): Promise<NativeInputReceipt[]> {
     // Older acquisition could expose thread files without recording them.
     // An empty receipt array cannot distinguish that from an unreadable file.
-    const rows = await pool.query<{ input_receipts: NativeInputReceipt[]; legacy: boolean }>(
-      `SELECT r.input_receipts, a.run_id IS NOT NULL AS legacy
+    if (!ownRun) await requireInputRecords(pool, r.task_key);
+    const rows = await pool.query<{ input_receipts: NativeInputReceipt[] }>(
+      `SELECT r.input_receipts
        FROM native_agents.requests r
-       LEFT JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='input-acquire'
        WHERE ${ownRun ? 'r.run_id' : 'r.task_key'}=$1
-         AND (a.run_id IS NOT NULL OR r.input_receipts <> '[]'::jsonb)
+         AND r.input_receipts <> '[]'::jsonb
          ${
            epoch === undefined
              ? ''
@@ -502,8 +513,6 @@ export function createNativeAgentStorage(pool: Pool) {
         ? [ownRun ? r.run_id : r.task_key]
         : [ownRun ? r.run_id : r.task_key, epoch],
     );
-    if (rows.rows.some((row) => row.legacy))
-      fail('input_provenance_unconfirmed_start_fresh_thread');
     const bySource = new Map<string, NativeInputReceipt>();
     for (const receipt of rows.rows.flatMap((row) => row.input_receipts)) {
       const key = `${receipt.file.id}:${receipt.file.sourceTs}`;

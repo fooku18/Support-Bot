@@ -3477,6 +3477,302 @@ describe('presentation of a resumed segment', () => {
   });
 });
 
+describe('a mention whose request or result is refused', () => {
+  const thread_ts = '1792940000.000001';
+  const OLD_RECORD = 'input_provenance_unconfirmed_start_fresh_thread';
+  const OLD_RECORD_NOTICE =
+    'I can’t continue in this thread, because it has files from before 10 December. Ask again in a new thread and link this one.';
+  const WITHHELD_NOTICE =
+    'I can’t show the result here, because access to this thread or its files changed. Ask again in a new thread.';
+  const refused = (error: string, unsent = false) =>
+    Response.json({ error, ...(unsent ? { unsent } : {}) }, { status: 409 });
+  const told = (text: string, user = 'U1') => ({ channel: 'C1', user, thread_ts, text });
+  /** The thread's open question, or none; `U1` is its run's requester. */
+  const threadOf = (question?: 'ask_user' | 'propose_plan', requester = true) =>
+    Response.json({
+      runId: QUESTION_RUN,
+      owner: 'owner',
+      autoReplies: true,
+      requester,
+      requesterId: 'U1',
+      ...(question ? { question: 'tool-1', questionTool: question } : {}),
+    });
+  /** Until every presentation (and its private message) ended. */
+  const settled = async (t: Awaited<ReturnType<typeof setup>>, presents = 1) => {
+    await vi.waitFor(() =>
+      expect(t.calls.filter((c) => c.path === '/agents/present')).toHaveLength(presents),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  const click = (action: Record<string, unknown>, user = 'U1') => ({
+    type: 'block_actions',
+    team: { id: 'T1' },
+    user: { id: user },
+    channel: { id: 'C1' },
+    container: { type: 'message', message_ts: '1792940000.000002', thread_ts },
+    message: { thread_ts },
+    actions: [{ type: 'button', action_ts: '1792940000.000005', ...action }],
+  });
+
+  it('tells the writer privately that the thread has old files, and presents nothing', async () => {
+    const t = await setup();
+    t.responses.set('/agents/start', () => refused(OLD_RECORD));
+    await t.send('<@UBOT> and today?', { thread_ts });
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(OLD_RECORD_NOTICE));
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.calls.some((c) => c.path === '/agents/present')).toBe(false);
+  });
+
+  it.each(['and today?', 'continue'])(
+    'says nothing to an unmentioned %j in a thread with old files',
+    async (text) => {
+      const t = await setup();
+      t.responses.set('/agents/followup', () => refused(OLD_RECORD));
+      t.responses.set('/agents/inspect', () => refused(OLD_RECORD));
+      t.responses.set('/agents/thread', () => threadOf());
+      await t.send(text, { type: 'message', thread_ts });
+      expect(t.calls.some((c) => /^\/agents\/(followup|inspect)$/.test(c.path))).toBe(true);
+      expect(t.postEphemeral).not.toHaveBeenCalled();
+      expect(t.postMessage).not.toHaveBeenCalled();
+      expect(t.ack).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['/agents/inspect', '/agents/resume-stop'])(
+    'gives a mentioned `continue` the reason when %s refuses for old files',
+    async (path) => {
+      const t = await setup();
+      t.responses.set('/agents/thread', () => threadOf());
+      t.responses.set('/agents/inspect', () => Response.json({ actions: [] }));
+      t.responses.set(path, () => refused(OLD_RECORD));
+      await t.send('<@UBOT> continue', { thread_ts });
+      expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(OLD_RECORD_NOTICE));
+    },
+  );
+
+  it('gives a plan reply the reason only when it mentions the bot', async () => {
+    const t = await setup();
+    t.responses.set('/agents/thread', () => threadOf('propose_plan'));
+    t.responses.set('/agents/resume', () => refused(OLD_RECORD));
+    await t.send('Confirm plan', { type: 'message', thread_ts });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    await t.send('<@UBOT> Confirm plan', { thread_ts });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(2);
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(OLD_RECORD_NOTICE));
+  });
+
+  it.each([
+    ['Try again', '/agents/resume-stop', { action_id: RESUME_STOP_ACTION, value: QUESTION_RUN }],
+    [
+      'Create MR',
+      '/agents/create-change',
+      { action_id: CREATE_CHANGE_ACTION, value: QUESTION_RUN },
+    ],
+    [
+      'an answer-again button',
+      '/agents/reanswer',
+      {
+        action_id: `${REANSWER_ACTION}:retry`,
+        value: JSON.stringify({ r: QUESTION_RUN, t: thread_ts, k: 'wrong', n: '' }),
+      },
+    ],
+  ])('explains old files to the person who presses %s', async (_name, path, action) => {
+    const t = await setup();
+    t.responses.set(path, () => refused(OLD_RECORD));
+    await t.interact(click(action, 'U2'));
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(OLD_RECORD_NOTICE, 'U2'));
+    expect(t.calls.some((c) => c.path === '/agents/present')).toBe(false);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ['refused unsent', () => refused('authorization_revoked', true), WITHHELD_NOTICE],
+    [
+      'withheld',
+      () => Response.json({ outcome: 'withheld', reason: 'authorization_revoked' }),
+      WITHHELD_NOTICE,
+    ],
+    ['refused unsent for old files', () => refused(OLD_RECORD, true), OLD_RECORD_NOTICE],
+    [
+      'withheld for old files',
+      () => Response.json({ outcome: 'withheld', reason: OLD_RECORD }),
+      OLD_RECORD_NOTICE,
+    ],
+  ])('tells the writer once, privately, when the result is %s', async (_name, present, text) => {
+    const t = await setup();
+    t.responses.set('/agents/present', present);
+    await t.send('<@UBOT> and today?', { thread_ts });
+    await settled(t);
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(text));
+    expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['a delivered answer', () => Response.json({ outcome: 'delivered' })],
+    ['an unknown send', () => Response.json({ outcome: 'uncertain' })],
+    ['an unknown notice', () => Response.json({ notice: 'notice:failure', outcome: 'uncertain' })],
+    [
+      'an answer withheld before',
+      () =>
+        Response.json({ duplicate: true, outcome: 'withheld', reason: 'authorization_revoked' }),
+    ],
+    ['a refusal that may follow a send', () => refused('authorization_revoked')],
+    ['an outage', () => Response.json({ error: 'native_agent_unavailable' }, { status: 503 })],
+    ['a lost connection', () => Promise.reject(new Error('socket hang up'))],
+    ...['native_run_still_active', 'stale_owner', 'stale_or_wrong_owner', 'cancelled_no_replay']
+      // The agent marks none of these; the adapter tells nobody even if it did.
+      .flatMap((code): Array<[string, () => Response]> => [
+        [`${code} as a refusal`, () => refused(code, true)],
+        [`${code} withheld`, () => Response.json({ outcome: 'withheld', reason: code })],
+      ]),
+  ])('sends no private message after %s, and presents once', async (_name, present) => {
+    const t = await setup();
+    t.responses.set('/agents/present', present);
+    await t.send('<@UBOT> and today?', { thread_ts });
+    await settled(t);
+    expect(t.calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends none for a redelivered mention, an unmentioned reply, a fork and buttons', async () => {
+    const t = await setup();
+    t.responses.set('/agents/present', () => refused('authorization_revoked', true));
+    const run = (more = {}) => Response.json({ runId: QUESTION_RUN, owner: 'owner', ...more });
+    t.responses.set('/agents/start', () => run({ duplicate: true }));
+    await t.send('<@UBOT> and today?', { thread_ts });
+    await settled(t, 1);
+    t.responses.set('/agents/followup', () => run());
+    await t.send('and today?', { type: 'message', thread_ts });
+    await settled(t, 2);
+    for (const [index, [path, action]] of (
+      [
+        ['/agents/resume-stop', { action_id: RESUME_STOP_ACTION, value: QUESTION_RUN }],
+        ['/agents/create-change', { action_id: CREATE_CHANGE_ACTION, value: QUESTION_RUN }],
+      ] as const
+    ).entries()) {
+      t.responses.set(path, () => run({ actor: 'U1' }));
+      await t.interact(click(action));
+      await settled(t, 3 + index);
+    }
+    t.responses.set('/agents/thread', () => threadOf('ask_user'));
+    // An unmentioned answer to a question, then a press of its button.
+    await t.send('DE', { type: 'message', thread_ts });
+    await settled(t, 5);
+    await t.interact(
+      click({
+        action_id: `${QUESTION_ACTION}:0`,
+        block_id: 'tool-1',
+        value: `${QUESTION_RUN}:DE`,
+      }),
+    );
+    await settled(t, 6);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['status', 'cancel', 'continue DE'])(
+    'tells the person who wrote `%s`, not the run’s requester',
+    async (command) => {
+      const t = await setup();
+      t.responses.set('/agents/thread', () => threadOf('ask_user', false));
+      t.responses.set('/agents/inspect', () =>
+        Response.json({ suspended: { toolCallId: 'tool-1', tool: 'ask_user' } }),
+      );
+      t.responses.set('/agents/present', () => refused('authorization_revoked', true));
+      await t.send(`<@UBOT> ${command}`, { thread_ts, user: 'U2' });
+      await settled(t);
+      expect(t.calls.find((c) => c.path === '/agents/present')?.body).toMatchObject({
+        actor: 'U1',
+      });
+      expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(WITHHELD_NOTICE, 'U2'));
+    },
+  );
+
+  // The agent posts why an expired question ended (KAU-440): the private
+  // message comes only when that presentation showed nothing.
+  it.each([
+    ['a mention', '<@UBOT> Confirm plan', 'propose_plan'],
+    ['`continue`', '<@UBOT> continue DE', 'ask_user'],
+  ] as const)(
+    'adds nothing to the public notice of an expired question that %s answers',
+    async (_name, text, tool) => {
+      for (const accepted of [false, true])
+        for (const [present, notices] of [
+          [() => Response.json({ notice: 'notice:failure', outcome: 'delivered' }), []],
+          [() => Response.json({ notice: 'notice:failure', outcome: 'uncertain' }), []],
+          [() => refused('authorization_revoked', true), [[told(WITHHELD_NOTICE)]]],
+        ] as const) {
+          const t = await setup();
+          t.responses.set('/agents/thread', () => threadOf(tool));
+          t.responses.set('/agents/inspect', () =>
+            Response.json({ suspended: { toolCallId: 'tool-1', tool } }),
+          );
+          t.responses.set('/agents/resume', () =>
+            accepted
+              ? Response.json({ ok: true })
+              : refused('execution_policy_changed_start_fresh'),
+          );
+          t.responses.set('/agents/present', present);
+          await t.send(text, { thread_ts });
+          await settled(t);
+          expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);
+          expect(t.postEphemeral.mock.calls).toEqual(notices);
+          await adapter?.close();
+          adapter = undefined;
+        }
+    },
+  );
+
+  it('keeps one message per presentation, also for a mention that joins one without', async () => {
+    const t = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    t.responses.set('/agents/followup', () =>
+      Response.json({ runId: QUESTION_RUN, owner: 'owner' }),
+    );
+    t.responses.set('/agents/thread', () => threadOf());
+    t.responses.set('/agents/present', async () => {
+      await held;
+      return refused('authorization_revoked', true);
+    });
+    // An unmentioned reply's presentation tells nobody; two mentions join it.
+    await t.send('and today?', { type: 'message', thread_ts });
+    await settled(t);
+    await t.send('<@UBOT> status', { thread_ts, ts: '1792940000.000008', user: 'U2' });
+    await t.send('<@UBOT> status', { thread_ts, ts: '1792940000.000009', user: 'U1' });
+    release();
+    await settled(t);
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(WITHHELD_NOTICE, 'U2'));
+    // The next mention starts a presentation of its own.
+    await t.send('<@UBOT> status', { thread_ts, ts: '1792940000.000010', user: 'U1' });
+    await settled(t, 2);
+    expect(t.postEphemeral).toHaveBeenCalledTimes(2);
+    expect(t.postEphemeral).toHaveBeenLastCalledWith(told(WITHHELD_NOTICE, 'U1'));
+  });
+
+  it('does not lose a mention that joins while the presentation cleans up', async () => {
+    const t = await setup();
+    let release!: () => void;
+    const cleanup = new Promise<void>((resolve) => (release = resolve));
+    const { remove } = t.installation.slack.webClient.reactions as unknown as {
+      remove: ReturnType<typeof vi.fn>;
+    };
+    remove.mockImplementationOnce(async () => cleanup);
+    t.responses.set('/agents/followup', () =>
+      Response.json({ runId: QUESTION_RUN, owner: 'owner' }),
+    );
+    t.responses.set('/agents/thread', () => threadOf());
+    t.responses.set('/agents/present', () => refused('authorization_revoked', true));
+    await t.send('and today?', { type: 'message', thread_ts });
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    await t.send('<@UBOT> status', { thread_ts, ts: '1792940000.000008', user: 'U2' });
+    release();
+    await settled(t);
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(told(WITHHELD_NOTICE, 'U2'));
+  });
+});
+
 describe('thread replies decided by the agent model', () => {
   const env = {
     THREAD_REPLY_MODEL: 'sonnet',

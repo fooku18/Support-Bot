@@ -1,4 +1,6 @@
 export class CoordinatorError extends Error {
+  /** A presentation's refusal before it claimed or sent anything: nobody was told. */
+  unsent?: true;
   constructor(
     public status: number,
     public code: string,
