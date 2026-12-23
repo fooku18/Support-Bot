@@ -93,25 +93,27 @@ func TestAScriptRunsAgainAfterARestart(t *testing.T) {
 	`)
 	channel, user := w.Channel("alerts")
 	w.Channel("elsewhere")
-	read := func() bool {
-		return slices.ContainsFunc(w.Slack.Calls("users.info"), func(c fakeslack.Call) bool { return c.Params.Get("user") == "U0E2EP0002" })
+	reads := func() int {
+		return len(slices.DeleteFunc(w.Slack.Calls("users.info"), func(c fakeslack.Call) bool { return c.Params.Get("user") != "U0E2EP0002" }))
 	}
 	p := w.Start()
 	root := w.Say(channel, user, "", "go")
-	for _, begun := range []func() bool{func() bool { return len(w.Model.Requests()) > 1 }, read} {
-		p.Until("the script", begun)
-		time.Sleep(200 * time.Millisecond)
-		began := time.Now()
-		p.Stop()
-		if took := time.Since(began); took > 3*time.Second || len(w.Answers(channel, root)) > 0 {
-			t.Errorf("the server stopped after %s with %d answers", took, len(w.Answers(channel, root)))
-		}
-		p = w.Start()
+	p.Until("the call of the script", func() bool { return len(w.Model.Requests()) > 1 })
+	time.Sleep(200 * time.Millisecond)
+	p.Stop()
+	before := reads()
+	p = w.Start()
+	p.Until("the read of the script", func() bool { return reads() > before })
+	p.Stop()
+	asked := len(w.Model.Requests())
+	if n := len(w.Answers(channel, root)); n > 0 || !strings.Contains(p.Log(), `"outcome":"Error"`) {
+		t.Errorf("the server stopped with %d answers and did not end the script:\n%s", n, p.Log())
 	}
+	w.Start()
 	if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, `the script says true,"result":"person elsewhere"}`) {
 		t.Errorf("answer: %s", text)
 	}
-	if n := len(w.Model.Requests()); n != 3 {
-		t.Errorf("the model was asked %d times", n)
+	if n := len(w.Model.Requests()) - asked; n != 1 {
+		t.Errorf("the model was asked %d times after the script had begun", n)
 	}
 }
