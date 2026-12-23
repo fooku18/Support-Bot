@@ -41,6 +41,7 @@ type UI struct {
 	mux       *http.ServeMux
 	foreign   *http.CrossOriginProtection
 	routes    []route
+	calls     []string
 	menu      []entry
 	cards     map[string][]card
 	directory *directory

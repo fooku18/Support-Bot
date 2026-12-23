@@ -343,9 +343,45 @@ scopes `openid email`. Then set all four:
   them an administrator under **Accounts**, then `ADMIN_PASSWORD_LOGIN=false` turns
   passwords off. To get in without single sign-on, set it to `true` again.
 
-**API.** `lumi token <name>` or **API tokens** creates a token; send it as
+### API
+
+`lumi token <name>` or **API tokens** creates a token; send it as
 `Authorization: Bearer <token>`. It can do whatever an administrator can and does not
 expire, so give each script its own and delete it when the script goes.
+
+Bodies and answers are JSON. A `GET` shows what a change of the same address takes, and a
+change answers with the new state. `null` takes the default. An unknown field is refused, and
+so is a `fingerprint`, `expectedRevision` or `expectedConfigRevision` that is not the one
+of the last `GET` (status 409). `<team>` stands for `/api/installations/<team ID>`,
+`<channel>` for `<team>/channels/<channel ID>`.
+
+| Address | Methods | Fields of a change |
+| --- | --- | --- |
+| `/api/installations` | `GET` | |
+| `/api/installations/authorize` | `POST` | none; answers with the link of **Add to Slack** |
+| `<team>` | `PATCH`, `DELETE` | `trustedBotSenders`: a list of `botId` with `allChannels` or `channelIds` |
+| `<team>/channels` | `GET` | `?live=1` adds those of Slack, `&refresh=1` asks Slack anew |
+| `<channel>` | `PUT` | `enabled` |
+| `<team>/cross-post` | `GET`, `PUT` | `crossPost` |
+| `<team>/model` | `GET`, `PUT` | `key`, `planningKey`, `codingKey`, `effort` |
+| `<channel>/model` | `PUT` | the same, and `fingerprint` |
+| `<team>/prompt` | `GET`, `PUT` | `text` |
+| `<channel>/prompt` | `PUT` | the same, and `fingerprint` |
+| `<channel>/replies` | `PUT` | `autoReplies`, `newThreads`, `fingerprint` |
+| `<team>/budget`, `<channel>/budget` | `GET`, `PUT` | `monthlyUsd`, such as `"49.99"` |
+| `<team>/tools` | `GET`, `POST` | `kind`, `label`, `note`, `settings`, `credential`, `status`: `enabled` or `disabled` |
+| `<team>/tools/<ID>` | `PUT`, `DELETE` | the same without `kind`; what is left out stays |
+| `<channel>/tools` | `GET` | all settings of the channel, with their `fingerprint` |
+| `<channel>/tools/<kind>` | `PUT`, `DELETE` | `instanceId`: the ID of a connection |
+| `<team>/skills` | `GET`, `POST` | `slug`, `description`, `instructions`, `enabled`, `scope`: `all_channels` or `selected_channels`, or `channelId` for a skill of one channel |
+| `<team>/skills/<ID>` | `GET`, `PATCH`, `DELETE` | the same without `channelId`; always `expectedRevision` |
+| `<channel>/skills` | `GET`, `PUT` | `skillIds`, `fingerprint` |
+| `<team>/mcp-servers` | `GET`, `POST` | `slug`, `label`, `endpoint`, and `token` or `tokenUrl`, `clientId` and `clientSecret`; `giveToNewChannels`, `membersCanAssign` |
+| `<team>/mcp-servers/<ID>` | `GET`, `PATCH`, `DELETE` | the same; `mode`: `auto` with `denied`, or `custom` with `allowed`, a list of `name` with `schemaHash`; `whenToUse`; always `expectedConfigRevision` |
+| `<channel>/mcp-servers` | `GET`, `PUT` | `serverIds`, `fingerprint` |
+| `<team>/mcp-servers/<ID>/limits`, `<channel>/mcp-servers/<ID>/limits` | `GET`, `PUT` | `tool`, `dailyCalls` |
+| `/api/audit` | `GET` | `?limit=` up to 1000 |
+| `/api/costs`, `/costs.csv` | `GET` | `?from=2026-11-01&to=2026-11-30&group=`: `day`, `channel`, `purpose`, `model` or `route` |
 
 ## Slack app
 
