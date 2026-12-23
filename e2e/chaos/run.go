@@ -57,9 +57,10 @@ func Run(t testing.TB, plan Plan) {
 	for _, one := range lives {
 		busy.Go(func() { one.live(storm) })
 	}
-	for _, channel := range s.channels[:2] {
-		hook := s.trigger(t.Context(), channel, lives[0].people[0], settings.Webhook, "Repeat it.")
-		clock := s.trigger(t.Context(), channel, lives[0].people[0], settings.Schedule, "Say something.")
+	for i, channel := range s.channels[:2] {
+		owner := lives[min(i, len(lives)-1)].people[0]
+		hook := s.trigger(t.Context(), channel, owner, settings.Webhook, "Repeat it.")
+		clock := s.trigger(t.Context(), channel, owner, settings.Schedule, "Say something.")
 		busy.Go(func() { s.hook(storm, hook) })
 		busy.Go(func() { s.clock(storm, clock) })
 	}

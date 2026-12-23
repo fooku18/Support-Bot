@@ -49,6 +49,7 @@ type Storm struct {
 	dice     *Dice
 	wire     *wire
 	mu       sync.Mutex
+	reviving sync.Mutex
 	now      *world.Process
 	ends     []string
 	excused  time.Time
@@ -209,6 +210,8 @@ func (s *Storm) excuse(d time.Duration) {
 }
 
 func (s *Storm) revive() {
+	s.reviving.Lock()
+	defer s.reviving.Unlock()
 	p := s.process()
 	if p.Running() {
 		return
