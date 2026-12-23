@@ -137,6 +137,7 @@ func (g *GitLab) routes() {
 		}
 		r.missing("Commit")
 	})
+	g.handle("GET", inProject+"repository/commits/{sha}/refs", "type", func(r *request) { g.refs(r) })
 	g.handle("GET", inProject+"repository/tree", "ref path recursive", tree)
 	g.handle("GET", inProject+"repository/files/{file}", "ref", file)
 	g.handle("GET", inProject+"search", "scope search", func(r *request) { g.search(r, []*Project{r.project}) })

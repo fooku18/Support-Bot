@@ -11,6 +11,7 @@ type User struct {
 	CommitEmail string `json:"commit_email"`
 	PublicEmail string `json:"public_email"`
 	Email       string `json:"email"`
+	IsAdmin     bool   `json:"is_admin"`
 }
 
 type Token struct {

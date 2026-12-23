@@ -54,8 +54,8 @@ var shapes, starts = func() (*regexp.Regexp, []string) {
 var (
 	privateKey     = regexp.MustCompile(`-----BEGIN ` + keyKind + `(?s:.*?)(?:-----END ` + keyKind + `|\z)`)
 	keyTail        = regexp.MustCompile(`(?:[A-Za-z0-9+/=]{20,}(?:[\s>+-]|\\[nr])+)+(?:[A-Za-z0-9+/=]+(?:[\s>+-]|\\[nr])+)?-----END ` + keyKind)
-	hookAddress   = regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/|/hooks/channel/[A-Za-z0-9_-]{12}\.)([A-Za-z0-9/_-]{20,})`)
-	scheme        = regexp.MustCompile(`(?i)` + before + `((?:basic|bearer)[ \t]+)([A-Za-z0-9._~+/=-]{8,})`)
+	hookAddress    = regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/|/hooks/channel/[A-Za-z0-9_-]{12}\.)([A-Za-z0-9/_-]{20,})`)
+	scheme         = regexp.MustCompile(`(?i)` + before + `((?:basic|bearer)[ \t]+)([A-Za-z0-9._~+/=-]{8,})`)
 	urlCredentials = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,24}://)(?:([^\s/@:"']*:([^\s/"']+))|([a-z0-9._~%-]{16,}))@`)
 	Marker         = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
 	digit          = regexp.MustCompile(`[0-9]`)

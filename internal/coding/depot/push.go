@@ -125,14 +125,21 @@ func (w *Work) Push(ctx context.Context, r Remote, branch, over, commit string) 
 
 var (
 	httpRefusal = regexp.MustCompile(`(?:returned error: |HTTP )(4\d\d)`)
+	rejected    = regexp.MustCompile(`^\[(?:remote )?rejected\]`)
 	overtaken   = regexp.MustCompile(`stale info|fetch first|failed to update ref|cannot lock ref|incorrect old value`)
 )
 
 func refusal(said, more string) *NotPushed {
-	var reasons []string
+	var own, reasons []string
 	for text := range strings.Lines(more) {
-		if told, ok := strings.CutPrefix(strings.TrimSpace(text), "remote:"); ok && strings.Trim(told, " =") != "" {
+		told, remote := strings.CutPrefix(strings.TrimSpace(text), "remote:")
+		switch {
+		case remote && strings.Trim(told, " =") != "":
 			reasons = append(reasons, strings.TrimSpace(told))
+		case strings.Contains(text, "push negotiation failed"):
+			own = nil
+		case !remote:
+			own = append(own, text)
 		}
 	}
 	reason := strings.Join(reasons, " ")
@@ -140,13 +147,15 @@ func refusal(said, more string) *NotPushed {
 		if !strings.HasPrefix(text, "!\t") {
 			continue
 		}
-		_, why, _ := strings.Cut(strings.TrimSpace(text[2:]), "\t")
-		return &NotPushed{Moved: overtaken.MatchString(why), Reason: strings.TrimSpace(why + " " + reason)}
+		if _, why, _ := strings.Cut(strings.TrimSpace(text[2:]), "\t"); rejected.MatchString(why) {
+			return &NotPushed{Moved: overtaken.MatchString(why), Reason: strings.TrimSpace(why + " " + reason)}
+		}
 	}
-	if found := httpRefusal.FindStringSubmatch(more); found != nil && found[1] != "408" {
+	git := strings.Join(own, "")
+	if found := httpRefusal.FindStringSubmatch(git); found != nil && found[1] != "408" {
 		return &NotPushed{Reason: strings.TrimSpace("HTTP " + found[1] + " " + reason)}
 	}
-	if strings.Contains(more, "Authentication failed") {
+	if strings.Contains(git, "Authentication failed") {
 		return &NotPushed{Reason: strings.TrimSpace("GitLab does not accept the access token " + reason)}
 	}
 	return nil

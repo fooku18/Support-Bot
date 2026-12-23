@@ -71,10 +71,21 @@ type row struct {
 	Title   string   `db:"title"`
 	Adopted string   `db:"adopted"`
 	Draft   string   `db:"draft"`
+	Run     string   `db:"run_id"`
+	Plan    string   `db:"plan_id"`
+	Target  string   `db:"target"`
+	Sending bool     `db:"sending"`
 }
 
 func (r row) knows(commit string) bool {
 	return slices.Contains(r.Commits, commit) || commit == r.Adopted
+}
+
+func (r row) open() (commit string) {
+	if n := len(r.Commits); r.Sending && n > 0 && r.Commits[n-1] != r.Commit {
+		return r.Commits[n-1]
+	}
+	return ""
 }
 
 type job struct {
@@ -96,7 +107,7 @@ func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 	j := &job{Publisher: p, Order: o, branch: "support-agent/" + id[:16], mark: mark{task: id, tree: o.Work.Tree}}
 	own, into, who, err := j.ready(ctx)
 	if err != nil {
-		return Published{}, nothing(err)
+		return Published{}, err
 	}
 	if err := j.push(ctx, own, who); err != nil {
 		return Published{}, err
@@ -117,7 +128,32 @@ func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 		Draft: j.mr.IsDraft(), Begun: j.row.Draft != "", Conflicts: conflicts, Left: left}, nil
 }
 
-func nothing(err error) error { return fmt.Errorf("nothing was published: %w", err) }
+const nothingWas = "nothing was published: "
+
+func nothing(err error) error { return fmt.Errorf(nothingWas+"%w", err) }
+
+func (p *Publisher) Claim(ctx context.Context, conversation, project string, err error) error {
+	why, none := strings.CutPrefix(err.Error(), nothingWas)
+	if !none {
+		return err
+	}
+	r, unknown := p.stored(ctx, conversation, project)
+	switch {
+	case errors.Is(unknown, db.ErrNotFound), unknown == nil && !r.Sending:
+		return err
+	case unknown != nil:
+		return errors.Join(err, unknown)
+	}
+	at := fmt.Sprintf("its commit %s is at GitLab, and whether its merge request shows that is not known", r.Commit[:min(len(r.Commit), 12)])
+	if commit := r.open(); commit != "" {
+		at = fmt.Sprintf("whether its commit %s reached GitLab is not known", commit[:12])
+	}
+	return fmt.Errorf("this call published nothing: %s. An earlier publish of this thread broke off: %s. Do not report that one as done or as failed; the next publish finishes it", why, at)
+}
+
+func (p *Publisher) stored(ctx context.Context, conversation, project string) (row, error) {
+	return db.One[row](ctx, p.DB, "select base, commits, commit, iid, title, adopted, draft, run_id::text, plan_id::text, target, sending from publications where conversation_id = $1 and project_id = $2", conversation, project)
+}
 
 func (j *job) admit(ctx context.Context) error {
 	if err := j.Permitted(ctx); err != nil {
@@ -139,31 +175,40 @@ func (j *job) admit(ctx context.Context) error {
 }
 
 func (j *job) ready(ctx context.Context) (own, into depot.Head, who depot.Person, err error) {
-	if err = j.admit(ctx); err != nil {
-		return own, into, who, err
-	}
-	if err = j.known(ctx); err != nil {
-		return own, into, who, err
+	for _, step := range []func(context.Context) error{j.admit, j.known} {
+		if err = step(ctx); err != nil {
+			return own, into, who, nothing(err)
+		}
 	}
 	if who, err = j.author(ctx); err != nil {
-		return own, into, who, err
+		return own, into, who, nothing(err)
 	}
 	if j.mr, err = j.at.find(ctx, j.to, j.row.Number, j.branch); err == nil {
 		err = j.standing(ctx)
 	}
 	if err != nil {
-		return own, into, who, err
+		return own, into, who, nothing(err)
 	}
 	if own, into, err = j.Work.Look(ctx, j.remote(), j.branch, j.Target); err != nil {
-		return own, into, who, fmt.Errorf("the branches at GitLab could not be read: %w", err)
+		return own, into, who, nothing(fmt.Errorf("the branches at GitLab could not be read: %w", err))
+	}
+	if own.Commit != "" && !j.row.knows(own.Commit) {
+		return own, into, who, j.foreign(ctx, own, j.row.open())
+	}
+	if own.Commit != "" && own.Commit == j.row.open() {
+		if err = j.store(ctx, "commit = $3", own.Commit); err != nil {
+			return own, into, who, err
+		}
+		j.row.Commit = own.Commit
 	}
 	switch {
 	case own.Commit == "" && j.row.Commit != "":
 		err = fmt.Errorf("the branch %s, which this thread published before, was deleted at GitLab. A person decides how to go on; a new thread opens a new merge request", j.branch)
-	case own.Commit != "" && !j.row.knows(own.Commit):
-		err = j.foreign(own)
 	case into.Commit == "":
 		err = fmt.Errorf("the branch %s, into which the plan wants to merge, does not exist any more at GitLab. A person decides how to go on", j.Target)
+	}
+	if err != nil {
+		err = nothing(err)
 	}
 	return own, into, who, err
 }
@@ -172,8 +217,9 @@ func (j *job) known(ctx context.Context) error {
 	if err := j.DB.QueryRow(ctx, "select count(*) from runs r join runs own on own.conversation_id = r.conversation_id and r.created_at <= own.created_at where own.id = $1", j.Run).Scan(&j.mark.run); err != nil {
 		return err
 	}
-	found, err := db.One[row](ctx, j.DB, "select base, commits, commit, iid, title, adopted, draft from publications where conversation_id = $1 and project_id = $2", j.Conversation, j.ProjectID)
+	found, err := j.stored(ctx, j.Conversation, j.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
+		j.row = row{Run: j.Run, Plan: j.Plan, Target: j.Target}
 		return nil
 	}
 	if err == nil && found.Base != j.Work.Base {
@@ -200,8 +246,19 @@ func (j *job) remote() depot.Remote {
 	return depot.Remote{URL: j.address(j.at.host, j.to.PathWithNamespace), Login: func(context.Context) (string, string, error) { return gitUser, token, nil }}
 }
 
-func (j *job) foreign(own depot.Head) error {
-	return fmt.Errorf("somebody else pushed to the branch %s: its newest commit is %s (%q by %s). The bot never overwrites it. Tell the requester; a person decides how to go on", j.branch, own.Commit[:12], plain(own.Title), plain(own.Author))
+func (j *job) foreign(ctx context.Context, own depot.Head, sent string) error {
+	why := fmt.Errorf("somebody else pushed to the branch %s: its newest commit is %s (%q by %s). The bot never overwrites it. Tell the requester; a person decides how to go on", j.branch, own.Commit[:12], plain(own.Title), plain(own.Author))
+	if sent == "" {
+		return nothing(why)
+	}
+	there, err := j.at.holds(ctx, j.to, j.branch, sent)
+	switch {
+	case err != nil:
+		return fmt.Errorf("it is not known whether the commit %s of this thread is on the branch, because GitLab did not say: %w. Also, %w", sent[:12], err, why)
+	case !there:
+		return j.unsent(ctx, nothing(why))
+	}
+	return errors.Join(fmt.Errorf("the commit %s of this thread is on its branch at GitLab, but its merge request was not touched, because %w", sent[:12], why), j.store(ctx, "commit = $3, sending = false", sent))
 }
 
 func (j *job) standing(ctx context.Context) error {
@@ -212,7 +269,10 @@ func (j *job) standing(ctx context.Context) error {
 		return fmt.Errorf("%s is merged. A further change needs a new thread, which opens a new merge request", m.name())
 	case m.State != "opened":
 		user, err := j.at.user(ctx)
-		if err == nil && m.closedBy(user) {
+		if err != nil {
+			return fmt.Errorf("%s is closed, and who closed it could not be read: %w", m.name(), err)
+		}
+		if m.closedBy(user) {
 			return fmt.Errorf("%s was closed from this thread. If the requester wants it back, call reopen_merge_request first", m.name())
 		}
 		return fmt.Errorf("a person closed %s. Only a person can reopen it, on GitLab; a new thread opens a new one", m.name())
@@ -244,7 +304,7 @@ func (j *job) push(ctx context.Context, own depot.Head, who depot.Person) error 
 		return nothing(err)
 	}
 	if err := j.admit(ctx); err != nil {
-		return j.ended(ctx, nothing(err))
+		return j.unsent(ctx, nothing(err))
 	}
 	err = j.Work.Push(context.WithoutCancel(ctx), j.remote(), j.branch, own.Commit, j.mark.commit)
 	no, refused := errors.AsType[*depot.NotPushed](err)
@@ -252,7 +312,7 @@ func (j *job) push(ctx context.Context, own depot.Head, who depot.Person) error 
 	case err == nil:
 		return j.arrived(ctx)
 	case refused && !no.Moved:
-		return j.ended(ctx, nothing(fmt.Errorf("GitLab refused the push to %s: %s", j.branch, plain(no.Reason))))
+		return j.unsent(ctx, nothing(fmt.Errorf("GitLab refused the push to %s: %s", j.branch, plain(no.Reason))))
 	}
 	return j.lookForPush(ctx, own.Commit, err)
 }
@@ -262,10 +322,11 @@ func (j *job) lookForPush(ctx context.Context, before string, cause error) error
 		own, _, err := j.Work.Look(ctx, j.remote(), j.branch, j.Target)
 		switch {
 		case err != nil || own.Commit == before:
-		case own.Commit == j.mark.commit:
+		case own.Tree == j.Work.Tree && slices.Contains(j.row.Commits, own.Commit):
+			j.mark.commit = own.Commit
 			return j.arrived(ctx)
 		case own.Commit != "" && !j.row.knows(own.Commit):
-			return j.ended(ctx, nothing(j.foreign(own)))
+			return j.foreign(ctx, own, j.mark.commit)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -277,10 +338,14 @@ func (j *job) lookForPush(ctx context.Context, before string, cause error) error
 
 func (j *job) begin(ctx context.Context) error {
 	j.row.Commits = append(j.row.Commits, j.mark.commit)
-	_, err := j.DB.Exec(ctx, `insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	tag, err := j.DB.Exec(ctx, `insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits)
+		select $1, $2, $3, id, $5, $6, $7, $8, $9 from plans_in_force where conversation_id = $1 and id = $4
 		on conflict (conversation_id, project_id) do update set project = excluded.project, plan_id = excluded.plan_id, target = excluded.target, run_id = excluded.run_id,
 		commits = excluded.commits, sending = true, updated_at = clock_timestamp(), pushed_at = clock_timestamp()`,
 		j.Conversation, j.ProjectID, j.to.PathWithNamespace, j.Plan, j.Target, j.Run, j.branch, j.Work.Base, j.row.Commits)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = errors.New("the plan is not confirmed any more. Propose it again and wait for the confirmation")
+	}
 	return err
 }
 
@@ -291,6 +356,10 @@ func (j *job) store(ctx context.Context, set string, args ...any) error {
 
 func (j *job) ended(ctx context.Context, why error) error {
 	return errors.Join(why, j.store(ctx, "sending = false"))
+}
+
+func (j *job) unsent(ctx context.Context, why error) error {
+	return errors.Join(why, j.store(ctx, "sending = false, run_id = $3, plan_id = $4, target = $5", j.row.Run, j.row.Plan, j.row.Target))
 }
 
 func (j *job) arrived(ctx context.Context) error {

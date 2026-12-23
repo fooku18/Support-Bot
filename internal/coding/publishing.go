@@ -23,7 +23,7 @@ const (
 	notInPlan    = "nothing was published: the confirmed plan changes nothing in %s. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
 	otherProject = "nothing was published: this run may publish only %s, whose merge request it was started for"
 	followed     = "The bot follows the pipeline from here: it repairs what a change can repair and shows the state in a message of its own in this thread. Do not wait for the pipeline."
-	stillFails   ="nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
+	stillFails   = "nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
 	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, each once"
 	openedHere   = "this thread has no merge request; only the merge requests publish opened in this thread can be closed or reopened, any other one is for a person to change on GitLab"
 )
@@ -36,11 +36,14 @@ type publishInput struct {
 		Name    string `json:"name"`
 		Caption string `json:"caption"`
 	} `json:"media"`
-	Deviations []struct {
-		File   string `json:"file"`
-		Reason string `json:"reason"`
-	} `json:"planDeviations"`
-	Failures []failure `json:"failures"`
+	Deviations []explained `json:"planDeviations"`
+	Failures   []failure   `json:"failures"`
+	Secrets    []explained `json:"secrets"`
+}
+
+type explained struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
 }
 
 type failure struct {
@@ -80,6 +83,10 @@ func (s *Service) publishTools() []staged {
 					schema.Need("command", text("The command as verify ran it.", 8000)),
 					schema.Need("reason", text("Why it fails without your change, with the evidence.", 300)),
 				)).Between(0, 20)),
+				schema.May("secrets", schema.List("Only when publish names files with values that look like secrets: for each file, why the value is no real credential; shown in the merge request.", schema.Object(
+					schema.Need("file", text("<checkout>/<path>", 300)),
+					schema.Need("reason", text("", 200)),
+				)).Between(0, 100)),
 			),
 		}, result(s.publish)), whenChanging},
 		turn("close_merge_request", "Close this thread's own merge requests when someone in the thread asks for it: the one of project, or all of them. It never closes any other merge request, and a merged one stays as it is. publish refuses a closed merge request until it is reopened.", publish.Close),
@@ -95,6 +102,14 @@ func (s *Service) publish(ctx context.Context, r tool.Request, one *session, in 
 	if err := s.bound(ctx, r.Run, c.ProjectID); err != nil {
 		return "", err
 	}
+	text, err := s.publishOne(ctx, r, one, c, in)
+	if err != nil {
+		err = s.Publisher.Claim(context.WithoutCancel(ctx), r.Conversation, c.ProjectID, err)
+	}
+	return text, err
+}
+
+func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, c checkout, in publishInput) (string, error) {
 	row, err := s.inForce(ctx, r.Conversation)
 	if err != nil {
 		return "", err
@@ -136,9 +151,13 @@ func (s *Service) publish(ctx context.Context, r tool.Request, one *session, in 
 	if err != nil {
 		return "", err
 	}
+	secrets, err := one.newSecrets(ctx, c, work, in.Secrets)
+	if err != nil {
+		return "", err
+	}
 	done, err := s.Publisher.Publish(ctx, publish.Order{
-		Caller: caller(r), Conversation: r.Conversation, Permitted: r.Permitted, Plan: row.ID, ProjectID: c.ProjectID, Target: c.Branch, Work: work, Title: in.Title,
-		Report: publish.Report{What: in.Description, Media: media, Checks: checks, Beyond: beyond},
+		Caller: caller(r), Conversation: r.Conversation, Permitted: r.Permitted, Plan: row.ID, ProjectID: c.ProjectID, Target: c.Branch, Work: work, Title: one.hide(in.Title),
+		Report: publish.Report{What: one.hide(in.Description), Media: media, Checks: checks, Beyond: beyond, Secrets: secrets},
 	})
 	if err != nil {
 		return "", err
@@ -168,7 +187,7 @@ func (one *session) pictures(ctx context.Context, in publishInput) (out []publis
 		if kind := http.DetectContentType(data); kind != "image/png" && kind != "video/mp4" {
 			return nil, fmt.Errorf(noMedia, m.Name, errors.New("it is neither a PNG picture nor an MP4 video"))
 		}
-		out = append(out, publish.Media{Name: m.Name, Caption: m.Caption, Data: data})
+		out = append(out, publish.Media{Name: m.Name, Caption: one.hide(m.Caption), Data: data})
 	}
 	return out, nil
 }
@@ -178,9 +197,14 @@ func (one *session) snapshot(ctx context.Context, c checkout) (*depot.Work, []st
 		return nil, nil, err
 	}
 	defer one.unlock()
-	work, packed, _, err := one.take(ctx, c, "")
+	work, packed, bundle, err := one.take(ctx, c, "")
 	if err == nil && work == nil {
-		err = fmt.Errorf("the files of %s are as they were cloned", c.Project)
+		err = one.unchanged(ctx, c)
+	}
+	if err == nil {
+		if err = one.keep(ctx, c, work, bundle); err != nil {
+			work.Close()
+		}
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("nothing was published: %w", err)
@@ -188,11 +212,22 @@ func (one *session) snapshot(ctx context.Context, c checkout) (*depot.Work, []st
 	return work, packed.LeftOut, nil
 }
 
+func (one *session) unchanged(ctx context.Context, c checkout) error {
+	all, err := one.Publisher.Of(ctx, one.row.Conversation)
+	for _, k := range all {
+		if k.ProjectID == c.ProjectID && k.Number != 0 {
+			return fmt.Errorf("the files of %s are as they were cloned, but the merge request !%d still holds the change published before. If the requester wants it gone, call close_merge_request", c.Project, k.Number)
+		}
+	}
+	return errors.Join(fmt.Errorf("the files of %s are as they were cloned", c.Project), err)
+}
+
 type ran struct {
 	Dir     string `db:"dir"`
 	Command string `db:"command"`
 	Tree    string `db:"tree"`
 	Passed  bool   `db:"passed"`
+	Wrote   bool   `db:"wrote"`
 }
 
 func (one *session) evidence(ctx context.Context, r tool.Request, c checkout, work *depot.Work, p plan.Plan, failures []failure) ([]publish.Check, error) {
@@ -200,15 +235,14 @@ func (one *session) evidence(ctx context.Context, r tool.Request, c checkout, wo
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.All[ran](ctx, one.DB, "select dir, command, tree, passed from checks where conversation_id = $1 and checkout = $2 order by id", r.Conversation, c.Name)
+	rows, err := db.All[ran](ctx, one.DB, "select dir, command, tree, passed, wrote from checks where conversation_id = $1 and checkout = $2 order by id", r.Conversation, c.Name)
 	if err != nil {
 		return nil, err
 	}
-	same := func(command string) string { return strings.Join(strings.Fields(command), " ") }
 	var order []string
-	all := map[string]publish.Check{}
+	all, exact := map[string]publish.Check{}, map[string]bool{}
 	at := func(dir, command string) (key string, one publish.Check) {
-		key = dir + "\x00" + same(command)
+		key = dir + "\x00" + strings.TrimSpace(command)
 		one, known := all[key]
 		if !known {
 			order = append(order, key)
@@ -218,32 +252,52 @@ func (one *session) evidence(ctx context.Context, r tool.Request, c checkout, wo
 	}
 	for _, row := range rows {
 		key, one := at(row.Dir, row.Command)
-		one.Last = publish.Failed
+		ended := publish.Failed
 		if row.Passed {
-			one.Last = publish.Passed
+			ended = publish.Passed
 		}
 		if row.Tree == base {
-			one.Before = one.Last
+			one.Before = ended
 		}
-		one.Only, one.Edited = row.Tree == base, row.Tree != work.Tree
-		for _, f := range failures {
-			if same(f.Command) == same(row.Command) {
-				one.Reason = f.Reason
-			}
+		if these := row.Tree == work.Tree && !row.Wrote; these || !exact[key] {
+			one.Last, one.Only, one.Edited, exact[key] = ended, row.Tree == base, !these, these
 		}
 		all[key] = one
 	}
+	ran := len(order)
 	for _, planned := range p.Checks {
-		if dir := plan.Path(planned.Cwd); plan.Checkout(dir) == c.Name {
-			key, one := at(dir, planned.Command)
-			all[key] = one
+		dir := plan.Path(planned.Cwd)
+		if plan.Checkout(dir) != c.Name || slices.ContainsFunc(order[:ran], func(key string) bool {
+			at, command, _ := strings.Cut(key, "\x00")
+			return at == dir && publish.Same(command, planned.Command)
+		}) {
+			continue
 		}
+		key, one := at(dir, planned.Command)
+		all[key] = one
 	}
 	out := make([]publish.Check, len(order))
 	for i, key := range order {
 		out[i] = all[key]
 	}
+	for _, f := range failures {
+		if !explain(out, f, publish.Same) {
+			explain(out, f, publish.Shown)
+		}
+	}
+	for i, check := range out {
+		out[i].Command, out[i].Reason = one.hide(check.Command), one.hide(check.Reason)
+	}
 	return out, nil
+}
+
+func explain(checks []publish.Check, f failure, match func(command, name string) bool) (found bool) {
+	for i, c := range checks {
+		if match(c.Command, f.Command) {
+			checks[i].Reason, found = f.Reason, true
+		}
+	}
+	return found
 }
 
 func (one *session) beyond(ctx context.Context, r tool.Request, c checkout, work *depot.Work, p plan.Plan, in publishInput) (out []publish.Deviation, err error) {
@@ -267,7 +321,7 @@ func (one *session) beyond(ctx context.Context, r tool.Request, c checkout, work
 		reasons[plan.Path(d.File)] = d.Reason
 	}
 	for _, d := range p.Beyond(earlier, c.Name, changed) {
-		out = append(out, publish.Deviation{File: strings.TrimPrefix(d.File, c.Name+"/"), Note: d.Note, Reason: reasons[d.File]})
+		out = append(out, publish.Deviation{File: strings.TrimPrefix(d.File, c.Name+"/"), Note: d.Note, Reason: one.hide(reasons[d.File])})
 	}
 	return out, nil
 }

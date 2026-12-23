@@ -6,12 +6,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lumi/e2e/boxes"
 	"lumi/e2e/fakegit"
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/integrations/gitlabtool"
@@ -90,8 +92,13 @@ func TestAChangeSurvivesTheServer(t *testing.T) {
 	})
 	w.Slack.Click(user, channel, plan.TS, plan.Buttons()[0])
 	for _, want := range []string{"before the push", "after the push", "after the merge request was opened"} {
-		if got := <-died; got != want {
-			t.Fatalf("the server died %s, want %s", got, want)
+		select {
+		case got := <-died:
+			if got != want {
+				t.Fatalf("the server died %s, want %s", got, want)
+			}
+		case <-time.After(patience.For(time.Minute)):
+			t.Fatalf("the server did not die %s", want)
 		}
 		server.Store(w.Start())
 	}

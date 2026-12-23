@@ -285,14 +285,20 @@ func (one *session) saveOne(ctx context.Context, c checkout) (problem string, er
 	if packed.Same {
 		return problem, nil
 	}
-	changes, tree := "", ""
 	if work != nil {
 		defer work.Close()
+	}
+	return problem, one.keep(ctx, c, work, bundle)
+}
+
+func (one *session) keep(ctx context.Context, c checkout, work *depot.Work, bundle []byte) error {
+	changes, tree := "", ""
+	if work != nil {
 		changes, tree = work.Commit, work.Tree
 	}
-	_, err = one.DB.Exec(ctx, "update checkouts set changes = $4, tree = $5, bundle = $6 where conversation_id = $1 and name = $2 and placed = $3",
+	_, err := one.DB.Exec(ctx, "update checkouts set changes = $4, tree = $5, bundle = $6 where conversation_id = $1 and name = $2 and placed = $3",
 		one.row.Conversation, c.Name, one.row.Name, changes, tree, bundle)
-	return problem, err
+	return err
 }
 
 func (one *session) take(ctx context.Context, c checkout, have string) (*depot.Work, sandbox.Packed, []byte, error) {

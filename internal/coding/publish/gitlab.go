@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,8 +169,35 @@ func (a access) unfit(ctx context.Context, p gitlabapi.Project) (reason string, 
 		return "", err
 	}
 	member, err := gitlabapi.One[gitlabapi.Member](ctx, a.api, nil, "projects", strconv.FormatInt(p.ID, 10), "members", "all", strconv.FormatInt(user.ID, 10))
+	if no, ok := errors.AsType[*gitlabapi.Error](err); ok && no.Status == http.StatusNotFound && no.Reason != gitlabapi.NoProject && !user.IsAdmin {
+		return fmt.Sprintf("the bot's GitLab user is no member of %s, and a merge request needs at least the role Developer", p.PathWithNamespace), nil
+	}
 	if err != nil || member.AccessLevel >= gitlabapi.Developer {
 		return "", err
 	}
 	return fmt.Sprintf("the bot's GitLab user has the role %s in %s, and a merge request needs at least Developer", role(member.AccessLevel), p.PathWithNamespace), nil
+}
+
+type ref struct {
+	Type string `json:"type"`
+	Name string `json:"name"`
+}
+
+func (r ref) Named() bool { return r.Name != "" }
+
+func (a access) holds(ctx context.Context, in gitlabapi.Project, branch, commit string) (bool, error) {
+	for page := 1; page > 0; {
+		refs, next, err := gitlabapi.List[ref](ctx, a.api, url.Values{"type": {"branch"}, "per_page": {"100"}, "page": {strconv.Itoa(page)}}, "projects", strconv.FormatInt(in.ID, 10), "repository", "commits", commit, "refs")
+		if no, ok := errors.AsType[*gitlabapi.Error](err); ok && no.Status == http.StatusNotFound && no.Reason != gitlabapi.NoProject {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(refs, ref{"branch", branch}) {
+			return true, nil
+		}
+		page = next.Next
+	}
+	return false, nil
 }

@@ -259,6 +259,58 @@ func TestNoSecretIsPublished(t *testing.T) {
 	s.contains(string(raw), "Uses [redacted]", "for [redacted]", "needs [redacted]")
 }
 
+func TestAKnownSecretIsHiddenInEveryForm(t *testing.T) {
+	spec.Covers(t, "PUB-6")
+	s := newShop(t)
+	secret := "hunter2-Zx81Qw"
+	s.project("group/api", map[string]string{"app.env": "DB_PASSWORD=" + secret + "\n"})
+	s.use("clone_repository", object{"project": "group/api"})
+	mark := marker.FindString(s.use("read_file", object{"path": "api/app.env"}))
+	s.use("write_file", object{"path": "app/a.txt", "content": "changed\n"})
+	s.result("verify", object{"command": "false " + secret, "project": "group/app"})
+	s.use("publish", change(object{"project": "group/app", "title": "Round " + mark + " " + secret, "description": "Uses " + mark + " and " + secret,
+		"planDeviations": []object{{"file": "app/a.txt", "reason": "for " + secret}}, "failures": []object{{"command": "false " + secret, "reason": "needs " + mark}}}))
+	raw, err := json.Marshal(s.hub.Requests(s.app))
+	s.Must(err)
+	for where, text := range map[string]string{"GitLab": string(raw), "the commit": s.git("git log " + s.branch())} {
+		if strings.Contains(text, secret) || strings.Contains(text, mark) {
+			t.Errorf("%s holds a secret or its marker: %s", where, text)
+		}
+	}
+	s.contains(string(raw), "Round [redacted] [redacted]", "Uses [redacted] and [redacted]", "for [redacted]", "needs [redacted]", "false [redacted]")
+}
+
+func TestANewSecretHoldsThePublicationBack(t *testing.T) {
+	spec.Covers(t, "PUB-30")
+	s := newShop(t)
+	known, made, foreign := "hunter2-Zx81Qw", "glpat-"+strings.Repeat("a1B2c3", 4), "hunter3-Yw92Rv"
+	s.project("group/api", map[string]string{"app.env": "DB_PASSWORD=" + foreign + "\n"})
+	s.project("group/web", map[string]string{"app.env": "NAME=web\nDB_PASSWORD=" + known + "\n"})
+	s.use("clone_repository", object{"project": "group/api"})
+	s.use("clone_repository", object{"project": "group/web"})
+	s.app = s.hub.Project("group/web")
+	of := func(edit object) object {
+		in := object{"project": "group/web"}
+		for name, value := range edit {
+			in[name] = value
+		}
+		return in
+	}
+	s.sh2("web", "mkdir conf; cp app.env conf/test.env; echo TOKEN="+made+" >> conf/test.env; echo x > plain.txt")
+	s.stopped(of(nil), "values that look like secrets are new to the project:\n- conf/test.env\n")
+	s.stopped(of(object{"secrets": []object{{"file": "web/plain.txt", "reason": "made up"}}}), "- conf/test.env\n")
+	s.sh2("web", "cp ../api/app.env conf/other.env")
+	s.stopped(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "made up"}, {"file": "web/conf/other.env", "reason": "made up"}}}), "conf/other.env holds a secret of another project (api/app.env holds it too)")
+	s.sh2("web", "rm conf/other.env")
+	s.use("publish", change(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "Made up <!-- for\nthe test."}}})))
+	s.contains(s.described(), "## Values that look like secrets\n\n- `conf/test.env`: Made up < !-- for the test.\n\nTask: ")
+	s.sh2("web", "sed -i /TOKEN/d conf/test.env")
+	s.use("publish", change(of(nil)))
+	if strings.Contains(s.described(), "look like secrets") {
+		t.Errorf("a value that is in the project already is named: %s", s.described())
+	}
+}
+
 func (s *shop) hook(script string) {
 	s.T.Helper()
 	s.git("printf '#!/bin/sh\\n%s\\n' \"" + script + "\" > hooks/pre-receive; chmod +x hooks/pre-receive")
@@ -296,6 +348,27 @@ func TestTheTextOfAPersonStays(t *testing.T) {
 	s.stopped(nil, "are broken or doubled")
 	if s.described() != broken {
 		t.Error("a broken description was changed")
+	}
+}
+
+func TestTheModelHidesNothingBelowItsText(t *testing.T) {
+	spec.Covers(t, "PUB-7")
+	s := newShop(t)
+	for i, c := range [][2]string{
+		{"Text <!-- open", "Text < !-- open\n\n## How"},
+		{"<?php open", "< ?php open\n\n## How"},
+		{"```sh\nmake\n~~~", "\n~~~\n```\n\n## How"},
+		{"~~~~\nmake\n~~~", "\n~~~\n~~~~\n\n## How"},
+		{"```sh\nmake\n```\nand ```a `b` c", "and ```a `b` c\n\n## How"},
+		{"```a`b", "```a`b\n\n## How"},
+		{"one\r```\rtwo", "one\n```\ntwo\n```\n\n## How"},
+		{"<DETAILS open><summary>x</summary>\n<details>\n</details>", "</details>\n\n</details>\n\n## How"},
+		{"<details>\n<pre>", "<pre>\n\n</pre>\n\n</details>\n\n## How"},
+		{"<style>\n</details>", "</details>\n\n</style>\n\n## How"},
+	} {
+		s.write("a.txt", fmt.Sprintf("changed %d\n", i))
+		s.publish(object{"description": c[0], "planDeviations": []object{{"file": "app/a.txt", "reason": "<details>"}}})
+		s.contains(s.described(), c[1], "## Changes beyond the plan\n\n- `a.txt` (not in the plan): <details>\n\n</details>\n\nTask: ")
 	}
 }
 
@@ -408,6 +481,45 @@ func TestHowItWasVerified(t *testing.T) {
 	s.contains(s.described(), "- `grep one a.txt`: The word is gone on purpose.")
 }
 
+func TestTheResultOfTheseFilesCounts(t *testing.T) {
+	spec.Covers(t, "PUB-10", "PUB-12")
+	s := newShop(t)
+	verify := func(command, cwd string) { s.T.Helper(); s.result("verify", object{"command": command, "cwd": cwd}) }
+	s.sh("mkdir lib; echo x > lib/x")
+	s.write("a.txt", "right\n")
+	verify("grep right a.txt", "")
+	s.write("a.txt", "wrong\n")
+	verify("grep right a.txt", "")
+	s.stopped(nil, "`grep right a.txt`: failed")
+	s.write("a.txt", "right\n")
+	s.publish(nil)
+	s.contains(s.described(), "| `grep right a.txt` | passed |  |")
+	verify("echo made >> made.txt; false", "")
+	s.sh("rm made.txt")
+	verify("grep right a.txt", "")
+	verify("grep  right a.txt", "")
+	verify("test -f x", "lib")
+	verify("test -f x", "./lib/")
+	verify("test -f gone # "+strings.Repeat("long ", 30), "")
+	s.stopped(nil, "`echo made >> made.txt; false`: failed, files changed since")
+	name := regexp.MustCompile("`test -f gone[^`]*…`").FindString(s.result("publish", change(nil)).Text)
+	if name == "" {
+		t.Fatal("the refusal does not name the long check")
+	}
+	s.publish(object{"failures": []object{{"command": "echo made >> made.txt; false", "reason": "It always fails."}, {"command": name, "reason": "The file is gone."}}})
+	if got, want := strings.Join(row.FindAllString(s.described(), -1), "\n"), strings.Join([]string{
+		"| `echo made >> made.txt; false` | failed, files changed since |  |",
+		"| " + name + " | failed |  |",
+		"| `grep right a.txt` | passed |  |",
+		"| `grep right a.txt` | passed |  |",
+		"| `test -f x` in `lib` | passed |  |",
+	}, "\n"); got != want {
+		t.Errorf("the checks are\n%s\nwant\n%s", got, want)
+	}
+	s.contains(s.described(), "`: It always fails.", "`: The file is gone.")
+	s.refused("verify", object{"command": "true", "cwd": "../"}, "is outside of app")
+}
+
 func TestWhatThePlanDidNotSay(t *testing.T) {
 	spec.Covers(t, "PUB-11", "PUB-26")
 	s := newShop(t)
@@ -511,6 +623,83 @@ func TestWhatAPersonChangedStopsIt(t *testing.T) {
 	})
 }
 
+func TestACommitOnTopOfOursIsTold(t *testing.T) {
+	spec.Covers(t, "PUB-16")
+	pushed := func(t *testing.T, crash bool) (*shop, string) {
+		s := newShop(t)
+		s.write("a.txt", "changed\n")
+		ctx, cut := context.WithCancel(t.Context())
+		defer cut()
+		follow := sync.OnceFunc(func() { s.forge.git.Commit("group/app", s.branch(), map[string]string{"x": "x"}) })
+		s.forge.git.SetLost(func(done bool) bool {
+			if done {
+				follow()
+				if crash {
+					cut()
+				}
+			}
+			return done
+		})
+		out, _ := s.try(ctx, s.key(), "publish", change(nil))
+		s.forge.git.SetLost(nil)
+		return s, out.Text
+	}
+	told := func(s *shop, text string) {
+		s.T.Helper()
+		own := s.commits()[1]
+		s.contains(text, "the commit "+own[:12]+" of this thread is on its branch at GitLab, but its merge request was not touched", "somebody else pushed to the branch")
+		if strings.Contains(text, "nothing was published") {
+			s.T.Errorf("the model reads that nothing was published: %q", text)
+		}
+	}
+	t.Run("at once", func(t *testing.T) {
+		s, text := pushed(t, false)
+		told(s, text)
+		s.contains(s.result("publish", change(nil)).Text, "nothing was published: somebody else pushed")
+	})
+	t.Run("after a crash", func(t *testing.T) {
+		s, _ := pushed(t, true)
+		s.start()
+		s.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
+			if strings.HasSuffix(c.Path, "/refs") {
+				return &fakegitlab.Fault{Status: 500}
+			}
+			return nil
+		})
+		s.contains(s.result("publish", change(nil)).Text, "it is not known whether the commit "+s.commits()[1][:12]+" of this thread is on the branch", "somebody else pushed")
+		s.hub.SetFault(nil)
+		told(s, s.result("publish", change(nil)).Text)
+	})
+	t.Run("in place of ours", func(t *testing.T) {
+		s := newShop(t)
+		s.write("a.txt", "changed\n")
+		s.forge.git.SetLost(func(done bool) bool {
+			if done {
+				s.git("git update-ref -d refs/heads/" + s.branch())
+				s.forge.git.Commit("group/app", s.branch(), map[string]string{"x": "x"})
+			}
+			return done
+		})
+		s.refused("publish", change(nil), "nothing was published: somebody else pushed")
+	})
+}
+
+func TestThePlanCountsUntilThePush(t *testing.T) {
+	spec.Covers(t, "PUB-3")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.hub.SetLost(func(c fakegitlab.Call, done bool) bool {
+		if done && strings.HasSuffix(c.Path, "/merge_requests") {
+			s.exec("update plans set confirmed_at = null")
+		}
+		return false
+	})
+	s.stopped(nil, "nothing was published: the plan is not confirmed any more")
+	if n := s.forge.git.Pushes; n != 0 {
+		t.Errorf("%d pushes", n)
+	}
+}
+
 func TestAProjectThatMovedIsPublished(t *testing.T) {
 	spec.Covers(t, "PUB-18")
 	s := newShop(t)
@@ -589,6 +778,84 @@ func TestACutPublicationIsFinished(t *testing.T) {
 	}
 }
 
+func TestABrokenPublicationIsNotDenied(t *testing.T) {
+	spec.Covers(t, "PUB-21")
+	for name, c := range map[string]struct {
+		lose  func(s *shop, cut func())
+		words string
+	}{
+		"after the push": {func(s *shop, cut func()) {
+			s.hub.SetLost(func(c fakegitlab.Call, _ bool) bool {
+				if c.Method == "POST" {
+					cut()
+				}
+				return c.Method == "POST"
+			})
+		}, "is at GitLab, and whether its merge request shows that is not known"},
+		"during the push": {func(s *shop, cut func()) {
+			s.forge.git.SetLost(func(done bool) bool {
+				if done {
+					cut()
+				}
+				return done
+			})
+		}, "reached GitLab is not known"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newShop(t)
+			s.write("a.txt", "changed\n")
+			ctx, cut := context.WithCancel(t.Context())
+			defer cut()
+			c.lose(s, cut)
+			s.try(ctx, s.key(), "publish", change(nil))
+			s.hub.SetLost(nil)
+			s.forge.git.SetLost(nil)
+			s.start()
+			denied := func(edit object, why string) {
+				t.Helper()
+				text := s.result("publish", change(edit)).Text
+				s.contains(text, "this call published nothing: ", why, "An earlier publish of this thread broke off: ", s.commits()[0][:12], c.words)
+				if strings.Contains(text, "nothing was published") {
+					t.Errorf("the model reads that nothing was published: %q", text)
+				}
+			}
+			denied(object{"media": []object{{"name": "screenshot-9.png", "caption": "x"}}}, "screenshot-9.png cannot be attached")
+			s.hub.SetFault(func(fakegitlab.Call) *fakegitlab.Fault { return &fakegitlab.Fault{Status: 503} })
+			denied(nil, "")
+			s.hub.SetFault(nil)
+			s.contains(s.publish(nil), "merge request !1 ")
+			if n := len(s.commits()); n != 1 {
+				t.Errorf("%d commits, want one", n)
+			}
+		})
+	}
+}
+
+func TestAChangeThatWasTakenBack(t *testing.T) {
+	spec.Covers(t, "PUB-1")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.publish(nil)
+	s.write("a.txt", "one\n")
+	s.stopped(nil, "nothing was published: the files of group/app are as they were cloned, but the merge request !1 still holds the change published before")
+}
+
+func TestPublishedFilesSurviveTheSandbox(t *testing.T) {
+	spec.Covers(t, "PUB-29")
+	s := newShop(t)
+	s.write("a.txt", "stored\n")
+	s.end()
+	s.again()
+	s.write("a.txt", "published\n")
+	s.publish(nil)
+	s.box().Kill()
+	s.write("b.txt", "later\n")
+	s.publish(nil)
+	if got := s.git("git show " + s.branch() + ":a.txt"); got != "published" {
+		t.Errorf("after the sandbox was lost the branch holds %q", got)
+	}
+}
+
 func TestAnUnknownOutcomeIsLookedUp(t *testing.T) {
 	spec.Covers(t, "PUB-22")
 	push := func(after bool) func(s *shop) {
@@ -603,7 +870,10 @@ func TestAnUnknownOutcomeIsLookedUp(t *testing.T) {
 		lose  func(s *shop)
 		words string
 	}{
-		"push that arrived":        {push(true), ""},
+		"push that arrived": {push(true), ""},
+		"push with half an answer": {func(s *shop) {
+			s.forge.git.SetAnswer(func(raw []byte) ([]byte, bool) { return raw[:len(raw)/2], true })
+		}, ""},
 		"push that did not":        {push(false), "it is not known whether the commit reached support-agent/"},
 		"new request that arrived": {call("POST", true), ""},
 		"new request that did not": {call("POST", false), "it is not known whether the merge request was opened"},
@@ -673,6 +943,42 @@ func TestOnlyOwnRequestsAreClosed(t *testing.T) {
 	state("merged")
 }
 
+func TestARequestWithoutAnAnswerIsClosed(t *testing.T) {
+	spec.Covers(t, "PUB-23")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	s.hub.SetLost(func(c fakegitlab.Call, done bool) bool {
+		if c.Method == "POST" && done {
+			cut()
+		}
+		return c.Method == "POST" && done
+	})
+	s.try(ctx, s.key(), "publish", change(nil))
+	s.hub.SetLost(nil)
+	s.contains(s.use("close_merge_request", object{}), "Closed the merge request !1 of group/app (https://gitlab.example.com/group/app/-/merge_requests/1)")
+	if got := s.request()["state"]; got != "closed" {
+		t.Errorf("the merge request is %v", got)
+	}
+}
+
+func TestARefusedPushIsNoPublication(t *testing.T) {
+	spec.Covers(t, "PUB-15")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.publish(nil)
+	s.contains(s.svc.Aside(t.Context(), s.run), "The change of `group/app` is published")
+	s.over()
+	s.again()
+	s.write("a.txt", "changed again\n")
+	s.hook("exit 1")
+	s.stopped(nil, "GitLab refused the push")
+	if text := s.svc.Aside(t.Context(), s.run); text != "" {
+		t.Errorf("a run whose push was refused says %q", text)
+	}
+}
+
 func TestMissingRightsAreNamed(t *testing.T) {
 	spec.Covers(t, "PUB-24")
 	s := newShop(t)
@@ -682,6 +988,8 @@ func TestMissingRightsAreNamed(t *testing.T) {
 	s.hub.SetToken("synthetic-git-password", "api")
 	s.hub.SetRole(20)
 	s.stopped(nil, "has the role Reporter in group/app, and a merge request needs at least Developer")
+	s.hub.SetRole(0)
+	s.stopped(nil, "the bot's GitLab user is no member of group/app, and a merge request needs at least the role Developer")
 	s.hub.SetRole(30)
 	s.app.Data["archived"] = true
 	s.stopped(nil, "group/app is archived, so nothing in it can be changed")
@@ -727,5 +1035,26 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 		f.waits(root)
 		f.reply(rig.Requester, root, "Confirm plan")
 		f.posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
+	})
+	t.Run("stopped", func(t *testing.T) {
+		f, app := begin(t)
+		root := f.mention(rig.Requester, "", "Please round the prices.")
+		stop := sync.OnceFunc(func() {
+			f.reply(rig.Colleague, root, "stop")
+			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
+		})
+		f.forge.git.SetLost(func(done bool) bool {
+			if done {
+				stop()
+			}
+			return false
+		})
+		f.waits(root)
+		f.reply(rig.Requester, root, "Confirm plan")
+		f.posted(root, "Stopped by", "support-agent/")
+		f.quiet(root)
+		if n := len(f.hub.Requests(app)); n != 0 {
+			t.Errorf("a stopped run opened %d merge requests", n)
+		}
 	})
 }

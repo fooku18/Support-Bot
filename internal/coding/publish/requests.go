@@ -122,13 +122,17 @@ var (
 func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx context.Context) error, k Kept, t Turn) string {
 	what := fmt.Sprintf("merge request !%d of %s (%s)", k.Number, k.Project, k.URL)
 	if k.Number == 0 {
-		return k.Project + " has no merge request of this thread yet."
+		what = "merge request of " + k.Project
 	}
 	j := &job{Publisher: p, Order: Order{Caller: by, Permitted: permitted, ProjectID: k.ProjectID}}
 	m, err := j.now(ctx, k)
 	if err != nil {
 		return fmt.Sprintf("The %s could not be read, and nothing was changed: %v.", what, err)
 	}
+	if m == nil {
+		return k.Project + " has no merge request of this thread yet."
+	}
+	what = fmt.Sprintf("merge request !%d of %s (%s)", m.IID, k.Project, m.WebURL)
 	switch {
 	case m.State == t.to:
 		return fmt.Sprintf("The %s is already %s.", what, t.is)
@@ -138,23 +142,27 @@ func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx cont
 		return fmt.Sprintf("The %s is %s; nothing was changed.", what, plain(m.State))
 	}
 	if t.Event == Reopen.Event {
-		if user, err := j.at.user(ctx); err != nil || !m.closedBy(user) {
+		user, err := j.at.user(ctx)
+		if err != nil {
+			return fmt.Sprintf("Who closed the %s could not be read, and nothing was changed: %v.", what, err)
+		}
+		if !m.closedBy(user) {
 			return fmt.Sprintf("%s: a person closed the %s, so only a person can reopen it, on GitLab.", t.refuse, what)
 		}
 	}
-	got, err := j.writer().Update(context.WithoutCancel(ctx), j.to.ID, k.Number, write.Change{State: t.Event})
+	got, err := j.writer().Update(context.WithoutCancel(ctx), j.to.ID, m.IID, write.Change{State: t.Event})
 	if _, refused := errors.AsType[*write.Refused](err); refused {
 		return fmt.Sprintf("%s: the %s stays as it is: %v.", t.refuse, what, err)
 	}
 	if err != nil {
-		if m, again := j.now(ctx, k); again == nil {
+		if m, again := j.now(ctx, k); again == nil && m != nil {
 			got, err = m.MergeRequest, nil
 		}
 	}
 	if err != nil || got.State != t.to {
 		return fmt.Sprintf("It is not known whether the %s was %s: GitLab did not confirm it. Say so, and look at it before you try again.", what, strings.ToLower(t.did))
 	}
-	p.Log.Info("merge request "+strings.ToLower(t.did), "run", by.Run, "project", k.Project, "merge_request", k.Number)
+	p.Log.Info("merge request "+strings.ToLower(t.did), "run", by.Run, "project", k.Project, "merge_request", m.IID)
 	return fmt.Sprintf("%s the %s: %s.", t.did, what, t.after)
 }
 

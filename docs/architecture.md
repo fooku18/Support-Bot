@@ -381,8 +381,9 @@ flowchart LR
   sandbox there, and if not, a new one with the stored work. One lock for each thread
   keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
 - **Secrets in files** go through `session.mask` on the way to the model and
-  `session.unmask` on the way back (D21). A tool that shows output of the sandbox
-  must use them.
+  `place.restoreSecrets` on the way back (D21). A tool that shows output of the sandbox
+  must use them. What goes to GitLab goes through `session.hide`, which leaves no
+  markers either, and `session.newSecrets` looks for secrets in a change.
 - **Rule files** are shown once for each `epoch` of the conversation. The daemon
   keeps which ones, because a new sandbox shows them again anyway.
 - **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
@@ -400,12 +401,14 @@ flowchart LR
   `planned_projects`. A row in `publications` refers to the row of its project there,
   so the database refuses one for a project or a target nobody confirmed.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
-  takes the files and checks them, `session.evidence` decides whether a failed check
-  holds them back, and `Publisher.Publish` reads what is at GitLab and does what is
-  missing: push, uploads, merge request. `job.admit` asks before each write whether it
-  is still allowed. `publications.commits` has each commit before it is pushed, and
-  `sending` is true while an outcome is open. `publish` is therefore no tool with
-  `Writes`: the engine calls it again, and it finds its own work.
+  takes the files, checks and stores them, `session.evidence` decides from the table
+  `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
+  at GitLab and does what is missing: push, uploads, merge request. `job.admit` asks
+  before each write whether it is still allowed. `publications.commits` has each commit
+  before it is pushed, and `sending` is true while an outcome is open.
+  `Publisher.Claim` looks at both before an error may say that nothing was published.
+  `publish` is therefore no tool with `Writes`: the engine calls it again, and it finds
+  its own work.
 - **What the thread shows** of a change comes from `Service.Calling`, which observes
   the calls of a run and pins the steps on its status message.
 
@@ -418,7 +421,7 @@ The pipeline watch, repairs, comments and reviews do not exist yet. What they ca
 | a run that repairs | a kind of its own in `internal/run/kinds.go` with `Changes`, started with `run.Accept` and an event key that names the pipeline. The plan in force lets it change and publish into the same merge request; without one it can only plan |
 | a draft and its end, reviewers | `write.Change`, which is the body of the update, and `job.create`. `job.change` keeps the draft mark it finds |
 | comments and replies | new functions in `gitlabapi/write`. `boundaries.json` names who may call them |
-| a review before publishing | in `Service.publish` between `evidence` and `Publisher.Publish`: there the work is a checked tree, and nothing is at GitLab yet |
+| a review before publishing | in `Service.publishOne` between `evidence` and `Publisher.Publish`: there the work is a checked tree, and nothing is at GitLab yet |
 | the result of a pipeline as evidence | `publish.Check`, which the description lists |
 | keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |
 
