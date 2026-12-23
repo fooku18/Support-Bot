@@ -357,6 +357,8 @@ typed answer has the same text, but the model could have been told to expect it.
 
 `cron` has the times. It turns each time on the wall into the moments at which
 the clock of the zone shows it: none, one or two around a change of the clock.
+Whoever needs a zone takes it from `cron.Zone`: the package brings the data of the
+zones along, and an unknown name is an error.
 
 ## Messages and clicks
 
