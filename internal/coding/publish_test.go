@@ -131,7 +131,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.sh("printf new > c.sh && chmod +x c.sh && git config user.name x && git config user.email x@example.com && git commit -qam 'made inside' && printf ignored > .git/x")
 	s.contains(s.publish(object{"title": "[Draft] Draft: Round prices\nand more"}), "Published group/app: commit ", " on "+s.branch()+" and merge request !1 (https://gitlab.example.com/group/app/-/merge_requests/1) into main.")
 	m := s.request()
-	if m["title"] != "Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != false {
+	if m["title"] != "Draft: Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != true {
 		t.Errorf("the merge request is %v", m)
 	}
 	id := strings.ReplaceAll(s.run.ConversationID, "-", "")
@@ -153,7 +153,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.project("group/api", map[string]string{"x": "x"})
 	s.exec("update planned_projects set checkout = 'api' where project_id = $1", s.forge.ids["group/api"])
 	s.write("a.txt", "changed again\n")
-	s.hub.Edit(s.app, 1, object{"title": "Draft: Round prices"})
+	s.exec("update publications set draft = ''")
 	s.contains(s.publish(object{"title": "Round to cents"}), "merge request !1 ", "It is a draft, because a person made it one.", "The confirmed plan also changes files in api, with no merge request in this thread yet")
 	if got := s.commits(); len(got) != 2 || s.request()["title"] != "Draft: Round to cents" || !strings.Contains(s.described(), "Run: 2 | Commit: "+got[0]) {
 		t.Errorf("after the second change there are the commits %v and %v", got, s.request())
