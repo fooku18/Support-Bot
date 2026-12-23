@@ -257,7 +257,7 @@ const goalLine = (plan: PlanContract) => `*Goal:* ${plan.goal}`;
  * shown. Not `identical`: details the message never shows changed.
  */
 export const renderUnchangedPlan = (plan: PlanContract, identical = true) =>
-  `${goalLine(plan)}\n\n${identical ? 'The plan is unchanged.' : 'The plan you saw still applies. Only internal details for the implementation changed.'}`;
+  `${goalLine(plan)}\n\n${identical ? 'The plan is unchanged: it stays exactly as you saw it.' : 'The plan you saw still applies. Only internal details for the implementation changed.'}`;
 
 export function renderPlanForSlack(
   plan: PlanContract,

@@ -622,7 +622,7 @@ describe('native presentation', () => {
       [`${presser}${longest}`, { runId, toolCallId: 'call-1', options }],
       [`${presser}${unchanged}`, { runId, toolCallId: 'call-2', options }],
     ]);
-    expect(unchanged).toContain('The plan is unchanged.');
+    expect(unchanged).toContain('The plan is unchanged:');
   });
 
   it('posts a cross-post card whole and cuts only other long questions to a preview', async () => {

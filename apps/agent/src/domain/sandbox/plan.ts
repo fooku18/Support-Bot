@@ -104,14 +104,17 @@ export interface PlanRun {
   /** Whether the user answered a plan question of this run. */
   answered?: boolean;
   /**
-   * The check of the plan last proposed, recorded before its question is
-   * asked. Only `shown` says the user got that question: Slack confirmed its
-   * post, and it was answered. `cardSha256` is the hash of the full plan
-   * message, which also shows search results and target branches, and of the
-   * planned files, which it shows only by directory.
+   * The plan last asked about and its check, recorded before its question is
+   * asked; a refused call changes nothing. A call with plan "unchanged" takes
+   * `plan` from here; records of older versions have none. Only `shown` says
+   * the user got that question: Slack confirmed its post, and it was answered.
+   * `cardSha256` is the hash of the full plan message, which also shows search
+   * results and target branches, and of the planned files, which it shows only
+   * by directory.
    */
   checked?: {
     planSha256: string;
+    plan?: PlanContract;
     cardSha256?: string;
     searches: SymbolSearch[];
     gaps: string[];
@@ -161,19 +164,31 @@ export function recordPlanCheck(
   writeRecord(paths, runFile(paths), { ...readPlanRun(paths, runId), checked });
 }
 
-/** The user answered the question of plan `hash`; `delivered`: Slack confirmed its post. */
+/** The plan the run last asked about; null when none is stored or it doesn't match its hash. */
+export function askedPlan(paths: WorkspacePaths, runId: string): PlanContract | null {
+  const { checked } = readPlanRun(paths, runId);
+  return checked?.plan && planSha256(JSON.stringify(checked.plan)) === checked.planSha256
+    ? checked.plan
+    : null;
+}
+
+/**
+ * The user answered the question of `plan` (null: no longer stored);
+ * `delivered`: Slack confirmed its post. Adds the plan to an older record.
+ */
 export function recordPlanAnswer(
   paths: WorkspacePaths,
   runId: string,
-  hash: string,
+  plan: PlanContract | null,
   delivered: boolean,
 ): void {
   const run = readPlanRun(paths, runId);
+  const asked = plan !== null && run.checked?.planSha256 === planSha256(JSON.stringify(plan));
   writeRecord(paths, runFile(paths), {
     ...run,
     answered: true,
     ...(run.checked
-      ? { checked: { ...run.checked, shown: delivered && run.checked.planSha256 === hash } }
+      ? { checked: { ...run.checked, ...(asked ? { plan } : {}), shown: delivered && asked } }
       : {}),
   } satisfies PlanRun);
 }

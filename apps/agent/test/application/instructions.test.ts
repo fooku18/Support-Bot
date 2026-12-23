@@ -84,7 +84,7 @@ describe('sandbox instructions', () => {
 
   it('answer a message on an open plan first, and ask about competing patterns before proposing', () => {
     expect(sandbox).toContain(
-      'any other answer is a message to answer first: call propose_plan again with your answer in reply, and change the plan only where the message changes it.',
+      'any other answer is a message to answer first: call propose_plan again with your answer in reply. If the message asks for no change, pass plan "unchanged" and announce no change; don\'t improve the plan unasked. Any change it asks for, however small, needs the full plan with it. If a question shows that the plan should change, say so in reply and send the full plan.',
     );
     expect(sandbox).toMatch(
       /several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation\./,

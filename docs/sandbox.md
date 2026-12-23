@@ -575,23 +575,42 @@ could confirm its plan any more. So once the user answered a plan of a run, also
 after an `ask_user` in between, `propose_plan` needs a `reply` of at most 800
 characters: the answer to the user's last message and what changed in the plan
 because of it. A call without it is refused. The first plan of a run needs none,
-also after a cancel. The Slack message opens with the reply. If the plan's full
-Slack message, its files and its gaps are those shown last, the plan is not
-posted again: the goal and "The plan is unchanged." follow, or, when the plan's
-hash differs, "The plan you saw still applies. Only internal details for the
-implementation changed." Those details are what the message never shows, such as
-notes, a caller's reason or a symbol's name. The files are compared because the
-message shows them only by directory. Otherwise the full plan follows. All have
-the two buttons, and a confirmation always takes the newest plan, with its
-changed details. `plan-run.json` records each proposed plan's hash, the hash of
-its full message and files, its searches and its gaps before its question is
-asked. The message also shows what the plan doesn't: the caller summary, the
-searches too broad to check and the target branches. The plan counts as shown
-only once that question was answered by a button press, or by a reply when Slack
-confirmed the question's post (the run's `ack:notice:question:…` action). A
-reply can also answer a question whose post failed or is unconfirmed; then the
-plan is posted in full again. The reply is not part of the plan, its hash or its
-2,500 characters. The question is posted whole, never as a cut preview.
+also after a cancel.
+
+The model is told to pass `"unchanged"` as the plan if the message asks for no
+change, and the full plan for any change, however small. `"unchanged"` stands
+for the plan the user was last asked about, which `plan-run.json` stores. The
+caller check, the gaps and the target branches run again on it. A new problem
+refuses the call and asks for the full plan. The call is also refused without a
+`reply`, or if the run has no stored plan, as in a new run. The harness can't
+tell whether the user did ask for a change, so the message says plainly that
+the plan stays as it was.
+
+The Slack message opens with the reply. If the plan's full Slack message, its
+files and its gaps are those shown last, the plan is not posted again, also when
+the model sent it in full: the goal and "The plan is unchanged: it stays exactly
+as you saw it." follow, or, when the plan's hash differs, "The plan you saw
+still applies. Only internal details for the implementation changed." Those
+details are what the message never shows, such as notes, a caller's reason or a
+symbol's name. The files are compared because the message shows them only by
+directory. Otherwise the full plan follows, after `"unchanged"` with a line that
+it is unchanged. All have the two buttons, and a confirmation always takes the
+newest plan, with its changed details. `plan-run.json` records each proposed
+plan, its hash, the hash of its full message and files, its searches and its
+gaps before its question is asked. The message also shows what the plan doesn't:
+the caller summary, the searches too broad to check and the target branches. The
+plan counts as shown only once that question was answered by a button press, or
+by a reply when Slack confirmed the question's post (the run's
+`ack:notice:question:…` action). A reply can also answer a question whose post
+failed or is unconfirmed; then the plan is posted in full again. The reply is
+not part of the plan, its hash or its 2,500 characters. The question is posted
+whole, never as a cut preview.
+
+A confirmation of an `"unchanged"` question takes the stored plan. If that plan
+is missing, fails its hash or no longer fits the schema, nothing is confirmed
+and the model has to propose the full plan again. A record of an older version
+has no plan: its question carries the full plan, which is stored once the user
+answers.
 
 When a repository solves the same problem in several established ways, the
 model is told to ask with `ask_user` which one to follow before it proposes.

@@ -486,7 +486,7 @@ describe('propose_plan', () => {
   /** propose_plan as the agent runs it: first the suspend, then the resume. */
   async function propose(
     t: Awaited<ReturnType<typeof toolsFixture>>,
-    plan: object = PLAN,
+    plan: object | string = PLAN,
     reply?: string,
   ) {
     const suspended: unknown[] = [];
@@ -518,7 +518,7 @@ describe('propose_plan', () => {
   /** The user's message on the open plan question, in the run's next segment. */
   async function remark(
     t: Awaited<ReturnType<typeof toolsFixture>>,
-    plan: object = PLAN,
+    plan: object | string = PLAN,
     delivered = true,
   ) {
     const text = 'Where is the label used?';
@@ -729,7 +729,7 @@ describe('propose_plan', () => {
     const { suspended } = await propose(t, PLAN, 'The label is only used in the README.');
     expect(suspended).toEqual([
       {
-        question: `The label is only used in the README.\n\n*Goal:* ${PLAN.goal}\n\nThe plan is unchanged.${QUESTION_END}`,
+        question: `The label is only used in the README.\n\n*Goal:* ${PLAN.goal}\n\nThe plan is unchanged: it stays exactly as you saw it.${QUESTION_END}`,
         options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
       },
     ]);
@@ -755,7 +755,7 @@ describe('propose_plan', () => {
         `Only in the README.\n\n*Goal:* ${PLAN.goal}\n\nThe plan you saw still applies. Only internal details for the implementation changed.${QUESTION_END}`,
       );
       await remark(t, newest);
-      expect(questionOf(await propose(t, newest, 'Yes.'))).toContain('The plan is unchanged.');
+      expect(questionOf(await propose(t, newest, 'Yes.'))).toContain('The plan is unchanged');
       const handoff = vi.fn(async (_plan: string) => handed);
       await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1', handoff });
       expect(String(await answer(t, CONFIRM_PLAN, newest))).toMatch(/confirmed the plan/);
@@ -834,7 +834,7 @@ describe('propose_plan', () => {
     expect(questionOf(await propose(t, PLAN, 'The README only.'))).toMatch(FULL_PLAN);
     await remark(t);
     expect(questionOf(await propose(t, PLAN, 'The README only.'))).toContain(
-      'The plan is unchanged.',
+      'The plan is unchanged',
     );
   });
 
@@ -845,7 +845,7 @@ describe('propose_plan', () => {
     await propose(t, CALLER_PLAN);
     await remark(t, CALLER_PLAN);
     expect(questionOf(await propose(t, CALLER_PLAN, 'Nothing else.'))).toContain(
-      'The plan is unchanged.',
+      'The plan is unchanged',
     );
     await remark(t, CALLER_PLAN);
     const file = path.join(t.paths.root, 'checkouts.json');
@@ -853,7 +853,7 @@ describe('propose_plan', () => {
     state.checkouts[0].baseCommit = '0'.repeat(40);
     fs.writeFileSync(file, JSON.stringify(state));
     const shown = questionOf(await propose(t, CALLER_PLAN, 'Nothing else.'));
-    expect(shown).not.toContain('The plan is unchanged.');
+    expect(shown).not.toContain('The plan is unchanged');
     expect(shown).toMatch(/^Nothing else\.\n\n\*Goal:\*[\s\S]*\*Changes\*[\s\S]*\*Not checked:\*/);
   });
 
@@ -905,6 +905,176 @@ describe('propose_plan', () => {
       delete run.checked.cardSha256;
     });
     expect(questionOf(await propose(t, plan, 'The README only.'))).toMatch(FULL_PLAN);
+  });
+
+  describe('with plan "unchanged"', () => {
+    const HIDDEN = { ...PLAN, notes: 'The label is in the first line.' };
+    const IN_FULL =
+      /^No\.\n\nThe plan is unchanged\. Here it is in full:\n\n\*Goal:\*[\s\S]*\*Changes\*/;
+    const SHORT = `No.\n\n*Goal:* ${PLAN.goal}\n\nThe plan is unchanged: it stays exactly as you saw it.${QUESTION_END}`;
+    /** A cloned checkout and `plan` answered with a question. */
+    async function asked(plan: object = HIDDEN, options?: Parameters<typeof toolsFixture>[0]) {
+      const t = await toolsFixture(options);
+      await t.call('clone_repository', { project: PROJECT });
+      await propose(t, plan);
+      await remark(t, plan);
+      return t;
+    }
+    type Fixture = Awaited<ReturnType<typeof toolsFixture>>;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a stored record, damaged on purpose
+    type Stored = any;
+    const edit = (t: Fixture, name: string, change: (value: Stored) => void) => {
+      const file = path.join(t.paths.root, name);
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      change(value);
+      fs.writeFileSync(file, JSON.stringify(value));
+    };
+
+    it.each([true, false])(
+      'answers each question without the plan, and the confirmation takes the plan last asked about (handoff: %s)',
+      async (handed) => {
+        const t = await asked();
+        for (let i = 0; i < 2; i++) {
+          expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+          await remark(t, 'unchanged');
+        }
+        await propose(t, 'unchanged', 'No.');
+        const handoff = vi.fn(async (_plan: string) => handed);
+        await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1', handoff });
+        expect(String(await answer(t, CONFIRM_PLAN, 'unchanged'))).toMatch(/confirmed the plan/);
+        expect(handoff.mock.calls[0]![0]).toContain(`## Notes\n\n${HIDDEN.notes}`);
+        expect(readPlanConfirmation(t.paths)).toMatchObject({
+          planSha256: planSha256(JSON.stringify(HIDDEN)),
+          plan: HIDDEN,
+        });
+        expect(readAcceptance(t.paths)?.case).toEqual(ACCEPTANCE);
+      },
+    );
+
+    it('confirms the changed plan after a change, not the one before it', async () => {
+      const t = await asked();
+      const changed = { ...HIDDEN, assumptions: ['The limit is 20.'] };
+      expect(questionOf(await propose(t, changed, 'Now 20.'))).toContain('The limit is 20.');
+      await remark(t, changed);
+      expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+      await answer(t, CONFIRM_PLAN, 'unchanged');
+      expect(readPlanConfirmation(t.paths)?.plan).toEqual(changed);
+    });
+
+    it('shows the plan in full for a new gap, without a refusal, and stores the gap', async () => {
+      const files = { 'log.js': 'console.log(1);\n' };
+      const callers = [{ path: `${SLUG}/src/index.js`, needsChange: false, why: 'It only logs.' }];
+      const [change] = CALLER_PLAN.changes;
+      const plan = {
+        ...CALLER_PLAN,
+        changes: [{ ...change, symbols: [{ ...change!.symbols[0], callers }] }],
+      };
+      const t = await asked(plan, { projects: [{ id: 77, path: 'group/second', files }] });
+      await t.call('clone_repository', { project: 'group/second' });
+      const shown = questionOf(await propose(t, 'unchanged', 'No.'));
+      expect(shown).toMatch(IN_FULL);
+      expect(shown).toContain('*Not checked:* 1 caller gap');
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+      await answer(t, CONFIRM_PLAN, 'unchanged');
+      expect(readPlanConfirmation(t.paths)).toMatchObject({
+        plan,
+        unchecked: [expect.stringMatching(/log\.js/)],
+      });
+    });
+
+    it('shows the plan in full for a changed target branch', async () => {
+      const t = await asked({ ...PLAN, deliverable: 'merge_request' });
+      edit(t, 'checkouts.json', (state) => (state.checkouts[0].baseBranch = 'release'));
+      const shown = questionOf(await propose(t, 'unchanged', 'No.'));
+      expect(shown).toMatch(IN_FULL);
+      expect(shown).toContain('MR into `release`');
+    });
+
+    it('shows the plan in full when Slack never confirmed its post', async () => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      await propose(t);
+      await remark(t, PLAN, false);
+      expect(questionOf(await propose(t, 'unchanged', 'No.'))).toMatch(IN_FULL);
+    });
+
+    it('refuses a stored plan with a new problem and keeps it', async () => {
+      const t = await asked();
+      edit(t, 'checkouts.json', (state) => (state.checkouts[0].slug = 'group__renamed'));
+      await expect(propose(t, 'unchanged', 'No.')).rejects.toThrow(
+        /in a cloned checkout[\s\S]*no longer passes the check: send the full plan/,
+      );
+      expect(readPlanRun(t.paths, 'run-1').checked?.plan).toEqual(HIDDEN);
+    });
+
+    it('still means the plan last asked about after a refused call', async () => {
+      const t = await asked();
+      await expect(propose(t, CALLER_PLAN, 'Now the logger.')).rejects.toThrow(/Caller check 1/);
+      expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+      expect(readPlanRun(t.paths, 'run-1').checked?.plan).toEqual(HIDDEN);
+    });
+
+    it('is refused without a reply, before a first plan and in a new run', async () => {
+      const t = await asked();
+      await expect(propose(t, 'unchanged')).rejects.toThrow(
+        /"unchanged" needs reply[\s\S]*If they asked for a change, send the full plan/,
+      );
+      await t.nextRun({ runId: 'run-new', request: 'Another request.' });
+      await expect(propose(t, 'unchanged', 'No.')).rejects.toThrow(
+        /no plan the user was asked about[\s\S]*with the full plan/,
+      );
+      expect(readPlanConfirmation(t.paths)).toBeNull();
+    });
+
+    it("takes over the plan of an older version's record when its question is answered", async () => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      await propose(t, HIDDEN);
+      edit(t, 'plan-run.json', (run) => delete run.checked.plan);
+      await remark(t, HIDDEN);
+      expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+      // The question of an older version can also be confirmed right away.
+      await propose(t, HIDDEN, 'No.');
+      edit(t, 'plan-run.json', (run) => delete run.checked.plan);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+      expect(String(await answer(t, CONFIRM_PLAN, HIDDEN))).toMatch(/confirmed the plan/);
+      expect(readPlanConfirmation(t.paths)?.plan).toEqual(HIDDEN);
+    });
+
+    it.each([
+      ['is missing', (run: Stored) => delete run.checked.plan],
+      ["doesn't match its hash", (run: Stored) => (run.checked.plan.goal = 'Another goal.')],
+      [
+        "doesn't fit the schema",
+        (run: Stored) => {
+          delete run.checked.plan.acceptance;
+          run.checked.planSha256 = planSha256(JSON.stringify(run.checked.plan));
+        },
+      ],
+    ])('confirms nothing when the stored plan %s', async (_case, damage) => {
+      const t = await asked();
+      await propose(t, 'unchanged', 'No.');
+      edit(t, 'plan-run.json', damage);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+      await expect(answer(t, CONFIRM_PLAN, 'unchanged')).rejects.toThrow(
+        /nothing is confirmed[\s\S]*Confirm plan[\s\S]*with the full plan/,
+      );
+      expect(readPlanConfirmation(t.paths)).toBeNull();
+      await expect(propose(t, 'unchanged', 'No.')).rejects.toThrow(/with the full plan/);
+      expect(questionOf(await propose(t, HIDDEN, 'Please confirm again.'))).toContain('*Changes*');
+    });
+
+    it('tells the model what is wrong with another text and with a faulty plan', async () => {
+      const t = await toolsFixture();
+      const error = async (plan: object | string) =>
+        JSON.stringify((await propose(t, plan)).result);
+      expect(await error('no change')).toMatch(
+        /plan: pass the full plan as an object, or exactly \\"unchanged\\"/,
+      );
+      const faulty = { ...PLAN, goal: undefined, changes: [{ ...PLAN.changes[0], file: 7 }] };
+      expect(await error(faulty)).toMatch(/plan: goal: Invalid input[\s\S]*changes\.0\.file: /);
+    });
   });
 
   it('posts the longest reply and plan whole, below what Slack takes with room to spare', async () => {
@@ -1040,7 +1210,9 @@ describe('propose_plan', () => {
       expect(result).toMatch(/did not confirm the plan/);
       expect(result).toContain(reply);
       expect(result).toMatch(/Answer it first .*call propose_plan again with that answer in reply/);
-      expect(result).toMatch(/Change the plan only where their message changes it/);
+      expect(result).toMatch(
+        /asks for no change, pass plan "unchanged"[\s\S]*Any change they ask for, however small, needs the full plan/,
+      );
       expect(readPlanConfirmation(t.paths)).toBeNull();
       await expect(t.call('exec', { command: 'true' })).rejects.toThrow(/not confirmed/);
       expect(t.acquires()).toBe(0);
