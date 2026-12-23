@@ -170,8 +170,8 @@
   "IMP-29": {
     "break": "every selected tool needs a new review",
     "file": "internal/settings/legacy/servers.go",
-    "old": "{ t.Allowed = a.Hash })",
-    "new": "{ t.Allowed = \"selected\" + a.Hash })"
+    "old": "t.Allowed, t.Hash = a.Hash, ",
+    "new": "t.Allowed, t.Hash = \"selected\"+a.Hash, "
   },
   "IMP-30": {
     "break": "the daily limits start from zero on the day of the import",

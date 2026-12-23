@@ -104,6 +104,50 @@ func TestServers(t *testing.T) {
 	})
 }
 
+func TestASaveBeforeTheFirstList(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-29")
+	both(t, func(b *bench) {
+		b.change(`update mcp_servers set allowed_json = '[{"name":"search_docs","schemaHash":"`+oldHashOfSearch+`"}]' where slug = 'docs'`, "delete from mcp_server_status")
+		b.run()
+		docs := b.server("Docs")
+		s, err := b.store().Server(b.Context(), docs)
+		b.must(err)
+		p := settings.Permissions{Seen: map[string]string{}, Picked: []string{"search_docs"}}
+		for _, t := range s.Tools {
+			p.Seen[t.Name] = t.Shown()
+		}
+		b.must(b.store().SavePermissions(b.Context(), "casey", team, docs.ID, p))
+		tool := fakemcp.Tool{Name: "search_docs", InputSchema: json.RawMessage(searchInput), OutputSchema: json.RawMessage(searchOutput)}
+		b.must(b.check(docs, fakehost.New(b.T, fakemcp.New("synthetic-mcp-bearer", tool))))
+		offered, _ := b.offers(docs)
+		b.same("offered after a save while the old store knew no list", offered, "search_docs")
+	})
+}
+
+func TestSigningInWithAnOldClient(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-29")
+	both(t, func(b *bench) {
+		b.run()
+		server := fakemcp.New("synthetic-access-token", fakemcp.Tool{Name: "find_item", InputSchema: json.RawMessage(listInput)})
+		web := fakehost.New(b.T, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id, secret, _ := r.BasicAuth()
+			switch {
+			case r.Host+r.URL.Path != "shop.example.com/token":
+				server.ServeHTTP(w, r)
+			case id != "lumi" || secret != "synthetic-client-secret":
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				fmt.Fprint(w, `{"access_token":"synthetic-access-token","token_type":"Bearer","expires_in":3600}`)
+			}
+		}))
+		shop := b.server("Shop")
+		b.must(b.check(shop, web))
+		b.same("its tools", b.rows("select name, listed from mcp_tools where connection_id = $1", shop.ID), "find_item|true")
+	})
+}
+
 func TestTheSwitchOfAllServers(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "IMP-31")

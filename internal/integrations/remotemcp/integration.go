@@ -105,9 +105,6 @@ func (m *remote) connect(c settings.Connection, credential settings.Credential) 
 	if err := c.Read(&o); err != nil {
 		return nil, o, err
 	}
-	if len(credential) == 0 {
-		return nil, o, tool.Refused("Signing in failed: the token or the client secret is missing. Enter it again.")
-	}
 	return m.kept.For(c, func() *mcp.Server {
 		s := &mcp.Server{HTTP: m.web, Name: "The MCP server " + o.Slug, URL: o.Endpoint}
 		if token := credential["token"]; token != "" {
@@ -121,6 +118,9 @@ func (m *remote) connect(c settings.Connection, credential settings.Credential) 
 }
 
 func (m *remote) probe(ctx context.Context, c settings.Connection, credential settings.Credential) error {
+	if len(credential) == 0 {
+		return tool.Refused("Signing in failed: the token or the client secret is missing. Enter it again.")
+	}
 	s, _, err := m.connect(c, credential)
 	if err != nil {
 		return err

@@ -144,6 +144,10 @@ func (c *Credentials) keep(t *access) {
 
 var tokenForm = regexp.MustCompile(`^[A-Za-z0-9._~+/-]{16,}=*$`)
 
+var asSent = strings.NewReplacer("%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*")
+
+func encoded(text string) string { return asSent.Replace(url.QueryEscape(text)) }
+
 func (c *Credentials) ask(now time.Time) (*access, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), longestSignIn)
 	defer cancel()
@@ -151,7 +155,7 @@ func (c *Credentials) ask(now time.Time) (*access, time.Duration, error) {
 	if err != nil || req.URL.Scheme != "https" {
 		return nil, 0, fmt.Errorf("%w: its address must begin with https://", ErrNoToken)
 	}
-	basic := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(c.ID) + ":" + url.QueryEscape(c.Secret)))
+	basic := base64.StdEncoding.EncodeToString([]byte(encoded(c.ID) + ":" + encoded(c.Secret)))
 	redact.Hold(basic)
 	req.Header.Set("Authorization", "Basic "+basic)
 	req.Header.Set("Accept", "application/json")

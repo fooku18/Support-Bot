@@ -1,6 +1,7 @@
 package legacy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,7 +45,7 @@ func (r remoteTools) list() map[string]settings.ServerTool {
 		tools[name] = t
 	}
 	for _, a := range r.Allowed {
-		edit(a.Name, settings.Unmarked, func(t *settings.ServerTool) { t.Allowed = a.Hash })
+		edit(a.Name, settings.Unmarked, func(t *settings.ServerTool) { t.Allowed, t.Hash = a.Hash, cmp.Or(t.Hash, a.Hash) })
 	}
 	for _, name := range r.Denied {
 		edit(name, settings.ReadOnly, func(t *settings.ServerTool) { t.Denied = true })
@@ -114,14 +115,14 @@ func (m *mover) takeLimits(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	err := m.each(ctx, "select server_id, tool, day, channel_id, calls from mcp_usage where calls > 0", func(scan scanner) error {
+	_, err := m.copy(ctx, "mcp_calls", []string{"connection_id", "tool", "day", "channel_id", "calls"}, "select server_id, tool, day, channel_id, calls from mcp_usage where calls > 0", func(scan scanner) ([]any, error) {
 		var server, tool, day, channel string
 		var n int
 		if err := scan(&server, &tool, &day, &channel, &n); err != nil || m.connections[server] == "" {
-			return err
+			return nil, err
 		}
 		calls += n
-		return m.put(ctx, "insert into mcp_calls (connection_id, tool, day, channel_id, calls) values ($1, $2, $3::date, $4, $5)", server, tool, day, channel, n)
+		return []any{server, tool, day, channel, n}, nil
 	})
 	if limits > 0 {
 		m.comes("%s of MCP tools.", count(limits, "daily limit", "daily limits"))

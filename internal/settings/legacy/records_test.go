@@ -11,6 +11,7 @@ import (
 	"lumi/internal/accounts"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 func TestWorkspaces(t *testing.T) {
@@ -345,6 +346,13 @@ func TestCredentialsOfAnEarlierKey(t *testing.T) {
 		if err := b.check(b.server("Docs"), nil); err == nil || !strings.Contains(err.Error(), "the token or the client secret is missing. Enter it again.") {
 			b.Errorf("the check of a server without its credential: %v", err)
 		}
+		kind, none := b.remote(b.server("Docs"), nil)
+		_, held := b.remote(b.server("Shop"), nil)
+		shared, err := kind.Together(b.Context(), []tool.Opened{{Connection: b.server("Docs"), Credential: none}, {Connection: b.server("Shop"), Credential: held}})
+		if err != nil {
+			b.Errorf("a server without its credential takes the others of the channel along: %v", err)
+		}
+		b.says(shared.System, "- docs (Docs)", "- shop (Shop)")
 		token, err := b.store().BotToken(b.Context(), "T0000000003")
 		b.must(err)
 		b.same("the token of the third workspace", token, "")
