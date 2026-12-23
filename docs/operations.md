@@ -650,6 +650,10 @@ With `HTTPS_PROXY` set, the requests to Slack, the models and the services go th
 that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
 list of hosts, run a second `lumi egress` with those hosts and point the server at it.
 
+If one of them has a certificate of a CA of your own, mount one file with the CAs of the
+system and yours, and set `SSL_CERT_FILE` to its path. It then counts for everything the
+server connects to, Git included.
+
 Where somebody else chooses the address, such as a web page or a remote MCP server,
 the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
 way out. It reaches public addresses only. If your

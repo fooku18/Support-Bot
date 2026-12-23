@@ -79,4 +79,4 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |
 | REV | [review](review.md) | reviews as merge request comments | todo |
 | EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose | done |
-| OPS | [operations](operations.md) | start, health, logs, `lumi ask`, backup | todo |
+| OPS | [operations](operations.md) | start, stop, health, logs, crashes, `lumi ask`, backup | done |
