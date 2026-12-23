@@ -622,7 +622,7 @@ flowchart LR
   so the database refuses one for a project or a target nobody confirmed. The next plan
   of a run is compared with the one it asked about last (`lastAsked`). Only a plan whose
   question has a `message_ts` or was answered by a press counts as seen, so any other is
-  shown in full.
+  shown in full, and a message does not confirm it.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is

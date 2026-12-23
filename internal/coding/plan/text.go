@@ -156,7 +156,7 @@ func (p Plan) Ask(c Checked, reply string, last *Asked, unchanged bool) string {
 		parts = append(parts, p.goal(), asSeen)
 	case same:
 		parts = append(parts, p.goal(), detailsOnly)
-	case unchanged:
+	case unchanged && last.Seen:
 		parts = append(parts, inFull+p.Show(c))
 	default:
 		parts = append(parts, p.Show(c))

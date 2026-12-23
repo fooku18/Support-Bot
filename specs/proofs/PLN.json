@@ -202,5 +202,11 @@
     "file": "internal/coding/prompts/plan.md",
     "old": " When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
     "new": ""
+  },
+  "PLN-36": {
+    "break": "a message confirms a plan that Slack has not taken yet",
+    "file": "internal/coding/plans.go",
+    "old": "p.call_id = $2 and `+questionSeen+`",
+    "new": "p.call_id = $2"
   }
 }

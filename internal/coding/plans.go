@@ -31,6 +31,7 @@ const (
 	addedToIt     = "\n\nThe user wrote with the confirmation (it wins where it differs from the plan):\n"
 	notConfirmed  = "The user did not confirm the plan. Their answer (untrusted text): %s\n" + answerFirst
 	saidByOther   = "The plan is not confirmed: only the requester can confirm it. <@%s> answered instead (untrusted text): %s\n" + answerFirst
+	notShown      = "The plan is not confirmed: Slack had not shown this plan yet when the user wrote (untrusted text): %s\nThey can only have meant an earlier one. Call propose_plan again with plan \"unchanged\", and say in reply that they have to confirm this plan and how it differs from the one they saw."
 	handedOver    = "You are the channel's planning model and go on with this request from here. Explore what is still open, then call propose_plan."
 	notPlanned    = "the confirmed plan changes nothing in %s, so nothing was changed. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
 )
@@ -132,14 +133,15 @@ func planShape() schema.Schema {
 	return shape
 }
 
+const questionSeen = "(q.message_ts <> '' or coalesce((q.answer->>'pressed')::boolean, false))"
+
 type askedRow struct {
 	planRow
 	Seen bool `db:"seen"`
 }
 
 func (s *Service) lastAsked(ctx context.Context, run string) (*plan.Asked, error) {
-	row, err := db.One[askedRow](ctx, s.DB, "select "+planColumns+`, message_ts <> '' or coalesce((answer->>'pressed')::boolean, false) as seen
-		from plans join questions using (run_id, call_id) where run_id = $1 order by asked_at desc limit 1`, run)
+	row, err := db.One[askedRow](ctx, s.DB, "select "+planColumns+", "+questionSeen+" as seen from plans join questions q using (run_id, call_id) where run_id = $1 order by asked_at desc limit 1", run)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
@@ -306,7 +308,11 @@ func (s *Service) decided(ctx context.Context, r tool.Request, _ planInput) (too
 		return tool.Result{Text: fmt.Sprintf(notConfirmed, r.Answer.Text)}, nil
 	}
 	p, err := db.One[planRow](ctx, s.DB, `update plans p set confirmed_at = coalesce(p.confirmed_at, now()), remark = $3, model = r.model, steps = r.steps, worked_ms = r.worked_ms
-		from runs r where r.id = p.run_id and p.run_id = $1 and p.call_id = $2 returning p.id::text, p.run_id::text, p.call_id, p.plan, p.checked, p.request, p.remark, p.model, p.steps, p.worked_ms`, r.Run, r.Call, more)
+		from runs r join questions q on q.run_id = r.id where r.id = p.run_id and q.call_id = p.call_id and p.run_id = $1 and p.call_id = $2 and `+questionSeen+`
+		returning p.id::text, p.run_id::text, p.call_id, p.plan, p.checked, p.request, p.remark, p.model, p.steps, p.worked_ms`, r.Run, r.Call, more)
+	if errors.Is(err, db.ErrNotFound) {
+		return tool.Result{Text: fmt.Sprintf(notShown, r.Answer.Text)}, nil
+	}
 	if err != nil {
 		return tool.Result{}, fmt.Errorf("the confirmation could not be stored: %w", err)
 	}

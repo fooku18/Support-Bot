@@ -335,10 +335,45 @@ func TestAPlanNobodySawIsShownInFull(t *testing.T) {
 	f.reply(rig.Requester, root, "are you there?")
 	rig.Eventually(t, "the answer", func() bool { return f.count("questions where answer is not null") == 1 })
 	close(hold)
-	f.opens(f.posted(root, "I am."), "I am."+inFull)
+	f.opens(f.posted(root, "I am."), "I am.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
 	f.waits(root)
 	f.hears(map[string]move{"good": keeps("Thanks.")})
 	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "good") }), "Thanks."+asSeen)
+}
+
+func TestAMessageConfirmsNoPlanThatWasNotShown(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-32", "PLN-36")
+	f := newFlow(t, nil)
+	f.hears(map[string]move{
+		"round down, please":                proposes("Now it rounds down.", func(p object) { p["assumptions"] = []string{"round down"} }),
+		"Slack had not shown this plan yet": keeps("Please confirm this one."),
+	})
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	f.waits(root)
+	first := f.posted(root, "round half up")
+	var posts atomic.Int32
+	hold := make(chan struct{})
+	f.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" && strings.Contains(p.Get("text"), "round down") && posts.Add(1) == 1 {
+			return &fakeslack.Fault{Hold: hold, Status: http.StatusServiceUnavailable}
+		}
+		return nil
+	})
+	f.reply(rig.Requester, root, "round down, please")
+	rig.Eventually(t, "the post of the second plan", func() bool { return posts.Load() == 1 })
+	f.reply(rig.Requester, root, "Confirm plan")
+	rig.Eventually(t, "the answer", func() bool { return f.count("questions where answer is not null") == 2 })
+	close(hold)
+	f.opens(f.posted(root, "Please confirm this one."), "Please confirm this one.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	f.waits(root)
+	f.press(rig.Requester, first, "Confirm plan")
+	f.told(rig.Requester, "These buttons no longer work.")
+	if f.count("plans where confirmed_at is not null") != 0 {
+		t.Fatal("a plan that nobody had seen is confirmed")
+	}
+	f.reply(rig.Requester, root, "Confirm plan")
+	rig.Eventually(t, "the confirmation", func() bool { return f.count("plans_in_force where plan::text like '%round down%'") == 1 })
 }
 
 func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
@@ -370,6 +405,7 @@ func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
 	for i, q := range refused {
 		f.contains(q.last, "also matches `api/api.go`", "The plan the user saw does not have these gaps: send the full plan with them fixed, and say in reply what changed.\n"+fmt.Sprintf("Caller check %d of 3", i+1))
 	}
+	f.serve()
 	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "Anything else?") }), "No."+asSeen)
 	f.exec("update checkouts set name = 'shop' where name = 'app'")
 	f.reply(rig.Requester, root, "The other name?")
@@ -399,7 +435,7 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 	at := slices.IndexFunc(first.Tools, func(d llm.ToolDef) bool { return d.Name == "propose_plan" })
 	shape, err := json.Marshal(first.Tools[at].Input)
 	f.Must(err)
-	f.contains(string(shape), `"plan":{"anyOf":[{"type":"object","properties":{"goal":`, `,{"type":"string","enum":["unchanged"]}],"description":"The full plan, self-contained`)
+	f.contains(string(shape), `"plan":{"anyOf":[{"type":"object","properties":{"goal":`, `,{"type":"string","enum":["unchanged"]}],"description":"The full plan, self-contained`, `"maxLength":800`)
 	f.reply(rig.Requester, root, "Confirm plan")
 	f.posted(root, "not run: the tests of the app")
 	seen := f.requests()

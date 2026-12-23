@@ -163,6 +163,9 @@ func TestAPlanIsRepeatedWhenPeopleCouldSeeAChange(t *testing.T) {
 		c.edit(&p, &now, &last)
 		for unchanged, opening := range map[bool]string{true: "The plan is unchanged. Here it is in full:\n\n", false: ""} {
 			want := c.want
+			if !last.Seen {
+				opening = ""
+			}
 			if want == "" {
 				want = "No.\n\n" + opening + p.Show(now) + "\n\n" + howTo
 			}
