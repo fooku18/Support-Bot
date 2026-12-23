@@ -7,13 +7,15 @@ merge requests touch a service with an open incident?", in fewer steps.
 
 ## Behaviour
 - **JSM-1** A channel with the tool Code Mode assigned gets `execute_typescript`, as long as it has a tool that a script may call. The model finds it with a search like any other tool.
-- **JSM-2** A script can call the reads of the channel's connections, each as `external_<name>`, and nothing else: no tool that writes, none that reads the public web such as `web_fetch`, and none of the bot's own.
+- **JSM-2** A script can call the reads of the channel's connections, each as `external_<name>`, and no other tool: none that writes, none that reads the public web such as `web_fetch`, and none of the bot's own.
 - **JSM-3** The description of `execute_typescript` holds the typed signature and the description of every function a script can call. The list of tools and the search know only its purpose, so that it is not found, and its signatures do not fill the context, whenever a word matches one of the reads.
 - **JSM-4** A read in a script is checked like a direct call, at the moment it is made: access of the requester, assignment of the connection, input, the mark that the conversation is private, and secrets in its result. A connection taken away while the script runs is refused at the next call, and the script goes on.
 - **JSM-5** A result that is JSON reaches the script as a value, `{ ok: true, data }`, any other as `{ ok: true, output }`. A read that failed is `{ ok: false, output }` with the reason. A read that was refused, because its input does not fit or its tool is gone, rejects with the reason.
 - **JSM-6** Reads that a script starts together run at the same time. The script goes on with each result as soon as it is there, and with its other work while a slow read is on its way.
 - **JSM-7** The model gets the value the script returns, or the name and message of the error that ended it, and in both cases what it wrote with `console`, also when it was stopped for its time or memory. For a program that is no valid TypeScript the message names the line and column.
 - **JSM-8** A script sees the current date, in UTC.
+- **JSM-24** With `inZone` a script gets what the clocks and the calendar of a named time zone show at a moment, with its summer time: year, month, day, hour, minute, second and weekday. So "at what hour did the errors peak" is right for the people who ask.
+- **JSM-25** The interpreter knows no locales, no options for them and no `Intl`, and would ignore them without an error. So a call that gives a date, a number or `localeCompare` a locale or options is refused, and so is `Intl`. The refusal says what to use instead, and the description of the tool says so before.
 - **JSM-9** A script has no files, network, processes, environment, modules or timers, not even through the modules of the interpreter itself, and finds nothing that another script left.
 - **JSM-10** A tool can tell that a script calls it, so that one which must not run there can refuse and ask for a direct call.
 - **JSM-22** A read that has a question for a person, such as an approval, is refused in a script. Nobody is asked, and the script reads that the tool must be called directly.

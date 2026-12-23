@@ -50,6 +50,12 @@ remove the types. It is killed after 5 seconds of work, and Linux gives it no mo
 The price: the server must be allowed to start itself, which a container is. On other
 systems than Linux the memory of that process has no limit.
 
+The interpreter has no `Intl` and ignores a time zone or a locale without an error.
+`inZone` gives a script the clocks of a zone, computed with Go's data. Writing dates and
+numbers in the way of a country is refused instead of rebuilt: it needs tables for every
+locale and option, a gap in them would be wrong without a sign, and the model writes the
+answer anyway.
+
 ## D5: Git bundles instead of a mirror on disk
 
 A second copy of every checkout beside the server would have to be synchronized after
