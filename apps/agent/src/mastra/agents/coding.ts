@@ -7,8 +7,10 @@ import { nativeAgentConfiguration, type NativeAgentConfiguration } from './share
 export const NATIVE_AGENT_ID = 'coding';
 /**
  * Part of every execution policy hash. Open questions survive a release that
- * only changes the built-in instructions, and their runs keep the old text;
- * raise this when a change must expire them.
+ * only changes the built-in instructions, and once answered their runs go on
+ * with the OLD text. A release whose new text must apply to every run from then
+ * on, for example a safety rule, has to raise this. That does not bring the new
+ * text into open questions: it expires them, and the person asks again under it.
  */
 export const NATIVE_AGENT_VERSION = 1;
 

@@ -488,9 +488,14 @@ settings it was accepted with. Authorization changes apply immediately.
   takes new requests. It opens with "My setup changed since I asked (an update
   or this channel’s settings), so this question can’t be answered any more."
   (`native failure notice run_id=…; question withdrawn reason=execution_policy_changed_start_fresh`).
-  A release whose change must expire open questions raises
-  `NATIVE_AGENT_VERSION`, or for coding deployments the version in
-  `sandboxVersion()`.
+  - **Release rule**: a release whose new built-in text must apply to every run
+    from then on, for example a safety rule, has to raise
+    `NATIVE_AGENT_VERSION`, or for coding deployments the version in
+    `sandboxVersion()`. Otherwise an answered question goes on with the old
+    text. Raising it does not bring the new text into open questions: it
+    expires them, and the person asks again under the new text.
+  - **Channel notes**: a note deleted or changed while a question is open still
+    applies to that one run once it is answered. New requests no longer get it.
 - **Authorization** is the paired installation, the channel being enabled,
   the authorization policy, the thread's current
   owner, Slack membership and source authority, cancellation and the thread's
