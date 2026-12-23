@@ -24,13 +24,11 @@ import (
 const (
 	publicSocket   = "/var/run/docker.sock"
 	engineSocket   = "/run/lumi/dockerd.sock"
-	engineConfig   = "/etc/docker/daemon.json"
 	givenCerts     = "/etc/sandbox/certs.d"
 	usedCerts      = "/etc/docker/certs.d"
 	cgroups        = "/sys/fs/cgroup"
 	longestStart   = 90 * time.Second
 	enginePatience = 15 * time.Second
-	withoutPivot   = `{"runtimes": {"runc-compat": {"runtimeType": "io.containerd.runc.v2", "options": {"NoPivotRoot": true, "NoNewKeyring": true}}}, "default-runtime": "runc-compat"}`
 )
 
 type engine struct {
@@ -239,15 +237,9 @@ func nestInRunc() error {
 		if err := syscall.Mount("", cgroups, "", syscall.MS_REMOUNT|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
 			return fmt.Errorf("make the cgroups of the sandbox writable: %w", err)
 		}
-		if err := splitCgroups(); err != nil {
-			return err
-		}
-		break
+		return splitCgroups()
 	}
-	if _, err := os.Stat(engineConfig); err == nil {
-		return nil
-	}
-	return errors.Join(os.MkdirAll(filepath.Dir(engineConfig), 0o755), os.WriteFile(engineConfig, []byte(withoutPivot), 0o644))
+	return nil
 }
 
 func splitCgroups() error {

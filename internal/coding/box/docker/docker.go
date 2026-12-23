@@ -133,7 +133,7 @@ func (r *Runtime) wanted(s box.Spec) object {
 	return object{
 		"Image": r.Image, "Env": env, "Labels": object{owner: r.Installation},
 		"HostConfig": object{
-			"NetworkMode": r.Network, "Mounts": mounts, "CapDrop": []string{"ALL"}, "CapAdd": capabilities, "SecurityOpt": []string{"apparmor=unconfined"},
+			"NetworkMode": r.Network, "Mounts": mounts, "CapDrop": []string{"ALL"}, "CapAdd": capabilities, "SecurityOpt": []string{"apparmor=unconfined", "seccomp=unconfined"},
 			"Memory": mostMemory, "MemorySwap": mostMemory, "PidsLimit": mostPids, "LogConfig": object{"Type": "json-file", "Config": object{"max-size": "10m", "max-file": "1"}},
 		},
 	}
