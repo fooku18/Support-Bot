@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"lumi/internal/access"
 	"lumi/internal/llm"
 	"lumi/internal/settings"
 )
@@ -83,11 +84,12 @@ func (v *visit) readDefaults(d *settings.Defaults) {
 type defaultsPage struct {
 	Fingerprint, Stored string
 	Draft               choices
+	PostsAnywhere       bool
 }
 
 func (u *UI) defaults(v *visit) error {
 	stored := v.Workspace.Defaults
-	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, "")}
+	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, ""), v.Workspace.Allows(access.WritePublic)}
 	return v.show("defaults", page{Title: "Defaults", Sub: "What every channel of this workspace starts from.", Data: data})
 }
 

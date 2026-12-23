@@ -1,0 +1,48 @@
+{{define "body"}}{{with .Data}}
+{{- with .Address}}
+<div class="notice good" role="status"><p><strong>Copy the URL now. It is not shown again.</strong> Paste it into the sending system as its webhook URL. Anyone who has it can wake the assistant with it.</p><code class="secret">{{.}}</code></div>
+{{- end}}
+{{- with .Locked}}
+<div class="notice warn"><p>{{.}}</p></div>
+{{- end}}
+<form class="card" method="post" action="{{.Path}}">
+<input type="hidden" name="fingerprint" value="{{.Seen}}">
+<input type="hidden" name="was_instructions" value="{{.Stored}}">
+<fieldset{{if .Locked}} disabled{{end}}>
+<label class="field">Name <input name="name" value="{{.Name}}" maxlength="80" placeholder="{{if eq .Kind "schedule"}}Morning alert summary{{else}}Critical alerts{{end}}" autocomplete="off" required></label>
+<label class="field">Instructions
+<textarea name="instructions" rows="6" maxlength="4000" placeholder="{{if eq .Kind "schedule"}}What should the assistant check and post each time? When should it stay silent?{{else}}What should the assistant do with each delivery? When should it stay silent?{{end}}" required>
+{{.Instructions}}</textarea>
+<span class="help">At most 4,000 characters.{{if and .ID (not $.Admin)}} When you change them, it runs as you from then on.{{end}}</span></label>
+{{- if eq .Kind "schedule"}}
+<label class="field">Times <input name="cron" value="{{.Cron}}" maxlength="100" placeholder="0 9 * * 1-5" autocomplete="off" spellcheck="false" required>
+<span class="help">Five cron fields: minute, hour, day, month, weekday. <code>0 9 * * 1-5</code> is every weekday at 9:00.</span></label>
+<label class="field">Time zone <input name="timezone" value="{{.Zone}}" maxlength="64" placeholder="Europe/Berlin" autocomplete="off" spellcheck="false" required></label>
+{{- end}}
+{{- if and $.Admin (not .ID)}}
+<label class="field">Runs as <input name="creator" value="{{.Creator}}" placeholder="U0123456789" autocomplete="off" spellcheck="false" required>
+<span class="help">The Slack user ID of a member of this channel. The assistant works with the access of this person; in Slack the ID is in their profile under More.</span></label>
+{{- end}}
+</fieldset>
+{{- if not .Locked}}
+<button>{{if .ID}}Save changes{{else}}Add {{.Kind}}{{end}}</button>
+{{- end}}
+</form>
+{{- if and .ID (not .Locked)}}
+<section class="card rows">
+{{- if .MayRun}}
+<div class="row"><div class="grow"><h2>Run now</h2><p class="help">Starts it at once, so that you see what it posts. Its times stay as they are.</p></div>
+{{template "button" (list (printf "%s/run" .Path) "Run now" "quiet")}}</div>
+{{- end}}
+{{- if .Enabled}}
+<div class="row"><div class="grow"><h2>Turn off</h2><p class="help">{{if eq .Kind "schedule"}}It stops running until somebody turns it on again.{{else}}Deliveries to its URL are refused and waiting ones are dropped until somebody turns it on again.{{end}}</p></div>
+<form method="post" action="{{.Path}}/enabled"><button class="quiet" name="enabled" value="false">Turn off</button></form></div>
+{{- else}}
+<div class="row"><div class="grow"><h2>Turn on</h2><p class="help">{{if eq .Kind "schedule"}}It runs again from its next time.{{else}}Deliveries to its URL run again.{{end}}</p></div>
+<form method="post" action="{{.Path}}/enabled"><button name="enabled" value="true">Turn on</button></form></div>
+{{- end}}
+<div class="row"><div class="grow"><h2>Delete</h2><p class="help">{{if eq .Kind "schedule"}}It stops running for good.{{else}}Its URL stops working for good. For a new URL, delete the webhook and add it again.{{end}}</p></div>
+{{template "confirm" (list (printf "%s/delete" .Path) (printf "Delete %s" .Kind) (printf "The %s and its instructions are gone. The audit log keeps them." .Kind))}}</div>
+</section>
+{{- end}}
+{{end}}{{end}}

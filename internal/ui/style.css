@@ -107,6 +107,8 @@ fieldset:disabled :is(input, select, textarea) { background: var(--soft); color:
 pre { margin: 8px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); font: 12px/1.6 var(--mono); white-space: pre-wrap; }
 
 summary { cursor: pointer; }
+.said { white-space: pre-wrap; }
+code { font: 13px var(--mono); }
 .more { margin-top: 6px; }
 .more > summary { min-height: 28px; padding: 4px 0; color: var(--quiet); font-size: 13px; }
 .confirm > summary {

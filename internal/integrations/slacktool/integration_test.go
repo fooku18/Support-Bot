@@ -12,10 +12,33 @@ import (
 	"lumi/internal/tool"
 )
 
+func TestAScopeTheSlackAppLacks(t *testing.T) {
+	spec.Covers(t, "SLT-20")
+	r := rig.New(t)
+	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard, Settings: r.Settings})
+	box := &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{slack}, Log: r.Log}
+	c, err := rig.Connect(t.Context(), r.Settings, slack.Kind, "Slack", nil, nil)
+	r.Must(err)
+	for scopes, want := range map[string]string{
+		"users:read,users:read.email,search:read.public": "",
+		"": "",
+		"users:read,users:read.email": "The Slack app lacks the scope search:read.public for searching messages. Add it to the app and install the app again with Add to Slack.",
+		"users:read":                  "The Slack app lacks the scope search:read.public for searching messages and users:read.email for finding people by e-mail address. Add it to the app and install the app again with Add to Slack.",
+	} {
+		r.Must(r.Settings.Pair(t.Context(), rig.Actor, settings.Workspace{TeamID: c.TeamID, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: scopes}, fakeslack.BotToken))
+		now, err := r.Settings.Connection(t.Context(), c.TeamID, c.ID)
+		r.Must(err)
+		r.Must(box.Check(t.Context(), now))
+		if now, err = r.Settings.Connection(t.Context(), c.TeamID, c.ID); err != nil || now.Warning != want || now.Problem != "" || now.CheckedAt == nil {
+			t.Errorf("with the scopes %q: %+v, %v", scopes, now, err)
+		}
+	}
+}
+
 func TestTheSlackConnectionIsCheckedWithTheBotToken(t *testing.T) {
 	spec.Covers(t, "TOL-17")
 	r := rig.New(t)
-	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard})
+	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard, Settings: r.Settings})
 	box := &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{slack}, Log: r.Log}
 	c, err := rig.Connect(t.Context(), r.Settings, slack.Kind, "Slack", nil, nil)
 	r.Must(err)

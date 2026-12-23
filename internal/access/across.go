@@ -20,7 +20,7 @@ const (
 	MissingScope       = "missing_scope"
 )
 
-const writePublic = "chat:write.public"
+const WritePublic = "chat:write.public"
 
 type place map[string]bool
 
@@ -96,7 +96,7 @@ func (g *Guard) across(ctx context.Context, s Subject, target string) (*write.Wr
 		return nil, &Denied{ChannelShared}
 	case !there.not("is_general"):
 		return nil, &Denied{ChannelGeneral}
-	case !there["is_member"] && !workspace.Allows(writePublic):
+	case !there["is_member"] && !workspace.Allows(WritePublic):
 		return nil, &Denied{MissingScope}
 	}
 	return write.New(g.transport, token), nil

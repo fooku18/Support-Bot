@@ -19,6 +19,8 @@ const (
 	Link    = "slack_read_message"
 	Threads = "slack_channel_threads"
 	Search  = "slack_search_messages"
+
+	searchScope = "search:read.public"
 )
 
 type Slack struct {
@@ -43,7 +45,7 @@ func Integration(s Slack) tool.Integration {
 				return nil, err
 			}
 			tools := []tool.Tool{s.user(), s.byEmail(), s.link(), s.threads()}
-			if workspace.Allows("search:read.public") {
+			if workspace.Allows(searchScope) {
 				tools = append(tools, s.search())
 			}
 			return tools, nil
@@ -63,10 +65,31 @@ func (s Slack) probe(ctx context.Context, c settings.Connection, _ settings.Cred
 	if code := slacktransport.Code(err); slices.Contains(refusals, code) {
 		return tool.Refused("Slack refuses the bot token (%s). Install the app in the workspace again.", code)
 	}
-	if err == nil && who.TeamID != c.TeamID {
+	if err != nil {
+		return err
+	}
+	if who.TeamID != c.TeamID {
 		return tool.Refused("The bot token belongs to another workspace (%s). Install the app in this one again.", who.TeamID)
 	}
-	return err
+	workspace, err := s.Settings.Workspace(ctx, c.TeamID)
+	if err != nil {
+		return err
+	}
+	var lacks []string
+	for _, one := range optional {
+		if !workspace.Allows(one.scope) {
+			lacks = append(lacks, one.scope+" for "+one.what)
+		}
+	}
+	if len(lacks) > 0 {
+		return tool.PartlyRefused("The Slack app lacks the scope %s. Add it to the app and install the app again with Add to Slack.", strings.Join(lacks, " and "))
+	}
+	return nil
+}
+
+var optional = []struct{ scope, what string }{
+	{searchScope, "searching messages"},
+	{"users:read.email", "finding people by e-mail address"},
 }
 
 func no(format string, args ...any) tool.Result {

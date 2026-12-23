@@ -13,6 +13,7 @@ import (
 	"lumi/internal/llm"
 	"lumi/internal/oidc"
 	"lumi/internal/settings"
+	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
 )
@@ -24,6 +25,7 @@ type Config struct {
 	Toolbox      *tool.Toolbox
 	Models       *llm.Catalog
 	Slack        *slacktransport.Transport
+	People       *slackapi.People
 	SlackApp     SlackApp
 	SingleSignOn *oidc.Provider
 	Passwords    bool
@@ -64,6 +66,8 @@ func New(c Config) *UI {
 	u.addInstallation()
 	u.addChannels()
 	u.addChannel()
+	u.addTriggers()
+	u.addNotes()
 	u.addConnections()
 	u.addDefaults()
 	u.addTrustedBots()

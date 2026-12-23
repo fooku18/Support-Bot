@@ -74,10 +74,17 @@ func SlackMember(team, user string) Editor {
 
 type TriggerEdit struct {
 	Name, Instructions, Cron, Zone, Creator *string
+	Seen                                    *string
 }
+
+func (t Trigger) Fingerprint() string { return fingerprint(t.record()) }
 
 func (s *Store) Triggers(ctx context.Context, team, channel, kind string) ([]Trigger, error) {
 	return db.All[Trigger](ctx, s.db, selectTriggers+" where team_id = $1 and channel_id = $2 and kind = $3 order by created_at, id", team, channel, kind)
+}
+
+func (s *Store) Trigger(ctx context.Context, team, channel, kind, id string) (Trigger, error) {
+	return db.One[Trigger](ctx, s.db, selectTriggers+" where team_id = $1 and channel_id = $2 and kind = $3 and id = $4", team, channel, kind, id)
 }
 
 var person = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
@@ -194,6 +201,9 @@ func (s *Store) AddTrigger(ctx context.Context, by Editor, team, channel, kind s
 func (s *Store) EditTrigger(ctx context.Context, by Editor, team, channel, id string, e TriggerEdit) (Trigger, error) {
 	return s.changeTrigger(ctx, team, channel, id, func(tx pgx.Tx, t *Trigger) error {
 		was := *t
+		if e.Seen != nil && *e.Seen != was.Fingerprint() {
+			return conflict("This %s changed in the meantime. Look at it again before you save.", t.Kind)
+		}
 		var err error
 		if *t, err = was.Edited(by, e, s.Now()); err != nil {
 			return err
