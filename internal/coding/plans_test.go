@@ -283,6 +283,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 			f.says(fails)
 			f.mention(rig.Requester, root, "more")
 			f.posted(root, "I stopped before writing an answer.")
+			f.quiet(root)
 			f.says(func(q asked) move { return says(fmt.Sprintf("again, may write: %v", q.has("write_file"))) })
 			f.reply(rig.Requester, root, "retry")
 			f.posted(root, "again, may write: true")
@@ -291,6 +292,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 			f.says(fails)
 			f.mention(rig.Requester, root, "more")
 			f.posted(root, "I stopped before writing an answer.")
+			f.quiet(root)
 			f.reply(rig.Requester, root, "cancel")
 			f.told(rig.Requester, "Stopped.")
 		}, false},

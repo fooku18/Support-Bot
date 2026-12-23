@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -169,16 +170,24 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 		taken(h, "a delivery").of(deliver(h, "POST", []string{one.Path(), two.Path()}[i%2], "x"))
 	}
 	h.Due()
-	rig.Eventually(t, "four runs", func() bool { return h.Count("select count(*) from runs where state = 'working'") == 4 })
+	h.Mention(rig.Requester, "", "a request between the deliveries")
+	rig.Eventually(t, "the request of a person", func() bool {
+		return slices.ContainsFunc(h.Model.Requests(), func(r fakemodel.Request) bool { return strings.Contains(r.AllText(), "between the deliveries") })
+	})
+	working := func() int { return h.Count("select count(*) from runs where kind = 'webhook' and state = 'working'") }
+	rig.Eventually(t, "the runs of the deliveries", func() bool { return working() >= 4 })
 	by := settings.Editor{Actor: rig.Actor}
 	_, err := h.Settings.SwitchTrigger(t.Context(), by, fakeslack.TeamID, rig.Channel, one.ID, false)
 	h.Must(err)
 	_, err = h.Settings.DeleteTrigger(t.Context(), by, fakeslack.TeamID, rig.Channel, two.ID)
 	h.Must(err)
+	if n := working(); n != 4 {
+		t.Errorf("%d deliveries are worked on at a time, want 4", n)
+	}
 	goOn()
 	h.Idle()
-	if n := len(posts(h)); n != 4 {
-		t.Fatalf("%d posts, want those of the 4 runs that had begun", n)
+	if n := len(posts(h)); n != 5 {
+		t.Fatalf("%d posts, want the answer to the person and those of the 4 runs that had begun", n)
 	}
 	expected{t, "deleted", 404, `{"error":"not found"}`}.of(deliver(h, "POST", two.Path(), "x"))
 	_, err = h.Settings.SwitchTrigger(t.Context(), by, fakeslack.TeamID, rig.Channel, one.ID, true)
