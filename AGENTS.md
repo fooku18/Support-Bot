@@ -5,10 +5,6 @@ the code. So the repository must explain itself: a spec says what each capabilit
 does, a test proves every requirement, and one command says whether a change is
 good.
 
-This is the branch `go`, the rewrite of the TypeScript application. Until the
-cutover the TypeScript tree stays next to it as the reference for behaviour. Do
-not change it; port from it or drop it.
-
 # Change something
 
 1. Find the capability in [specs/README.md](specs/README.md) and read its spec.
@@ -46,7 +42,6 @@ not change it; port from it or drop it.
 | [docs/operations.md](docs/operations.md) | everything an operator needs: settings, start, logs, deploy, backup, credentials, network |
 | [docs/cutover.md](docs/cutover.md) | how a deployment of the TypeScript version moves to this one |
 | `deploy/` | the Dockerfile, the Compose stack, templates for Kubernetes, and in `deploy/ci/` the workflows |
-| the rest of `docs/`, `apps/`, `tests/`, `scripts/` | the TypeScript version; a file goes when its capabilities are done |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
@@ -154,9 +149,12 @@ reads or prints one. Tests use synthetic values and fake services.
 
 # Branches, issues and releases
 
-- Work on a branch and merge into `go` when the gate passes. Never push to
-  `main`.
+- Work on a branch and open a pull request into `main` when the gate passes. Never
+  push to `main`.
 - Workflow files cannot be pushed from every machine. Change them in `deploy/ci/`
   and say in the pull request that somebody has to copy them to `.github/workflows/`.
-- Work items live in Linear, team `KAU`, project **Coding Bot**.
+- Work items live in Linear, team `KAU`, project **Coding Bot**. The skill
+  [linear](.agents/skills/linear/SKILL.md) says how to plan, track and link them,
+  [refine](.agents/skills/refine/SKILL.md) how one gets ready to start. On a branch
+  named after an issue a hook reminds you once to update it.
 - What cannot run on your machine is **BLOCKED**. Never report it as passed.
