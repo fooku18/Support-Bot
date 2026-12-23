@@ -69,7 +69,6 @@ func New(c Config) *UI {
 	u.addChannels()
 	u.addChannel()
 	u.addTriggers()
-	u.addNotes()
 	u.addConnections()
 	u.addServers()
 	u.addServersAPI()

@@ -16,7 +16,7 @@ show.
 - **UIX-8** Nothing but the health checks answers a request that did not arrive over HTTPS.
 
 ## Accounts
-- **UIX-9** An administrator may do everything. A member sees everything except accounts, API tokens and the notes of channels they are not in (UIX-53), turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12) and change schedules and webhooks (UIX-44). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
+- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12) and change schedules and webhooks (UIX-44). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
@@ -38,15 +38,13 @@ show.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
 - **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find.
 
-## Schedules, webhooks and notes of a channel
+## Schedules and webhooks of a channel
 - **UIX-43** The pages **Schedules** and **Webhooks** list what the channel has: the name, whether it is on, as whom it runs, and for a schedule its times and its next run on the clock of its zone. The page of each one shows its instructions, changes it, turns it on and off and deletes it. A schedule can also run at once while it and its channel are on (SCH-9).
 - **UIX-44** They are changed by administrators and by the members of the channel: people who use single sign-on and whose Slack account with the same e-mail address is in the channel at that moment. What such a person adds runs as them (SCH-7, HOK-6). Everybody else reads them, and the page says why not more.
 - **UIX-45** An administrator enters the Slack user as whom a new one runs. That person has to be in the channel.
 - **UIX-46** The address of a new webhook is on the page that follows, and on no other.
 - **UIX-52** When that page cannot be made, or the browser is gone before it is sent, the webhook is removed again, as in a thread (HOK-5). Nobody could use it, and nobody would know its address.
 - **UIX-47** Saving a schedule or a webhook that a colleague changed meanwhile changes nothing. The page then shows what holds now and keeps the instructions the person had edited. This also holds for the next save of a form that came back for another reason (UIX-51).
-- **UIX-48** The page **Notes** lists the notes of the channel (CMD-19) with their number and text, and when and by whom they were last confirmed. They are changed in Slack only (CMD-22).
-- **UIX-53** Only administrators and the members of the channel (UIX-44) read its notes, because people write them in a channel that may be private. Everybody else reads why they see none.
 - **UIX-49** On these pages people have their name in Slack next to their ID, or the ID alone when Slack does not give it.
 - **UIX-51** When Slack does not say whether somebody is in the channel, nothing is changed. The page gives the reason, and a form comes back with what was typed.
 

@@ -142,14 +142,14 @@ with the reason; there the template fills its fields with `.Typed`. Use the part
 the browser refuses both. The same change for scripts is a route in `api.go`.
 
 - A tab of a channel is `u.link(ofChannel, …)`, a handler that ends with
-  `u.showChannel(v, "notes", fill)`, and the template `channel-notes.html`; `notes.go`
-  is the shortest one. `showChannel` takes its data from a field of `channelPage`.
+  `u.showChannel(v, "schedules", fill)`, and the template `channel-schedules.html`; see
+  `triggers.go`. `showChannel` takes its data from a field of `channelPage`.
 - A new name in a path, like `{id}`, also goes into `pathNames` in `visit.go`, so that
   text that cannot be an ID answers 404 before the handler sees it.
 - What only people of the channel may change has the role `member` and calls
   `v.editor` or `v.mustBeInChannel` before every change (`triggers.go`). Both ask Slack
   each time, and administrators pass. `v.lockedOut` returns the reason for a page that
-  is shown without its buttons, or without what people wrote in Slack (`notes.go`).
+  is shown without its buttons.
 - A form that changes what a colleague may have changed too carries a fingerprint of
   what the person saw (`saveDefaults`; `retype` when a refused save keeps the text).
 - People are shown with `u.people`, which asks Slack for all names at once.

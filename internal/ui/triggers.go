@@ -79,7 +79,7 @@ func (u *UI) triggers(v *visit, kind string) error {
 			return err
 		}
 		p.Triggers = u.triggerRows(v, p.Channel, all...)
-		p.Locked, err = v.lockedOut("change its " + kind + "s")
+		p.Locked, err = v.lockedOut(kind + "s")
 		return err
 	})
 }
@@ -105,7 +105,7 @@ func (u *UI) trigger(v *visit, kind string) error {
 	t, err := u.storedTrigger(v, kind)
 	locked := ""
 	if err == nil && v.Problem == "" {
-		locked, err = v.lockedOut("change its " + kind + "s")
+		locked, err = v.lockedOut(kind + "s")
 	}
 	if err != nil {
 		return err

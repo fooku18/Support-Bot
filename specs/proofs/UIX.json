@@ -281,12 +281,6 @@
     "old": "if e.Seen != nil && *e.Seen != was.Fingerprint() {",
     "new": "if e.Seen != nil && *e.Seen == \"\" {"
   },
-  "UIX-48": {
-    "break": "the page Notes shows the latest note only",
-    "file": "internal/ui/notes.go",
-    "old": "p.Notes = append(p.Notes, noteRow{n, person(n.ConfirmedBy)})",
-    "new": "p.Notes = []noteRow{{n, person(n.ConfirmedBy)}}"
-  },
   "UIX-49": {
     "break": "people have their ID only, also when Slack gives their name",
     "file": "internal/ui/members.go",
@@ -310,11 +304,5 @@
     "file": "internal/ui/triggers.go",
     "old": "_, failed := u.Settings.DeleteTrigger(context.WithoutCancel(v.Context()), settings.Editor{Actor: v.Actor()}, t.TeamID, t.ChannelID, t.ID)",
     "new": "failed := context.Cause(v.Context())"
-  },
-  "UIX-53": {
-    "break": "everybody who can sign in reads the notes of every channel",
-    "file": "internal/ui/notes.go",
-    "old": "p.Locked, err = v.lockedOut(\"read its notes\"); err != nil",
-    "new": "p.Locked, err = \"\", nil; err != nil"
   }
 }

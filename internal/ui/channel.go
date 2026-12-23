@@ -38,7 +38,6 @@ type channelPage struct {
 	Choices     []toolChoice
 	Servers     *channelServers
 	Triggers    []triggerRow
-	Notes       []noteRow
 	Locked      string
 }
 

@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/settings"
@@ -33,14 +31,6 @@ func (s *site) planned(kind, name, instructions string) settings.Trigger {
 		settings.TriggerEdit{Name: &name, Instructions: &instructions, Cron: &cron, Zone: &zone})
 	s.Must(err)
 	return t
-}
-
-func (s *site) note(text string) {
-	s.T.Helper()
-	s.Must(s.DB.Tx(s.T.Context(), func(tx pgx.Tx) error {
-		_, err := settings.Remember(s.T.Context(), tx, settings.NoteChange{Team: team, Channel: rig.Channel, User: rig.Requester, Thread: "1", Source: "1", Text: text})
-		return err
-	}))
 }
 
 func (s *site) triggers(kind string) []settings.Trigger {
@@ -354,33 +344,4 @@ func TestASaveOfAScheduleThatAColleagueOvertook(t *testing.T) {
 	if p := b.submit(stale, "Save changes"); p.Status != http.StatusNotFound {
 		t.Errorf("a schedule that is gone: %d", p.Status)
 	}
-}
-
-func TestTheNotesOfAChannel(t *testing.T) {
-	spec.Covers(t, "UIX-48", "UIX-49", "UIX-53")
-	s := open(t)
-	b := s.colleague()
-	has(t, "the empty page", b.shown(alerts+"/notes"), "No notes.")
-	s.note("The runbook is\n<b>here</b>.")
-	s.note("Second.")
-	for who, b := range map[string]*browser{"a member of the channel": b, "an administrator": s.signedIn(boss)} {
-		p := b.open(alerts + "/notes")
-		has(t, who, p.text(), "The runbook is <b>here</b>. #1 · confirmed 20", "Second. #2 · confirmed 20", "by requester ("+rig.Requester+")")
-		has(t, who, p.Body, "The runbook is\n&lt;b&gt;here")
-		if _, _, err := p.form("Delete"); err == nil {
-			t.Errorf("%s deletes a note on the page", who)
-		}
-	}
-	unread := func(who string, b *browser, why string) {
-		t.Helper()
-		all := b.shown(alerts + "/notes")
-		has(t, who, all, "Only members of this channel can read its notes. "+why)
-		lacks(t, who, all, "runbook", "Second.", "No notes.", "confirmed")
-	}
-	unread("a password account", s.signedIn(worker), "Your account has a password and no e-mail address")
-	s.failing("conversations.members")
-	unread("while Slack fails", b, "Slack does not say whether you are one (missing_scope).")
-	s.Slack.SetFault(nil)
-	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester)
-	unread("somebody who left", b, "You are not in it.")
 }
