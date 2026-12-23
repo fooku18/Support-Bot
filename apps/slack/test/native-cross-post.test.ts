@@ -90,6 +90,10 @@ async function setup() {
     permalink: true,
     postError: undefined as unknown,
     posts: [] as Array<Record<string, unknown>>,
+    permalinks: 0,
+    /** The pages of `users.conversations`; an Error is a failed page. */
+    pages: [] as Array<{ channels?: Flags[]; next?: string } | Error>,
+    lists: [] as Array<Record<string, unknown>>,
   };
   fixtures.crossPosts.add(`T1/${SOURCE}`);
   fixtures.installation = testInstallation(
@@ -121,6 +125,15 @@ async function setup() {
         },
       },
       users: {
+        conversations: async (args: Record<string, unknown>) => {
+          const page = state.pages[state.lists.push(args) - 1] ?? state.pages.at(-1) ?? {};
+          if (page instanceof Error) throw page;
+          return {
+            ok: true,
+            channels: page.channels ?? [],
+            response_metadata: { next_cursor: page.next ?? '' },
+          };
+        },
         info: async () => {
           reads.users++;
           return { ok: true, user: { id: 'U1', ...state.user } };
@@ -128,7 +141,7 @@ async function setup() {
       },
       chat: {
         getPermalink: async ({ channel, message_ts }: { channel: string; message_ts: string }) =>
-          state.permalink
+          state.permalinks++ >= 0 && state.permalink
             ? {
                 ok: true,
                 permalink: `https://example.slack.com/archives/${channel}/p${message_ts.replace('.', '')}`,
@@ -198,7 +211,21 @@ async function setup() {
         ...changes,
       })
     ).body;
-  return { state, identity, call, destinations, prepare, send, footer };
+  const sendListed = async (changes: Record<string, unknown> = {}) =>
+    (
+      await call('/native-cross-post/send-listed', {
+        identity,
+        target: TARGET,
+        body: 'The checkout outage is fixed.',
+        footer,
+        permalink: LINK,
+        operationId: OPERATION,
+        described: true,
+        ...changes,
+      })
+    ).body;
+  const list = async () => (await call('/native-cross-post/channels', { identity })).body;
+  return { state, identity, call, list, destinations, prepare, send, sendListed, footer };
 }
 
 describe('cross-post text', () => {
@@ -583,11 +610,11 @@ describe('a cross-post to several channels', () => {
     expect(targets).toEqual([]);
   });
 
-  it('takes one to twenty different channels', async () => {
+  it('takes one to eighty different channels', async () => {
     const { call, identity } = await several();
     const status = async (targets: unknown) =>
       (await call('/native-cross-post/prepare', { identity, targets, text: 'Done.' })).status;
-    const many = Array.from({ length: 21 }, (_, i) => `C0N${i}`);
+    const many = Array.from({ length: 81 }, (_, i) => `C0N${i}`);
     for (const targets of [[], many, ['C0ONE', 'C0ONE'], [5], 'C0ONE', undefined])
       expect(await status(targets)).not.toBe(200);
     expect(await status(many.slice(1))).toBe(200);
@@ -669,6 +696,293 @@ describe('a cross-post to several channels', () => {
     // The refused check left nothing to reuse either.
     expect((await send({ target: 'C0TWO' })).outcome).toBe('refused');
     expect(state.posts).toHaveLength(0);
+  });
+});
+
+describe('a cross-post to the bot’s own channels', () => {
+  /** One entry of `users.conversations`, with the flags Slack returns there. */
+  const listed = (id: string, changes: Flags = {}): Flags => ({
+    id,
+    name: `name-${id.toLowerCase()}`,
+    topic: { value: `topic of ${id}` },
+    purpose: { value: '' },
+    is_private: false,
+    is_archived: false,
+    is_general: false,
+    is_shared: false,
+    is_ext_shared: false,
+    is_org_shared: false,
+    is_pending_ext_shared: false,
+    ...changes,
+  });
+  const own = async (...pages: Array<{ channels?: Flags[]; next?: string } | Error>) => {
+    const f = await setup();
+    f.state.pages = pages.length
+      ? pages
+      : [{ channels: [listed(SOURCE), listed('C0ONE'), listed('C0TWO')] }];
+    // The thread describes the channels and names none.
+    f.state.thread = [{ ts: rootTs, user: 'U1', text: 'share it in all your channels' }];
+    return f;
+  };
+  const refusedList = { outcome: 'refused', code: 'list_unavailable' };
+  const entry = (id: string) => ({
+    id,
+    name: `name-${id.toLowerCase()}`,
+    topic: `topic of ${id}`,
+    purpose: '',
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('lists every page without the source, the general, shared and private channels', async () => {
+    const { list, state } = await own(
+      { channels: [listed(SOURCE), listed('C0ONE')], next: 'p2' },
+      {
+        channels: [
+          listed('C0GENERAL', { is_general: true }),
+          listed('C0SHARED', { is_shared: true }),
+          listed('C0PENDING', { is_pending_ext_shared: true }),
+          listed('C0PRIVATE', { is_private: true }),
+          listed('C0ARCHIVED', { is_archived: true }),
+        ],
+        next: 'p3',
+      },
+      { channels: [listed('C0TWO')] },
+    );
+    expect(await list()).toEqual({
+      outcome: 'listed',
+      channels: [entry('C0ONE'), entry('C0TWO')],
+    });
+    expect(state.lists).toEqual(
+      [{}, { cursor: 'p2' }, { cursor: 'p3' }].map((page) => ({
+        types: 'public_channel',
+        exclude_archived: true,
+        limit: 200,
+        ...page,
+      })),
+    );
+  });
+
+  it.each<[string, Array<{ channels?: Flags[]; next?: string } | Error>, number]>([
+    ['a failed page', [{ channels: [listed('C0ONE')], next: 'p2' }, new Error('timeout')], 2],
+    ['a repeated cursor', [{ channels: [listed('C0ONE')], next: 'same' }], 2],
+    [
+      'more than twenty pages',
+      Array.from({ length: 21 }, (_, i) => ({
+        channels: [listed(`C0N${i}`)],
+        next: i < 20 ? `p${i}` : '',
+      })),
+      20,
+    ],
+    ...[
+      'is_private',
+      'is_archived',
+      'is_general',
+      'is_shared',
+      'is_ext_shared',
+      'is_org_shared',
+      'is_pending_ext_shared',
+    ].map((flag): [string, Array<{ channels: Flags[] }>, number] => [
+      `a channel without ${flag}`,
+      [{ channels: [listed('C0ONE'), listed('C0TWO', { [flag]: undefined })] }],
+      1,
+    ]),
+  ])('refuses the whole list after %s, and names no channel in the log', async (_, pages, read) => {
+    const output: string[] = [];
+    for (const stream of [process.stdout, process.stderr])
+      vi.spyOn(stream, 'write').mockImplementation((line) => output.push(String(line)) > 0);
+    const f = await own(...pages);
+    expect(await f.list()).toEqual(refusedList);
+    expect(f.state.lists).toHaveLength(read);
+    f.state.lists.length = 0;
+    expect(await f.prepare({ targets: ['C0ONE'], described: true })).toEqual(refusedList);
+    f.state.lists.length = 0;
+    expect(await f.sendListed({ target: 'C0ONE' })).toEqual(refusedList);
+    expect(f.state.posts).toHaveLength(0);
+    expect(output.join('')).not.toMatch(/C0ONE|C0TWO|name-/);
+  });
+
+  it('reads exactly twenty pages', async () => {
+    const { list } = await own(
+      ...Array.from({ length: 20 }, (_, i) => ({
+        channels: [listed(`C0N${i}`)],
+        next: i < 19 ? `p${i}` : '',
+      })),
+    );
+    expect(((await list()) as { channels: unknown[] }).channels).toHaveLength(20);
+  });
+
+  it('gives a guest, and a workspace with the switch off, no list and no card', async () => {
+    const f = await own();
+    f.state.user = { team_id: 'T1', is_restricted: true };
+    const guest = { outcome: 'refused', code: 'requester_not_allowed' };
+    expect(await f.list()).toEqual(guest);
+    expect(await f.prepare({ targets: ['C0ONE'], described: true })).toEqual(guest);
+    fixtures.crossPosts.clear();
+    const off = { outcome: 'refused', code: 'cross_post_disabled' };
+    expect(await f.list()).toEqual(off);
+    expect(await f.prepare({ targets: ['C0ONE'], described: true })).toEqual(off);
+    expect(f.state.lists).toHaveLength(0);
+  });
+
+  it('prepares a described set from the fresh list alone', async () => {
+    const f = await own();
+    expect(await f.prepare({ targets: ['C0ONE', 'C0TWO'], described: true })).toMatchObject({
+      outcome: 'prepared',
+      channels: ['C0ONE', 'C0TWO'],
+      refused: [],
+    });
+    expect(f.state.lists).toHaveLength(1);
+    // Only the source is looked up on its own; the thread is not searched for names.
+    expect(f.state.reads.channels.filter((id) => id !== SOURCE)).toEqual([]);
+  });
+
+  it.each([
+    ['outside the list', 'C0PRIVATE', 'channel_not_listed'],
+    ['that is shared', 'C0SHARED', 'channel_shared'],
+    ['that is the general one', 'C0GENERAL', 'channel_general'],
+    ['that is the source', SOURCE, 'same_channel'],
+  ])('refuses the whole described set for one channel %s', async (_, channel, code) => {
+    const f = await own({
+      channels: [
+        listed(SOURCE),
+        listed('C0ONE'),
+        listed('C0SHARED', { is_ext_shared: true }),
+        listed('C0GENERAL', { is_general: true }),
+      ],
+    });
+    // Named in the thread too: a described set is checked against the list only.
+    f.state.thread = [{ ts: rootTs, user: 'U1', text: `<#${channel}>` }];
+    f.state.channels[channel] ??= publicChannel();
+    expect(await f.prepare({ targets: ['C0ONE', channel], described: true })).toEqual({
+      outcome: 'refused',
+      code,
+      refused: [{ channel, code }],
+    });
+  });
+
+  it('reads no list for up to twenty named channels, at the card or the send', async () => {
+    const f = await own(new Error('listing down'));
+    const targets = Array.from({ length: 20 }, (_, i) => `C0N${i}`);
+    for (const id of targets) f.state.channels[id] = publicChannel({ is_member: false });
+    f.state.thread = [{ ts: rootTs, user: 'U1', text: targets.map((id) => `<#${id}>`).join(' ') }];
+    expect(await f.prepare({ targets })).toMatchObject({ outcome: 'prepared', channels: targets });
+    expect((await f.send({ target: 'C0N1' })).outcome).toBe('sent');
+    expect(f.state.lists).toHaveLength(0);
+  });
+
+  it('checks more than twenty named channels against the list, and unjoined ones on their own', async () => {
+    const members = Array.from({ length: 18 }, (_, i) => `C0N${i}`);
+    const f = await own({
+      channels: [
+        ...members.map((id) => listed(id)),
+        listed('C0SHARED', { is_org_shared: true }),
+        listed('C0GENERAL', { is_general: true }),
+      ],
+    });
+    f.state.channels.C0UNJOINED = publicChannel({ is_member: false });
+    f.state.channels.C0PRIVATE = publicChannel({ is_private: true });
+    const targets = [...members, 'C0SHARED', 'C0GENERAL', 'C0UNJOINED', 'C0PRIVATE'];
+    f.state.thread = [{ ts: rootTs, user: 'U1', text: targets.map((id) => `<#${id}>`).join(' ') }];
+    expect(await f.prepare({ targets })).toMatchObject({
+      outcome: 'prepared',
+      channels: [...members, 'C0UNJOINED'],
+      refused: [
+        { channel: 'C0SHARED', code: 'channel_shared' },
+        { channel: 'C0GENERAL', code: 'channel_general' },
+        { channel: 'C0PRIVATE', code: 'channel_unavailable' },
+      ],
+    });
+    expect(f.state.lists).toHaveLength(1);
+    expect(f.state.reads.channels.filter((id) => id !== SOURCE)).toEqual([
+      'C0UNJOINED',
+      'C0PRIVATE',
+    ]);
+    // Not named in the thread: refused as with fewer channels.
+    expect((await f.prepare({ targets: [...targets, 'C0OTHER'] })).code).toBe(
+      'channel_not_in_thread',
+    );
+    expect((await f.sendListed({ target: 'C0UNJOINED', described: false })).outcome).toBe('sent');
+    expect(await f.sendListed({ target: 'C0PRIVATE', described: false })).toEqual({
+      outcome: 'refused',
+      code: 'channel_unavailable',
+    });
+  });
+
+  it('reads one list for the sends of ten seconds, never that of the card', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const f = await own();
+    await f.prepare({ targets: ['C0ONE', 'C0TWO'], described: true });
+    expect((await f.sendListed({ target: 'C0ONE' })).outcome).toBe('sent');
+    expect(f.state.lists).toHaveLength(2);
+    expect((await f.sendListed({ target: 'C0TWO' })).outcome).toBe('sent');
+    expect(f.state.lists).toHaveLength(2);
+    await f.sendListed({ target: 'C0TWO', fresh: true });
+    expect(f.state.lists).toHaveLength(3);
+    vi.setSystemTime(Date.now() + 10_000);
+    await f.sendListed({ target: 'C0TWO' });
+    expect(f.state.lists).toHaveLength(4);
+  });
+
+  it('does not take the checks of a plain send, which read no list', async () => {
+    const f = await own();
+    expect((await f.send()).outcome).toBe('sent');
+    expect(f.state.lists).toHaveLength(0);
+    expect(await f.sendListed()).toEqual({ outcome: 'refused', code: 'channel_not_listed' });
+    expect(f.state.lists).toHaveLength(1);
+  });
+
+  it.each([
+    ['left the list', undefined, 'channel_not_listed'],
+    ['became private', { is_private: true }, 'channel_not_listed'],
+    ['became shared', { is_ext_shared: true }, 'channel_shared'],
+    ['became the general one', { is_general: true }, 'channel_general'],
+  ])('posts nothing in a described channel that %s after the card', async (_, flags, code) => {
+    const f = await own();
+    expect((await f.prepare({ targets: ['C0ONE'], described: true })).outcome).toBe('prepared');
+    f.state.pages = [{ channels: flags ? [listed('C0ONE', flags)] : [] }];
+    f.state.channels.C0ONE = publicChannel();
+    expect(await f.sendListed({ target: 'C0ONE' })).toEqual({ outcome: 'refused', code });
+    expect(f.state.posts).toHaveLength(0);
+  });
+
+  it('checks the switch before every send, also with a list to reuse', async () => {
+    const f = await own();
+    expect((await f.sendListed({ target: 'C0ONE' })).outcome).toBe('sent');
+    fixtures.crossPosts.clear();
+    expect(await f.sendListed({ target: 'C0TWO' })).toEqual({
+      outcome: 'refused',
+      code: 'cross_post_disabled',
+    });
+    expect(f.state.posts).toHaveLength(1);
+  });
+
+  it('reports a read-only channel, which the list does not show, as Slack refuses it', async () => {
+    const f = await own();
+    f.state.postError = Object.assign(new Error('An API error occurred'), {
+      code: 'slack_webapi_platform_error',
+      data: { ok: false, error: 'restricted_action_read_only_channel' },
+    });
+    expect(await f.sendListed({ target: 'C0ONE' })).toEqual({
+      outcome: 'refused',
+      code: 'channel_unavailable',
+    });
+  });
+
+  it('looks up no link when the agent wants none, and needs to know the kind', async () => {
+    const f = await own();
+    expect(await f.sendListed({ target: 'C0ONE', link: false })).toEqual({
+      outcome: 'sent',
+      ts: '1792940000.300001',
+    });
+    expect(f.state.permalinks).toBe(0);
+    expect(await f.sendListed({ target: 'C0ONE' })).toHaveProperty('link');
+    expect(await f.sendListed({ target: 'C0ONE', described: undefined })).not.toHaveProperty(
+      'outcome',
+    );
+    expect(f.state.posts).toHaveLength(2);
   });
 });
 

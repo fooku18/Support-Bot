@@ -27,16 +27,20 @@ import { assertJoinedWorkspaceChannel, BotNotMember, botInChannel } from './file
 import {
   checkDestination,
   checkFullMember,
+  checkListedDestination,
   checkSource,
   CROSS_POST_FOUND,
   CROSS_POST_OFFERED,
   CROSS_POST_TARGETS,
+  CROSS_POST_UNLISTED,
   CrossPostRefused,
   channelsNotNamed,
   frozenPayloadValid,
+  memberChannels,
   prepareCrossPost,
   sendCrossPost,
   type CrossPostRefusal,
+  type MemberChannel,
 } from './cross-post.js';
 import {
   channelsModal,
@@ -89,6 +93,7 @@ import {
   openView,
   postReanswerOffer,
   REANSWER_ACTION,
+  type SlackDeps,
 } from './slackclient.js';
 import {
   buildTaskKey,
@@ -723,7 +728,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     };
   }
   const refusal = (error: unknown, fallback?: CrossPostRefusal) => {
-    if (error instanceof CrossPostRefused) return error.code;
+    if (error instanceof CrossPostRefused) {
+      if (error.reason)
+        log.warn(`native cross-post refused code=${error.code} reason=${error.reason}`);
+      return error.code;
+    }
     if (fallback) {
       log.warn(`native cross-post check failed reason=${safeErrorSummary(error)}`);
       return fallback;
@@ -764,13 +773,41 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
   }
   /**
+   * The bot's own public channels a cross-post may go to, for the model to
+   * choose from: after the shared checks, complete or refused. The source, the
+   * general channel and shared channels are left out.
+   */
+  async function crossPostChannels(body: Record<string, unknown>) {
+    try {
+      const identity = crossPostIdentity(body.identity);
+      const { installation } = await crossPostChecks(identity);
+      const listing = await memberChannels(installation.slack);
+      if (!sameInstallation(resolve(identity), installation))
+        throw new Error('installation replaced');
+      if (!installations.crossPosts(identity.teamId, identity.channelId))
+        throw new CrossPostRefused('cross_post_disabled');
+      return {
+        outcome: 'listed' as const,
+        channels: [...listing.values()]
+          .filter(({ id, shared, general }) => id !== identity.channelId && !shared && !general)
+          .map(({ id, name, topic, purpose }) => ({ id, name, topic, purpose })),
+      };
+    } catch (error) {
+      return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
+    }
+  }
+  /**
    * One round of shared checks and one read of the thread for all targets,
    * then each destination's own check. A failed shared check, or a target the
    * thread does not name, refuses the whole request; a destination that is not
-   * allowed is refused with its own code beside the allowed ones.
+   * allowed is refused with its own code beside the allowed ones. `described`
+   * targets must be in the fresh channel list instead of the thread, and one
+   * that is not allowed refuses the whole request. More than
+   * `CROSS_POST_UNLISTED` named targets use the list too, for their checks.
    */
   async function crossPostPrepare(body: Record<string, unknown>) {
     const { targets, text } = body;
+    const described = body.described === true;
     if (
       !Array.isArray(targets) ||
       !targets.length ||
@@ -784,13 +821,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     try {
       const identity = crossPostIdentity(body.identity);
       const { installation, destination } = await crossPostChecks(identity);
-      // Only channels the thread names: no channel list is read.
-      const missing = await channelsNotNamed(
-        installation.slack,
-        identity.channelId,
-        identity.rootTs,
-        targets,
-      );
+      // Only channels the thread names, or for a described set those in the fresh list.
+      const missing = described
+        ? []
+        : await channelsNotNamed(installation.slack, identity.channelId, identity.rootTs, targets);
       if (missing.length)
         return {
           outcome: 'refused' as const,
@@ -800,17 +834,30 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             code: 'channel_not_in_thread' as const,
           })),
         };
+      const listing =
+        described || targets.length > CROSS_POST_UNLISTED
+          ? await memberChannels(installation.slack)
+          : undefined;
       const channels: string[] = [];
       const refused: Array<{ channel: string; code: CrossPostRefusal }> = [];
       for (const channel of targets)
         try {
-          await destination(channel);
+          if (listing)
+            await checkListedDestination(
+              installation.slack,
+              listing,
+              identity.channelId,
+              channel,
+              described,
+            );
+          else await destination(channel);
           channels.push(channel);
         } catch (error) {
           if (!(error instanceof CrossPostRefused)) throw error;
           refused.push({ channel, code: error.code });
         }
-      if (!channels.length) return { outcome: 'refused' as const, code: refused[0]!.code, refused };
+      if (!channels.length || (described && refused.length))
+        return { outcome: 'refused' as const, code: refused[0]!.code, refused };
       const prepared = await prepareCrossPost(installation.slack, {
         source: identity.channelId,
         rootTs: identity.rootTs,
@@ -825,14 +872,28 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
   }
   /** The shared checks a send confirmed, for the next sends of the same request only. */
-  const sendChecks = new Map<string, { until: number; installation: Installation }>();
+  const sendChecks = new Map<
+    string,
+    { until: number; installation: Installation; listing?: Map<string, MemberChannel> }
+  >();
   /**
    * The checks of one send. The switch, the installation and the destination
    * are checked anew each time; the source, its message and the requester's
    * membership may come from an earlier send of the same request, for
    * `STEP_AUTHORITY_MS` from the start of that check. `fresh` reuses nothing.
+   * `listed` checks the destination against the channel list, which is read
+   * and reused together with the shared checks.
    */
-  async function crossPostSendChecks(identity: CrossPostIdentity, target: string, fresh: boolean) {
+  async function crossPostSendChecks(
+    identity: CrossPostIdentity,
+    target: string,
+    fresh: boolean,
+    listed?: { described: boolean },
+  ) {
+    const check = (slack: SlackDeps, listing?: Map<string, MemberChannel>) =>
+      listed && listing
+        ? checkListedDestination(slack, listing, identity.channelId, target, listed.described)
+        : checkDestination(slack, identity.channelId, target);
     const key = JSON.stringify([
       identity.teamId,
       identity.installationId,
@@ -844,19 +905,29 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const now = Date.now();
     for (const [k, entry] of sendChecks) if (entry.until <= now) sendChecks.delete(k);
     const confirmed = fresh ? undefined : sendChecks.get(key);
-    if (confirmed && sameInstallation(resolve(identity), confirmed.installation)) {
+    if (
+      confirmed &&
+      (!listed || confirmed.listing) &&
+      sameInstallation(resolve(identity), confirmed.installation)
+    ) {
       if (!installations.crossPosts(identity.teamId, identity.channelId))
         throw new CrossPostRefused('cross_post_disabled');
-      await checkDestination(confirmed.installation.slack, identity.channelId, target);
+      await check(confirmed.installation.slack, confirmed.listing);
       return confirmed.installation;
     }
     sendChecks.delete(key);
-    const { installation, destination } = await crossPostChecks(identity);
-    sendChecks.set(key, { until: now + STEP_AUTHORITY_MS, installation });
-    await destination(target);
+    const { installation } = await crossPostChecks(identity);
+    const listing = listed && (await memberChannels(installation.slack));
+    sendChecks.set(key, { until: now + STEP_AUTHORITY_MS, installation, listing });
+    await check(installation.slack, listing);
     return installation;
   }
-  async function crossPostSend(body: Record<string, unknown>) {
+  /**
+   * Posts one row of a card. `listed` (`/native-cross-post/send-listed`) is the
+   * route for described sets and large named ones: an adapter that does not
+   * know these checks does not know the route either, and posts nothing.
+   */
+  async function crossPostSend(body: Record<string, unknown>, listed = false) {
     const { target, operationId } = body;
     const payload = {
       body: body.body,
@@ -868,13 +939,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       typeof operationId !== 'string' ||
       typeof payload.body !== 'string' ||
       typeof payload.footer !== 'string' ||
-      typeof payload.permalink !== 'string'
+      typeof payload.permalink !== 'string' ||
+      (listed && typeof body.described !== 'boolean')
     )
       throw new Error('cross-post request refused');
     let installation: Installation;
     try {
       const identity = crossPostIdentity(body.identity);
-      installation = await crossPostSendChecks(identity, target, body.fresh === true);
+      installation = await crossPostSendChecks(
+        identity,
+        target,
+        body.fresh === true,
+        listed ? { described: body.described === true } : undefined,
+      );
       // Exactly the frozen text of the card, its footer naming this requester.
       if (
         !frozenPayloadValid({
@@ -895,12 +972,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       // Nothing was posted: a failed check is a definite refusal.
       return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
     }
-    return sendCrossPost(installation.slack, {
-      target,
-      body: payload.body,
-      footer: payload.footer,
-      operationId,
-    });
+    return sendCrossPost(
+      installation.slack,
+      { target, body: payload.body, footer: payload.footer, operationId },
+      { link: !(listed && body.link === false) },
+    );
   }
   const stepMembers = new Map<string, number>();
   async function stepMember(
@@ -1285,6 +1361,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         result = await crossPostPrepare(body);
       } else if (req.url === '/native-cross-post/send') {
         result = await crossPostSend(body);
+      } else if (req.url === '/native-cross-post/send-listed') {
+        result = await crossPostSend(body, true);
+      } else if (req.url === '/native-cross-post/channels') {
+        result = await crossPostChannels(body);
       } else if (req.url === '/native-authority/fork-root') {
         // The new thread's root a fork transition freezes: this app's live
         // top-level message with the fork's metadata (403 when Slack shows

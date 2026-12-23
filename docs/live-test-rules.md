@@ -51,7 +51,10 @@ same rules, except where a rule says "stub suite only".
   post needs a person's own **Post** click in the test channel (the harness
   sender is a bot and is never offered the tool), and one click posts one
   top-level message in each channel the card shows. Before the click, the
-  person checks that the card shows no other channel. Never post anywhere
+  person checks that the card shows no other channel. A described set
+  ("all channels where you are a member") can show others: the person
+  unticks every channel except the designated ones in **Change channels**,
+  saves and checks the card again, or presses **Cancel**. Never post anywhere
   else, never join, leave, edit or delete in those channels, and keep their
   messages as evidence. No stub or gateway scenario cross-posts; a private
   destination where the bot is a member stays covered by unit tests only.

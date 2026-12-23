@@ -23,7 +23,9 @@ export const CROSS_POST_TYPE = 'support_agent_cross_post';
 /** The longest outgoing text, footer included. Longer text is refused, never cut. */
 export const CROSS_POST_MAX_CHARS = 2000;
 /** The most destinations one request may name; the agent refuses more with the number. */
-export const CROSS_POST_TARGETS = 20;
+export const CROSS_POST_TARGETS = 80;
+/** Named destinations up to this number are checked one by one; the channel list is not read. */
+export const CROSS_POST_UNLISTED = 20;
 /** The found channels one request may check, and the allowed ones it returns. */
 export const CROSS_POST_FOUND = 10;
 export const CROSS_POST_OFFERED = 3;
@@ -32,6 +34,9 @@ export const CHAT_WRITE_PUBLIC = 'chat:write.public';
 const CHANNEL_ID = /^C[A-Z0-9]{2,}$/;
 const OPERATION_ID = /^[0-9a-f-]{36}$/;
 const THREAD_PAGES = 10;
+const LIST_PAGES = 20;
+/** No page of the channel list starts later than this after the first. */
+const LIST_MS = 30_000;
 /** How long a confirmed post waits for its optional permalink. */
 export const PERMALINK_TIMEOUT_MS = 5000;
 
@@ -48,6 +53,8 @@ export type CrossPostRefusal =
   | 'requester_not_allowed'
   | 'channel_not_in_thread'
   | 'channel_unavailable'
+  | 'channel_not_listed'
+  | 'list_unavailable'
   | 'channel_shared'
   | 'channel_general'
   | 'same_channel'
@@ -60,7 +67,11 @@ export type CrossPostRefusal =
   | 'temporarily_unavailable';
 
 export class CrossPostRefused extends Error {
-  constructor(readonly code: CrossPostRefusal) {
+  constructor(
+    readonly code: CrossPostRefusal,
+    /** A content-free cause for the log, never a channel. */
+    readonly reason?: string,
+  ) {
     super(`cross-post refused: ${code}`);
     this.name = 'CrossPostRefused';
   }
@@ -159,6 +170,109 @@ export async function checkDestination(
   )
     throw new CrossPostRefused('missing_scope');
   return channel.name;
+}
+
+/** One public channel the bot is a member of. */
+export interface MemberChannel {
+  id: string;
+  name: string;
+  topic: string;
+  purpose: string;
+  shared: boolean;
+  general: boolean;
+}
+
+/** The flags `users.conversations` must give for every channel. */
+const LISTED_FLAGS = [
+  'is_private',
+  'is_archived',
+  'is_general',
+  'is_shared',
+  'is_ext_shared',
+  'is_org_shared',
+  'is_pending_ext_shared',
+] as const;
+
+/**
+ * The public channels the bot is a member of, by ID: the complete list or a
+ * `list_unavailable` refusal, never a part of it. Only public channels are
+ * asked for, and one that is private or archived after all is left out.
+ */
+export async function memberChannels(
+  slack: SlackDeps,
+  now: () => number = Date.now,
+): Promise<Map<string, MemberChannel>> {
+  const unavailable = (reason: string) => new CrossPostRefused('list_unavailable', reason);
+  const channels = new Map<string, MemberChannel>();
+  const cursors = new Set<string>();
+  const until = now() + LIST_MS;
+  let cursor: string | undefined;
+  for (let page = 0; page < LIST_PAGES; page++) {
+    if (now() > until) throw unavailable('time');
+    let result: Awaited<ReturnType<WebClient['users']['conversations']>>;
+    try {
+      result = await slack.webClient.users.conversations({
+        types: 'public_channel',
+        exclude_archived: true,
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      });
+    } catch (error) {
+      throw unavailable(`page_failed:${slackErrorCode(error) ?? 'unknown'}`);
+    }
+    if (!result.ok || !Array.isArray(result.channels)) throw unavailable('page_failed');
+    for (const value of result.channels) {
+      const channel = value as ChannelFlags & {
+        id?: string;
+        topic?: { value?: string };
+        purpose?: { value?: string };
+      };
+      if (
+        !channel.id ||
+        !channel.name ||
+        LISTED_FLAGS.some((flag) => typeof channel[flag] !== 'boolean')
+      )
+        throw unavailable('field_missing');
+      if (channel.is_private || channel.is_archived || !CHANNEL_ID.test(channel.id)) continue;
+      channels.set(channel.id, {
+        id: channel.id,
+        name: channel.name,
+        topic: channel.topic?.value ?? '',
+        purpose: channel.purpose?.value ?? '',
+        shared: !publicLocal(channel),
+        general: channel.is_general === true,
+      });
+    }
+    cursor = result.response_metadata?.next_cursor || undefined;
+    if (!cursor) return channels;
+    if (cursors.has(cursor)) throw unavailable('cursor_repeated');
+    cursors.add(cursor);
+  }
+  throw unavailable('too_many_pages');
+}
+
+/**
+ * The destination check with the channel list at hand. A `described` channel
+ * must be in the list. A named one that is not (the bot has not joined it)
+ * gets `checkDestination`. The list does not show posting restrictions: Slack
+ * refuses such a post itself.
+ */
+export async function checkListedDestination(
+  slack: SlackDeps,
+  listing: ReadonlyMap<string, MemberChannel>,
+  source: string,
+  target: string,
+  described: boolean,
+): Promise<void> {
+  if (target === source) throw new CrossPostRefused('same_channel');
+  const channel = listing.get(target);
+  if (!channel) {
+    if (described) throw new CrossPostRefused('channel_not_listed');
+    await checkDestination(slack, source, target);
+    return;
+  }
+  if (channel.shared) throw new CrossPostRefused('channel_shared');
+  if (channel.general) throw new CrossPostRefused('channel_general');
 }
 
 /**
@@ -349,12 +463,13 @@ async function confirmedPermalink(
  * Posts the frozen text once as a new top-level message. A definite Slack
  * refusal is `refused`; a timeout, a 5xx or a lost connection is
  * `uncertain`, never retried here. Once Slack confirmed the post, it is
- * `sent`: a slow or failed permalink lookup only leaves the link out.
+ * `sent`: a slow or failed permalink lookup only leaves the link out, and
+ * `link: false` skips it.
  */
 export async function sendCrossPost(
   slack: SlackDeps,
   value: { target: string; body: string; footer: string; operationId: string },
-  options: { permalinkTimeoutMs?: number } = {},
+  options: { permalinkTimeoutMs?: number; link?: boolean } = {},
 ): Promise<CrossPostSent> {
   if (!OPERATION_ID.test(value.operationId)) throw new Error('cross-post operation refused');
   let ts: unknown;
@@ -386,6 +501,7 @@ export async function sendCrossPost(
   }
   // Slack answered ok without a timestamp: posted, but where is unknown.
   if (typeof ts !== 'string' || !SLACK_TS_PATTERN.test(ts)) return { outcome: 'uncertain' };
+  if (options.link === false) return { outcome: 'sent', ts };
   const link = await confirmedPermalink(
     slack,
     value.target,

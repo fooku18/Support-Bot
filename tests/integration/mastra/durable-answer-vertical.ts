@@ -1166,6 +1166,15 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         },
         ...(phase === 'review-cold' ? { send: nativeAgentSender(slack) } : {}),
         crossPosts: {
+          channels: async () => ({
+            outcome: 'listed' as const,
+            channels: ['C0MEMBER01', 'C0MEMBER02'].map((id) => ({
+              id,
+              name: `name-${id.toLowerCase()}`,
+              topic: 'Synthetic topic',
+              purpose: '',
+            })),
+          }),
           destinations: async ({ channels }) => ({
             outcome: 'checked' as const,
             channels: channels.map((id) => ({ id, name: `name-${id.toLowerCase()}` })),
@@ -1180,6 +1189,10 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           }),
           send: async ({ target }) => {
             reviewFixture.crossPosts.push(target);
+            return (await reviewFixture.onCrossPost?.(target)) ?? { outcome: 'uncertain' as const };
+          },
+          sendListed: async ({ target, described }) => {
+            reviewFixture.crossPosts.push(`${described ? 'described' : 'named'}:${target}`);
             return (await reviewFixture.onCrossPost?.(target)) ?? { outcome: 'uncertain' as const };
           },
         },

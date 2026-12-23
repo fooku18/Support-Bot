@@ -416,6 +416,10 @@ describe('native read-only rate limits', () => {
         res
           .writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ ok: true, members: [] }));
+      } else if (method === '/users.conversations' && calls.get(method) === 2) {
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ ok: true, channels: [] }));
       } else {
         res.writeHead(429, { 'retry-after': method === '/conversations.info' ? '25' : '1' }).end();
       }
@@ -446,12 +450,15 @@ describe('native read-only rate limits', () => {
         client.conversations.replies({ channel: 'CTEST', ts: '1.000001' }),
       ).rejects.toBeDefined();
       expect(waits).toEqual([1000, 1000, 1000]);
+      expect((await client.users.conversations({})).channels).toEqual([]);
+      expect(waits).toHaveLength(4);
       expect(Object.fromEntries(calls)).toEqual({
         '/conversations.members': 2,
         '/chat.postMessage': 1,
         '/conversations.info': 1,
         '/files.info': 1,
         '/conversations.replies': 3,
+        '/users.conversations': 2,
       });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

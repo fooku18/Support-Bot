@@ -199,6 +199,22 @@ it('passes the found channels of a cross-post to the adapter and returns its ans
   expect(calls).toEqual([['/native-cross-post/destinations', value]]);
 });
 
+it('lists and sends through the adapter’s own routes for described sets', async () => {
+  const calls: unknown[][] = [];
+  const client = adapterCrossPosts(async (route, body) => {
+    calls.push([route, body]);
+    return { outcome: 'refused', code: 'list_unavailable' };
+  });
+  const list = { identity: { userId: 'U1' } as never };
+  const send = { ...list, target: 'C0FOUND001', described: true } as never;
+  await client.channels(list);
+  await client.sendListed(send);
+  expect(calls).toEqual([
+    ['/native-cross-post/channels', list],
+    ['/native-cross-post/send-listed', send],
+  ]);
+});
+
 it('marks an adapter call that surely did not reach the adapter, and only that', async () => {
   const server = createServer((req, res) => {
     if (req.url === '/refused') res.writeHead(401).end();
