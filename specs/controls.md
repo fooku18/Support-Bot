@@ -19,6 +19,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Questions
 - **CTL-9** The model can ask the requester with `ask_user`. The question is posted in the thread, its options as buttons. Several choices at once, more than 25 options and options longer than 75 characters are listed as text.
 - **CTL-10** The run waits for the answer as long as it takes, also across restarts, and lets other runs work meanwhile.
+- **CTL-42** A question or a plan can be answered whatever changed since it was asked: the version of the bot, or the notes, instructions, skills, models and tools of the channel. The run goes on with the instructions, notes and tools of now. If the answer needs something that is gone, such as the GitLab connection of a plan, the model reads that and can say so.
 - **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. That message may also say `continue` or `retry`. Everybody else who may use the bot can answer with a mention and `continue <answer>`; a mention with only `continue` or `retry` is no answer of theirs. The model reads the answer, and who gave it if that was not the requester.
 - **CTL-41** Once somebody else has answered a question of a run, that run no longer searches Slack, reads no linked message and plans no follow-up. All three act with the rights of the requester, and whoever answered, a guest for example, may not be in the requester's channels. What the requester confirms with a press works as before.
 - **CTL-12** A question takes one answer. The chosen option then stands where the buttons were. A later click gets a private note.
@@ -66,7 +67,8 @@ started the run. "The thread" is one the bot has worked in.
 ## Dropped
 - Refusing a mention or a file while the bot works in the thread. They wait their turn.
 - Telling the whole thread that a run is active or a question waits. Only the person whose reply was not taken needs to know.
-- Withdrawing a question because the channel's settings changed. The run goes on with its model, so the answer still counts.
+- Withdrawing a question because the bot was updated or the channel's settings changed, with a notice that says so. The answer still counts (CTL-42), so nobody has to ask again.
+- Going on with the instructions and notes a question was asked under. The run reads those of now, so a rule that a new version brings, and a note that was deleted, count at once.
 - Losing unread corrections when the bot restarts.
 - Refusing `continue` when nothing waits and nothing stopped. It is an ordinary message then, and the conversation goes on.
 - Refusing to try a request with files again. The conversation still holds them.

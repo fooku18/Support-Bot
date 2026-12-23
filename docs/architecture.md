@@ -609,16 +609,20 @@ flowchart LR
 - **Stages.** Before each step `Service.stands` reads from the database where the
   thread stands: answering, planning or changing. That decides which tools the run
   has, its model, and what this model is shown (`run.Stage`). Nothing is handed from
-  one run to another (D24). `Service.tools` pairs each tool with the stages it exists
-  in. A run nobody asked for (`Run.Unprompted`) has no tools for code. An app has no
-  tool that asks for a plan, because only a person can confirm one. A run that may
-  change code can search the web in every channel (`Offered.Searches`), until the
-  conversation is private.
+  one run to another (D24). A run that asked about a plan stays in planning when the
+  models of its channel change, so the plan can still be answered. `Service.tools` pairs
+  each tool with the stages it exists in. A run nobody asked for (`Run.Unprompted`) has
+  no tools for code. An app has no tool that asks for a plan, because only a person can
+  confirm one. A run that may change code can search the web in every channel
+  (`Offered.Searches`), until the conversation is private.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
   asks. The plan in force is the last one that was asked about, if it is confirmed and
   nobody canceled since: the view `plans_in_force`. Its projects are in
   `planned_projects`. A row in `publications` refers to the row of its project there,
-  so the database refuses one for a project or a target nobody confirmed.
+  so the database refuses one for a project or a target nobody confirmed. The next plan
+  of a run is compared with the one it asked about last (`lastAsked`). Only a plan whose
+  question has a `message_ts` or was answered by a press counts as seen, so any other is
+  shown in full, and a message does not confirm it.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is

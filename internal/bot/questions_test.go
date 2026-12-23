@@ -14,6 +14,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -137,6 +138,33 @@ func TestQuestionWaitsAcrossARestart(t *testing.T) {
 	b.posted(root, "RESULT", "<@"+rig.Colleague+"> answered: staging")
 	if n := len(b.Own(root)); n != 2 {
 		t.Fatalf("%d posts, want the question once and the answer", n)
+	}
+}
+
+func TestQuestionOutlivesWhatChanged(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-42", "CMD-21")
+	b := newBench(t, lookup())
+	b.command(rig.Colleague, "", "!memory remember the first note")
+	b.model.SetScript(ask("staging", "production"))
+	root := b.mention(rig.Requester, "", "deploy?")
+	question := b.posted(root, "Which environment?")
+	b.until(root, "waiting")
+	b.command(rig.Colleague, "", "!memory replace #1 the second note")
+	b.Must(rig.Choose(context.Background(), b.Settings, rig.Channel, func(c *settings.Choices) { c.Model, c.Instructions = "opus", "Be brief." }))
+	b.stop()
+	b.tools = nil
+	_, err := b.DB.Exec(context.Background(), "update runs set model = 'a model of the version before'")
+	b.Must(err)
+	b.start(run.Standard)
+	b.press(rig.Requester, question, "staging")
+	b.posted(root, "RESULT", "User answered: staging")
+	next := b.requests(2)[1]
+	if system := next.SystemText(); !strings.Contains(system, "the second note") || strings.Contains(system, "the first note") || !strings.Contains(system, "Be brief.") {
+		t.Errorf("the run goes on with the instructions\n%s", system)
+	}
+	if next.HasTool("lookup") {
+		t.Error("the run goes on with a tool that is gone")
 	}
 }
 
