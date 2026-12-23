@@ -284,6 +284,9 @@ func (f *Follower) examine(ctx context.Context, w *wish) (*matter, error) {
 	if err := f.mayAsk(ctx, x); err != nil {
 		return nil, err
 	}
+	if x.r.subject().IsBot() {
+		return nil, &refusal{noAuthority}
+	}
 	if _, err := f.Guard.DuringRun(ctx, x.r.subject()); access.IsDenied(err) {
 		return nil, &refusal{noAuthority}
 	} else if err != nil {

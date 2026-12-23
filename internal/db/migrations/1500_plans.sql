@@ -36,7 +36,7 @@ create table offers (
 
 create function dropped_since(run uuid) returns boolean language sql stable as $$
   select exists (select 1 from runs c join runs r on r.conversation_id = c.conversation_id
-    where r.id = run and c.outcome = 'canceled' and c.kind <> 'reply' and c.model <> '' and c.created_at >= r.created_at)
+    where r.id = run and c.outcome = 'canceled' and c.kind in ('mention', 'bot_mention', 'again', 'change') and c.model <> '' and c.created_at >= r.created_at)
 $$;
 
 create view plans_in_force as

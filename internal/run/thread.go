@@ -54,13 +54,17 @@ func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
 func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 
-func (t *Thread) Held(ctx context.Context) (holds bool, err error) {
+func (t *Thread) Approves(ctx context.Context) (bool, error) { return t.asks(ctx, "approval") }
+
+func (t *Thread) Held(ctx context.Context) (bool, error) { return t.asks(ctx, "holds") }
+
+func (t *Thread) asks(ctx context.Context, what string) (yes bool, err error) {
 	r := t.Asked()
 	if r == nil {
 		return false, nil
 	}
-	err = t.tx.QueryRow(ctx, "select coalesce(bool_or((question->>'holds')::boolean), false) from questions where run_id = $1 and answer is null", r.ID).Scan(&holds)
-	return holds, err
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from questions where run_id = $1 and answer is null and question->>$2 = 'true')", r.ID, what).Scan(&yes)
+	return yes, err
 }
 
 func (t *Thread) Stopped(user string) *Run {
@@ -105,11 +109,6 @@ func (t *Thread) GiveWay(ctx context.Context) (interrupt []Run, err error) {
 		interrupt = append(interrupt, *r)
 	}
 	return interrupt, nil
-}
-
-func (t *Thread) Approves(ctx context.Context, r *Run) (yes bool, err error) {
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from questions where run_id = $1 and answer is null and question->>'approval' = 'true')", r.ID).Scan(&yes)
-	return yes, err
 }
 
 func (r Run) Read(ts string) bool { return r.ReadTo() >= ts }

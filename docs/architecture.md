@@ -203,22 +203,23 @@ stateDiagram-v2
   and goroutine. The answer makes the run `working` again, and the tool's second
   function gets it. What the question showed and the second function needs stands in
   `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
-  what the person read. `ask_user` and `propose_plan` are such tools. One that approves
-  something sets `Question.Approval`, so that a reply to somebody else does not answer
-  it. A mention ends an open question, unless the question says `Holds`: then a mention
-  of the requester answers it. A run of another kind stays queued behind it.
+  what the person read. `ask_user` is the first such tool; an approval, such as the
+  one of `propose_plan`, sets `Question.Approval`, so that a reply to somebody else
+  does not answer it. A mention ends an open question, unless the question says
+  `Holds`: then a mention of the requester answers it. A run of another kind stays
+  queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections, have tools with `Writes` or `Changes`, end an open question, start in a
-  muted thread, give way to a mention, fail without a post, be answered again after a
-  vote. A `Late` one reads the thread up to its start instead of up to its
-  source message, and a `Narrow` one has only the tools of the sandbox. An `Apart` one
-  is no part of its thread: it reads only what its own `Compose` gives it, shows nothing
-  in Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
-  run shows no progress and may end with nothing to say (`stay_silent`). A kind that is
-  not in the table gets none of it. `Engine.offer` leaves the writing tools
-  out before the model or `search_tools` sees them, and a call of one of them
-  finds no tool. It does the same for the first turn after a run that stopped.
+  corrections, have tools with `Writes` or `Changes`, end an open question, start in
+  a muted thread, give way to a mention, fail without a post, be answered again after
+  a vote. A `Late` one reads the thread up to its start instead of up to its source
+  message, and a `Narrow` one has only the tools of the sandbox. An `Apart` one is no
+  part of its thread: it reads only what its own `Compose` gives it, shows nothing in
+  Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
+  run shows no progress and may end with nothing to say (`stay_silent`). A kind that
+  is not in the table gets none of it. `Engine.offer` leaves the writing tools out
+  before the model or `search_tools` sees them, and a call of one of them finds no
+  tool. It does the same for the first turn after a run that stopped.
 - **Who asked and who pressed.** A run of a `Borrowed` kind has the requester of the
   first run as its `Subject`, but somebody else started it. So a tool that uses more
   than the requester's place in the channel, such as their search token, or that
@@ -240,7 +241,8 @@ stateDiagram-v2
 **What the engine posts** goes through `Engine.post`: an answer, "Stopped." or a
 question, each once, in simpler forms when Slack refuses one. The metadata names
 the run, and the call of a question. Below an answer stand its footer, **Try
-again** when it can be repeated, and what `Buttons` of `run.Config` adds. `Aside`
+again** when it can be repeated, and what `Buttons` of `run.Config` adds. `run.Below`
+puts those of several packages in their order; the vote stands last. `Aside`
 adds to a notice what a run did before it ended without an answer. A post
 outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.Announce` and `effect`. A post in another channel goes through
@@ -264,8 +266,8 @@ is moved on without a run.
 `followups` belong to the run that planned them; the thread, the person and the
 message whose access counts are those of that run. A follow-up that is due waits
 while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
-the source message for a request, and the start of the run for an unattended one and
-for one that answers again.
+the source message for a request, and the start of the run for an unattended one, for
+one that answers again and for **Create MR**.
 
 `triggers` belong to a channel, and `settings` owns them: `AddTrigger`,
 `EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
@@ -458,7 +460,9 @@ flowchart LR
   `place.restoreSecrets` on the way back (D21). A tool that shows output of the sandbox
   must use them. What goes to GitLab goes through `session.hide`, which leaves no
   markers either, and `session.newSecrets` looks for secrets in a change.
-- **Rule files** are shown once for each `epoch` of the conversation. The daemon
+- **Rule files** are shown once for each `epoch` of the conversation, and once more
+  to a coding model that starts afresh with a plan and to a request from a merge
+  request comment, which do not see what was read before (`session.reader`). The daemon
   keeps which ones, because a new sandbox shows them again anyway.
 - **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
   tool that changes the sandbox and nothing outside. It is not an effect, because the
@@ -468,7 +472,9 @@ flowchart LR
   thread stands: answering, planning or changing. That decides which tools the run
   has, its model and its limits, and what this model is shown (`run.Stage`). Nothing
   is handed from one run to another (D24). `Service.tools` pairs each tool with the
-  stages it exists in.
+  stages it exists in. A run nobody asked for (`Run.Unprompted`) has no tools for code
+  and the limits of an answer. An app has no tool that asks for a plan, because only a
+  person can confirm one.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
   asks. The plan in force is the last one that was asked about, if it is confirmed and
   nobody canceled since: the view `plans_in_force`. Its projects are in

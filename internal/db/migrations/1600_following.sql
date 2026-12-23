@@ -28,8 +28,3 @@ create table bound (
   run_id uuid primary key references runs on delete cascade,
   project_id text not null
 );
-
-create or replace function dropped_since(run uuid) returns boolean language sql stable as $$
-  select exists (select 1 from runs c join runs r on r.conversation_id = c.conversation_id
-    where r.id = run and c.outcome = 'canceled' and c.kind not in ('reply', 'repair', 'comment') and c.model <> '' and c.created_at >= r.created_at)
-$$;

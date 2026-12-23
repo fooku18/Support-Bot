@@ -62,6 +62,17 @@ func (all Observers) Ended(ctx context.Context, r Run) {
 	}
 }
 
+type Buttons func(ctx context.Context, r Run, whole bool) []any
+
+func Below(all ...Buttons) Buttons {
+	return func(ctx context.Context, r Run, whole bool) (out []any) {
+		for _, one := range all {
+			out = append(out, one(ctx, r, whole)...)
+		}
+		return out
+	}
+}
+
 type Config struct {
 	DB         *db.DB
 	Guard      *access.Guard
@@ -71,7 +82,7 @@ type Config struct {
 	Compose    Compose
 	Offer      Offer
 	Observer   Observer
-	Buttons    func(ctx context.Context, r Run, whole bool) []any
+	Buttons    Buttons
 	Aside      func(ctx context.Context, r Run) string
 	Limits     Limits
 	Stage      Staging
@@ -297,17 +308,16 @@ func (e *Engine) choose(ctx context.Context, j *job) error {
 	if err != nil {
 		return err
 	}
-	known := func(key string) bool { return key != "" && e.Models.Model(key).Key == key }
-	if known(ofThread) {
-		j.channel.Model, j.channel.PlanningModel, j.channel.CodingModel = ofThread, "", ""
+	ofRun := ""
+	if j.State == stateQueued {
+		ofRun, j.Model = j.Model, ""
 	}
-	if j.State != stateQueued {
-		return nil
+	for _, key := range []string{j.channel.Model, ofThread, ofRun} {
+		if key != "" && e.Models.Model(key).Key == key {
+			j.channel.Model = key
+		}
 	}
-	if known(j.Model) {
-		j.channel.Model = j.Model
-	}
-	j.Model, j.channel.Effort = "", cmp.Or(j.Effort, j.channel.Effort)
+	j.channel.Effort = cmp.Or(j.Effort, j.channel.Effort)
 	return nil
 }
 

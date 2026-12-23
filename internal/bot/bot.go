@@ -38,6 +38,7 @@ type Config struct {
 	Kinds     []settings.Kind
 	PublicURL string
 	MaySearch func(by access.Subject, token string)
+	OnCode    func(ctx context.Context, q db.Querier, conversation string) (bool, error)
 	Log       *slog.Logger
 	Now       func() time.Time
 }

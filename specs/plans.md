@@ -11,7 +11,9 @@ the run.
 ## When code can be changed
 - **PLN-1** Work on code is offered in a channel whose GitLab connection is usable, if the server has sandboxes (`SANDBOX_IMAGE`). Elsewhere no run has a tool for it.
 - **PLN-2** Until a plan is confirmed in the thread, no run has a tool that changes a file, runs a command or publishes. It can read repositories and propose a plan.
-- **PLN-3** A run that a reply without a mention started can neither propose a plan nor carry one out. The same holds for the request of a trusted app (REP-11), because only a person can answer for a change, and for the first request after one that ended without an answer (CTL-8).
+- **PLN-3** A run that a message without a mention started can neither propose a plan nor carry one out. The same holds for an answer that somebody else had tried again (FBK-11), and for the first request after one that ended without an answer (CTL-8).
+- **PLN-29** An app cannot confirm a plan, so its request proposes none (REP-33). It reads the repositories, and its answer can carry **Create MR**, with which a person takes the change over. In a thread with a confirmed plan its mention goes on with that plan.
+- **PLN-30** A run that nobody asked for, which is that of an alert, a follow-up, a schedule or a webhook, has no tool for code and keeps the limits of an answer (RUN-16), so that many alerts take no sandbox from people. The answer to an alert can still carry **Create MR**, and a follow-up knows the plan of its thread.
 - **PLN-4** With a confirmed plan, only its projects can be changed with the file tools, and only they can be published. For another project the model is told to propose a new plan. Commands may run everywhere in the sandbox: a check may need the services of a second repository.
 
 ## The plan
@@ -19,7 +21,7 @@ the run.
 - **PLN-6** The requester confirms with the button, or with a message whose first line is `Confirm plan`: in any case, with or without a mention, and also with the line an app adds that posts for a person. Everything else is feedback. The model reads it, revises the plan and proposes it again.
 - **PLN-7** Only the requester confirms. A colleague who presses the button is told so privately. What a colleague sends with `continue` reaches the model as that person's words, also when they are `Confirm plan`.
 - **PLN-8** While a plan waits, a mention by the requester answers it and starts no request. A mention by somebody else, or one with files, is not taken, and its sender is told privately that a question waits. So a remark does not throw away a plan.
-- **PLN-9** A confirmed plan holds for the thread. Later requests go on with it and ask for no confirmation, also after a restart, and also when a run that stopped is tried again.
+- **PLN-9** A confirmed plan holds for the thread. Later requests go on with it and ask for no confirmation, also after a restart, after `!restart`, and when a run that stopped is tried again.
 - **PLN-10** `cancel` or `stop` ends the plan together with the run that works on it, and so does `cancel` of a run that stopped. The next change needs a new plan.
 - **PLN-11** A new plan takes the place of the confirmed one as soon as it is posted. Until it is confirmed nothing can be changed.
 
@@ -30,7 +32,7 @@ the run.
 - **PLN-15** A plan with a merge request is not posted when it is known that the bot cannot publish it: the access token lacks the scope `api`, its role in the project is below Developer or it is no member, or the project is archived. The model reads the reason before any work is done.
 
 ## Models
-- **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers. The effort is the same for all three. A model that somebody chose for the thread with a button under an answer (FBK-12) does all of it.
+- **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers, which a vote can change for the thread (FBK-12). The effort is the same for all three.
 - **PLN-17** When the planning model is not the one for answers, the answering model hands a request to change code over with `route_to_coding`, and otherwise answers as always. The planning model goes on in the same run and knows everything found so far. The thread stays with it until a plan ends.
 - **PLN-18** When the coding model is not the planning model, it starts afresh with the original request and the whole plan, callers and notes included. It is not shown the exploration. Later requests of the thread go on from there.
 - **PLN-19** What a run may still do does not depend on how long the planning took: from the confirmation on it has the 150 steps and 60 minutes of SBX-28.
@@ -38,7 +40,7 @@ the run.
 - **PLN-21** While a run works on a confirmed plan, the status message shows how far it is: the change with its number of files, the checks, the merge request. The model's own checklist does not replace this one.
 
 ## Create MR
-- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a reply without a mention started.
+- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a message without a mention started.
 - **PLN-23** Everybody who may use the bot in the channel can press it. That person becomes the requester of a new run, which plans the change the answer describes and knows what was written in the thread since. The press confirms no plan.
 - **PLN-24** After a colleague's press, the plan begins with a line that names the person who can confirm it. The one who asked the question cannot.
 - **PLN-25** An answer starts one run, however often and by however many people the button is pressed. Later presses get a private note.

@@ -45,6 +45,8 @@ const planColumns = "id::text, run_id::text, call_id, plan, checked, request, re
 
 type standing struct {
 	Stage
+	asked     bool
+	person    bool
 	reach     bool
 	routed    bool
 	published bool
@@ -61,6 +63,7 @@ func (s *Service) inForce(ctx context.Context, conversation string) (*planRow, e
 }
 
 func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channel) (now standing, err error) {
+	now.asked, now.person = !r.Unprompted(), !r.Subject().IsBot()
 	if now.reach, err = s.Reach(ctx, Caller{Team: r.TeamID, Channel: r.ChannelID, Run: r.ID}); err != nil {
 		return now, err
 	}
@@ -82,22 +85,27 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 	case !now.reach:
 	case plans == answers:
 		now.Stage = Planning
+		if r.Model == codes {
+			now.model = plans
+		}
 	default:
 		now.Stage = Answering
 	}
 	return now, nil
 }
 
-func mayChange(r run.Run) bool { return r.MayChange() && !r.Subject().IsBot() }
+func (now standing) lets(r run.Run) bool { return r.MayChange() && (now.plan != nil || now.person) }
 
 func (s *Service) Stage(standard run.Limits) run.Staging {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (run.Stage, error) {
 		now, err := s.stands(ctx, r, channel)
-		out := run.Stage{Limits: standard, Model: now.model, Coding: now.reach && mayChange(r)}
+		out := run.Stage{Limits: standard, Model: now.model, Coding: now.reach && now.lets(r)}
 		if err != nil || now.Stage < Planning {
 			return out, err
 		}
-		out.Limits.Steps, out.Limits.Work = Limits.Steps, Limits.Work
+		if now.asked {
+			out.Limits.Steps, out.Limits.Work = Limits.Steps, Limits.Work
+		}
 		if now.plan == nil {
 			return out, nil
 		}
@@ -130,12 +138,15 @@ func (p *planRow) brief() (string, error) {
 
 func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 	now, err := s.stands(ctx, r, channel)
-	if err != nil || !now.reach {
+	if err != nil || !now.reach || r.Unattended() {
 		return tool.Offered{}, err
 	}
-	out := tool.Offered{System: []string{prompt(now.Stage, r)}}
+	var out tool.Offered
+	if now.asked {
+		out.System = []string{prompt(now.Stage, now.lets(r), r.Apart())}
+	}
 	for _, t := range s.tools {
-		if !t.in(now) || t.Changes && r.Subject().IsBot() || r.Narrow() && slices.Contains(beyondProject, t.Name) {
+		if !t.in(now) || r.Narrow() && slices.Contains(beyondProject, t.Name) {
 			continue
 		}
 		out.Tools = append(out.Tools, t.Tool)
@@ -162,10 +173,10 @@ type staged struct {
 	in func(now standing) bool
 }
 
-func always(standing) bool { return true }
+func whenAsked(now standing) bool { return now.asked }
 
-func whenChanging(now standing) bool { return now.Stage == Changing }
+func whenChanging(now standing) bool { return now.asked && now.Stage == Changing }
 
-func whenPlanning(now standing) bool { return now.Stage >= Planning }
+func whenPlanning(now standing) bool { return now.asked && now.person && now.Stage >= Planning }
 
-func whenAnswering(now standing) bool { return now.Stage == Answering }
+func whenAnswering(now standing) bool { return now.asked && now.person && now.Stage == Answering }

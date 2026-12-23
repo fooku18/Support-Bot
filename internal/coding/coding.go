@@ -74,7 +74,7 @@ type Service struct {
 func New(ctx context.Context, c Config) *Service {
 	s := &Service{Config: c, ctx: ctx, places: map[string]*place{}, reviewer: &review.Reviewer{Send: c.Models.Send, Log: c.Log}}
 	for _, t := range s.allTools() {
-		in := always
+		in := whenAsked
 		if t.Changes {
 			in = whenChanging
 		}

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"lumi/internal/llm"
+	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/tool"
 )
@@ -112,11 +113,21 @@ func total(m masked, lines []string) int {
 	return count
 }
 
+func (one *session) reader(ctx context.Context, r tool.Request) (who string, err error) {
+	err = one.DB.QueryRow(ctx, `select case r.kind when $2 then r.id::text else c.epoch || coalesce(':' || p.id, '') end from runs r join conversations c on c.id = r.conversation_id
+		left join plans_in_force p on p.conversation_id = c.id and p.model <> r.model where r.id = $1`, r.Run, run.Comment).Scan(&who)
+	return who, err
+}
+
 func (one *session) rules(ctx context.Context, r tool.Request, file string) (string, error) {
 	if r.Nested {
 		return "", nil
 	}
-	found, err := sandbox.Call[sandbox.Rules](ctx, one.client, "rules", sandbox.RulesFor{Call: commandID(r) + ":rules", Path: file, Epoch: one.row.Epoch})
+	who, err := one.reader(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	found, err := sandbox.Call[sandbox.Rules](ctx, one.client, "rules", sandbox.RulesFor{Call: commandID(r) + ":rules", Path: file, Reader: who})
 	if err != nil || len(found.Rules) == 0 {
 		return "", one.lost(err)
 	}

@@ -47,6 +47,12 @@ func (s *Service) offerTool() staged {
 	}), func(now standing) bool { return now.plan == nil && !now.routed && now.reach }}
 }
 
+func OnCode(ctx context.Context, q db.Querier, conversation string) (yes bool, err error) {
+	err = q.QueryRow(ctx, `select exists (select 1 from work_begun where conversation_id = $1)
+		or exists (select 1 from routes join runs on runs.id = run_id where conversation_id = $1 and not dropped_since(run_id))`, conversation).Scan(&yes)
+	return yes, err
+}
+
 func (s *Service) Buttons(ctx context.Context, r run.Run, whole bool) []any {
 	if !whole || !r.Answered() {
 		return nil

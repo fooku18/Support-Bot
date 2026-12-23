@@ -135,9 +135,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 			return err
 		}
 		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}
-		config.Buttons = func(ctx context.Context, r run.Run, whole bool) []any {
-			return append(work.Buttons(ctx, r, whole), bot.VoteButtons(ctx, r, whole)...)
-		}
+		config.Buttons = run.Below(work.Buttons, bot.VoteButtons)
 		config.Aside = func(ctx context.Context, r run.Run) string {
 			return strings.TrimSpace(work.Aside(ctx, r) + "\n\n" + reviews.Aside(ctx, r))
 		}
@@ -151,7 +149,11 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
+	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now}
+	if work != nil {
+		listener.OnCode = coding.OnCode
+	}
+	intake := bot.New(ctx, listener)
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
 		follower = follow.New(follow.Config{

@@ -6,7 +6,7 @@ every credential and clones and publishes; the sandbox holds none, and it can be
 thrown away at any time.
 
 ## Tools
-- **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet, gets those that read. Any other run gets none, and a call from it is refused.
+- **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet or nobody mentioned the bot, gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
 - **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused. A clone that fails leaves the thread as it was.
 - **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
@@ -18,7 +18,7 @@ thrown away at any time.
 - **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address. One that fails, also when a new sandbox needs it again, does not stop the work: the model is told.
 - **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
 - **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of a page for the merge request.
-- **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once, and once more in the conversation that `!restart` begins (CMD-31).
+- **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once, and once more to a model that has not read them: after `!restart` (CMD-31), when the coding model starts afresh (PLN-18), and in a request from a merge request comment (MEN-4).
 
 ## Secrets
 - **SBX-14** The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.

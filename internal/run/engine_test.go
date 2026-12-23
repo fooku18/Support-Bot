@@ -71,7 +71,7 @@ type bench struct {
 	limits  run.Limits
 	compose run.Compose
 	box     *tool.Toolbox
-	below   func(ctx context.Context, r run.Run, whole bool) []any
+	below   run.Buttons
 	watch   run.Observer
 }
 

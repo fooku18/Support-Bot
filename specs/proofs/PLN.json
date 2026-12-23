@@ -2,8 +2,8 @@
   "PLN-1": {
     "break": "a channel without GitLab gets the tools for code",
     "file": "internal/coding/stage.go",
-    "old": "if err != nil || !now.reach {",
-    "new": "if err != nil {"
+    "old": "if err != nil || !now.reach || r.Unattended() {",
+    "new": "if err != nil || r.Unattended() {"
   },
   "PLN-2": {
     "break": "a plan counts before it is confirmed",
@@ -166,5 +166,17 @@
     "file": "internal/coding/plans.go",
     "old": ")).Between(0, 8)),",
     "new": ")).Between(0, 80)),"
+  },
+  "PLN-29": {
+    "break": "an app can propose a plan",
+    "file": "internal/coding/stage.go",
+    "old": "!r.Subject().IsBot()",
+    "new": "true"
+  },
+  "PLN-30": {
+    "break": "the run of an alert reads code like a request",
+    "file": "internal/coding/stage.go",
+    "old": "now.asked, now.person = !r.Unprompted(),",
+    "new": "now.asked, now.person = true,"
   }
 }

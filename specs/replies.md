@@ -26,7 +26,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-11** A trusted bot uses the bot like a person: its mentions, its replies and its new messages count, in the channels it is trusted in. It is known by its bot ID alone and needs no membership. Every other bot is ignored, whatever it writes. A person for whom a trusted app posts counts as that person.
 - **REP-12** Its trust is checked wherever a person's membership is. Once it is withdrawn, its run calls and posts nothing more.
 - **REP-13** Nothing is said privately to a bot, and no message of this bot mentions it. Its mention neither ends the mute of a thread nor starts a run there, and it cannot use `!fork`, which would open new threads for it.
-- **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them.
+- **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them. For the same reason it proposes no change to code (PLN-29).
 
 ## Runs nobody asked for
 - **REP-14** A run that an unmentioned message started has no tools that change something.

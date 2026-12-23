@@ -38,7 +38,7 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 			scope = path.Clean(file[:at])
 		}
 		near := slices.DeleteFunc(append([]string{rel}, in.Files...), func(f string) bool { return scope != "." && !strings.HasPrefix(f+"/", scope+"/") })
-		once := shown{file, in.Epoch}
+		once := shown{file, in.Reader}
 		if counts && c.shown[once] || len(near) == 0 {
 			continue
 		}

@@ -69,6 +69,8 @@ func (r Run) Apart() bool { return r.kind().Apart }
 
 func (r Run) Unattended() bool { return r.kind().Unattended }
 
+func (r Run) Unprompted() bool { return r.kind().Unattended || r.kind().Quiet }
+
 func (r Run) Borrowed() bool { return r.kind().Borrowed }
 
 func (r Run) InChannel() bool { return r.ThreadTS == "" }

@@ -3,6 +3,7 @@
 package coding_test
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -199,6 +201,15 @@ func TestWhoMayAsk(t *testing.T) {
 		}, noWorkspace},
 		"the requester left":  {func(w *followed) { w.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) }, noAuthority},
 		"the request is gone": {func(w *followed) { w.Slack.Delete(rig.Channel, w.root) }, noAuthority},
+		"an app published last": {func(w *followed) {
+			const app = "B0E2EALERT"
+			_, err := w.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: app, Channels: []string{rig.Channel}}})
+			w.Must(err)
+			w.Slack.Send(fakeslack.Draft{BotID: app, BotName: "Alerts", Channel: rig.Channel, Thread: w.root, Text: "<@" + fakeslack.BotUser + "> and the tax"})
+			rig.Eventually(w.T, "the end of the app's request", func() bool { return w.count("runs where user_id = $1 and state = 'done'", app) == 1 })
+			w.published(2)
+			w.stored()
+		}, noAuthority},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newAsked(t)

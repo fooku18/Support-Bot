@@ -309,7 +309,7 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 
 func (b *Bot) answerTyped(ctx context.Context, t *run.Thread, m message) (Then, error) {
 	if m.toSomebodyElse() {
-		approves, err := t.Approves(ctx, t.Asked())
+		approves, err := t.Approves(ctx)
 		if err != nil {
 			return Then{}, err
 		}

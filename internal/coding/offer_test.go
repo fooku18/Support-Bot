@@ -3,6 +3,7 @@
 package coding_test
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -43,7 +46,6 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 		t.Errorf("the model reads %q", q.last)
 	}
 	f.reply(rig.Colleague, root, "Mind the tax, too.")
-	f.exec("update conversations set muted = true")
 	f.says(planner(written))
 	before := len(f.requests())
 	f.press(rig.Colleague, answer, "Create MR")
@@ -158,8 +160,126 @@ func TestWhichAnswersOfferNoChange(t *testing.T) {
 			}
 			return nil
 		})
-		if offers(f.posted(f.mention(rig.Requester, "", "Why?"), "A long answer.")) {
+		answer := f.posted(f.mention(rig.Requester, "", "Why?"), "A long answer.")
+		if offers(answer) {
 			t.Error("an answer that nobody can read whole offers its change")
 		}
+		if buttons := answer.Buttons(); len(buttons) != 2 || buttons[1].Text != "Not helpful" {
+			t.Errorf("an answer without its file has the buttons %v", buttons)
+		}
 	})
+}
+
+func TestAMutedThreadTakesAPress(t *testing.T) {
+	spec.Covers(t, "CMD-29", "PLN-23")
+	f, root, answer := suggested(t)
+	f.mention(rig.Requester, root, "!mute")
+	f.posted(root, "Muted in this thread")
+	f.says(planner(written))
+	f.press(rig.Colleague, answer, "Create MR")
+	f.posted(root, "**Goal:** Show prices with two decimals.")
+	if f.count("conversations where muted") != 1 {
+		t.Error("the press ended the mute")
+	}
+}
+
+func TestAnAppProposesNoPlan(t *testing.T) {
+	spec.Covers(t, "PLN-29", "REP-33")
+	const app = "B0E2EALERT"
+	for name, plans := range map[string]string{"one model": "", "a planning model": "opus"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlow(t, suggests)
+			f.models("sonnet", plans, "")
+			_, err := f.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: app, Channels: []string{rig.Channel}}})
+			f.Must(err)
+			says := func(thread, text string) string {
+				return f.Slack.Send(fakeslack.Draft{BotID: app, BotName: "Alerts", Channel: rig.Channel, Thread: thread, Text: "<@" + fakeslack.BotUser + "> " + text})
+			}
+			root := says("", "the price is wrong")
+			answer := f.posted(root, "Price rounds down")
+			f.quiet(root)
+			if q := f.requests()[0]; q.model != "sonnet" || q.has("propose_plan") || q.has("route_to_coding") || !q.has("read_file") || strings.Contains(q.system(), "## Plan first") {
+				t.Errorf("the request of an app goes to %s with%s", q.model, q.names())
+			}
+			f.says(planner(written))
+			f.press(rig.Colleague, answer, "Create MR")
+			f.waits(root)
+			f.reply(rig.Colleague, root, "Confirm plan")
+			f.posted(root, "changed")
+			f.quiet(root)
+			before := len(f.requests())
+			says(root, "and the tax")
+			rig.Eventually(t, "the second request of the app", func() bool { return len(f.requests()) > before })
+			if q := f.requests()[before]; !q.has("write_file") || q.has("propose_plan") {
+				t.Errorf("with a confirmed plan an app has%s", q.names())
+			}
+		})
+	}
+}
+
+func TestNobodyAskedForCode(t *testing.T) {
+	spec.Covers(t, "PLN-30")
+	b := newBench(t)
+	for _, c := range []struct {
+		planned bool
+		kind    string
+		want    string
+	}{
+		{true, run.Alert, ""}, {true, run.FollowUp, ""}, {true, run.Schedule, ""}, {true, run.Webhook, ""},
+		{false, run.Alert, "offer_change"}, {false, run.FollowUp, ""}, {false, run.Schedule, ""}, {false, run.Webhook, ""},
+	} {
+		if !c.planned {
+			b.exec("update plans set confirmed_at = null")
+		}
+		b.run.Kind = c.kind
+		offered, err := b.svc.Offer(t.Context(), b.run, channel)
+		b.Must(err)
+		var names []string
+		for _, one := range offered.Tools {
+			names = append(names, one.Name)
+		}
+		if got := strings.Join(names, " "); got != c.want || len(offered.System) != 0 {
+			t.Errorf("with a plan %v, %s has the tools %q and the instructions %q", c.planned, c.kind, got, offered.System)
+		}
+		stage, err := b.svc.Stage(run.Standard)(t.Context(), b.run, channel)
+		b.Must(err)
+		if stage.Limits != run.Standard || stage.Coding || (stage.Begins != nil) != c.planned {
+			t.Errorf("with a plan %v, %s has the stage %+v", c.planned, c.kind, stage)
+		}
+	}
+}
+
+func TestAThreadThatWorksOnCodeIsNotAnsweredAgain(t *testing.T) {
+	spec.Covers(t, "FBK-8")
+	for name, plans := range map[string]string{"planned": "", "handed over": "opus"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlow(t, func(asked) move { return says("hello") })
+			f.models("sonnet", plans, "")
+			root := f.mention(rig.Requester, "", "hi")
+			first := f.posted(root, "hello")
+			f.quiet(root)
+			if got := f.unhelpful(rig.Requester, first); !strings.Contains(got.Plain(), "Want me to try again?") || len(got.Buttons()) == 0 {
+				t.Fatalf("an answer without code gives %q", got.Plain())
+			}
+			f.says(func(q asked) move {
+				switch {
+				case q.has("route_to_coding"):
+					return move{tool: "route_to_coding"}
+				case plans != "":
+					return says("changed")
+				}
+				return planner(written)(q)
+			})
+			f.mention(rig.Requester, root, "Please round the prices.")
+			if plans == "" {
+				f.waits(root)
+				f.reply(rig.Requester, root, "Confirm plan")
+			}
+			answer := f.posted(root, "changed")
+			f.quiet(root)
+			if got := f.unhelpful(rig.Requester, answer); got.Plain() != "Thanks, your feedback was saved." || len(got.Buttons()) != 0 {
+				t.Errorf("an answer about code gives %q", got.Plain())
+			}
+		})
+	}
 }

@@ -74,8 +74,8 @@
   "FBK-13": {
     "break": "the buttons do nothing in a muted thread",
     "file": "internal/bot/votes.go",
-    "old": "if done || !t.Improvable(r.ID) {",
-    "new": "if done || t.Muted || !t.Improvable(r.ID) {"
+    "old": "if done || !may {",
+    "new": "if done || t.Muted || !may {"
   },
   "FBK-14": {
     "break": "the presser does not learn that the message is gone",

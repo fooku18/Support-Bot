@@ -113,11 +113,10 @@ func TestWhichModelPlansAndCodes(t *testing.T) {
 	}
 }
 
-func TestAModelChosenForTheThreadPlansAndCodes(t *testing.T) {
+func TestAModelChosenByAVotePlansAndCodes(t *testing.T) {
 	spec.Covers(t, "PLN-16", "FBK-12")
 	f := newFlow(t, func(asked) move { return says("hello") })
-	f.models("sonnet", "opus", "opus")
-	root := f.mention(rig.Requester, "", "hello")
+	root := f.mention(rig.Requester, "", "hi")
 	f.posted(root, "hello")
 	f.quiet(root)
 	f.exec("update conversations set model = 'haiku'")
@@ -125,13 +124,34 @@ func TestAModelChosenForTheThreadPlansAndCodes(t *testing.T) {
 	before := len(f.requests())
 	f.mention(rig.Requester, root, "Please round the prices.")
 	f.waits(root)
-	f.serve()
-	f.mention(rig.Requester, root, "Confirm plan")
+	f.reply(rig.Requester, root, "Confirm plan")
 	f.posted(root, "changed")
 	for _, q := range f.requests()[before:] {
 		if q.model != "haiku" {
-			t.Errorf("%s worked in a thread for which haiku was chosen", q.model)
+			t.Errorf("a request goes to %s", q.model)
 		}
+	}
+}
+
+func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
+	spec.Covers(t, "PLN-16", "PLN-11")
+	f := newFlow(t, planner(func(q asked) move {
+		if q.model != "haiku" {
+			return says("coded by " + q.model)
+		}
+		return move{tool: "propose_plan", in: proposal(nil)}
+	}))
+	f.models("sonnet", "sonnet", "haiku")
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	f.waits(root)
+	f.reply(rig.Requester, root, "Confirm plan")
+	rig.Eventually(t, "the second plan", func() bool { return f.count("plans") == 2 })
+	f.waits(root)
+	before := len(f.requests())
+	f.reply(rig.Requester, root, "round down instead")
+	rig.Eventually(t, "the feedback", func() bool { return len(f.requests()) > before })
+	if q := f.requests()[before]; q.model != "sonnet" || !q.has("propose_plan") || q.has("write_file") {
+		t.Errorf("the feedback goes to %s with%s", q.model, q.names())
 	}
 }
 
@@ -193,13 +213,17 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 	root := f.mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
 	before := len(f.requests())
-	f.reply(rig.Requester, root, "<@"+rig.Colleague+"> what do you think?")
 	f.mention(rig.Colleague, root, "what does this cost?")
 	f.told(rig.Colleague, "A question is waiting in this thread.")
 	f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> see this", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
 	f.told(rig.Requester, "A question is waiting in this thread.")
 	if f.count("runs") != 1 || len(f.requests()) != before {
 		t.Fatal("a mention pushed the plan aside")
+	}
+	f.reply(rig.Requester, root, "<@"+rig.Colleague+"> what do you think of this?")
+	rig.Eventually(t, "the end of the remark", func() bool { return f.count("slack_events where handled_at is null") == 0 })
+	if f.count("questions where answer is not null") != 0 {
+		t.Fatal("a word to a colleague answered the plan")
 	}
 	f.mention(rig.Requester, root, "round down instead")
 	rig.Eventually(t, "the feedback", func() bool { return len(f.requests()) > before })
@@ -242,6 +266,10 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 	}{
 		"later":           {func(*flow, string) {}, true},
 		"after a restart": {func(f *flow, _ string) { f.serve() }, true},
+		"after !restart": {func(f *flow, root string) {
+			f.mention(rig.Requester, root, "!restart")
+			f.posted(root, "fresh conversation")
+		}, true},
 		"after a run that stopped was tried again": {func(f *flow, root string) {
 			f.says(fails)
 			f.mention(rig.Requester, root, "more")
@@ -271,32 +299,14 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, root := begin(t)
 			c.between(f, root)
-			if q := next(f, root); q.has("write_file") != c.holds || q.has("propose_plan") != true {
+			q := next(f, root)
+			if q.has("write_file") != c.holds || q.has("propose_plan") != true {
 				t.Errorf("the next request has the tools%s", q.names())
 			}
+			if c.holds {
+				f.contains(q.all(), "Show prices with two decimals.", "The user confirmed the plan.")
+			}
 		})
-	}
-}
-
-func TestAnAppChangesNoCode(t *testing.T) {
-	spec.Covers(t, "PLN-3")
-	const alerts = "B0E2EALERT"
-	f := newFlow(t, planner(written))
-	_, err := f.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: alerts, Channels: []string{rig.Channel}}})
-	f.Must(err)
-	root := f.mention(rig.Requester, "", "Please round the prices.")
-	f.waits(root)
-	f.reply(rig.Requester, root, "Confirm plan")
-	f.posted(root, "changed")
-	f.quiet(root)
-	f.says(func(asked) move { return says("read") })
-	for where, thread := range map[string]string{"a thread with a plan": root, "a new thread": ""} {
-		before := len(f.requests())
-		f.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Thread: thread, Text: "<@" + fakeslack.BotUser + "> fix it"})
-		rig.Eventually(t, "the request of the app", func() bool { return len(f.requests()) > before })
-		if q := f.requests()[before]; q.has("propose_plan") || q.has("write_file") || q.has("publish") || !q.has("read_file") || strings.Contains(q.system(), "## Plan first") {
-			t.Errorf("in %s an app has%s", where, q.names())
-		}
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
 )
@@ -27,15 +26,15 @@ var (
 
 const longestOpen = 20 * time.Minute
 
-func prompt(stage Stage, r run.Run) string {
+func prompt(stage Stage, mayChange, apart bool) string {
 	parts := []string{repositories}
-	if mayChange(r) && !r.Apart() {
+	if mayChange && !apart {
 		parts = append(parts, planFirst)
 	}
-	if mayChange(r) && stage == Changing {
+	if mayChange && stage == Changing {
 		parts = append(parts, work, thenPublish)
 	}
-	if r.Apart() {
+	if apart {
 		parts = append(parts, forComment)
 	}
 	for i := range parts {

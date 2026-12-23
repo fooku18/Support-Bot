@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -138,10 +139,7 @@ func (f *flow) serve() {
 			}
 			return composer.Compose(ctx, r, c)
 		},
-		Stage: svc.Stage(run.Standard), Aside: svc.Aside, Observer: run.Observers{board, svc},
-		Buttons: func(ctx context.Context, r run.Run, whole bool) []any {
-			return append(svc.Buttons(ctx, r, whole), bot.VoteButtons(ctx, r, whole)...)
-		},
+		Stage: svc.Stage(run.Standard), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, svc},
 		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
 			offered, err := svc.Offer(ctx, r, c)
 			if !r.Apart() {
@@ -151,7 +149,7 @@ func (f *flow) serve() {
 		},
 		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
 	})
-	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: people, Log: f.Log, Now: f.Clock.Now})
+	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: people, OnCode: coding.OnCode, Log: f.Log, Now: f.Clock.Now})
 	intake.OnClick(coding.CreateAction, func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
 		conversation, notice, err := svc.Create(ctx, tx, c.Subject, c.Value)
 		if err != nil || notice != "" {
@@ -224,6 +222,17 @@ func (f *flow) press(user string, m fakeslack.Message, label string) {
 		}
 	}
 	f.T.Fatalf("no button %q in %s", label, m.Blocks)
+}
+
+func (f *flow) unhelpful(user string, answer fakeslack.Message) fakeslack.Ephemeral {
+	f.T.Helper()
+	forms, notes := len(f.Slack.Views()), len(f.Slack.Ephemerals(user))
+	f.press(user, answer, "Not helpful")
+	rig.Eventually(f.T, "the form", func() bool { return len(f.Slack.Views()) > forms })
+	form := f.Slack.Views()[forms]
+	f.Slack.Submit(user, form.View, form.State().Pick("reason", settings.Reasons[0].Key))(10 * time.Second)
+	rig.Eventually(f.T, "the thanks", func() bool { return len(f.Slack.Ephemerals(user)) > notes })
+	return f.Slack.Ephemerals(user)[notes]
 }
 
 func (f *flow) waits(thread string) {
