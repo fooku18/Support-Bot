@@ -902,6 +902,34 @@ describe('slack_cross_post for several channels', () => {
       await result(stopped);
       expect(targets(stopped)).toEqual([A]);
     });
+
+    it.each(['authority', 'switch'])(
+      'sends nothing again when the run is stopped during the %s check of the retry',
+      async (during) => {
+        const stop = new AbortController();
+        let waited = false;
+        const check = (name: string) => {
+          if (waited && name === during) stop.abort();
+        };
+        const f = fixture({
+          signal: stop.signal,
+          send: limited(1000),
+          wait: async () => void (waited = true),
+          enabled: () => {
+            check('switch');
+            return true;
+          },
+        });
+        await f.run(three);
+        f.authorize.mockImplementation(async () => check('authority'));
+        await result(f);
+        expect(stop.signal.aborted).toBe(true);
+        expect(targets(f)).toEqual([A]);
+        expect((await f.stored()).map((row) => [row.outcome, row.failure])).toEqual(
+          Array(3).fill(['failed', 'authority_lost']),
+        );
+      },
+    );
   });
 
   it('sends nothing more after a crash in the middle, and says which channels are open', async () => {
