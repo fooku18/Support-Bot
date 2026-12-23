@@ -59,7 +59,6 @@ type Play struct {
 	thread   string
 	sent     []string
 	waiting  []string
-	pressed  place
 	people   map[string]string
 }
 

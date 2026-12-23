@@ -165,8 +165,8 @@ var later = map[string]func(p *Play){
 		p.call("ada", crossPost, given{"channel": "cross-posts-other", "text": "Where?"})
 		p.call("ada", crossPost, given{"channel": p.Other, "text": " "})
 		p.call("cleo", crossPost, given{"channel": p.Other, "text": "From a guest."})
-		p.Mention("ada", "Tell <#C0NOWHERE1> too. STUB_REPLY what?")
-		p.call("ada", crossPost, given{"channel": "C0NOWHERE1", "text": "Nowhere."})
+		p.Mention("ada", "Tell <#C0123456789> too. STUB_REPLY what?")
+		p.call("ada", crossPost, given{"channel": "C0123456789", "text": "Nowhere."})
 		p.Send(Alerts, fakeslack.Draft{Text: lumi + ` STUB_TOOL slack_cross_post {"channel":"` + p.Other + `","text":"From an app."}`})
 	},
 	"cross-posts-refused": func(p *Play) {

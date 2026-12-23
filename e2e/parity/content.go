@@ -127,7 +127,7 @@ var content = map[string]func(p *Play){
 			{"slack_channel_threads", given{}},
 			{"slack_channel_threads", given{"hours": 1, "query": "quince"}},
 			{"slack_get_user", given{"user": p.people["ben"]}},
-			{"slack_get_user", given{"user": "U0NOBODY01"}},
+			{"slack_get_user", given{"user": "U0123456789"}},
 			{"slack_lookup_user_by_email", given{"email": "nobody@example.com"}},
 			{"slack_search_messages", given{"query": "quince"}},
 		} {

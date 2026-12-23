@@ -41,7 +41,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #6
  ada says #7:
-     <@lumi> STUB_TOOL slack_get_user {"user":"U0NOBODY01"}
+     <@lumi> STUB_TOOL slack_get_user {"user":"U0123456789"}
    lumi posts #7.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT No Slack user matches in this workspace.
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -160,11 +160,11 @@
    user:
      Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
-     <@lumi> STUB_TOOL slack_get_user {"user":"U0NOBODY01"}
+     <@lumi> STUB_TOOL slack_get_user {"user":"U0123456789"}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_get_user {"user":"U0NOBODY01"}]
+     [calls slack_get_user {"user":"U0123456789"}]
    user:
      [gets No Slack user matches in this workspace.]
  request to claude-sonnet-5-5:

@@ -190,14 +190,14 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #12
  ada says #13:
-     <@lumi> Tell <#C0NOWHERE1> too. STUB_REPLY what?
+     <@lumi> Tell <#C0123456789> too. STUB_REPLY what?
    lumi posts #13.1 in the thread of #1:
      text and markdown: what?
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #13
  ada says #14:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0NOWHERE1","text":"Nowhere."}
+     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0123456789","text":"Nowhere."}
    lumi posts #14.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -370,7 +370,7 @@
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
-     <@lumi> Tell <#C0NOWHERE1> too. STUB_REPLY what?
+     <@lumi> Tell <#C0123456789> too. STUB_REPLY what?
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
@@ -378,11 +378,11 @@
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0NOWHERE1","text":"Nowhere."}
+     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0123456789","text":"Nowhere."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"C0NOWHERE1","text":"Nowhere."}]
+     [calls slack_cross_post {"channel":"C0123456789","text":"Nowhere."}]
    user:
      [gets I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.]
  request to claude-sonnet-5-5:
