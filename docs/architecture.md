@@ -381,7 +381,9 @@ pages only read and write the database.
   script and the policy in `ui.go` forbids it, so text of others that slipped
   through the escaping of `html/template` could not run either.
 - **Figures.** `usage.Store.Report` computes everything on **Analytics** in one
-  transaction from `model_requests`; the page adds names, links and charts. A chart
+  transaction from `model_requests`. It first sums the requests of each run into the
+  temporary table `parts`, which most figures read; without it a year with a million
+  requests takes longer than a page may. The page adds names, links and charts. A chart
   (`draw` in `figures.go`) is HTML with an SVG for each column, whose sizes are
   attributes, because the policy forbids styles in the page. A colour belongs to a
   series and comes from the style sheet.

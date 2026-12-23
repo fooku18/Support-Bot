@@ -8,20 +8,20 @@
   "ANA-2": {
     "break": "test channels count like all others",
     "file": "internal/usage/report.go",
-    "old": "and c.test) end),",
-    "new": "and false) end),"
+    "old": "c.channel_id = m.channel_id and c.test)",
+    "new": "c.channel_id = m.channel_id and false)"
   },
   "ANA-3": {
     "break": "a run counts on the day of its last request",
     "file": "internal/usage/report.go",
-    "old": "min(day) as day, sum(usd)",
-    "new": "max(day) as day, sum(usd)"
+    "old": "min(at) as first, count(*) as requests",
+    "new": "max(at) as first, count(*) as requests"
   },
   "ANA-4": {
     "break": "the decisions about messages are not counted",
     "file": "internal/usage/report.go",
-    "old": "places + \", \" + people + \", count(*) as requests, \"",
-    "new": "places + \", \" + people + \", count(run_id) as requests, \""
+    "old": "coalesce(sum(requests), 0)::int as requests",
+    "new": "coalesce(sum(requests) filter (where run_id is not null), 0)::int as requests"
   },
   "ANA-5": {
     "break": "an unknown cost is shown as zero",
@@ -32,8 +32,8 @@
   "ANA-6": {
     "break": "a run with one priced request counts with what is known",
     "file": "internal/usage/report.go",
-    "old": "coalesce(bool_and(usd is not null)",
-    "new": "coalesce(bool_or(usd is not null)"
+    "old": "measured > 0 and priced = measured\"",
+    "new": "measured > 0 and priced > 0\""
   },
   "ANA-7": {
     "break": "the channels are in the order of their IDs",
@@ -44,8 +44,8 @@
   "ANA-8": {
     "break": "the cheapest threads are listed as the most expensive",
     "file": "internal/usage/report.go",
-    "old": "order by usd desc, first limit 10",
-    "new": "order by usd, first limit 10"
+    "old": "order by round(sum(usd)::numeric, 6) desc, first limit 10",
+    "new": "order by round(sum(usd)::numeric, 6), first limit 10"
   },
   "ANA-9": {
     "break": "a fourth model has a color of its own",
@@ -92,8 +92,8 @@
   "ANA-16": {
     "break": "ten runs are enough to say what 90% stay under",
     "file": "internal/usage/report.go",
-    "old": "count(*) filter (where priced) >= 20",
-    "new": "count(*) filter (where priced) >= 10"
+    "old": "\") >= 20 then",
+    "new": "\") >= 10 then"
   },
   "ANA-17": {
     "break": "a chart shows a year",
