@@ -92,14 +92,14 @@
   "IMP-16": {
     "break": "the report does not name the channels that lose a connection",
     "file": "internal/settings/legacy/connections.go",
-    "old": "if channels := users[c.id]; len(channels) > 0 {",
-    "new": "if channels := users[c.id]; len(channels) > 100 {"
+    "old": "if channels := m.users[c.id]; len(channels) > 0 {",
+    "new": "if channels := m.users[c.id]; len(channels) > 100 {"
   },
   "IMP-17": {
     "break": "nobody learns that a connection lost its credential",
     "file": "internal/settings/legacy/connections.go",
-    "old": "\t\tcase !opens:",
-    "new": "\t\tcase !opens && c.sealed == \"\":"
+    "old": "\tcase !opens:",
+    "new": "\tcase !opens && c.sealed == \"\":"
   },
   "IMP-18": {
     "break": "a schedule that cannot be read looks switched on",
