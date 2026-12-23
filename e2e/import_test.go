@@ -87,7 +87,7 @@ func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 	for path, want := range map[string]string{
 		"/": "Third", "/audit": "lumi import", "/workspaces/T0000000003/channels": "Third", "/workspaces/T0123456789/defaults": `value="500.00"`,
 		"/workspaces/T0123456789/skills": "release-notes", "/workspaces/T0123456789/tools/" + server: "Questions about the product.",
-		"/workspaces/T0123456789/channels/C0123456789/tools": "alert-triage",
+		"/workspaces/T0123456789/channels/C0123456789/tools":     "alert-triage",
 		"/workspaces/T0123456789/channels/C0123456789/schedules": "open alerts", "/workspaces/T0123456789/channels/C0123456789/webhooks": "Build",
 	} {
 		if res, body := r.ask(http.MethodGet, path, nil); res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
