@@ -31,6 +31,13 @@ func (c choice) valid() bool {
 	return c.Text.fits(75) && c.Value != "" && len(c.Value) <= 150 && (c.Description == nil || c.Description.fits(75))
 }
 
+func (c choice) validBox() bool {
+	if c.Text != nil && c.Text.Type == "mrkdwn" {
+		c.Text = &label{"plain_text", c.Text.Text}
+	}
+	return c.valid()
+}
+
 type modalBlock struct {
 	Type     string            `json:"type"`
 	BlockID  string            `json:"block_id"`
@@ -117,7 +124,7 @@ func (b modalBlock) valid() bool {
 		most := map[string]int{"static_select": 100, "radio_buttons": 10}[e.Type]
 		return len(e.Options) > 0 && len(e.Options) <= most && !slices.ContainsFunc(e.Options, func(c choice) bool { return !c.valid() }) && (e.InitialOption == nil || among(*e.InitialOption))
 	case "checkboxes":
-		return len(e.Options) > 0 && len(e.Options) <= 10 && !slices.ContainsFunc(append(e.Options, e.InitialOptions...), func(c choice) bool { return !c.valid() || !among(c) }) && (e.InitialOptions == nil || len(e.InitialOptions) > 0)
+		return len(e.Options) > 0 && len(e.Options) <= 10 && !slices.ContainsFunc(append(e.Options, e.InitialOptions...), func(c choice) bool { return !c.validBox() || !among(c) }) && (e.InitialOptions == nil || len(e.InitialOptions) > 0)
 	}
 	return false
 }

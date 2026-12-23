@@ -56,25 +56,38 @@ func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 
 func (t *Thread) Approves(ctx context.Context) (bool, error) {
-	q, err := t.question(ctx)
+	_, q, err := t.Question(ctx)
 	return q.Approval, err
 }
 
 func (t *Thread) Held(ctx context.Context) (bool, error) {
-	q, err := t.question(ctx)
+	_, q, err := t.Question(ctx)
 	return q.Holds, err
 }
 
-func (t *Thread) question(ctx context.Context) (q tool.Question, err error) {
+func (t *Thread) Question(ctx context.Context) (call string, q tool.Question, err error) {
 	r := t.Asked()
 	if r == nil {
-		return q, nil
+		return "", q, nil
 	}
-	err = t.tx.QueryRow(ctx, "select question from questions where run_id = $1 and answer is null", r.ID).Scan(&q)
+	err = t.tx.QueryRow(ctx, "select call_id, question from questions where run_id = $1 and answer is null", r.ID).Scan(&call, &q)
 	if errors.Is(err, db.ErrNotFound) {
-		return q, nil
+		return "", q, nil
 	}
-	return q, err
+	return call, q, err
+}
+
+func (t *Thread) Change(ctx context.Context, q tool.Question) error {
+	q.Edition++
+	if _, err := t.tx.Exec(ctx, "update questions set question = $2 where run_id = $1 and answer is null", t.Asked().ID, q); err != nil {
+		return err
+	}
+	return t.ShowAgain(ctx)
+}
+
+func (t *Thread) ShowAgain(ctx context.Context) error {
+	_, err := t.tx.Exec(ctx, "update runs set state = 'asking' where id = $1", t.Asked().ID)
+	return err
 }
 
 func (t *Thread) Stopped(user string) *Run {

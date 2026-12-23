@@ -37,7 +37,7 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	}
 	r.dispatcher = d
 	i := slices.IndexFunc(offered, func(t Tool) bool { return t.Name == name })
-	if i < 0 || offered[i].Writes {
+	if i < 0 || offered[i].Writes && !offered[i].Stepwise {
 		unsure := ""
 		if i >= 0 {
 			unsure = offered[i].Unsure
@@ -136,9 +136,12 @@ func key(run, call string) string { return "tool:" + run + ":" + call }
 func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, error) {
 	var refused *Result
 	outcome, err := d.Guard.Effects.Once(ctx, effect.Effect{
-		Key: key(r.Run, r.Call),
+		Key: key(r.Run, r.Call), Harmless: t.Stepwise,
 		Do: func(ctx context.Context) (any, error) {
-			result, err := t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)
+			if !t.Stepwise {
+				ctx = context.WithoutCancel(ctx)
+			}
+			result, err := t.within(ctx, longestWrite, t.run, r)
 			if err != nil {
 				why := d.failed(t, r, err)
 				refused = &why
@@ -146,6 +149,9 @@ func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, erro
 			return clean(result), err
 		},
 	})
+	if t.Stepwise && ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
 	if refused != nil && outcome.State != effect.Uncertain {
 		return *refused, nil
 	}

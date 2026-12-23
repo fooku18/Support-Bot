@@ -50,7 +50,7 @@ func TestWhichRunHasWhichTool(t *testing.T) {
 		_, err = h.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{k.Name: c.ID})
 		h.Must(err)
 	}
-	offered := offer(box, board, h.Searches, h.Timer, crosspost.Tool(h.Guard, slack.Channels, h.Log))
+	offered := offer(box, board, h.Searches, h.Timer, crosspost.Poster{Guard: h.Guard, Search: slack.Channels, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep}.Tools())
 	h.Mention(rig.Requester, "", "Hello.")
 	h.Idle()
 	var id string
@@ -62,7 +62,7 @@ func TestWhichRunHasWhichTool(t *testing.T) {
 		search = "slack_search_messages "
 		link   = "slack_read_message "
 		later  = "schedule_followup "
-		press  = "channel_schedules channel_webhooks slack_cross_post "
+		press  = "channel_schedules channel_webhooks slack_cross_post slack_member_channels "
 	)
 	for _, one := range []struct {
 		kinds       []string

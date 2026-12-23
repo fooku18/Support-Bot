@@ -16,6 +16,8 @@ type Question struct {
 	Holds     bool            `json:"holds,omitempty"`
 	Press     string          `json:"press,omitempty"`
 	About     string          `json:"about,omitempty"`
+	Change    string          `json:"change,omitempty"`
+	Edition   int             `json:"edition,omitempty"`
 	Otherwise Result          `json:"otherwise,omitzero"`
 	Frozen    json.RawMessage `json:"frozen,omitempty"`
 }

@@ -2,7 +2,9 @@ package access
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"time"
 
 	"lumi/internal/slackapi"
 	"lumi/internal/slackapi/write"
@@ -17,47 +19,67 @@ const (
 	ChannelUnavailable = "channel_unavailable"
 	ChannelShared      = "channel_shared"
 	ChannelGeneral     = "channel_general"
+	ChannelNotListed   = "channel_not_listed"
+	ListUnavailable    = "list_unavailable"
 	MissingScope       = "missing_scope"
 )
 
-const WritePublic = "chat:write.public"
+const (
+	WritePublic  = "chat:write.public"
+	betweenPosts = 10 * time.Second
+	wholeList    = 30 * time.Second
+)
 
-type place map[string]bool
+var (
+	openFlags  = []string{"is_private", "is_archived"}
+	aloneFlags = []string{"is_shared", "is_ext_shared", "is_org_shared", "is_pending_ext_shared"}
+)
 
-func (p place) known() bool { return len(p) > 0 }
+const general = "is_general"
 
-func (p place) not(flags ...string) bool {
-	return !slices.ContainsFunc(flags, func(name string) bool {
-		on, known := p[name]
-		return on || !known
-	})
+func public(p slackapi.Place) bool {
+	return p.Not(openFlags...) && !p.Flags["is_im"] && !p.Flags["is_mpim"]
 }
 
-func (p place) public() bool {
-	return p.not("is_private", "is_archived") && !p["is_im"] && !p["is_mpim"]
-}
-
-func (p place) ours() bool {
-	return p.not("is_shared", "is_ext_shared", "is_org_shared", "is_pending_ext_shared")
-}
-
-func placeOf(ctx context.Context, slack *slackapi.Client, channel string) (there place, name string, err error) {
-	name, flags, err := slack.Flags(ctx, channel)
-	if slacktransport.Code(err) == "channel_not_found" {
-		return place{}, "", nil
+func ours(p slackapi.Place) error {
+	switch {
+	case !p.Not(aloneFlags...):
+		return &Denied{ChannelShared}
+	case !p.Not(general):
+		return &Denied{ChannelGeneral}
 	}
-	return flags, name, err
+	return nil
 }
+
+func placeOf(ctx context.Context, slack *slackapi.Client, channel string) (slackapi.Place, error) {
+	there, err := slack.Place(ctx, channel)
+	if slacktransport.Code(err) == "channel_not_found" {
+		return slackapi.Place{}, nil
+	}
+	return there, err
+}
+
+type Crossing struct {
+	Subject
+	Listed    bool
+	Described bool
+	guard     *Guard
+	reuse     time.Duration
+	own       []slackapi.Place
+	listedAt  time.Time
+}
+
+func (g *Guard) Crossing(s Subject) *Crossing { return &Crossing{Subject: s, guard: g} }
 
 type source struct {
-	Subject
 	slack     *slackapi.Client
 	writer    *write.Writer
 	uninvited bool
 }
 
-func (g *Guard) source(ctx context.Context, s Subject) (source, error) {
-	channel, token, err := g.check(ctx, s, 0, 0)
+func (c *Crossing) source(ctx context.Context) (source, error) {
+	g := c.guard
+	channel, token, err := g.check(ctx, c.Subject, c.reuse, c.reuse)
 	if NotMember(err) {
 		return source{}, &Denied{RequesterRefused}
 	}
@@ -68,82 +90,145 @@ func (g *Guard) source(ctx context.Context, s Subject) (source, error) {
 		return source{}, &Denied{CrossPostOff}
 	}
 	slack := slackapi.New(g.transport, token)
-	here, _, err := placeOf(ctx, slack, s.Channel)
-	if err != nil {
+	if err := g.confirm("public source "+c.Team+" "+c.Channel, c.reuse, func() error {
+		here, err := placeOf(ctx, slack, c.Channel)
+		if err == nil && (!public(here) || !here.Not(aloneFlags...) || !here.Flags["is_member"]) {
+			err = &Denied{SourceNotPublic}
+		}
+		return err
+	}); err != nil {
 		return source{}, err
 	}
-	if !here.public() || !here.ours() || !here["is_member"] {
-		return source{}, &Denied{SourceNotPublic}
-	}
-	if err := g.fullMember(ctx, s, 0); NotFullMember(err) {
+	if err := g.fullMember(ctx, c.Subject, c.reuse); NotFullMember(err) {
 		return source{}, &Denied{RequesterRefused}
 	} else if err != nil {
 		return source{}, err
 	}
-	workspace, err := g.settings.Workspace(ctx, s.Team)
-	return source{s, slack, write.New(g.transport, token), workspace.Allows(WritePublic)}, err
+	workspace, err := g.settings.Workspace(ctx, c.Team)
+	c.reuse = betweenPosts
+	return source{slack, write.New(g.transport, token), workspace.Allows(WritePublic)}, err
 }
 
-func (from source) to(ctx context.Context, target string) (name string, err error) {
-	if target == from.Channel {
-		return "", &Denied{SameChannel}
+func (c *Crossing) to(ctx context.Context, from source, target string) (slackapi.Place, error) {
+	if target == c.Channel {
+		return slackapi.Place{}, &Denied{SameChannel}
 	}
-	there, name, err := placeOf(ctx, from.slack, target)
+	if c.Listed {
+		if err := c.list(ctx, from.slack); err != nil {
+			return slackapi.Place{}, err
+		}
+		if i := slices.IndexFunc(c.own, func(p slackapi.Place) bool { return p.ID == target }); i >= 0 {
+			return c.own[i], ours(c.own[i])
+		}
+		if c.Described {
+			return slackapi.Place{}, &Denied{ChannelNotListed}
+		}
+	}
+	there, err := placeOf(ctx, from.slack, target)
 	if err != nil {
-		return "", err
+		return there, err
 	}
-	switch {
-	case !there.public() || there["is_read_only"]:
-		return "", &Denied{ChannelUnavailable}
-	case !there.ours():
-		return "", &Denied{ChannelShared}
-	case !there.not("is_general"):
-		return "", &Denied{ChannelGeneral}
-	case !there["is_member"] && !from.uninvited:
-		return "", &Denied{MissingScope}
+	if !public(there) || there.Flags["is_read_only"] {
+		return there, &Denied{ChannelUnavailable}
 	}
-	return name, nil
+	if err := ours(there); err != nil {
+		return there, err
+	}
+	if !there.Flags["is_member"] && !from.uninvited {
+		return there, &Denied{MissingScope}
+	}
+	return there, nil
 }
 
-func (g *Guard) across(ctx context.Context, s Subject, target string) (*write.Writer, error) {
-	from, err := g.source(ctx, s)
+func (c *Crossing) list(ctx context.Context, slack *slackapi.Client) error {
+	at := c.guard.now()
+	if !c.listedAt.IsZero() && at.Sub(c.listedAt) < betweenPosts {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, wholeList)
+	defer cancel()
+	all, err := slack.OwnPublic(ctx)
+	for _, one := range all {
+		if err == nil {
+			err = whole(one)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", &Denied{ListUnavailable}, err)
+	}
+	c.own, c.listedAt = slices.DeleteFunc(all, func(p slackapi.Place) bool { return !public(p) }), at
+	return nil
+}
+
+func whole(p slackapi.Place) error {
+	if p.ID == "" || p.Name == "" {
+		return fmt.Errorf("a channel has no ID or name")
+	}
+	for _, flag := range slices.Concat(openFlags, aloneFlags, []string{general}) {
+		if _, known := p.Flags[flag]; !known {
+			return fmt.Errorf("a channel lacks %s", flag)
+		}
+	}
+	return nil
+}
+
+func (c *Crossing) Refused(ctx context.Context, targets []string) (why map[string]string, err error) {
+	from, err := c.source(ctx)
+	if err != nil {
+		return nil, err
+	}
+	why = map[string]string{}
+	for _, target := range targets {
+		_, err := c.to(ctx, from, target)
+		reason := reasonOf(err)
+		if err != nil && (reason == "" || reason == ListUnavailable) {
+			return nil, err
+		}
+		if err != nil {
+			why[target] = reason
+		}
+	}
+	return why, nil
+}
+
+func (c *Crossing) Post(ctx context.Context, target string, m Message) (string, error) {
+	from, err := c.source(ctx)
 	if err == nil {
-		_, err = from.to(ctx, target)
+		_, err = c.to(ctx, from, target)
 	}
-	return from.writer, err
-}
-
-func (g *Guard) Across(ctx context.Context, s Subject, target string) error {
-	_, err := g.across(ctx, s, target)
-	return err
-}
-
-func (g *Guard) PostAcross(ctx context.Context, s Subject, target string, m Message) (string, error) {
-	w, err := g.across(ctx, s, target)
 	if err != nil {
 		return "", notPosted{err}
 	}
-	return w.Post(ctx, m.params(Subject{Channel: target}))
+	return from.writer.Post(ctx, m.params(Subject{Channel: target}))
 }
 
-type destination struct{ ID, Name string }
-
-func (g *Guard) Destinations(ctx context.Context, s Subject, most int, find func() []string) (allowed []destination, err error) {
-	from, err := g.source(ctx, s)
+func (c *Crossing) Found(ctx context.Context, most int, find func() []string) (allowed []slackapi.Place, err error) {
+	from, err := c.source(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, id := range find() {
-		name, err := from.to(ctx, id)
-		if IsDenied(err) || err == nil && name == "" {
+		there, err := c.to(ctx, from, id)
+		if IsDenied(err) || err == nil && there.Name == "" {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if allowed = append(allowed, destination{id, name}); len(allowed) == most {
+		if allowed = append(allowed, slackapi.Place{ID: id, Name: there.Name}); len(allowed) == most {
 			break
 		}
 	}
 	return allowed, nil
+}
+
+func (c *Crossing) Own(ctx context.Context) ([]slackapi.Place, error) {
+	from, err := c.source(ctx)
+	if err == nil {
+		err = c.list(ctx, from.slack)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(c.own), func(p slackapi.Place) bool { return p.ID == c.Channel || ours(p) != nil }), nil
 }

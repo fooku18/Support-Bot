@@ -52,7 +52,7 @@ func own(board *progress.Board) []tool.Tool {
 	return []tool.Tool{board.Tool(), chart.Tool()}
 }
 
-func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
+func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions, timer *trigger.Scheduler, share []tool.Tool) func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		if r.Apart() {
 			return tool.Offered{}, nil
@@ -68,7 +68,7 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)
 		if channel.CrossPost {
-			offered.Tools = append(offered.Tools, share)
+			offered.Tools = append(offered.Tools, share...)
 		}
 		return offered, err
 	}

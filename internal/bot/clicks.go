@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -114,17 +115,30 @@ func (b *Bot) handleClick(ctx context.Context, id string, payload []byte) error 
 	return b.within(ctx, id, c.Subject, func(ctx context.Context, tx pgx.Tx) (Then, error) { return do(ctx, tx, c) }, says)
 }
 
+func waiting(ctx context.Context, tx pgx.Tx, s access.Subject, id string) (t *run.Thread, notice string, err error) {
+	t, err = run.Lock(ctx, tx, s)
+	switch {
+	case err != nil:
+	case t == nil || t.Asked() == nil || t.Asked().ID != id:
+		notice = noticeOld
+	case t.Asked().UserID != s.User:
+		notice = noticeAnswer
+	}
+	return t, notice, err
+}
+
 func (b *Bot) choose(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
-	t, err := run.Lock(ctx, tx, c.Subject)
+	id, choice, _ := strings.Cut(c.Value, ":")
+	t, notice, err := waiting(ctx, tx, c.Subject, id)
+	if err != nil || notice != "" {
+		return Then{Tell: notice}, err
+	}
+	call, q, err := t.Question(ctx)
 	if err != nil {
 		return Then{}, err
 	}
-	id, choice, _ := strings.Cut(c.Value, ":")
-	if t == nil || t.Asked() == nil || t.Asked().ID != id {
-		return says(noticeOld)
-	}
-	if t.Asked().UserID != c.User {
-		return says(noticeAnswer)
+	if call == c.Block && choice == q.Press && !strings.HasSuffix(c.Action, fmt.Sprint(":", q.Edition)) {
+		return Then{Tell: outdatedCard, Wake: []string{t.Asked().ConversationID}}, t.ShowAgain(ctx)
 	}
 	taken, err := t.Answer(ctx, t.Asked(), c.Block, tool.Answer{By: c.User, Text: choice, Pressed: true})
 	if err != nil || !taken {

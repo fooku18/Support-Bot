@@ -206,7 +206,11 @@ func (e *Engine) post(ctx context.Context, r Run, p post) (string, error) {
 	if r.InChannel() {
 		after = slackapi.Timestamp(r.CreatedAt.Add(-clocksDiffer))
 	}
-	var forms []access.Message
+	sent, err := e.Guard.PostOnce(ctx, access.Post{Subject: r.Subject(), Key: p.key, Event: p.event, Origin: origin, After: after, Forms: p.forms()})
+	return sent.ID, err
+}
+
+func (p post) forms() (all []access.Message) {
 	for _, form := range render.Show(p.text) {
 		m := access.Message{Text: form.Text}
 		if form.Blocks != nil {
@@ -214,8 +218,7 @@ func (e *Engine) post(ctx context.Context, r Run, p post) (string, error) {
 		} else if p.plain != "" {
 			m.Text += "\n\n" + p.plain
 		}
-		forms = append(forms, m)
+		all = append(all, m)
 	}
-	sent, err := e.Guard.PostOnce(ctx, access.Post{Subject: r.Subject(), Key: p.key, Event: p.event, Origin: origin, After: after, Forms: forms})
-	return sent.ID, err
+	return all
 }

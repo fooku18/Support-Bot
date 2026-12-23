@@ -127,11 +127,15 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	board := progress.New(ctx, d, guard, log)
 	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
+	poster := crosspost.Poster{Guard: guard, Search: source.Channels, Log: log, Now: time.Now, Sleep: pause}
 	reviews := review.New(review.Config{DB: d, GitLab: &publish.GitLab{Settings: store, Web: httpClient()}, Effects: effects, Log: log, Now: time.Now, Sleep: pause})
 	config := assembly.Config{
 		Bot:    bot.Config{DB: d, Settings: store, Guard: guard, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, Searches: searches, Log: log, Now: time.Now},
 		Limits: c.Sandboxes.limits(), Board: board, Watch: c.watch(), Sleep: pause,
-		Parts: []run.Part{{Offer: offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log))}, board.Part(), reviews.Part()},
+		Parts: []run.Part{
+			{Offer: offer(tools, board, searches, timer, poster.Tools()), Aside: func(ctx context.Context, r run.Run) string { return poster.Aside(ctx, r.ID) }},
+			board.Part(), reviews.Part(),
+		},
 	}
 	if c.Sandboxes.Image != "" {
 		if config.Work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {

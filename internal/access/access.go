@@ -55,9 +55,13 @@ func Deleted(err error) bool { return deniedFor(err, deleted) }
 
 func SharedUnconfirmed(err error) bool { return deniedFor(err, unconfirmed) }
 
-func deniedFor(err error, reason string) bool {
-	d, ok := errors.AsType[*Denied](err)
-	return ok && d.Reason == reason
+func deniedFor(err error, reason string) bool { return IsDenied(err) && reasonOf(err) == reason }
+
+func reasonOf(err error) string {
+	if d, ok := errors.AsType[*Denied](err); ok {
+		return d.Reason
+	}
+	return ""
 }
 
 type notPosted struct{ error }
