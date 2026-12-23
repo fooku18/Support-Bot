@@ -23,7 +23,7 @@ SQLite file into an empty database of this version, credentials included.
 - **IMP-11** Accounts with their role and state. A password works as before, and so does single sign-on. An API token works as before; a second one with the same name gets a number, because names are unique here.
 - **IMP-12** Written feedback, also of a channel that was reset.
 - **IMP-13** The record of changes with who, when and what, below the entry of the import itself. Left out are entries that only the old services needed: which one read a credential, the state of a connection, the compiled configuration.
-- **IMP-14** The model requests with time, channel, thread, person, outcome, tokens and cost, so that usage does not start at zero. The cost of each day, channel, model and run is what it was. A cost that was unknown stays unknown.
+- **IMP-14** The model requests with time, channel, thread, person, outcome, tokens and cost, so that usage does not start at zero. The cost of each day, channel, model and run is what it was. A cost that was unknown stays unknown; a request that the provider refused cost nothing, as here.
 
 ## What does not
 - **IMP-15** Whatever the old store holds comes over or is named in the report with its number and the reason: every table, and every record of a workspace or channel that was removed.

@@ -502,7 +502,7 @@ changes. The [spec](../specs/import.md) says what comes over and what does not.
 6. Start `lumi serve` and work off the last part of the report. An administrator has to
    confirm each channel that is shared with another organization once.
 
-The report names workspaces, channels, connections and people's texts, but no
+The report names workspaces, channels, connections and schedules, but no
 credential. The import happens whole or not at all, and a second run changes nothing,
 so a job may repeat it. The old store stays as it is: to go back, stop this version and
 start the old one. What was changed here in the meantime does not go back with you.
