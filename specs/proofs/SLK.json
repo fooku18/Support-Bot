@@ -190,5 +190,11 @@
     "file": "internal/bot/bot.go",
     "old": "storeWithin = 10 * time.Second",
     "new": "storeWithin = 0 * time.Second"
+  },
+  "SLK-33": {
+    "break": "an option that looks like a mention notifies the channel",
+    "file": "internal/run/question.go",
+    "old": "render.Escape(strings.Join(q.Question.Choices, \"\\n- \"))",
+    "new": "strings.Join(q.Question.Choices, \"\\n- \")"
   }
 }

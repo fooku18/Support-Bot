@@ -151,7 +151,7 @@ func (e *Engine) sendQuestion(ctx context.Context, r Run) error {
 			buttons = append(buttons, render.Button{Action: fmt.Sprintf("%s:%d", ChoiceAction, i), Text: choice, Value: r.ID + ":" + choice})
 		}
 		p.below = []any{render.Buttons(q.CallID, buttons...)}
-		p.plain = "- " + strings.Join(q.Question.Choices, "\n- ")
+		p.plain = "- " + render.Escape(strings.Join(q.Question.Choices, "\n- "))
 	}
 	ts, err := e.post(ctx, r, p)
 	if err != nil {

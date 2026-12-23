@@ -8,6 +8,7 @@ import (
 
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/rig"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
@@ -28,6 +29,32 @@ func TestAConnectionNeedsABareHost(t *testing.T) {
 	c, err := rig.Connect(t.Context(), b.Settings, b.kind.Kind, "Other", map[string]any{"host": " GitLab.Example.com "}, good)
 	b.Must(err)
 	b.same("settings", c.Settings, `{"host":"gitlab.example.com"}`)
+}
+
+func TestAnotherHostNeedsTheTokenAgain(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "GLB-24")
+	b := newBench(t)
+	save := func(host string, credential settings.Credential) (settings.Connection, error) {
+		return b.Settings.SaveConnection(t.Context(), rig.Actor, b.connection.TeamID, b.connection.ID, b.kind.Kind, settings.Edit{Settings: map[string]any{"host": host}, Credential: credential})
+	}
+	for _, credential := range []settings.Credential{nil, {"token": " "}} {
+		if _, err := save("elsewhere.example.com", credential); err == nil || !strings.Contains(err.Error(), "Enter Access token again: Host changed") {
+			t.Errorf("the host changed with the stored token: %v", err)
+		}
+	}
+	c, err := b.Settings.Connection(t.Context(), b.connection.TeamID, b.connection.ID)
+	b.Must(err)
+	b.same("settings", c.Settings, `{"host":"`+fakegitlab.Host+`"}`)
+	_, err = save(strings.ToUpper(fakegitlab.Host), nil)
+	b.Must(err)
+	c, err = save("elsewhere.example.com", settings.Credential{"token": "synthetic-new-token"})
+	b.Must(err)
+	credential, err := b.Settings.Open(c)
+	b.Must(err)
+	if credential["token"] != "synthetic-new-token" {
+		t.Error("the new host has another token than the entered one")
+	}
 }
 
 func TestTheConnectionIsChecked(t *testing.T) {

@@ -13,6 +13,7 @@ cloning to [sandbox](sandbox.md).
 - **GLB-1** A connection has a host and an access token. The host is a bare host name such as `gitlab.example.com`, served on port 443. A scheme, port or path is refused with a message that shows an example.
 - **GLB-2** The check of a connection makes the same kind of read as the tools. A token that is wrong, expired, revoked, blocked or without the scope `read_api` shows as refused with the reason, and so does a host that does not answer like GitLab. When GitLab does not answer or has a problem of its own, nothing changes.
 - **GLB-3** The token goes to the API of the connection's host over HTTPS and nowhere else. A redirect is followed only there and at most three times, which is how GitLab answers for a renamed project. Any other redirect is a failure.
+- **GLB-24** Changing the host needs the access token again, on the settings pages and for a script. The stored one is never sent to another host, so nobody who may only change settings learns it that way.
 - **GLB-4** What the model passes reaches GitLab as one literal value, also with spaces, slashes, `%`, `#`, `?` or umlauts. It never changes the host or the kind of read. A project given as a URL is refused with a message that says what to pass.
 
 ## Reads

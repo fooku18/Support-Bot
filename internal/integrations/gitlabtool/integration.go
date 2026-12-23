@@ -17,7 +17,7 @@ var Kind = settings.Kind{Name: "gitlab", Title: "GitLab", About: "Reads projects
 		Label: "Host",
 		Must:  "a bare hostname served on port 443, such as gitlab.example.com (no scheme, port or path)",
 		Like:  `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`,
-		Lower: true,
+		Lower: true, Renews: true,
 	},
 	{Name: "token", Label: "Access token", Secret: true},
 }}

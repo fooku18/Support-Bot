@@ -140,6 +140,20 @@ func TestARejectedFormGetsSimpler(t *testing.T) {
 	}
 }
 
+func TestTheOptionsOfAQuestionNotifyNobody(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLK-33")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
+		return call("q", "ask_user", `{"question":"Which one, <!here>?","options":[{"label":"<!channel>"},{"label":"R&D"}]}`)
+	})
+	rejecting(b, "chat.postMessage", "invalid_blocks", 1)
+	e, _ := b.engine()
+	s := b.ask(e, "go")
+	if got, want := b.answers(s, 1)[0], "Which one, @here?\n\n- &lt;!channel&gt;\n- R&amp;D"; got != want {
+		t.Errorf("the question is %q, want %q", got, want)
+	}
+}
+
 func longAnswer() string {
 	var out strings.Builder
 	for n := range 500 {

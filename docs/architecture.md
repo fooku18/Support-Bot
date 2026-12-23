@@ -252,7 +252,9 @@ stateDiagram-v2
   first run as its `Subject`, but somebody else started it. So a tool that uses more
   than the requester's place in the channel, such as their search token, or that
   plans something in their name, is left out for it: `leftOut` and `offer` in `app`
-  do that. They also leave out for an app what only a person can confirm. A tool that is
+  do that. They do the same once somebody else has answered a question of the run
+  (`Run.Guided`), except for what the requester confirms with a press. They also
+  leave out for an app what only a person can confirm. A tool that is
   there for both and only sometimes needs a click, such as `mcp_call`, looks at
   `Request.MayAsk`.
 - **Asked or not.** `Asked` in that table means that a person asked for this run just

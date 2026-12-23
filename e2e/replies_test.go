@@ -55,7 +55,7 @@ func again(w *world.World, p *world.Process, channel, user string, answer fakesl
 
 func TestInWhoseNameARunActs(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-33", "FBK-11", "SLT-8")
+	spec.Covers(t, "REP-33", "FBK-11", "FBK-20", "CTL-41", "SLT-8")
 	const (
 		colleague, app              = "U0E2EP0900", "B0E2EALERT"
 		link, search                = "slack_read_message", "slack_search_messages"
@@ -87,7 +87,7 @@ func TestInWhoseNameARunActs(t *testing.T) {
 	has("a mention", link, search, later, schedules, crossPost)
 	again(w, p, channel, colleague, first, "Try again")
 	second := w.Await(channel, root, 2)[1]
-	has("the press of a colleague", link)
+	has("the press of a colleague")
 	again(w, p, channel, user, second, "Try again")
 	w.Await(channel, root, 3)
 	has("the press of the requester", link, search, later, schedules, crossPost)
@@ -100,6 +100,21 @@ func TestInWhoseNameARunActs(t *testing.T) {
 	alert := w.Slack.Send(fakeslack.Draft{BotID: app, BotName: "Alerts", Channel: channel, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY three"})
 	w.Await(channel, alert, 1)
 	has("an app", link, search)
+	for _, c := range []struct {
+		by   string
+		want []string
+	}{{user, []string{link, search, later, schedules, crossPost}}, {colleague, []string{schedules, crossPost}}} {
+		asked := w.Say(channel, user, "", "STUB_ASK Which one?")
+		p.Until("the question", func() bool {
+			var waits bool
+			return w.DB.QueryRow(t.Context(), "select state = 'waiting' from runs where source_ts = $1", asked).Scan(&waits) == nil && waits
+		})
+		w.Say(channel, c.by, asked, "continue the second one")
+		if got := w.Await(channel, asked, 1)[0].Plain(); !strings.Contains(got, "the second one") {
+			t.Fatalf("the answer after the question is %s", got)
+		}
+		has("an answer by "+c.by, c.want...)
+	}
 }
 
 func TestAReplyWithoutAMentionAndAnotherTry(t *testing.T) {

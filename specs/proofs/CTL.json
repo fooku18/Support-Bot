@@ -238,5 +238,11 @@
     "file": "internal/bot/bot.go",
     "old": "if err := note.queue(ctx, tx); err != nil {\n\t\t\t\treturn err\n\t\t\t}",
     "new": "go b.Guard.Tell(ctx, s, note.Text)"
+  },
+  "CTL-41": {
+    "break": "whoever answers a question goes on with the Slack search of the person who asked",
+    "file": "internal/run/store.go",
+    "old": "q.answer->>'by' <> runs.user_id",
+    "new": "q.answer->>'by' = ''"
   }
 }

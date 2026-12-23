@@ -105,8 +105,12 @@ func code(text string) string {
 
 var (
 	draftMark   = regexp.MustCompile(`(?i)^\s*(?:\[draft\]|\(draft\)|draft:)\s*`)
-	quickAction = regexp.MustCompile(`(?m)^([ \t]*)/([A-Za-z_]+)([ \t\r]|$)`)
+	quickAction = regexp.MustCompile(`(?m)^([ \t]*)/([A-Za-z_]+)([ \t\r\v\f]|$)`)
 )
+
+func command(text string) string {
+	return strings.TrimSpace(quickAction.FindString(strings.ReplaceAll(text, "\r", "")))
+}
 
 func withoutDraft(title string) string {
 	for draftMark.MatchString(title) {
