@@ -108,6 +108,8 @@ type outcome struct {
 	output  map[string]*strings.Builder
 	seconds map[string]float64
 	stray   bytes.Buffer
+	racing  string
+	race    strings.Builder
 }
 
 func goTest(args ...string) (*outcome, error) {
@@ -145,6 +147,15 @@ func (o *outcome) add(e event) {
 	switch e.Action {
 	case "output", "build-output":
 		o.output[key].WriteString(e.Output)
+		if strings.Contains(e.Output, "WARNING: DATA RACE") {
+			o.racing = e.Package
+		}
+		if o.racing != "" && o.racing == e.Package {
+			o.race.WriteString(e.Output)
+		}
+		if strings.HasPrefix(e.Output, "==================") {
+			o.racing = ""
+		}
 	case "pass":
 		if e.Test == "" {
 			break
@@ -213,6 +224,10 @@ func runTests(j job) error {
 	}
 	if len(bad) == 0 {
 		bad = append(bad, tail(o.stray.String(), 60))
+	}
+	if o.race.Len() > 0 {
+		report := strings.SplitN(o.race.String(), "\n", 81)
+		bad = append(bad, "--- the race\n"+strings.Join(report[:min(len(report), 80)], "\n"))
 	}
 	bad = append(bad, o.again(args)...)
 	return errors.New(strings.Join(append(bad, rerun(o.failed)), "\n"))

@@ -10,4 +10,7 @@ func TestRaces(t *testing.T) {
 	}()
 	n++
 	<-done
+	for range 100 {
+		t.Log("more than the gate shows of one test")
+	}
 }

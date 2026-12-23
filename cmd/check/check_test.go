@@ -49,7 +49,7 @@ func TestWhatASpecNeeds(t *testing.T) {
 
 func TestWhatCountsAsPassed(t *testing.T) {
 	t.Chdir("testdata/sample")
-	for pkg, want := range map[string]string{"./internal/sum": "", "./cmd/skips": "a skipped test proves nothing", "./cmd/races": "DATA RACE", "./e2e": "did not run"} {
+	for pkg, want := range map[string]string{"./internal/sum": "", "./cmd/skips": "a skipped test proves nothing", "./cmd/races": "--- the race\nWARNING: DATA RACE", "./e2e": "did not run"} {
 		says(t, pkg, runTests(job{Packages: []string{pkg}}), want)
 	}
 }
