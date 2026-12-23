@@ -84,7 +84,7 @@ func (m manager) tool(name, description string, more ...schema.Field) tool.Tool 
 	}
 	fields = append(fields, more...)
 	fields = append(fields, schema.May("enabled", schema.Bool("For switch: true turns it on, false off")))
-	return tool.Asking(tool.Spec{Name: name, Description: description, Writes: true, Public: true, Always: true, Input: schema.Object(fields...)}, m.ask, m.run)
+	return tool.Asking(tool.Spec{Name: name, Description: description, Writes: true, Approved: true, Public: true, Always: true, Input: schema.Object(fields...)}, m.ask, m.run)
 }
 
 func (m manager) ask(ctx context.Context, r tool.Request, c change) (*tool.Question, error) {

@@ -127,10 +127,15 @@ func TestSignsOfARun(t *testing.T) {
 	}
 	s.call("web_search", "{}")
 	s.shows("_Searching the web…_")
+	s.steps(twoSteps)
+	s.shows("0/2 done")
 	s.board.Ended(t.Context(), s.run)
 	s.isClear(1)
 	s.board.Working(t.Context(), s.run)
-	rig.Eventually(t, "a new status after a question", func() bool { return len(s.messages()) == 2 })
+	rig.Eventually(t, "a new status after a question", func() bool { return len(s.messages()) == 2 && s.marked() })
+	if text := s.messages()[1].Plain(); !strings.Contains(text, "_Thinking…_") || strings.Contains(text, "done") {
+		t.Errorf("after a question the thread shows %s", text)
+	}
 	s.board.Ended(t.Context(), s.run)
 	s.isClear(2)
 }

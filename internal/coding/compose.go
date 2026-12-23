@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/tool"
 )
@@ -41,7 +42,7 @@ func (one *session) compose(ctx context.Context, r tool.Request, in composeInput
 	for _, profile := range in.Profiles {
 		words = append(words, "--profile", quoted(profile))
 	}
-	f, err := one.perform(ctx, r, sandbox.Start{Text: strings.Join(append(words, action), " "), Dir: dir, Seconds: within(r, Limits.Work)})
+	f, err := one.perform(ctx, r, sandbox.Start{Text: strings.Join(append(words, action), " "), Dir: dir, Seconds: within(r, run.WithSandbox.Work)})
 	if err != nil {
 		return "", err
 	}

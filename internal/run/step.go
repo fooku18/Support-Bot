@@ -24,8 +24,8 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.Unattended() {
 		tools = append(tools, staySilent())
 	}
-	if j.before != "" || !j.kind().Changes {
-		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
+	if stopped := j.before != ""; stopped || !j.kind().Changes {
+		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Changes || t.Writes && (stopped || !t.Approved) })
 	}
 	offered := tool.Discover(tools, j.messages())
 	offered.System = append(offered.System, all.System...)

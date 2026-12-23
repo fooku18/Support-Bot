@@ -13,7 +13,6 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/coding"
-	"lumi/internal/run"
 	"lumi/internal/spec"
 )
 
@@ -336,19 +335,5 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
 	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
 		t.Errorf("after !restart the rules come twice: %s", out)
-	}
-}
-
-func TestACodingRunHasMoreTime(t *testing.T) {
-	spec.Covers(t, "SBX-28")
-	b := newBench(t)
-	for stage, want := range map[coding.Stage]run.Limits{
-		coding.Nothing:  run.Standard,
-		coding.Changing: {Steps: 150, Work: time.Hour, Parallel: run.Standard.Parallel},
-	} {
-		b.stage = stage
-		if got, err := b.svc.Budget(run.Standard)(t.Context(), b.run, channel); err != nil || got != want {
-			t.Errorf("stage %d has %+v, %v, want %+v", stage, got, err, want)
-		}
 	}
 }

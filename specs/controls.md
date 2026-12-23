@@ -5,7 +5,7 @@ its question, or go on in the thread. "The requester" is the person whose messag
 started the run. "The thread" is one the bot has worked in.
 
 ## Words that control
-- **CTL-1** In the thread, a message that says only `status`, `cancel`, `stop`, `continue`, `retry` or `try again` controls the bot, with or without a mention, in any case and with a final `.` or `!`. It starts no request. Inside a sentence, or outside such a thread, the words mean nothing special.
+- **CTL-1** In the thread, a message that says only `status`, `cancel`, `stop`, `continue`, `retry` or `try again` controls the bot, with or without a mention, in any case and with a final `.` or `!`. The "Sent using" line that an app adds at the end does not count, as in CMD-4. It starts no request. Inside a sentence, or outside such a thread, the words mean nothing special.
 - **CTL-2** `cancel` ends the sender's own unfinished request, otherwise the one the bot works on. The model and lookups stop at once; a change that has begun is finished first, so that its outcome is known. The answer is never posted, and the thread says "Stopped." When the request still waited behind another one, only its sender is told.
 - **CTL-3** `stop` ends everything unfinished in the thread, also what waits for its turn. The thread says once: "Stopped by <@U0123456789>."
 - **CTL-4** `status` tells only the person who sent it what the bot does in the thread: works, waits for its turn, waits for an answer, finishes a change after a stop, stopped without an answer, or nothing.
@@ -35,7 +35,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Going on without a mention
 - **CTL-20** Once a run has ended, the next reply in the thread that is meant for the bot goes on with the conversation, also when it is sent to the channel as well. Whose reply counts, and when, is in [replies](replies.md).
-- **CTL-36** A run that such a reply started has no tools that change something, also when it is tried again. A change needs a mention.
+- **CTL-36** A run that such a reply started has no tools that change something, also when it is tried again. A change needs a mention, except one of a schedule or a webhook, which needs a click (SCH-5).
 - **CTL-21** Ignored without a mention: messages that start with `!`, replies in threads the bot has not worked in, new messages in a channel that does not answer them (SET-12), and everything where the bot is off.
 
 ## Deleted messages

@@ -287,12 +287,15 @@ func TestAlerts(t *testing.T) {
 		t.Error("the run can ask, and nobody could answer")
 	}
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
-	for _, text := range []string{"STUB_LENGTH", "STUB_SILENT"} {
-		empty := b.app(alerts, "", text)
-		b.until(empty, "done")
-		if own := b.Own(empty); len(own) != 0 {
-			t.Errorf("after %s the thread says %s", text, own[0].Plain())
+	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish. Mention me to try again.", "STUB_SILENT": "I stopped before writing an answer. Mention me to try again."} {
+		root := b.app(alerts, "", text)
+		notice := b.posted(root, want)
+		b.until(root, "done")
+		if n := len(b.Own(root)); n != 1 || labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Plain(), "continue") {
+			t.Errorf("after %s the thread has %d messages, the last with %s", text, n, notice.Plain())
 		}
+		b.mention(rig.Colleague, root, "again STUB_REPLY looked at it")
+		b.posted(root, "looked at it")
 	}
 	held := b.app(alerts, "", "STUB_HOLD 20")
 	b.until(held, "working")

@@ -206,8 +206,12 @@ stateDiagram-v2
   vote. An unattended run shows no progress and may end with nothing to say
   (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer`
   leaves the writing tools out before the model or `search_tools` sees them, and a
-  call of one of them finds no tool. It does the same for the first turn after a run
-  that stopped.
+  call of one of them finds no tool. One that is `Approved` stays, because it changes
+  nothing before the requester pressed a button. In the first turn after a run that
+  stopped, all of them are left out.
+- **How long.** A run has the limits of `run.Config`: `run.WithSandbox` where a
+  sandbox is configured, else `run.Standard`. One without a thread never has more
+  than `run.Standard`.
 - **Who asked and who pressed.** A run of a `Borrowed` kind has the requester of the
   first run as its `Subject`, but somebody else started it. So a tool that uses more
   than the requester's place in the channel, such as their search token, or that
@@ -449,7 +453,7 @@ place is prepared:
 
 | For | Use |
 | --- | --- |
-| deciding whether a run works on code | `codingStage` in `internal/app/coding.go` returns `Nothing`, `Reading` (clone and read, before a plan is confirmed) or `Changing`. It is asked before each step, and it also sets the steps and time of the run |
+| deciding whether a run works on code | `codingStage` in `internal/app/coding.go` returns `Nothing`, `Reading` (clone and read, before a plan is confirmed) or `Changing`. It is asked before each step |
 | finding a project with the channel's access | `findProject` next to it: ID, path, clone address, default branch and a login that is asked for at each use. `coding.ErrUnreadable` closes the sandbox to the channel |
 | the changes as a commit | `session.take` returns a `depot.Work` whose tree was checked against the base. Push from there, never from the sandbox |
 | whether the checks passed | the table `checks`, with the tree each one ran on. Compare it with the tree of the work |

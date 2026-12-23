@@ -56,6 +56,8 @@ applies the edit to a copy and insists that the requirement's test fails.
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something
 outside, and then only a request by mention gets it (`internal/run/kinds.go`);
+`Approved: true` beside it when nothing changes before the requester pressed a
+button under the exact change, and then a request without a mention gets it too;
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
 needs more than a minute to read or two to write; `Short` when the list of tools

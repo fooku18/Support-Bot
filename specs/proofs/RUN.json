@@ -90,15 +90,21 @@
     "new": "case last.stop == llm.StopLength && text == \"\":"
   },
   "RUN-16": {
-    "break": "the last step still offers tools",
-    "file": "internal/run/step.go",
-    "old": "NoTools:  j.Steps == j.limits.Steps-1 || left",
-    "new": "NoTools:  left"
+    "break": "an answer has 25 steps although a sandbox is configured",
+    "file": "internal/app/app.go",
+    "old": "run.WithSandbox, run.Observers",
+    "new": "run.Standard, run.Observers"
   },
   "RUN-17": {
     "break": "there is no limit on parallel runs",
     "file": "internal/run/engine.go",
     "old": "make(chan struct{}, c.Limits.Parallel)",
     "new": "make(chan struct{}, 1000)"
+  },
+  "RUN-18": {
+    "break": "the last step still offers tools",
+    "file": "internal/run/step.go",
+    "old": "NoTools:  j.Steps == j.limits.Steps-1 || left",
+    "new": "NoTools:  left"
   }
 }

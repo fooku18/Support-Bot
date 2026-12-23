@@ -46,7 +46,7 @@ func (b *bench) work(kind string, s script) (outcome, conversation string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: run.Standard, Budget: b.svc.Budget(run.Standard), Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep,
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: run.WithSandbox, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep,
 		Compose: func(context.Context, run.Run, settings.Channel) ([]llm.Block, error) {
 			return []llm.Block{{Kind: llm.Text, Text: "change it"}}, nil
 		},

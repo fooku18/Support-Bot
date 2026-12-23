@@ -9,6 +9,7 @@ import (
 
 	"lumi/internal/coding/box"
 	"lumi/internal/db"
+	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/tool"
 )
@@ -262,7 +263,7 @@ func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in c
 	} else if err := one.DB.QueryRow(ctx, "select checked from sandboxes where conversation_id = $1", r.Conversation).Scan(&before); err != nil {
 		return "", err
 	}
-	f, err := one.perform(ctx, r, sandbox.Start{Text: "set -o pipefail\n" + in.Command, Dir: dir, Seconds: within(r, Limits.Work)})
+	f, err := one.perform(ctx, r, sandbox.Start{Text: "set -o pipefail\n" + in.Command, Dir: dir, Seconds: within(r, run.WithSandbox.Work)})
 	if err != nil {
 		return "", err
 	}

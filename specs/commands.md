@@ -22,7 +22,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-10** Commands and their answers are left out when the model reads the thread.
 
 ## `!help`
-- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it.
+- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it. Below the missing kinds it links to the channel's tools, when the settings pages have a public address.
 
 ## `!config`
 - **CMD-12** `!config` tells its sender in a sentence when the bot answers here, how many tools it has, the model with its effort, the model for code changes if that is another one and the channel has GitLab, and whose instructions it follows. A second line names tools that do not work. Below stand **Edit settings** and, when the settings pages have a public address, **Open full settings**.

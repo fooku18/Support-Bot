@@ -25,7 +25,10 @@ type Limits struct {
 	Unasked  int
 }
 
-var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
+var (
+	Standard    = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
+	WithSandbox = Limits{Steps: 150, Work: time.Hour, Parallel: 16, Unasked: 8}
+)
 
 const (
 	lastStepNeeds = 45 * time.Second
@@ -33,8 +36,6 @@ const (
 )
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
-
-type Budget func(ctx context.Context, r Run, channel settings.Channel) (Limits, error)
 
 type Offer func(ctx context.Context, r Run, channel settings.Channel) (tool.Offered, error)
 
@@ -75,7 +76,6 @@ type Config struct {
 	Observer   Observer
 	Buttons    func(r Run) []any
 	Limits     Limits
-	Budget     Budget
 	Log        *slog.Logger
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration)
@@ -240,10 +240,8 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		return err
 	}
 	j.limits = e.Limits
-	if e.Budget != nil {
-		if j.limits, err = e.Budget(ctx, j.Run, j.channel); err != nil {
-			return err
-		}
+	if j.InChannel() {
+		j.limits.Steps, j.limits.Work = min(j.limits.Steps, Standard.Steps), min(j.limits.Work, Standard.Work)
 	}
 	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
@@ -369,6 +367,8 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
+	} else if !j.Unattended() {
+		notice += " " + mentionHint
 	}
 	return e.finish(ctx, j, outcome, notice)
 }

@@ -53,8 +53,6 @@ type Config struct {
 	Sleep   func(ctx context.Context, d time.Duration)
 }
 
-var Limits = run.Limits{Steps: 150, Work: time.Hour}
-
 const (
 	DefaultMost = 5
 	idleAfter   = time.Hour
@@ -95,16 +93,6 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 		}
 	}
 	return out, nil
-}
-
-func (s *Service) Budget(standard run.Limits) run.Budget {
-	return func(ctx context.Context, r run.Run, channel settings.Channel) (run.Limits, error) {
-		stage, err := s.Stage(ctx, r, channel)
-		if err != nil || stage == Nothing {
-			return standard, err
-		}
-		return run.Limits{Steps: Limits.Steps, Work: Limits.Work, Parallel: standard.Parallel}, nil
-	}
 }
 
 func (s *Service) Working(context.Context, run.Run) {}

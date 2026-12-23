@@ -96,10 +96,10 @@
     "new": "pools = []chan struct{}{e.slots}"
   },
   "REP-17": {
-    "break": "a failed run for an alert posts its notice",
+    "break": "a failed run for an alert says nothing",
     "file": "internal/run/kinds.go",
-    "old": "Quiet: true, ",
-    "new": ""
+    "old": "Alert:      {",
+    "new": "Alert:      {Quiet: true, "
   },
   "REP-18": {
     "break": "a decision holds up its thread",

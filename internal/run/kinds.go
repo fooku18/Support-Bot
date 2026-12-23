@@ -40,7 +40,7 @@ var kinds = map[string]Kind{
 	BotMention: {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
 	Reply:      {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
 	NewMessage: {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	Alert:      {Yields: true, Quiet: true, Again: true},
+	Alert:      {Yields: true, Again: true},
 	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true, Repeats: true},
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true},
 	AgainOther: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true, Borrowed: true},

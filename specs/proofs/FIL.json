@@ -136,5 +136,11 @@
     "file": "internal/slackapi/files.go",
     "old": "return f.Access == \"check_file_info\"",
     "new": "return f.Access == \"\" && f.ID == \"\""
+  },
+  "FIL-24": {
+    "break": "the log has the name of a file that is left out",
+    "file": "internal/request/files.go",
+    "old": "\"attachment left out\", \"run\", r.ID,",
+    "new": "\"attachment left out\", \"run\", r.ID, \"name\", f.Name,"
   }
 }

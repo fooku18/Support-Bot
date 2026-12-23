@@ -77,7 +77,7 @@ func whenBoxes(c settings.Choices) render.Block {
 	}
 	options := []any{
 		option(followUps, "Follow-ups in a thread where I was mentioned", "I answer clear follow-ups without a mention, not during discussion."),
-		option(newThreads, "New top-level messages in the channel", "For alert channels: every new message starts an answer without a mention."),
+		option(newThreads, "New top-level messages in the channel", "For alert channels: new messages can start an answer without a mention."),
 	}
 	var checked []any
 	if c.AutoReplies {

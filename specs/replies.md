@@ -1,7 +1,7 @@
 # Replies without a mention
 
-People go on in a thread without mentioning the bot, some channels want every new
-message answered, and other apps post alerts. This is when the bot answers them
+People go on in a thread without mentioning the bot, some channels want new
+messages answered, and other apps post alerts. This is when the bot answers them
 and when it keeps quiet. What happens once a message counts, such as correcting a
 run or answering a question, is in [controls](controls.md).
 
@@ -29,10 +29,10 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them.
 
 ## Runs nobody asked for
-- **REP-14** A run that an unmentioned message started has no tools that change something.
+- **REP-14** A run that an unmentioned message started has no tools that change something. A person's run has the ones for schedules and webhooks (SCH-6), which change nothing before that person pressed Apply.
 - **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it in two tries, it gives way to the mention.
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person just now. Those of follow-ups, schedules and webhooks count among them. The other places stay free for mentions.
-- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, it posts nothing, except "Stopped" when somebody stopped it.
+- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, its thread says so once, such as "Something went wrong and I couldn’t finish this. Mention me to try again.", and has no **Try again**, which only the sender could press. So people can tell an alert with nothing to add from one nobody looked into.
 
 ## While it decides
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
@@ -60,6 +60,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 ## Dropped
 - The classifier (`THREAD_REPLY_DECIDER_URL`, `_MODEL`, `_CLIENT_ID`). It could not tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the classifier in 102.
 - Following up only for the person who asked when no such service is configured. A model is always there.
+- An answer to every new message, as if it mentioned the bot, in a channel that answers new messages while no classifier is configured. Every announcement and every thanks got a thread. Who wants an answer to every message writes that into the channel's instructions, which come first (REP-7).
 - Asking a second time for up to 15 seconds after a failed decision about an alert. The event is stored first, so nothing is lost while the model takes its usual time.
 - A run for an app's message without any text. There is nothing in it to answer.
 - `cancel`, `status`, `continue` and `retry` of other people without a mention. `stop` works for everybody (CTL-5), the others need a mention.

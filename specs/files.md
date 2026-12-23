@@ -15,6 +15,7 @@ request or to an earlier message of the thread, and asks about it.
 
 ## Failures
 - **FIL-8** Left out, with the reason: other types, files stored outside Slack, empty files, text that is not UTF-8, and images whose content is not of their type.
+- **FIL-24** The log has one line for each file that is left out, with its type, size and reason, and never with its name.
 - **FIL-9** Files come from `files.slack.com` only. A redirect elsewhere is not followed, so the bot token goes nowhere else, and a download ends at the size Slack named.
 - **FIL-10** An encrypted PDF and one whose pages cannot be read are left out, because the model provider would refuse the whole request, and every later one of the thread.
 - **FIL-11** A video is left out when the page reader is not configured, fails, says nothing or takes more than 90 seconds.

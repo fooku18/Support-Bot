@@ -93,10 +93,10 @@ func TestInWhoseNameARunActs(t *testing.T) {
 	has("the press of the requester", link, search, later, schedules, crossPost)
 	w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Thread: root, Text: "and now? STUB_REPLY two"})
 	reply := w.Await(channel, root, 4)[3]
-	has("a reply", link, search, later)
+	has("a reply", link, search, later, schedules)
 	again(w, p, channel, user, reply, "Try again")
 	w.Await(channel, root, 5)
-	has("the press of the requester after a reply", link, search, later)
+	has("the press of the requester after a reply", link, search, later, schedules)
 	alert := w.Slack.Send(fakeslack.Draft{BotID: app, BotName: "Alerts", Channel: channel, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY three"})
 	w.Await(channel, alert, 1)
 	has("an app", link, search)

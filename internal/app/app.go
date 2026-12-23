@@ -127,7 +127,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		if work, err = codingIn(ctx, c.Sandboxes, d, box, log); err != nil {
 			return err
 		}
-		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
+		config.Offer, config.Limits, config.Observer = offers(config.Offer, work.Offer), run.WithSandbox, run.Observers{board, work}
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake

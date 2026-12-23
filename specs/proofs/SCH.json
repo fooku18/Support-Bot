@@ -30,10 +30,10 @@
     "new": "r.Answer == nil ||"
   },
   "SCH-6": {
-    "break": "a reply without a mention can change schedules",
-    "file": "internal/run/kinds.go",
-    "old": "Reply:      {",
-    "new": "Reply:      {Changes: true, "
+    "break": "a reply without a mention cannot ask for a schedule",
+    "file": "internal/run/step.go",
+    "old": "t.Writes && (stopped || !t.Approved)",
+    "new": "t.Writes"
   },
   "SCH-7": {
     "break": "a member who rewrites the instructions leaves them running as somebody else",
@@ -106,5 +106,11 @@
     "file": "internal/render/answer.go",
     "old": "return answerCut + beginning(answer, mostMarkdown-size(answerCut))",
     "new": "return beginning(answer, mostMarkdown-size(answerCut))"
+  },
+  "SCH-19": {
+    "break": "the run of a schedule may work for an hour where a sandbox is configured",
+    "file": "internal/run/engine.go",
+    "old": "min(j.limits.Steps, Standard.Steps), min(j.limits.Work, Standard.Work)",
+    "new": "j.limits.Steps, j.limits.Work"
   }
 }
