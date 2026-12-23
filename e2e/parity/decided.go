@@ -72,7 +72,7 @@ func announced(raw string) string {
 		return raw
 	}
 	parts := shown.Elements[0].Elements
-	escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(parts[1].Text)
+	escaped := strings.TrimRight(strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(parts[1].Text), " ")
 	return "    text: <@" + parts[0].User + ">" + strings.ReplaceAll(escaped, "\n", "\n    ") + "\n" + blocks
 }
 
@@ -110,9 +110,20 @@ func withoutNothing(v any) any {
 	return v
 }
 
+var newest = regexp.MustCompile(`(?m)^  Newest message, from Writer:\n  .*(?:\n(?:  .*)?)*`)
+
 var history = regexp.MustCompile(`(?ms)^  Thread, oldest first \(the last \d+ messages before the newest\):\n(.*?)\n\n  Newest message, from Writer:$`)
 
 func threads(text string) string {
+	text = newest.ReplaceAllStringFunc(text, func(raw string) string {
+		lines := strings.Split(raw, "\n")
+		for i, line := range lines[2:] {
+			if line != "" {
+				lines[2+i] = "  " + line
+			}
+		}
+		return strings.Join(lines, "\n")
+	})
 	return history.ReplaceAllStringFunc(text, func(raw string) string {
 		var said []string
 		for _, line := range strings.Split(history.FindStringSubmatch(raw)[1], "\n") {
