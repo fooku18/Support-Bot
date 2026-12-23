@@ -555,7 +555,7 @@ func TestTheSchedulerWakesUpByItself(t *testing.T) {
 	h.Must(err)
 	h.Timer.Poke()
 	rig.Eventually(t, "the run", func() bool { return runs(h) == 1 })
+	h.Idle()
 	cancel()
 	<-ended
-	h.Idle()
 }
