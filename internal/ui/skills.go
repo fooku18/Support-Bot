@@ -106,13 +106,9 @@ func (u *UI) skill(v *visit) error {
 	if v.Problem != "" {
 		return u.showSkill(v, k, "")
 	}
-	locked := ""
-	if err := v.writesSkills(); err != nil {
-		status, reason := explain(err)
-		if status == http.StatusInternalServerError {
-			return err
-		}
-		locked = reason
+	locked, err := lockedBy(v.writesSkills())
+	if err != nil {
+		return err
 	}
 	return u.showSkill(v, k, locked)
 }

@@ -46,10 +46,7 @@ func (u *UI) triggerRows(v *visit, c settings.Channel, all ...settings.Trigger) 
 	person := u.people(v.Context(), c.TeamID, creators)
 	rows := make([]triggerRow, len(all))
 	for i, t := range all {
-		rows[i] = triggerRow{Trigger: t, Path: v.triggersPath(t.Kind) + "/" + t.ID, RunsAs: person(t.Creator), State: state{"idle", "Off", ""}}
-		if t.Enabled {
-			rows[i].State = state{"good", "On", ""}
-		}
+		rows[i] = triggerRow{Trigger: t, Path: v.triggersPath(t.Kind) + "/" + t.ID, RunsAs: person(t.Creator), State: onOrOff(t.Enabled)}
 		if t.Kind == settings.Schedule {
 			rows[i].Next = nextRun(t, c, u.Now())
 		}
