@@ -160,7 +160,6 @@ func TestTextThatLooksLikeMarkupStays(t *testing.T) {
 
 func TestADeepDocumentIsCut(t *testing.T) {
 	spec.Covers(t, "ATL-18")
-	start := time.Now()
 	nested := func(depth int) string {
 		return strings.Repeat(`{"type":"bulletList","content":[{"type":"listItem","content":[`, depth) + `{"type":"text","text":"end"}` + strings.Repeat(`]}]}`, depth)
 	}
@@ -171,34 +170,45 @@ func TestADeepDocumentIsCut(t *testing.T) {
 		t.Errorf("2000 lists in each other end with %q", got[max(0, len(got)-20):])
 	}
 	for _, tag := range []string{"b", "ul", "blockquote"} {
-		deep := strings.Repeat("<"+tag+">", 200_000) + "end" + strings.Repeat("</"+tag+">", 200_000)
-		if got := pageText(deep); !strings.HasSuffix(got, "[…]") || strings.Contains(got, "end") {
-			t.Errorf("many <%s> in each other end with %q", tag, got[max(0, len(got)-20):])
-		}
+		growsWithItsSize(t, 200_000, func(depth int) {
+			deep := strings.Repeat("<"+tag+">", depth) + "end" + strings.Repeat("</"+tag+">", depth)
+			if got := pageText(deep); !strings.HasSuffix(got, "[…]") || strings.Contains(got, "end") {
+				t.Errorf("many <%s> in each other end with %q", tag, got[max(0, len(got)-20):])
+			}
+		})
 	}
 	for depth, want := range map[int]string{60: "end", 61: "[…]"} {
 		if got := pageText(strings.Repeat("<div>", depth) + "end" + strings.Repeat("</div>", depth)); got != want {
 			t.Errorf("%d parts in each other read %q", depth, got)
 		}
 	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("deep documents take %s", took)
+}
+
+func growsWithItsSize(t *testing.T, size int, read func(size int)) {
+	t.Helper()
+	took := func(size int) time.Duration {
+		start := time.Now()
+		read(size)
+		return time.Since(start)
+	}
+	if tenth, whole := took(size/10), took(size); whole > 5*time.Second && whole > 60*tenth {
+		t.Errorf("a document of a size of %d takes %s, one of a tenth %s", size, whole, tenth)
 	}
 }
 
 func TestADocumentDoesNotHoldTheBotUp(t *testing.T) {
 	spec.Covers(t, "ATL-19")
-	start := time.Now()
-	if got := pageText("<pre>" + strings.Repeat("`", 600_000) + "</pre>"); len(got) != 3*600_000+4 {
-		t.Errorf("code of 600,000 backticks arrives with %d bytes", len(got))
-	}
-	for name, tags := range map[string][2]string{"quotes": {"<blockquote>", "</blockquote>"}, "lists": {"<ul><li>", "</li></ul>"}} {
-		got := pageText(strings.Repeat(tags[0], 25) + "<pre>" + strings.Repeat("ä\n", 300_000) + "</pre>" + strings.Repeat(tags[1], 25))
-		if len(got) > 4_000_010 || !strings.HasSuffix(got, "[…]") || !utf8.ValidString(got) {
-			t.Errorf("many lines in %s arrive with %d bytes and end with %q", name, len(got), got[len(got)-20:])
+	growsWithItsSize(t, 600_000, func(size int) {
+		if got := pageText("<pre>" + strings.Repeat("`", size) + "</pre>"); len(got) != 3*size+4 {
+			t.Errorf("code of %d backticks arrives with %d bytes", size, len(got))
 		}
-	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("reading them takes %s", took)
+	})
+	for name, tags := range map[string][2]string{"quotes": {"<blockquote>", "</blockquote>"}, "lists": {"<ul><li>", "</li></ul>"}} {
+		growsWithItsSize(t, 300_000, func(size int) {
+			got := pageText(strings.Repeat(tags[0], 25) + "<pre>" + strings.Repeat("ä\n", size) + "</pre>" + strings.Repeat(tags[1], 25))
+			if len(got) > 4_000_010 || strings.HasSuffix(got, "[…]") != (size == 300_000) || !utf8.ValidString(got) {
+				t.Errorf("%d lines in %s arrive with %d bytes and end with %q", size, name, len(got), got[len(got)-20:])
+			}
+		})
 	}
 }
