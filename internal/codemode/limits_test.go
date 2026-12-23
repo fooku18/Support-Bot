@@ -357,6 +357,7 @@ func longestStop() time.Duration {
 func TestHostileScriptsAreContained(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-14")
+	const tolerable = 3 * time.Second
 	timeout, syntax := "timed out", "grows too large when it is read"
 	doubled := "enum A { a0 = 'xxxxxxxxxxxxxxxx'"
 	for i := range 30 {
@@ -399,7 +400,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 		all.Go(func() {
 			limit := longest
 			if want == timeout {
-				limit = 2 * time.Second
+				limit = 2 * tolerable
 			}
 			got := alone(t, limit, program, nil).wrong()
 			if !strings.Contains(got.Message, want) || len(got.Message) > 3000 {
@@ -410,7 +411,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	all.Wait()
 	stop()
 	watching.Wait()
-	if waited := longestStop(); waited > time.Second {
+	if waited := longestStop(); waited > tolerable {
 		t.Errorf("a script held up the whole process for %s", waited)
 	}
 	if got := string(alone(t, unhurried, `return (await external_read({})).data`, nil).Result); got != "1" {

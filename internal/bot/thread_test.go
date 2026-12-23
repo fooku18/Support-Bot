@@ -16,17 +16,13 @@ import (
 	"lumi/internal/tool"
 )
 
-func slowly(hold time.Duration, steps ...*fakemodel.Reply) fakemodel.Script {
+func inTurn(steps ...*fakemodel.Reply) fakemodel.Script {
 	n := 0
 	return func(fakemodel.Request) *fakemodel.Reply {
-		if n >= len(steps) {
+		if n++; n > len(steps) {
 			return nil
 		}
-		reply := *steps[n]
-		if n++; n == 1 {
-			reply.Hold = hold
-		}
-		return &reply
+		return steps[n-1]
 	}
 }
 
@@ -42,12 +38,15 @@ func TestCorrectionReachesTheNextStep(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-16")
 	b := newBench(t, lookup())
-	b.model.SetScript(slowly(700*time.Millisecond, fakemodel.Tool("lookup", struct{}{}), fakemodel.Text("corrected")))
+	b.model.SetScript(inTurn(fakemodel.Tool("lookup", struct{}{}), fakemodel.Text("corrected")))
+	resume := b.model.Pause()
 	root := b.mention(rig.Requester, "", "count the orders")
 	b.requests(1)
 	mention := b.mention(rig.Requester, root, "only those of May")
 	reply := b.mention(rig.Requester, root, "and in euros")
 	b.Slack.RepeatMention(rig.Channel, mention)
+	b.handled()
+	resume()
 	b.posted(root, "corrected")
 	b.until(root, "done")
 	b.handled()
@@ -76,17 +75,23 @@ func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-16", "CTL-35")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
+	resume := b.model.Pause()
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
 	b.requests(1)
 	remark := b.say(rig.Requester, root, "yes, let us do that")
 	b.told(rig.Requester, "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it.")
+	b.handled()
+	resume()
 	if text := b.posted(root, "first").Plain(); strings.Contains(text, "arrived after I finished") {
 		t.Fatalf("a remark corrected the run: %s", text)
 	}
 	b.until(root, "done")
-	second := b.say(rig.Requester, root, "STUB_HOLD 1\nSTUB_REPLY second")
+	resume = b.model.Pause()
+	second := b.say(rig.Requester, root, "STUB_REPLY second")
 	b.requests(2)
 	correction := b.say(rig.Requester, root, "and in euros")
+	b.handled()
+	resume()
 	b.posted(root, "second", "arrived after I finished")
 	b.until(second, "done")
 	for ts, want := range map[string]int{remark: 0, correction: 1} {
@@ -127,9 +132,12 @@ func TestLateCorrectionIsNamed(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-17")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY as asked")
+	resume := b.model.Pause()
+	root := b.mention(rig.Requester, "", "STUB_REPLY as asked")
 	b.requests(1)
 	b.mention(rig.Requester, root, "STUB_REPLY too late")
+	b.handled()
+	resume()
 	text := b.posted(root, "as asked", "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.").Plain()
 	if strings.Contains(text, "too late") {
 		t.Fatalf("answer: %s", text)
@@ -141,11 +149,13 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 	spec.Covers(t, "CTL-18")
 	t.Run("a restart", func(t *testing.T) {
 		b := newBench(t)
-		root := b.mention(rig.Requester, "", "STUB_HOLD 5\nSTUB_REPLY first")
+		resume := b.model.Pause()
+		root := b.mention(rig.Requester, "", "STUB_REPLY first")
 		b.requests(1)
 		b.mention(rig.Requester, root, "STUB_REPLY corrected")
 		b.handled()
 		b.stop()
+		resume()
 		b.start(run.Standard)
 		b.posted(root, "corrected")
 	})
@@ -154,15 +164,16 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 		script := ask()
 		b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 			if len(r.Messages) == 1 {
-				reply := script(r)
-				reply.Hold = 700 * time.Millisecond
-				return reply
+				return script(r)
 			}
 			return fakemodel.Text("READ " + r.AllText())
 		})
+		resume := b.model.Pause()
 		root := b.mention(rig.Requester, "", "deploy?")
 		b.requests(1)
 		b.mention(rig.Requester, root, "after five")
+		b.handled()
+		resume()
 		b.until(root, "waiting")
 		b.say(rig.Requester, root, "staging")
 		b.posted(root, "READ", "User answered: staging", prefix, "after five")
@@ -173,11 +184,14 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-19")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
+	resume := b.model.Pause()
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
 	b.requests(1)
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY second", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.mention(rig.Colleague, root, "STUB_REPLY third")
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY fourth", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
+	b.handled()
+	resume()
 	b.posted(root, "fourth")
 	var order []string
 	for _, m := range b.Own(root) {
@@ -268,11 +282,14 @@ func TestDeletedMessage(t *testing.T) {
 	})
 	t.Run("correction", func(t *testing.T) {
 		b := newBench(t)
-		root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY as asked")
+		resume := b.model.Pause()
+		root := b.mention(rig.Requester, "", "STUB_REPLY as asked")
 		b.requests(1)
 		correction := b.mention(rig.Requester, root, "no, stop that")
 		b.handled()
 		b.Slack.Delete(rig.Channel, correction)
+		b.handled()
+		resume()
 		if text := b.posted(root, "as asked").Plain(); strings.Contains(text, "arrived after I finished") {
 			t.Fatalf("a deleted correction is named: %s", text)
 		}
@@ -352,7 +369,7 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 				time.Sleep(200 * time.Millisecond)
 				return c.write()
 			}))
-			b.model.SetScript(slowly(0, &fakemodel.Reply{
+			b.model.SetScript(inTurn(&fakemodel.Reply{
 				Content:    append(fakemodel.Tool("create", struct{}{}).Content, fakemodel.Tool("lookup", struct{}{}).Content...),
 				StopReason: "tool_use",
 			}))

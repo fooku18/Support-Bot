@@ -80,10 +80,12 @@ func TestSignsSurviveAKill(t *testing.T) {
 		all := status(root)
 		return len(all) == 1 && all[0].Deleted && len(m.Reactions["hourglass_flowing_sand"]) == 0
 	}
-	root := w.Say(channel, user, "", "STUB_HOLD 2\nSTUB_REPLY after the crash")
+	resume := w.Model.Pause()
+	root := w.Say(channel, user, "", "STUB_REPLY after the crash")
 	p.Until("the status message", func() bool { return len(status(root)) == 1 })
 	time.Sleep(200 * time.Millisecond)
 	p.Kill()
+	resume()
 	p = w.Start()
 	w.Await(channel, root, 1)
 	p.Until("the end of the signs", func() bool { return gone(root) })
@@ -94,7 +96,10 @@ func TestSignsSurviveAKill(t *testing.T) {
 		}
 		return nil
 	})
-	root = w.Say(channel, user, "", "STUB_HOLD 1\nSTUB_REPLY done")
+	resume = w.Model.Pause()
+	root = w.Say(channel, user, "", "STUB_REPLY done")
+	p.Until("the second status message", func() bool { return len(status(root)) == 1 })
+	resume()
 	w.Await(channel, root, 1)
 	p.Until("an attempt to remove the status", func() bool { return len(w.Slack.Calls("chat.delete")) > 1 })
 	p.Kill()

@@ -232,17 +232,13 @@ func TestNoQuestionWhileSomebodyWaits(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-15")
 	b := newBench(t)
-	script := ask()
-	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		reply := script(r)
-		if len(r.Messages) == 1 {
-			reply.Hold = 500 * time.Millisecond
-		}
-		return reply
-	})
+	b.model.SetScript(ask())
+	resume := b.model.Pause()
 	root := b.mention(rig.Requester, "", "deploy?")
 	b.requests(1)
 	b.mention(rig.Colleague, root, "me too")
+	b.handled()
+	resume()
 	b.posted(root, "RESULT", "The question was not asked: another request waits in this thread")
 	b.posted(root, "Which environment?")
 }

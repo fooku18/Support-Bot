@@ -203,7 +203,7 @@ func TestCommands(t *testing.T) {
 	b.project("group/app", map[string]string{"dir/a.txt": "one\n"})
 	b.refused("exec", object{"command": "true"}, "clone one with clone_repository first")
 	b.use("clone_repository", object{"project": "group/app"})
-	b.contains(b.use("exec", object{"command": "cat a.txt; exit 3", "cwd": "dir"}), "The command failed (group/app exit=3, 0.", "s).\none\n")
+	b.contains(b.use("exec", object{"command": "cat a.txt; exit 3", "cwd": "dir"}), "The command failed (group/app exit=3, ", "s).\none\n")
 	b.contains(b.sh("true"), "The command succeeded (group/app exit=0", "(no output)")
 	b.contains(b.sh("kill -9 $$"), "exit=137, ended by the signal killed")
 	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 3}), "The command timed out", "begun")

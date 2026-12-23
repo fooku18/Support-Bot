@@ -82,6 +82,7 @@ type Script func(Request) *Reply
 type Model struct {
 	Thinks     bool
 	mu         sync.Mutex
+	paused     chan struct{}
 	holdScale  float64
 	script     Script
 	requests   []Request
@@ -96,6 +97,18 @@ func (m *Model) SetScript(s Script) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.script = s
+}
+
+func (m *Model) Pause() (resume func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paused = make(chan struct{})
+	return sync.OnceFunc(func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		close(m.paused)
+		m.paused = nil
+	})
 }
 
 func (m *Model) Requests() []Request {
@@ -148,8 +161,15 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 	}
 	m.mu.Lock()
 	m.requests = append(m.requests, req)
-	script := m.script
+	script, paused := m.script, m.paused
 	m.mu.Unlock()
+	if paused != nil {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-paused:
+		}
+	}
 	var reply *Reply
 	if script != nil {
 		reply = script(req)
