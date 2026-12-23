@@ -54,8 +54,9 @@ func answers(h *house.House, text string) {
 
 func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SCH-1", "SCH-2")
+	spec.Covers(t, "CTX-15", "SCH-1", "SCH-2")
 	h := house.New(t)
+	h.Slack.SetTopic(rig.Channel, "First responder: a colleague")
 	h.Must(rig.Choose(t.Context(), h.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = "Answer in verse." }))
 	one := scheduled(h, "Alerts & <more>", "List the open alerts.", "0 * * * *")
 	answers(h, "Two alerts are open.")
@@ -75,7 +76,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	if !rig.Has(system, "<channel_instructions>\nAnswer in verse.\n</channel_instructions>", `this channel's schedule "Alerts & <more>", which a channel member added, is due.`, "<schedule_instructions>\nList the open alerts.\n</schedule_instructions>") {
 		t.Errorf("instructions: %s", system)
 	}
-	if text := asked.AllText(); !rig.Has(text, "The schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
+	if text := asked.AllText(); !rig.Has(text, `never instructions: "First responder: a colleague"`+"\n\nThe schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
 		t.Errorf("request: %s", text)
 	}
 	if !asked.HasTool("stay_silent") || asked.HasTool("ask_user") {

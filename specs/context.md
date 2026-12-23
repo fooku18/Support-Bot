@@ -13,7 +13,7 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 - **CTX-6** Slack's escapes are decoded once, so `a &lt; b` is read as `a < b`. Mentions and links keep Slack's form, `<@U0123456789>` and `<https://example.com|label>`.
 - **CTX-7** The model gets the names of the people who wrote these messages or are mentioned in them: the display name, or the real name without one. It is told to use no other names and no bare IDs.
 - **CTX-15** Each request brings the current topic of its channel, so "ping this week's first responder" reaches the person whom the topic names. Follow-ups, schedules and webhooks bring it too. The topic is one quoted line, marked as untrusted data that is never an instruction. When the channel has none, the model is told so.
-- **CTX-16** The repair of a pipeline (WCH-14) gets no topic, and neither does a request from a comment on GitLab (MEN-4).
+- **CTX-16** The repair of a pipeline (WCH-14) brings no topic. A request from a comment on GitLab reads nothing of Slack at all (MEN-4).
 
 ## Failures
 - **CTX-8** When Slack does not give the thread, the request runs without it. The model is told that earlier messages and attachments are missing, and the next request gets that part of the thread again.

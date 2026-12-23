@@ -82,5 +82,29 @@
     "file": "internal/slackapi/view.go",
     "old": "mostNamed = 30",
     "new": "mostNamed = 300"
+  },
+  "CTX-15": {
+    "break": "what Slack says about the topic is not used",
+    "file": "internal/request/request.go",
+    "old": "topic, known := c.Guard.Topic(r.TeamID, r.ChannelID)",
+    "new": "topic, known := \"\", false"
+  },
+  "CTX-16": {
+    "break": "the repair of a pipeline gets the topic too",
+    "file": "internal/request/request.go",
+    "old": "if !r.Narrow() {",
+    "new": "if true {"
+  },
+  "CTX-17": {
+    "break": "a topic that Slack left out counts as none",
+    "file": "internal/access/access.go",
+    "old": "return \"\", false",
+    "new": "return \"\", true"
+  },
+  "CTX-18": {
+    "break": "the first topic of a channel is kept for ever",
+    "file": "internal/access/access.go",
+    "old": "g.topics[s.Team+\" \"+s.Channel] = info.Topic.Value",
+    "new": "if key := s.Team + \" \" + s.Channel; g.topics[key] == nil {\n\t\tg.topics[key] = info.Topic.Value\n\t}"
   }
 }
