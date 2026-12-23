@@ -13,6 +13,7 @@ import (
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/mitm"
+	"lumi/e2e/parity"
 	"lumi/e2e/scenario"
 )
 
@@ -22,6 +23,7 @@ func TestBaseline(t *testing.T) {
 		t.Skip("set E2E_BASELINE to a checkout of the TypeScript version")
 	}
 	slack, model := fakeslack.New(), fakemodel.New(1)
+	model.Judge(parity.Judge)
 	proxy, err := mitm.Start("0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +49,11 @@ func TestBaseline(t *testing.T) {
 	if err := stack.Pair(); err != nil {
 		t.Fatalf("%v\nrefused by the proxy: %v\n%s", err, proxy.Refused(), stack.Logs())
 	}
+	for _, err := range []error{stack.Trust(parity.Alerts), stack.CrossPost(true), stack.Connect("slack", "Slack", map[string]any{}, nil)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	deadline := time.Now().Add(60 * time.Second)
 	for !slack.Connected() {
 		if time.Now().After(deadline) {
@@ -65,14 +72,20 @@ func TestBaseline(t *testing.T) {
 				}
 				runner.Run(t, channels[name], users[name], s)
 				if record != "" {
-					data, err := json.MarshalIndent(slack.Channel(channels[name]), "", " ")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(record, name+".json"), data, 0o644); err != nil {
-						t.Fatal(err)
-					}
+					keep(t, record, name, slack.Channel(channels[name]))
 				}
+			})
+		}
+	})
+	stage := &parity.Stage{
+		Slack: slack, Model: model, Admin: stack, Due: stack.Due, Deliver: stack.Deliver, Silence: 4 * time.Second, Patience: 100 * time.Second,
+		TurnOn: func(channel, _ string) error { return stack.Enable(channel, true) },
+	}
+	t.Run("conversations", func(t *testing.T) {
+		for _, name := range parity.Names() {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				stage.Perform(t, name)
 			})
 		}
 	})
@@ -81,13 +94,18 @@ func TestBaseline(t *testing.T) {
 		for _, r := range model.Requests() {
 			all = append(all, r.Raw)
 		}
-		data, err := json.MarshalIndent(all, "", " ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(record, "requests.json"), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		keep(t, record, "requests", all)
 	}
 	t.Log("refused by the proxy: " + strings.Join(proxy.Refused(), " "))
+}
+
+func keep(t *testing.T, dir, name string, what any) {
+	t.Helper()
+	data, err := json.MarshalIndent(what, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

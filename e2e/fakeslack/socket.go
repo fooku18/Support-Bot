@@ -419,6 +419,7 @@ func (s *Slack) Click(user, channel, ts string, b Button) string {
 		}
 	}
 	trigger, _ := s.interactive(user, payload)
+	s.pressedIn[trigger] = channel
 	return trigger
 }
 

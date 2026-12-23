@@ -118,6 +118,8 @@ type Slack struct {
 	lateShares []lateShare
 	ephemerals []Ephemeral
 	views      []View
+	journal    []Happening
+	pressedIn  map[string]string
 	triggers   map[string]time.Time
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
@@ -133,13 +135,14 @@ type Slack struct {
 
 func New() *Slack {
 	s := &Slack{
-		users:    map[string]*User{},
-		channels: map[string]*Channel{},
-		files:    map[string]*File{},
-		uploads:  map[string]*File{},
-		triggers: map[string]time.Time{},
-		actions:  map[string]string{},
-		changed:  make(chan struct{}),
+		users:     map[string]*User{},
+		channels:  map[string]*Channel{},
+		files:     map[string]*File{},
+		uploads:   map[string]*File{},
+		triggers:  map[string]time.Time{},
+		pressedIn: map[string]string{},
+		actions:   map[string]string{},
+		changed:   make(chan struct{}),
 	}
 	s.sockets.init(s)
 	s.AddUser(User{ID: BotUser, Name: "lumi", RealName: "Lumi", Bot: true})

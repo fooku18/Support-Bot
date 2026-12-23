@@ -17,13 +17,12 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/parity"
 )
 
 const (
 	tag       = "go-baseline"
 	postgres  = "postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3"
-	public    = "https://settings.example.com"
-	catalog   = `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5","webSearch":true},{"key":"opus","route":"anthropic","model":"claude-opus-5-5","webSearch":true}]`
 	storePath = "/var/lib/support-agent-admin"
 )
 
@@ -64,7 +63,7 @@ func Start(t testing.TB, proxyPort int, ca []byte, modelKey string, src string) 
 	s.docker("volume", "create", s.id+"-socket")
 	t.Cleanup(s.stop)
 	common := []string{"-e", "NODE_EXTRA_CA_CERTS=/ca.crt", "-v", caFile + ":/ca.crt:ro", "-e", "EGRESS_PROXY_URL=" + proxy, "-e", "ADMIN_INTERNAL_TOKEN=" + internal, "-e", "ADMIN_URL=http://admin:9883", "--add-host", "host.docker.internal:host-gateway"}
-	models := []string{"-e", "MODEL_CATALOG=" + catalog, "-e", "MODEL_DEFAULT_KEY=sonnet"}
+	models := []string{"-e", "MODEL_CATALOG=" + parity.Catalog, "-e", "MODEL_DEFAULT_KEY=sonnet", "-e", "THREAD_REPLY_MODEL=sonnet", "-e", "REANSWER_LADDER=" + parity.Ladder, "-e", "WEBHOOKS=on"}
 	agent := append([]string{"-e", "SERVICE_TOKEN=" + service}, models...)
 	s.run("native-postgres", []string{"-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-v", s.id + "-socket:/var/run/postgresql", "-v", hba + ":/etc/postgresql/native-answer-pg-hba.conf:ro", "--tmpfs", "/var/lib/postgresql/data"}, postgres, "postgres", "-c", "hba_file=/etc/postgresql/native-answer-pg-hba.conf")
 	s.until("postgres", 60*time.Second, func() bool {
@@ -75,7 +74,7 @@ func Start(t testing.TB, proxyPort int, ca []byte, modelKey string, src string) 
 		s.docker("run", "--rm", "--network", "none", "-e", "NATIVE_PG_SOCKET=/run/native-postgres", "-e", "NATIVE_PG_PASSWORD_FILE=/run/secrets/native_runtime_password", "-v", password+":/run/secrets/native_runtime_password:ro", "-v", s.id+"-socket:/run/native-postgres", "support-agent/native-answer:"+tag, step)
 	}
 	s.run("admin", append([]string{"-p", "127.0.0.1:0:9883", "-v", storePath,
-		"-e", "ADMIN_PUBLIC_URL=" + public, "-e", "ADMIN_ADAPTER_TOKEN=" + adapterToken, "-e", "ADMIN_SECRET_TOKEN=" + secretToken, "-e", "ADMIN_STORE_KEY=" + secret(32), "-e", "ADMIN_SESSION_KEY=" + secret(32),
+		"-e", "ADMIN_PUBLIC_URL=" + parity.Public, "-e", "ADMIN_ADAPTER_TOKEN=" + adapterToken, "-e", "ADMIN_SECRET_TOKEN=" + secretToken, "-e", "ADMIN_STORE_KEY=" + secret(32), "-e", "ADMIN_SESSION_KEY=" + secret(32),
 		"-e", "SLACK_CLIENT_ID=" + fakeslack.ClientID, "-e", "SLACK_CLIENT_SECRET=" + fakeslack.ClientSecret, "-e", "NODE_USE_ENV_PROXY=1", "-e", "HTTPS_PROXY=" + proxy, "-e", "NO_PROXY=admin,localhost,127.0.0.1"}, append(models, common...)...), "support-agent/admin:"+tag)
 	s.admin = "http://" + strings.TrimSpace(s.docker("port", s.id+"-admin", "9883/tcp"))
 	s.until("admin", 30*time.Second, func() bool {

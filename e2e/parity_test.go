@@ -1,0 +1,55 @@
+package e2e
+
+import (
+	"testing"
+	"time"
+
+	"lumi/e2e/parity"
+	"lumi/e2e/patience"
+	"lumi/e2e/rig"
+	"lumi/e2e/world"
+	"lumi/internal/settings"
+)
+
+func TestConversations(t *testing.T) {
+	t.Parallel()
+	w := world.New(t)
+	w.Env["ADMIN_PUBLIC_URL"], w.Env["MODEL_CATALOG"], w.Env["REANSWER_LADDER"] = parity.Public, parity.Catalog, parity.Ladder
+	w.Model.Judge(parity.Judge)
+	if _, err := w.Settings.SaveTrustedBots(t.Context(), rig.Actor, "T0E2E00001", []settings.TrustedBot{{BotID: parity.Alerts, Everywhere: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Settings.SetCrossPost(t.Context(), rig.Actor, "T0E2E00001", true); err != nil {
+		t.Fatal(err)
+	}
+	none := func(sql string) func(string) bool {
+		return func(channel string) bool {
+			var open bool
+			return w.DB.QueryRow(t.Context(), sql, channel).Scan(&open) == nil && !open
+		}
+	}
+	stage := &parity.Stage{
+		Slack: w.Slack, Model: w.Model, Admin: world.Admin{World: w},
+		TurnOn:  func(channel, name string) error { return rig.TurnOn(t.Context(), w.Settings, channel, name) },
+		Handled: none("select exists (select 1 from slack_events where handled_at is null and lane like '%:' || $1 || ':%')"),
+		Idle:    none("select exists (select 1 from runs where channel_id = $1 and state not in ('waiting', 'done'))"),
+		Due: func(channel string) error {
+			if _, err := w.DB.Exec(t.Context(), "update followups f set due_at = now() from runs r where r.id = f.run_id and r.channel_id = $1", channel); err != nil {
+				return err
+			}
+			_, err := w.DB.Exec(t.Context(), "update triggers set next_run = now() where channel_id = $1 and next_run is not null", channel)
+			return err
+		},
+		Silence: 500 * time.Millisecond, Patience: patience.For(100 * time.Second),
+	}
+	p := w.Start()
+	stage.Deliver = func(path, body string) (int, error) { return parity.Deliver(p.URL(path), body) }
+	t.Run("like the TypeScript version", func(t *testing.T) {
+		for _, name := range parity.Names() {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				stage.Perform(t, name)
+			})
+		}
+	})
+}
