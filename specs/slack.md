@@ -31,6 +31,7 @@ it is posted once, is in [runs](runs.md).
 - **SLK-30** Slack may show a file later than it confirms it. The message about the file waits for that, up to 10 seconds, so that it stands below the file.
 - **SLK-17** A long answer arrives once, the file and the message, also when a crash or a lost connection hides whether Slack took one of them.
 - **SLK-18** An answer never notifies a channel or a group: `<!here>` and its kind become plain text such as "@here", in every spelling and also in a table and in the title of a chart. People can be mentioned.
+- **SLK-31** The same holds for a question of the bot. Its options are the model's words: when Slack refuses the buttons and they arrive as text, they are shown as they stand and mention nobody.
 - **SLK-19** Links in an answer get no preview.
 - **SLK-20** The buttons of an answer stand below its footer, also when Slack gets the simpler form.
 - **SLK-21** The message of an answer can be found from its run and the run from the message: the run keeps the message's timestamp, the message's metadata names the run.

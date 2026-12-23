@@ -178,5 +178,11 @@
     "file": "internal/run/deliver.go",
     "old": "for range int(fileShown / time.Second) {",
     "new": "for range int(fileShown / time.Hour) {"
+  },
+  "SLK-31": {
+    "break": "an option that looks like a mention notifies the channel",
+    "file": "internal/run/question.go",
+    "old": "render.Escape(strings.Join(q.Question.Choices, \"\\n- \"))",
+    "new": "strings.Join(q.Question.Choices, \"\\n- \")"
   }
 }
