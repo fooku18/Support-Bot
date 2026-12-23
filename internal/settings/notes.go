@@ -33,6 +33,10 @@ func Notes(ctx context.Context, q db.Querier, team, channel string) ([]Note, err
 	return db.All[Note](ctx, q, "select id, text, confirmed_by, confirmed_at, thread_ts, source_ts from channel_notes where team_id = $1 and channel_id = $2 order by id", team, channel)
 }
 
+func (s *Store) Notes(ctx context.Context, team, channel string) ([]Note, error) {
+	return Notes(ctx, s.db, team, channel)
+}
+
 func Memory(ctx context.Context, q db.Querier, team, channel string) (string, error) {
 	notes, err := Notes(ctx, q, team, channel)
 	if err != nil || len(notes) == 0 {

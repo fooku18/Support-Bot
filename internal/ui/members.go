@@ -1,43 +1,92 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
+	"lumi/internal/settings"
+	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 )
 
 func (v *visit) mustBeInChannel(channel, what string) error {
-	if v.Session.Admin {
-		return nil
-	}
-	refused := func(status int, reason string) error {
-		return &refusal{status, "Only members of this channel can change its " + what + ". " + reason}
-	}
-	if !v.Session.Single {
-		return refused(http.StatusForbidden, "Your account has a password and no e-mail address, so nobody can tell whether you are one. Sign in with single sign-on, or ask an administrator.")
-	}
-	in, err := v.isInChannel(channel)
-	if slacktransport.Code(err) == "users_not_found" {
-		return refused(http.StatusForbidden, "No Slack account in this workspace has your e-mail address.")
-	}
-	if s, ok := errors.AsType[*slacktransport.Error](err); ok {
-		return refused(http.StatusBadGateway, "Slack does not say whether you are one ("+s.Code+"). Try again later.")
-	}
-	if err == nil && !in {
-		return refused(http.StatusForbidden, "You are not in it.")
-	}
+	_, err := v.slackSelf(channel, "change its "+what)
 	return err
 }
 
-func (v *visit) isInChannel(channel string) (bool, error) {
+func (v *visit) lockedOut(what string) (string, error) {
+	_, err := v.slackSelf(v.PathValue("channel"), what)
+	if err == nil {
+		return "", nil
+	}
+	status, reason := explain(err)
+	if status == http.StatusInternalServerError {
+		return "", err
+	}
+	return reason, nil
+}
+
+func (v *visit) slackSelf(channel, what string) (string, error) {
+	if v.Session.Admin {
+		return "", nil
+	}
+	refused := func(status int, reason string) error {
+		return &refusal{status, "Only members of this channel can " + what + ". " + reason}
+	}
+	if !v.Session.Single {
+		return "", refused(http.StatusForbidden, "Your account has a password and no e-mail address, so nobody can tell whether you are one. Sign in with single sign-on, or ask an administrator.")
+	}
 	slack, err := v.Guard.Slack(v.Context(), v.Workspace.TeamID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	person, err := slack.UserByEmail(v.Context(), v.Session.Name)
-	if err != nil {
-		return false, err
+	if slacktransport.Code(err) == "users_not_found" || err == nil && person.ID == "" {
+		return "", refused(http.StatusForbidden, "No Slack account in this workspace has your e-mail address.")
 	}
-	return slack.IsMember(v.Context(), channel, person.ID)
+	in := false
+	if err == nil {
+		in, err = slack.IsMember(v.Context(), channel, person.ID)
+	}
+	if s, ok := errors.AsType[*slacktransport.Error](err); ok {
+		return "", refused(http.StatusBadGateway, "Slack does not say whether you are one ("+s.Code+"). Try again later.")
+	}
+	if err == nil && !in {
+		err = refused(http.StatusForbidden, "You are not in it.")
+	}
+	return person.ID, err
+}
+
+func (v *visit) editor(channel, what string) (settings.Editor, error) {
+	self, err := v.slackSelf(channel, "change its "+what)
+	return settings.Editor{Actor: v.Actor(), Member: self}, err
+}
+
+func (v *visit) mustHaveMember(channel, user string) error {
+	slack, err := v.Guard.Slack(v.Context(), v.Workspace.TeamID)
+	if err != nil {
+		return err
+	}
+	in, err := slack.IsMember(v.Context(), channel, user)
+	if s, ok := errors.AsType[*slacktransport.Error](err); ok {
+		return &refusal{http.StatusBadGateway, "Slack does not say whether " + user + " is in this channel (" + s.Code + "). Try again later."}
+	}
+	if err != nil || in {
+		return err
+	}
+	return &settings.Invalid{Text: user + " is not a member of this channel."}
+}
+
+func (u *UI) people(ctx context.Context, team string, ids []string) func(id string) string {
+	found := map[string]slackapi.User{}
+	if slack, err := u.Guard.Slack(ctx, team); err == nil {
+		found = u.People.Of(ctx, slack, team, ids)
+	}
+	return func(id string) string {
+		if name := found[id].Shown(); name != "" {
+			return name + " (" + id + ")"
+		}
+		return id
+	}
 }

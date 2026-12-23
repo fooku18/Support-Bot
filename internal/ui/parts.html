@@ -67,6 +67,21 @@
 <button name="enabled" value="true">Confirm: answer in this shared channel</button></form>
 {{- end}}</div>{{end}}{{end}}{{end}}
 
+{{define "triggers"}}{{range .Data.Triggers}}
+<div class="row"><div class="grow"><a class="whole" href="{{.Path}}"><strong>{{.Name}}</strong></a>
+<p class="help">{{with .Cron}}<code>{{.}}</code> · {{end}}{{with .Next}}Next run: {{.}} · {{end}}Runs as {{.RunsAs}}</p></div>
+{{template "state" .State}}</div>
+{{- else}}
+<p class="empty">None yet.</p>
+{{- end}}{{end}}
+
+{{define "add-trigger"}}{{$page := index . 0}}{{$kind := index . 1}}
+{{- if $page.Data.Locked}}
+<p class="help">{{$page.Data.Locked}}</p>
+{{- else}}
+<a class="button" href="/workspaces/{{$page.Data.TeamID}}/channels/{{$page.Data.ChannelID}}/{{$kind}}s/new">{{icon "plus"}}Add a {{$kind}}</a>
+{{- end}}{{end}}
+
 {{define "changes"}}{{range .}}
 <div class="row"><div class="grow"><span class="tag">{{.Action}}</span> <strong>{{.Subject}}</strong>
 <p class="help">{{time .At}} · {{.Actor}}</p>

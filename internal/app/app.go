@@ -86,7 +86,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Usage: ledger, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Usage: ledger, Slack: transport, People: people, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
 		pages = ui.New(shown)
 	} else {

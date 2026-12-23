@@ -37,6 +37,9 @@ type channelPage struct {
 	Draft       choices
 	Choices     []toolChoice
 	Servers     *channelServers
+	Triggers    []triggerRow
+	Notes       []noteRow
+	Locked      string
 }
 
 func (u *UI) showChannel(v *visit, tab string, fill func(*channelPage) error) error {

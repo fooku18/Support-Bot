@@ -158,7 +158,10 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 	release := make(chan struct{})
 	goOn := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(goOn)
-	h.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if !strings.Contains(r.SystemText(), "## Webhook run") {
+			return nil
+		}
 		<-release
 		return fakemodel.Text("Late news.")
 	})
@@ -166,7 +169,12 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 		taken(h, "a delivery").of(deliver(h, "POST", []string{one.Path(), two.Path()}[i%2], "x"))
 	}
 	h.Due()
-	rig.Eventually(t, "four runs", func() bool { return h.Count("select count(*) from runs where state = 'working'") == 4 })
+	working := func() int { return h.Count("select count(*) from runs where kind = 'webhook' and state = 'working'") }
+	rig.Eventually(t, "four runs", func() bool { return working() == 4 })
+	h.Posted(h.Mention(rig.Requester, "", "STUB_REPLY between them"), "between them")
+	if n := working(); n != 4 {
+		t.Fatalf("%d runs of webhooks work after a person got an answer, want 4", n)
+	}
 	by := settings.Editor{Actor: rig.Actor}
 	_, err := h.Settings.SwitchTrigger(t.Context(), by, fakeslack.TeamID, rig.Channel, one.ID, false)
 	h.Must(err)
@@ -174,7 +182,7 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 	h.Must(err)
 	goOn()
 	h.Idle()
-	if n := len(posts(h)); n != 4 {
+	if n := len(posts(h)) - 1; n != 4 {
 		t.Fatalf("%d posts, want those of the 4 runs that had begun", n)
 	}
 	expected{t, "deleted", 404, `{"error":"not found"}`}.of(deliver(h, "POST", two.Path(), "x"))

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"lumi/e2e/fakehost"
+	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeoidc"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/world"
@@ -122,6 +123,33 @@ func TestTheSettingsOfARunningBot(t *testing.T) {
 	if strings.Contains(p.Log(), password) || strings.Contains(p.Log(), token) {
 		t.Error("the log holds a password or a token")
 	}
+}
+
+func TestAScheduleFromThePagesPosts(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SCH-9", "UIX-43")
+	w := world.New(t)
+	w.Env["ADMIN_PUBLIC_URL"] = publicURL
+	channel, user := w.Channel("alerts")
+	password := w.Command("admin", "boss")
+	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Text("None is open.") })
+	chief := &reader{t: t, p: w.Start()}
+	chief.ask("POST", "/login", url.Values{"name": {"boss"}, "password": {password}})
+	all := "/workspaces/" + fakeslack.TeamID + "/channels/" + channel + "/schedules"
+	_, page := chief.ask("GET", all+"/new", nil)
+	_, fingerprint, _ := strings.Cut(page, `name="fingerprint" value="`)
+	fingerprint, _, _ = strings.Cut(fingerprint, `"`)
+	added, page := chief.ask("POST", all, url.Values{
+		"fingerprint": {fingerprint}, "name": {"Alerts"}, "instructions": {"List the open alerts."}, "cron": {"0 9 1 1 *"}, "timezone": {"Europe/Berlin"}, "creator": {user},
+	})
+	one := added.Header.Get("Location")
+	if !strings.HasPrefix(one, all+"/") {
+		t.Fatalf("adding answers %d: %s", added.StatusCode, page)
+	}
+	if res, page := chief.ask("POST", one+"/run", nil); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("running it answers %d: %s", res.StatusCode, page)
+	}
+	postedOnce(t, w, channel, strings.TrimPrefix(one, all+"/"), "None is open.")
 }
 
 func TestWithoutAnAddressThereAreNoPages(t *testing.T) {

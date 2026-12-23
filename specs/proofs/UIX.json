@@ -250,5 +250,71 @@
     "file": "internal/ui/channel.go",
     "old": "if !v.MayChooseTools(channel) {",
     "new": "if !v.MayChooseTools(channel) && len(v.PostForm) == 0 {"
+  },
+  "UIX-43": {
+    "break": "the page shows the next run on the clock of UTC and calls it the clock of the zone",
+    "file": "internal/ui/triggers.go",
+    "old": "zone, err := cron.Zone(t.Zone)",
+    "new": "zone, err := cron.Zone(\"UTC\")"
+  },
+  "UIX-44": {
+    "break": "somebody who left the channel still changes its schedules and webhooks",
+    "file": "internal/ui/members.go",
+    "old": "err = refused(http.StatusForbidden, \"You are not in it.\")",
+    "new": "err = nil"
+  },
+  "UIX-45": {
+    "break": "an administrator names somebody who is not in the channel",
+    "file": "internal/ui/members.go",
+    "old": "if err != nil || in {",
+    "new": "if err != nil || in || user != \"\" {"
+  },
+  "UIX-46": {
+    "break": "the page after adding a webhook leaves the secret out of its address",
+    "file": "internal/ui/triggers.go",
+    "old": "u.PublicURL+t.Path()",
+    "new": "u.PublicURL+settings.HookPath+t.ID"
+  },
+  "UIX-47": {
+    "break": "a save from an old page overwrites the change of a colleague",
+    "file": "internal/settings/triggers.go",
+    "old": "if e.Seen != nil && *e.Seen != was.Fingerprint() {",
+    "new": "if e.Seen != nil && *e.Seen == \"\" {"
+  },
+  "UIX-48": {
+    "break": "the page Notes shows the latest note only",
+    "file": "internal/ui/notes.go",
+    "old": "p.Notes = append(p.Notes, noteRow{n, person(n.ConfirmedBy)})",
+    "new": "p.Notes = []noteRow{{n, person(n.ConfirmedBy)}}"
+  },
+  "UIX-49": {
+    "break": "people have their ID only, also when Slack gives their name",
+    "file": "internal/ui/members.go",
+    "old": "return name + \" (\" + id + \")\"",
+    "new": "return id"
+  },
+  "UIX-50": {
+    "break": "nobody learns why the bot posts only in channels it was invited to",
+    "file": "internal/ui/defaults.html",
+    "old": "{{- if not .Data.PostsAnywhere}}",
+    "new": "{{- if and .Data.PostsAnywhere (not .Data.PostsAnywhere)}}"
+  },
+  "UIX-51": {
+    "break": "while Slack does not answer, everybody counts as a member of the channel",
+    "file": "internal/ui/members.go",
+    "old": "return \"\", refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
+    "new": "_ = s\n\t\treturn person.ID, nil"
+  },
+  "UIX-52": {
+    "break": "a webhook whose address nobody saw stays",
+    "file": "internal/ui/triggers.go",
+    "old": "_, failed := u.Settings.DeleteTrigger(context.WithoutCancel(v.Context()), settings.Editor{Actor: v.Actor()}, t.TeamID, t.ChannelID, t.ID)",
+    "new": "failed := context.Cause(v.Context())"
+  },
+  "UIX-53": {
+    "break": "everybody who can sign in reads the notes of every channel",
+    "file": "internal/ui/notes.go",
+    "old": "p.Locked, err = v.lockedOut(\"read its notes\"); err != nil",
+    "new": "p.Locked, err = \"\", nil; err != nil"
   }
 }

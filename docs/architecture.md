@@ -336,9 +336,12 @@ one that answers again and for **Create MR**.
 `EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
 limits and the audit log for the settings page and for the tool in a thread
 alike. An `Editor` with a `Member` is a person of the channel, one without is an
-administrator. Whoever calls them has checked with `Guard.DuringRun` that the
-member is in the channel; for the tool the dispatcher has. `Store.Timed` wakes the
-scheduler after a change.
+administrator. Whoever calls them has asked Slack just before whether the member is
+in the channel: for the tool the dispatcher with `Guard.DuringRun`, for a page
+`visit.editor`, which also finds who the person is in Slack. The page sends a
+fingerprint of what it showed (`TriggerEdit.Seen`), the tool none, because the model
+changes only the fields it was asked to. `Store.Timed` wakes the scheduler after a
+change.
 
 The run of a trigger has no thread and no source message (`Run.InChannel`). Its
 conversation is named by its event key, it keeps the name and the instructions the
@@ -449,6 +452,9 @@ pages only read and write the database.
 - **Members of a channel.** What only people in a channel may change, such as its
   skills, is registered for `member` and calls `visit.mustBeInChannel`: it asks Slack
   for the account with the e-mail address of the single sign-on, each time.
+  `visit.editor` does the same for what runs as the person who changes it, and also
+  says who that is in Slack. `visit.lockedOut` gives the reason to a page that hides its
+  buttons or, for notes, what people wrote. A password account is nobody in Slack.
 - **Changes** go through `settings` or `accounts`, which check and record them. What
   two people may edit at once carries a fingerprint of what the page showed, and
   the write compares it under the lock of the row.
