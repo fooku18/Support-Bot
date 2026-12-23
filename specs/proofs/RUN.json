@@ -100,5 +100,17 @@
     "file": "internal/run/engine.go",
     "old": "make(chan struct{}, c.Limits.Parallel)",
     "new": "make(chan struct{}, 1000)"
+  },
+  "RUN-19": {
+    "break": "open work is looked for only at the start",
+    "file": "internal/app/again.go",
+    "old": "const lookEvery = 15 * time.Second",
+    "new": "const lookEvery = 15 * time.Hour"
+  },
+  "RUN-20": {
+    "break": "a refusal of the database is tried again for ever",
+    "file": "internal/run/engine.go",
+    "old": "unstorable := db.Refuses(err)",
+    "new": "unstorable := false && db.Refuses(err)"
   }
 }
