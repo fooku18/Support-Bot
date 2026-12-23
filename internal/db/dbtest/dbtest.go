@@ -69,15 +69,15 @@ func create(t testing.TB, from string) string {
 	defer admin.Close(ctx)
 	if from == "" {
 		if from, err = template(); err != nil {
-			t.Fatal(err)
+			t.Fatalf("no test database: %v", err)
 		}
 		if err := prepare(ctx, admin, server, from); err != nil {
-			t.Fatal(err)
+			t.Fatalf("no test database: %v", err)
 		}
 	}
 	name := "test_" + strings.ToLower(rand.Text())
 	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, from)); err != nil {
-		t.Fatal(err)
+		t.Fatalf("no test database: %v", err)
 	}
 	t.Cleanup(func() {
 		admin, err := pgx.Connect(ctx, server)

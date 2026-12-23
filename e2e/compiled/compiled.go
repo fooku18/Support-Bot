@@ -24,7 +24,7 @@ func Once(pkg string) func(testing.TB) string {
 
 func compile(pkg string) (string, error) {
 	_, here, _, _ := runtime.Caller(0)
-	if _, err := os.ReadFile(filepath.Join(filepath.Dir(here), "../..", pkg, "main.go")); err != nil {
+	if _, err := os.ReadDir(filepath.Join(filepath.Dir(here), "../..", pkg)); err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "lumi-e2e-")
@@ -40,7 +40,7 @@ func compile(pkg string) (string, error) {
 		args = append(args, "-race")
 	}
 	if out, err := exec.Command("go", append(args, "lumi/"+pkg)...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build: %w\n%s", err, out)
+		return "", fmt.Errorf("the program does not build: %w\n%s", err, out)
 	}
 	return binary, nil
 }

@@ -14,20 +14,25 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	labNetwork  = "lumi-check"
-	labPostgres = "lumi-check-database"
 	labSandbox  = "lumi-check-sandbox"
 	labLabel    = "lumi.check"
 	postgres    = "postgres:17-bookworm"
-	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 	sandboxFile = "deploy/Dockerfile"
 	records     = "/state"
+)
+
+var (
+	labPostgres = "lumi-check-" + strings.ReplaceAll(postgres, ":", "-")
+	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 )
 
 var withoutRaceDetector = []string{
@@ -55,14 +60,18 @@ exec /tmp/check inside "$2"`
 
 const keepNewest40GB = `find /root/.cache/go-build -type f -printf '%T@ %s %p\n' | sort -rn | awk '(size += $2) > 40e9 { print $3 }' | xargs -r rm -f`
 
-func sources() ([]byte, error) {
+var sources = sync.OnceValues(pack)
+
+func pack() ([]byte, error) {
 	files, err := command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!apps", ":!tests")
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files:\n%s", files)
 	}
+	names := strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
+	slices.Sort(names)
 	var out bytes.Buffer
 	w := tar.NewWriter(&out)
-	for name := range strings.SplitSeq(strings.TrimSuffix(files, "\x00"), "\x00") {
+	for _, name := range slices.Compact(names) {
 		info, err := os.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
 			continue
@@ -83,6 +92,24 @@ func sources() ([]byte, error) {
 	}
 	err = w.Close()
 	return out.Bytes(), err
+}
+
+func checkSources() (string, error) {
+	before, err := sources()
+	if err != nil {
+		return "", err
+	}
+	now, err := pack()
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(before, now) {
+		return "", errors.New("files changed while the gate ran, so nothing checked them together; run it again and change nothing meanwhile")
+	}
+	if added, err := command("git", "ls-files", "--others", "--exclude-standard"); err == nil && added != "" {
+		return "not in git yet, so add them to the commit: " + strings.TrimSpace(added), nil
+	}
+	return "", nil
 }
 
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }

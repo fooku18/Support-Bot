@@ -44,7 +44,11 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "fast":
-		return steps(atOnce, []step{{"lint", quiet(checkLint)}})
+		if err := steps(atOnce, []step{{"lint", quiet(checkLint)}}); err != nil {
+			return err
+		}
+		fmt.Println("nothing wrong so far; only the whole gate runs the tests")
+		return nil
 	case "test":
 		return test(args[1:])
 	case "prove":
@@ -72,6 +76,9 @@ func quiet(check func() error) func() (string, error) {
 }
 
 func gate() error {
+	if _, err := sources(); err != nil {
+		return err
+	}
 	tests, dockerTests, err := testJobs(packages, "")
 	if err != nil {
 		return err
@@ -85,7 +92,11 @@ func gate() error {
 	if withDocker := dockerTests.with(dockerProofs); withDocker.any() {
 		last = append(last, step{"tests that start containers", withDocker.run})
 	}
-	return steps(atOnce, then, last)
+	if err := steps(atOnce, then, last, []step{{"sources", checkSources}}); err != nil {
+		return err
+	}
+	fmt.Println("the gate passed")
+	return nil
 }
 
 func test(args []string) error {
@@ -163,7 +174,6 @@ func steps(groups ...[]step) error {
 			return fmt.Errorf("the gate failed: %s; repair that and run it again", strings.Join(failed, ", "))
 		}
 	}
-	fmt.Println("the gate passed")
 	return nil
 }
 

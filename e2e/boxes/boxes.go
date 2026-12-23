@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -117,6 +118,9 @@ func (p *Processes) launch(name, keyHash, volume, listen string) error {
 				address <- line.Address
 			} else {
 				p.T.Log("sandbox:", lines.Text())
+			}
+			if strings.Contains(lines.Text(), "DATA RACE") {
+				p.T.Error("the sandbox daemon raced")
 			}
 		}
 		cmd.Wait()

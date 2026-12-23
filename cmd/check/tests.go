@@ -21,41 +21,63 @@ import (
 )
 
 func testJobs(pkgs []string, name string) (plain, docker job, err error) {
-	files, err := goFiles()
+	alone, withDocker, err := testsIn(pkgs, name)
 	if err != nil {
 		return plain, docker, err
+	}
+	if len(alone)+len(withDocker) == 0 {
+		return plain, docker, fmt.Errorf("no test in %s matches %q", strings.Join(pkgs, " "), name)
+	}
+	var names []string
+	for _, key := range withDocker {
+		_, test, _ := strings.Cut(key, " ")
+		names = append(names, test)
+	}
+	plain = job{Packages: packagesOf(alone), Name: name}
+	docker = job{Packages: packagesOf(withDocker), Name: "^(" + strings.Join(names, "|") + ")$", Docker: true}
+	return plain, docker, nil
+}
+
+func testsIn(pkgs []string, name string) (alone, withDocker []string, err error) {
+	files, err := goFiles()
+	if err != nil {
+		return nil, nil, err
 	}
 	first, _, _ := strings.Cut(name, "/")
 	wanted, err := regexp.Compile(first)
 	if err != nil {
-		return plain, docker, fmt.Errorf("-run %s: %w", name, err)
+		return nil, nil, fmt.Errorf("-run %s: %w", name, err)
 	}
-	var names []string
 	for _, f := range files {
-		dir := path.Dir(f)
-		if !strings.HasSuffix(f, "_test.go") || !matches(trimmed(pkgs), dir) {
+		if !strings.HasSuffix(f, "_test.go") || !matches(trimmed(pkgs), path.Dir(f)) {
 			continue
 		}
 		src, err := os.ReadFile(f)
 		if err != nil {
-			return plain, docker, err
+			return nil, nil, err
 		}
 		for _, m := range testName.FindAllSubmatch(src, -1) {
+			key := path.Dir(f) + " " + string(m[1])
 			switch {
-			case !wanted.Match(m[1]):
+			case !wanted.Match(m[1]) || string(m[1]) == "TestMain":
 			case needsDocker(src):
-				names, docker.Packages = append(names, string(m[1])), append(docker.Packages, "./"+dir)
+				withDocker = append(withDocker, key)
 			default:
-				plain.Packages = append(plain.Packages, "./"+dir)
+				alone = append(alone, key)
 			}
 		}
 	}
-	if len(plain.Packages)+len(docker.Packages) == 0 {
-		return plain, docker, fmt.Errorf("no test in %s matches %q", strings.Join(pkgs, " "), name)
+	return alone, withDocker, nil
+}
+
+func packagesOf(keys []string) []string {
+	var out []string
+	for _, key := range keys {
+		dir, _, _ := strings.Cut(key, " ")
+		out = append(out, "./"+dir)
 	}
-	plain.Packages, plain.Name = slices.Compact(plain.Packages), name
-	docker.Packages, docker.Name, docker.Docker = slices.Compact(docker.Packages), "^("+strings.Join(names, "|")+")$", true
-	return plain, docker, nil
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func trimmed(patterns []string) []string {
@@ -70,6 +92,8 @@ var (
 	testName  = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 	dockerTag = regexp.MustCompile(`(?m)^//go:build .*\bdocker\b`)
 )
+
+const againstTypeScript = "TestBaseline"
 
 func needsDocker(src []byte) bool { return dockerTag.Match(src) }
 
@@ -132,11 +156,31 @@ func (o *outcome) add(e event) {
 	case "fail", "build-fail":
 		o.failed = append(o.failed, key)
 	case "skip":
-		if e.Test != "" && !strings.HasPrefix(e.Test, "TestBaseline") {
+		if e.Test != "" && e.Test != againstTypeScript {
 			o.failed = append(o.failed, key)
 			o.output[key].WriteString("a skipped test proves nothing; let it run in the gate's container, or delete it\n")
 		}
 	}
+}
+
+func (o *outcome) neverRan(j job) error {
+	wanted, withDocker, err := testsIn(j.Packages, j.Name)
+	if err != nil {
+		return err
+	}
+	if j.Docker {
+		wanted = withDocker
+	}
+	var missing []string
+	for _, key := range wanted {
+		if _, ran := o.seconds[key]; !ran && !strings.HasSuffix(key, " "+againstTypeScript) {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("these tests did not run, look at the build constraints of their files and at TestMain: %s", strings.Join(missing, ", "))
 }
 
 func runTests(j job) error {
@@ -155,6 +199,9 @@ func runTests(j job) error {
 		return err
 	}
 	if err == nil && len(o.failed) == 0 {
+		if err := o.neverRan(j); err != nil {
+			return err
+		}
 		fmt.Printf("%d tests\n", o.passed)
 		return nil
 	}

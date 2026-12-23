@@ -2,22 +2,28 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type experiment struct {
@@ -71,31 +77,49 @@ func proofJobs(ids []string) (plain, docker job, err error) {
 	return plain, docker, nil
 }
 
+const theJudge = "cmd/check/proofs.go"
+
 func (e experiment) fingerprint() string {
 	h := sha256.New()
 	json.NewEncoder(h).Encode(e.proof)
 	json.NewEncoder(h).Encode(e.claims)
+	add := func(name string) {
+		if src, err := os.Open(name); err == nil {
+			io.WriteString(h, name)
+			io.Copy(h, src)
+			src.Close()
+		}
+	}
+	add(theJudge)
 	dirs := []string{path.Dir(e.File)}
 	for _, c := range e.claims {
 		dirs = append(dirs, strings.TrimPrefix(c.Package, "./"))
 	}
 	slices.Sort(dirs)
 	for _, dir := range slices.Compact(dirs) {
-		files, _ := os.ReadDir(dir)
-		for _, f := range files {
-			name := filepath.Join(dir, f.Name())
-			if src, err := os.Open(name); err == nil && !f.IsDir() {
-				io.WriteString(h, name)
-				io.Copy(h, src)
-				src.Close()
+		filepath.WalkDir(dir, func(name string, f fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+			case !f.IsDir():
+				add(name)
+			case name != dir && isPackage(name):
+				return fs.SkipDir
 			}
-		}
+			return nil
+		})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func isPackage(dir string) bool {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	return len(files) > 0
+}
+
+func (e experiment) record() string { return filepath.Join("proofs", e.fingerprint()) }
+
 func (e experiment) proven() (seconds float64, ok bool) {
-	text, err := os.ReadFile(filepath.Join(records, "proofs", e.fingerprint()))
+	text, err := os.ReadFile(filepath.Join(records, e.record()))
 	last := strings.Fields(string(text))
 	if len(last) > 0 {
 		seconds, _ = strconv.ParseFloat(last[len(last)-1], 64)
@@ -103,7 +127,24 @@ func (e experiment) proven() (seconds float64, ok bool) {
 	return seconds, err == nil
 }
 
-var building, running chan struct{}
+var (
+	building, running chan struct{}
+	provesNothing     = regexp.MustCompile(`no test database|the program does not build|(?i:no space left on device)`)
+)
+
+func watchDatabase() (lost func() bool, err error) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("LUMI_TEST_DATABASE_URL"))
+	if err != nil {
+		return nil, err
+	}
+	var gone atomic.Bool
+	go func() {
+		conn.WaitForNotification(ctx)
+		gone.Store(true)
+	}()
+	return gone.Load, nil
+}
 
 func runProofs(j job) error {
 	all, err := experiments()
@@ -121,6 +162,10 @@ func runProofs(j job) error {
 		unchanged++
 		return true
 	})
+	lost, err := watchDatabase()
+	if err != nil {
+		return err
+	}
 	failures := make([]error, len(all))
 	var wait sync.WaitGroup
 	building, running = make(chan struct{}, places()), make(chan struct{}, 2*places())
@@ -128,10 +173,14 @@ func runProofs(j job) error {
 		wait.Go(func() {
 			start := time.Now()
 			text, err := e.run()
+			if err == nil && lost() {
+				err = errors.New("the test database ended meanwhile, which proves nothing; run it again")
+			}
 			if failures[i] = err; err != nil {
+				os.Remove(filepath.Join(records, e.record()))
 				return
 			}
-			remember(filepath.Join("proofs", e.fingerprint()), fmt.Sprintf("%.1f", time.Since(start).Seconds()))
+			remember(e.record(), fmt.Sprintf("%.1f", time.Since(start).Seconds()))
 			if j.Explain {
 				fmt.Printf("%s fails as it should when broken (%s):\n%s\n", e.id, e.Break, indent(tail(text, 12)))
 			}
@@ -218,12 +267,15 @@ func (e experiment) test(dir, overlay, pkg string, tests []string) (string, erro
 	run := exec.Command(binary, "-test.failfast", "-test.timeout=3m", "-test.run=^("+strings.Join(tests, "|")+")$")
 	run.Dir = pkg
 	run.Env = append(os.Environ(), flags, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=20s")
+	run.WaitDelay = time.Minute
 	running <- struct{}{}
 	out, err = run.CombinedOutput()
 	<-running
 	os.Remove(binary)
 	text := string(out)
 	switch {
+	case err != nil && provesNothing.MatchString(text):
+		return "", fmt.Errorf("its test in %s failed for a reason of its own, which proves nothing; run it again, or choose another edit\n%s", pkg, tail(text, 15))
 	case strings.Contains(text, "no tests to run"):
 		return "", fmt.Errorf("the gate does not run its test in %s; look at the build constraint of the file", pkg)
 	case err == nil:
