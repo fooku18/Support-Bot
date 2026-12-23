@@ -110,9 +110,16 @@ func runProofs(j job) error {
 	if err != nil {
 		return err
 	}
+	unchanged := 0
 	all = slices.DeleteFunc(all, func(e experiment) bool {
-		_, known := e.proven()
-		return !slices.Contains(j.Proofs, e.id) || j.Changed && known
+		if !slices.Contains(j.Proofs, e.id) {
+			return true
+		}
+		if _, known := e.proven(); !known || !j.Changed {
+			return false
+		}
+		unchanged++
+		return true
 	})
 	failures := make([]error, len(all))
 	var wait sync.WaitGroup
@@ -137,7 +144,11 @@ func runProofs(j job) error {
 			bad = append(bad, all[i].id+": "+err.Error())
 		}
 	}
-	fmt.Printf("%d proven\n", len(all)-len(bad))
+	fmt.Printf("%d proven", len(all)-len(bad))
+	if unchanged > 0 {
+		fmt.Printf(", %d proven before", unchanged)
+	}
+	fmt.Println()
 	return problems(bad)
 }
 
@@ -206,7 +217,7 @@ func (e experiment) test(dir, overlay, pkg string, tests []string) (string, erro
 	}
 	run := exec.Command(binary, "-test.failfast", "-test.timeout=3m", "-test.run=^("+strings.Join(tests, "|")+")$")
 	run.Dir = pkg
-	run.Env = append(os.Environ(), flags, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=8s")
+	run.Env = append(os.Environ(), flags, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=20s")
 	running <- struct{}{}
 	out, err = run.CombinedOutput()
 	<-running

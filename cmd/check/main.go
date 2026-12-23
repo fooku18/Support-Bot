@@ -149,7 +149,7 @@ func steps(groups ...[]step) error {
 					fmt.Printf("FAIL %s (%s)\n%s\n\n", s.name, took, indent(err.Error()))
 					return
 				}
-				fmt.Printf("ok   %s (%s) %s\n", s.name, took, note)
+				fmt.Printf("ok   %s (%s) %s\n", s.name, took, strings.ReplaceAll(note, "\n", ", "))
 			})
 		}
 		wait.Wait()
