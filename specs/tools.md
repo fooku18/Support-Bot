@@ -11,7 +11,7 @@ itself. This spec holds for every tool, whatever it reads.
 - **TOL-4** The administrator's note on a connection stands in the description of each of its tools. That of an MCP server stands in the list of servers (MCP-20).
 
 ## Finding tools
-- **TOL-5** The model sees the name and the start of the description of every tool it can find, but not its inputs. It gets those by searching with `search_tools`.
+- **TOL-5** The model sees the name and the start of the description, at most 150 characters, of every tool it can find, but not its inputs. It gets those by searching with `search_tools`.
 - **TOL-6** A search loads the best matches for its keywords. A tool the query names comes first. When nothing matches, the answer says so and suggests other keywords.
 - **TOL-7** A tool that was found or called stays loaded for the rest of the conversation, also for its later requests and after a restart.
 - **TOL-8** A tool can say that it is always offered. The model has it from the first step, and no search returns it.

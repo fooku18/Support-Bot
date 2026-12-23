@@ -76,27 +76,22 @@ func (r *results) problem(chosen bool) error {
 	if len(r.failed) == 0 {
 		return nil
 	}
-	var report, pkgs, tests, names []string
+	var report, keys, names []string
 	for _, of := range r.failed {
+		key := strings.TrimSpace(of.pkg + " " + of.test)
 		if text := tail(r.output[of].String(), 60); text != "" {
-			report = append(report, "--- "+strings.TrimSpace(of.pkg+" "+of.test)+"\n"+text)
+			report = append(report, "--- "+key+"\n"+text)
 		}
-		pkg, _, _ := strings.Cut(of.pkg, " ")
-		pkg = strings.Replace(pkg, "lumi/", "./", 1)
+		pkg, _, _ := strings.Cut(strings.TrimPrefix(of.pkg, "lumi/"), " ")
 		test, _, _ := strings.Cut(of.test, "/")
-		if name := strings.TrimSpace(pkg + " " + test); !slices.Contains(names, name) && (test != "" || !slices.Contains(pkgs, pkg)) {
+		name := strings.TrimSpace(pkg + " " + test)
+		known := slices.ContainsFunc(names, func(n string) bool { return n == name || test == "" && strings.HasPrefix(n, pkg+" ") })
+		if keys = append(keys, key); !known {
 			names = append(names, name)
 		}
-		if !slices.Contains(pkgs, pkg) {
-			pkgs = append(pkgs, pkg)
-		}
-		if test != "" && !slices.Contains(tests, test) {
-			tests = append(tests, test)
-		}
 	}
-	if !chosen && len(tests) > 0 {
-		again := "go run ./cmd/check test " + strings.Join(pkgs, " ") + " -run '" + strings.Join(tests, "|") + "'"
-		report = append(report, "Run them alone: "+again, "A test that passes alone was short of time here: let it wait longer, or for something other than time.")
+	if !chosen {
+		report = append(report, rerun(keys))
 	}
 	if len(names) > mostNamed {
 		names = append(names[:mostNamed:mostNamed], fmt.Sprintf("and %d more", len(names)-mostNamed))

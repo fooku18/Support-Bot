@@ -23,7 +23,9 @@ One or two sentences: who uses it and for what.
 - What the TypeScript version did that this one does not, and why nobody misses it.
 ```
 
-- An ID is never reused. Add new ones at the end, whatever the section.
+- A fact that can break on its own gets an ID of its own: the next free number of
+  the file, on a line beside its topic. More detail to a fact keeps the ID. An ID
+  is never reused.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
 - A test proves something only if somebody saw it fail. `specs/proofs/ABC.json`

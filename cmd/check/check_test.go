@@ -14,6 +14,7 @@ func TestTheGateNamesWhatFailed(t *testing.T) {
 {"Action":"fail","Package":"lumi/internal/run","Test":"TestAnswer/late"}
 {"Action":"fail","Package":"lumi/internal/run","Test":"TestAnswer"}
 {"Action":"pass","Package":"lumi/internal/run","Test":"TestOther"}
+{"Action":"fail","Package":"lumi/internal/run","Test":"TestAn"}
 {"Action":"fail","Package":"lumi/internal/run"}
 {"Action":"build-output","ImportPath":"lumi/internal/ui [lumi/internal/ui.test]","Output":"undefined: page\n"}
 {"Action":"build-fail","ImportPath":"lumi/internal/ui [lumi/internal/ui.test]"}
@@ -21,10 +22,10 @@ func TestTheGateNamesWhatFailed(t *testing.T) {
 {"Action":"skip","Package":"lumi/e2e","Test":"TestCoding"}
 `)).problem(false)
 	failed, ok := errors.AsType[testsFailed](err)
-	if got := strings.Join(failed.names, ", "); !ok || got != "./internal/run TestAnswer, ./internal/ui, ./e2e TestCoding" {
+	if got := strings.Join(failed.names, ", "); !ok || got != "internal/run TestAnswer, internal/run TestAn, internal/ui, e2e TestCoding" {
 		t.Errorf("names %q", got)
 	}
-	for _, want := range []string{"--- lumi/internal/run TestAnswer/late\nwaited in vain", "undefined: page", "a skipped test proves nothing", "go run ./cmd/check test ./internal/run ./internal/ui ./e2e -run 'TestAnswer|TestCoding'"} {
+	for _, want := range []string{"--- lumi/internal/run TestAnswer/late\nwaited in vain", "undefined: page", "a skipped test proves nothing", "go run ./cmd/check test ./e2e ./internal/run ./internal/ui -run '^(TestAn|TestAnswer|TestCoding)$'"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("no %q in\n%v", want, err)
 		}

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const usage = `go run ./cmd/check                 the whole gate, up to 20 minutes after a change that many packages see
+const usage = `go run ./cmd/check                 the whole gate, 5 to 20 minutes
 go run ./cmd/check fast            everything that needs no Docker
 go run ./cmd/check test ./internal/run/... [-run Name]
                                    tests in the gate's Linux container, with the race detector
@@ -47,18 +47,9 @@ func run(args []string) error {
 		{"public content", checkPublic},
 	}
 	if len(args) == 0 {
-		var tested error
 		return steps(append(fast, step{"dead code", checkDeadCode}, step{"vulnerabilities", checkVulnerabilities}),
-			[]step{{"tests", func() error {
-				tested = runTests(packages, "")
-				return tested
-			}}},
-			[]step{{"proofs", func() error {
-				if tested != nil {
-					return errors.New("not replayed: a proof means nothing while tests fail without it")
-				}
-				return proveChanged()
-			}}})
+			[]step{{"tests", func() error { return runTests(packages, "") }}},
+			[]step{{"proofs", proveChanged}})
 	}
 	switch args[0] {
 	case "fast":
@@ -76,8 +67,8 @@ func run(args []string) error {
 }
 
 func steps(groups ...[]step) error {
-	var failed []string
-	for _, group := range groups {
+	for i, group := range groups {
+		var failed []string
 		var wait sync.WaitGroup
 		var print sync.Mutex
 		for _, s := range group {
@@ -100,9 +91,14 @@ func steps(groups ...[]step) error {
 			})
 		}
 		wait.Wait()
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("the gate failed: %s", strings.Join(failed, ", "))
+		if len(failed) > 0 {
+			for _, rest := range groups[i+1:] {
+				for _, s := range rest {
+					fmt.Printf("not run: %s\n", s.name)
+				}
+			}
+			return fmt.Errorf("the gate failed: %s; repair that and run it again", strings.Join(failed, ", "))
+		}
 	}
 	fmt.Println("the gate passed")
 	return nil
