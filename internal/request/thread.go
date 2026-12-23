@@ -73,17 +73,16 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	t := thread{Truncated: !complete}
 	var earlier []slackapi.Message
 	var request *slackapi.Message
-	isMessage := !r.Unattended() && !r.Narrow()
 	for _, m := range all {
 		switch {
-		case m.TS == r.SourceTS && isMessage:
+		case m.TS == r.SourceTS && r.IsMessage():
 			request = &m
 		case m.TS > to || m.TS < oldest || m.TS <= after || (after != "" && rd.remembers(m)) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}
 	}
-	if request == nil && isMessage {
+	if request == nil && r.IsMessage() {
 		m, _, err := rd.slack.Message(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
 		if err != nil {
 			return thread{}, err

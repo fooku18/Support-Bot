@@ -31,8 +31,8 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	}
 	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
-		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> 'comment' and outcome <> 'silent' order by created_at desc, id desc limit 1))
-		order by created_at, id for no key update`, t.conversation)
+		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> all($2) and outcome <> 'silent' order by created_at desc, id desc limit 1))
+		order by created_at, id for no key update`, t.conversation, apart)
 	return t, err
 }
 
@@ -124,10 +124,10 @@ func (t *Thread) GiveWay(ctx context.Context) (interrupt []Run, err error) {
 func (r Run) Read(ts string) bool { return r.ReadTo() >= ts }
 
 func (t *Thread) Read(ctx context.Context, ts string) (yes bool, err error) {
-	if t.last(func(r Run) bool { return r.open() && !r.Unattended() && !r.Narrow() && r.Read(ts) }) != nil {
+	if t.last(func(r Run) bool { return r.open() && r.IsMessage() && r.Read(ts) }) != nil {
 		return true, nil
 	}
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and kind <> all($3) and greatest(source_ts, read_to) >= $2 and outcome <> 'canceled')", t.conversation, ts, beside).Scan(&yes)
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and kind <> all($3) and greatest(source_ts, read_to) >= $2 and outcome <> 'canceled')", t.conversation, ts, NoMessage).Scan(&yes)
 	return yes, err
 }
 
