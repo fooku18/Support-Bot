@@ -13,7 +13,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-6** Cross-posting is off until an administrator turns it on for the workspace, and never holds for a private channel.
 
 ## Channels
-- **SET-7** Inviting the bot turns the channel on, also one that was turned off before. The bot says so once, thanks the inviter and explains how to use it.
+- **SET-7** Inviting the bot turns the channel on, also one that was turned off before. The bot says so once, thanks the inviter and explains how to use it, with a link to the tools of the channel when the settings pages have a public address.
 - **SET-8** A channel that is turned on for the first time starts with the workspace's oldest enabled connection of each kind. It is never seen on without them.
 - **SET-9** A channel with saved settings keeps exactly its tools when it is turned off and on again.
 - **SET-10** An invitation never turns on a channel that is shared beyond the workspace; the bot says that an administrator has to. Such a channel starts without tools, because outsiders are in it.

@@ -25,7 +25,9 @@ const (
 
 type User struct {
 	ID, Name, RealName, Email string
+	Title                     string
 	Guest, Bot, Deleted       bool
+	Admin                     bool
 	Team                      string
 	Grid                      []string
 }
@@ -37,6 +39,7 @@ type Channel struct {
 	Archived bool
 	Members  []string
 	Topic    string
+	Flags    map[string]any
 	messages []*Message
 }
 
@@ -116,7 +119,10 @@ type Slack struct {
 	triggers   map[string]time.Time
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
+	installed  map[string]any
 	elsewhere  []string
+	lacking    []string
+	actions    map[string]string
 	lastTS     int64
 	sequence   int
 	sockets    socketHub
@@ -130,6 +136,7 @@ func New() *Slack {
 		files:    map[string]*File{},
 		uploads:  map[string]*File{},
 		triggers: map[string]time.Time{},
+		actions:  map[string]string{},
 		changed:  make(chan struct{}),
 	}
 	s.sockets.init(s)
@@ -152,13 +159,28 @@ func (s *Slack) AddUser(u User) {
 func (s *Slack) AddChannel(c Channel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if old := s.channels[c.ID]; old != nil {
+		c.messages = old.messages
+	}
 	s.channels[c.ID] = &c
+}
+
+func (s *Slack) Lack(scopes ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lacking = scopes
 }
 
 func (s *Slack) SetMembers(channel string, members ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.channels[channel].Members = members
+}
+
+func (s *Slack) SetShared(channel string, shared bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels[channel].Shared = shared
 }
 
 func (s *Slack) SetFault(f func(method string, params url.Values) *Fault) {

@@ -30,16 +30,44 @@ type Channel struct {
 	AutoReplies           bool   `db:"auto_replies"`
 	NewThreads            bool   `db:"new_threads"`
 	CrossPost             bool   `db:"cross_post"`
+	Shared                bool   `db:"shared"`
+	SharedConfirmed       bool   `db:"shared_confirmed"`
 }
 
-const selectChannels = `select c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test,
+func (c Channel) Waits() bool { return c.Enabled && c.Shared && !c.SharedConfirmed }
+
+func AnswersTo(followUps, newThreads bool) string {
+	switch {
+	case followUps && newThreads:
+		return "mentions, follow-ups and new top-level messages"
+	case followUps:
+		return "mentions and follow-ups"
+	case newThreads:
+		return "mentions and new top-level messages"
+	}
+	return "mentions"
+}
+
+type Overview struct {
+	Channel
+	OwnModel bool `db:"own_model"`
+	Tools    int  `db:"tools"`
+}
+
+const channelColumns = `c.team_id, c.channel_id, c.name, c.private, c.enabled, c.test, c.shared, c.shared_confirmed,
 	coalesce(nullif(c.model, ''), w.model) as model,
 	coalesce(nullif(c.planning_model, ''), w.planning_model) as planning_model,
 	coalesce(nullif(c.coding_model, ''), w.coding_model) as coding_model,
 	coalesce(nullif(c.effort, ''), w.effort) as effort,
 	w.instructions as workspace_instructions, c.instructions,
-	c.auto_replies, c.new_threads, w.cross_post and not c.private as cross_post
-	from channels c join workspaces w on w.team_id = c.team_id`
+	c.auto_replies, c.new_threads, w.cross_post and not c.private as cross_post`
+
+const (
+	fromChannels   = " from channels c join workspaces w on w.team_id = c.team_id"
+	selectChannels = "select " + channelColumns + fromChannels
+	selectOverview = "select " + channelColumns + `, c.model || c.planning_model || c.coding_model || c.effort <> '' as own_model,
+		(select count(*) from channel_connections a where a.team_id = c.team_id and a.channel_id = c.channel_id) as tools` + fromChannels
+)
 
 func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
 	c, err := db.One[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 and c.channel_id = $2", team, channel)
@@ -57,6 +85,10 @@ func (s *Store) ChannelsWithID(ctx context.Context, channel string) ([]Channel, 
 	return db.All[Channel](ctx, s.db, selectChannels+" where c.channel_id = $1 order by c.team_id", channel)
 }
 
+func (s *Store) ChannelOverviews(ctx context.Context, team string) ([]Overview, error) {
+	return db.All[Overview](ctx, s.db, selectOverview+" where c.team_id = $1 order by c.name, c.channel_id", team)
+}
+
 type Place struct {
 	TeamID, ChannelID, Name string
 	Private, Shared         bool
@@ -71,13 +103,15 @@ func (s *Store) TurnOn(ctx context.Context, actor string, p Place) error {
 		if !paired {
 			return unknown("workspace")
 		}
-		tag, err := tx.Exec(ctx, "insert into channels (team_id, channel_id, name, private, enabled) values ($1, $2, $3, $4, true) on conflict do nothing", p.TeamID, p.ChannelID, p.Name, p.Private)
+		tag, err := tx.Exec(ctx, "insert into channels (team_id, channel_id, name, private, shared, shared_confirmed, enabled) values ($1, $2, $3, $4, $5, $5, true) on conflict do nothing",
+			p.TeamID, p.ChannelID, p.Name, p.Private, p.Shared)
 		if err != nil {
 			return err
 		}
 		first := tag.RowsAffected() == 1
 		if !first {
-			tag, err = tx.Exec(ctx, "update channels set enabled = true, name = $3, private = $4 where team_id = $1 and channel_id = $2 and not enabled", p.TeamID, p.ChannelID, p.Name, p.Private)
+			tag, err = tx.Exec(ctx, `update channels set enabled = true, name = $3, private = $4, shared = $5, shared_confirmed = $5
+				where team_id = $1 and channel_id = $2 and (not enabled or $5 and not shared_confirmed)`, p.TeamID, p.ChannelID, p.Name, p.Private, p.Shared)
 			if err != nil {
 				return err
 			}
@@ -85,13 +119,31 @@ func (s *Store) TurnOn(ctx context.Context, actor string, p Place) error {
 				return errUnchanged
 			}
 		}
-		if err := Record(ctx, tx, actor, "channel.enable", target(p.TeamID, p.ChannelID), map[string]any{"name": p.Name}); err != nil {
+		detail := map[string]any{"name": p.Name}
+		if p.Shared {
+			detail["shared"] = true
+		}
+		if err := Record(ctx, tx, actor, "channel.enable", target(p.TeamID, p.ChannelID), detail); err != nil {
 			return err
 		}
 		if !first || p.Shared {
 			return nil
 		}
 		return giveDefaultTools(ctx, tx, actor, p)
+	})
+	return err
+}
+
+func (s *Store) SeeShared(ctx context.Context, team, channel string, shared bool) error {
+	_, err := s.change(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "update channels set shared = $3, shared_confirmed = false where team_id = $1 and channel_id = $2 and shared <> $3", team, channel, shared)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errUnchanged
+		}
+		return Record(ctx, tx, "slack:"+team, "channel.shared", target(team, channel), map[string]any{"shared": shared})
 	})
 	return err
 }
@@ -148,10 +200,14 @@ func (s *Store) ResetChannel(ctx context.Context, actor, team, channel string) e
 		if err != nil {
 			return err
 		}
+		detail := fields(was)
+		if err := recordTriggers(ctx, tx, team, channel, detail); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "delete from channels where team_id = $1 and channel_id = $2", team, channel); err != nil {
 			return err
 		}
-		return Record(ctx, tx, actor, "channel.delete", target(team, channel), fields(was))
+		return Record(ctx, tx, actor, "channel.delete", target(team, channel), detail)
 	})
 	return err
 }
@@ -162,8 +218,12 @@ type Choices struct {
 	NewThreads  bool `db:"new_threads" json:"newThreads"`
 }
 
-func (c Choices) Fingerprint() string {
-	raw, _ := json.Marshal(c)
+func (c Choices) Fingerprint() string { return fingerprint(c) }
+
+func (d Defaults) Fingerprint() string { return fingerprint(d) }
+
+func fingerprint(v any) string {
+	raw, _ := json.Marshal(v)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
 }

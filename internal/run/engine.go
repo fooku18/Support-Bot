@@ -25,7 +25,10 @@ type Limits struct {
 
 var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16}
 
-const lastStepNeeds = 45 * time.Second
+const (
+	lastStepNeeds = 45 * time.Second
+	mostUnasked   = 4
+)
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
@@ -79,12 +82,13 @@ type Config struct {
 
 type Engine struct {
 	Config
-	store  store
-	slots  chan struct{}
-	group  *keyed.Group
-	ask    tool.Tool
-	mu     sync.Mutex
-	active map[string]*active
+	store   store
+	slots   chan struct{}
+	unasked chan struct{}
+	group   *keyed.Group
+	ask     tool.Tool
+	mu      sync.Mutex
+	active  map[string]*active
 }
 
 type active struct {
@@ -93,7 +97,7 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), ask: AskUser(c.Now), active: map[string]*active{}}
+	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), unasked: make(chan struct{}, mostUnasked), ask: AskUser(c.Now), active: map[string]*active{}}
 	e.group = keyed.New(ctx, e.serve)
 	return e
 }
@@ -109,7 +113,7 @@ func (e *Engine) Interrupt(ctx context.Context, r Run) {
 	}
 	e.mu.Unlock()
 	if r.State == stateDone {
-		e.Observer.Ended(ctx, r)
+		e.observer(r).Ended(ctx, r)
 	}
 	e.Wake(r.ConversationID)
 }
@@ -158,7 +162,8 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 		e.Sleep(ctx, 2*time.Second)
 	}
 	if over, _ := e.store.over(ctx, r.ID); over {
-		e.Observer.Ended(ctx, r)
+		e.Log.Info("run withdrawn", "run", r.ID)
+		e.observer(r).Ended(ctx, r)
 	}
 	return true
 }
@@ -167,13 +172,28 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 	if r.State == stateAnswered || r.State == stateAsking {
 		return e.deliver(ctx, r)
 	}
+	if r.InChannel() {
+		leave, err := enter(ctx, e.unasked)
+		if err != nil {
+			return err
+		}
+		defer leave()
+	}
+	leave, err := enter(ctx, e.slots)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return e.work(ctx, r)
+}
+
+func enter(ctx context.Context, slots chan struct{}) (leave func(), err error) {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
-	case e.slots <- struct{}{}:
+		return nil, ctx.Err()
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
 	}
-	defer func() { <-e.slots }()
-	return e.work(ctx, r)
 }
 
 type job struct {
@@ -230,7 +250,7 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	e.Observer.Working(ctx, j.Run)
+	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
 		if request, err = e.Compose(ctx, j.Run, j.channel); err != nil {
@@ -328,6 +348,12 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
+	if j.kind().Quiet {
+		e.Log.Error("run ended without an answer; nothing is posted", "run", j.ID, "trigger", j.Origin, "why", notice)
+		r := j.Run
+		r.Outcome, j.State = outcome, stateDone
+		return e.close(ctx, r)
+	}
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
 	}
@@ -348,6 +374,6 @@ func (e *Engine) close(ctx context.Context, r Run) error {
 		return err
 	}
 	r.State = stateDone
-	e.Observer.Ended(ctx, r)
+	e.observer(r).Ended(ctx, r)
 	return nil
 }

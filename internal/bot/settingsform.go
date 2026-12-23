@@ -192,7 +192,7 @@ func (b *Bot) changes(was, now settings.Choices) string {
 		}
 	}
 	if was.AutoReplies != now.AutoReplies || was.NewThreads != now.NewThreads {
-		out = append(out, "When I answer: "+whenIAnswer(now.AutoReplies, now.NewThreads))
+		out = append(out, "When I answer: "+settings.AnswersTo(now.AutoReplies, now.NewThreads))
 	}
 	from("Model", was.Model, now.Model, b.modelName)
 	from("Coding model", cmp.Or(was.CodingModel, was.PlanningModel), cmp.Or(now.CodingModel, now.PlanningModel), b.modelName)

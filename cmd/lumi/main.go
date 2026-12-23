@@ -16,12 +16,14 @@ import (
 	"lumi/internal/sandbox/shim"
 )
 
-const usage = `lumi serve     work: Slack, agent, settings
-lumi check     check the settings of the server, without database or network
-lumi migrate   bring the database schema up to date
-lumi ask       answer one question on the terminal and show how; posts nothing to Slack
-lumi egress    the way out of the sandboxes: a proxy to the allowed hosts
-lumi sandbox   the daemon inside a sandbox container`
+const usage = `lumi serve          work: Slack, agent, settings
+lumi check          check the settings of the server, without database or network
+lumi migrate        bring the database schema up to date
+lumi admin <name>   create an administrator, or let one in again, and print a new password
+lumi token <name>   create an API token and print it
+lumi ask            answer one question on the terminal and show how; posts nothing to Slack
+lumi egress         the way out of the sandboxes: a proxy to the allowed hosts
+lumi sandbox        the daemon inside a sandbox container`
 
 func main() {
 	if inside(os.Args) {
@@ -77,10 +79,24 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		"migrate": configured(app.Migrate),
 		"egress":  app.Egress,
 	}
-	if len(args) != 1 || commands[args[0]] == nil {
+	creates := map[string]func(context.Context, app.Config, string) (string, error){
+		"admin": app.Admin,
+		"token": app.Token,
+	}
+	plain := len(args) == 1 && commands[args[0]] != nil
+	if !plain && (len(args) != 2 || creates[args[0]] == nil) {
 		return fmt.Errorf("unknown command\n%s", usage)
 	}
-	return commands[args[0]](ctx, log)
+	if plain {
+		return commands[args[0]](ctx, log)
+	}
+	return configured(func(ctx context.Context, config app.Config, _ *slog.Logger) error {
+		secret, err := creates[args[0]](ctx, config, args[1])
+		if err == nil {
+			fmt.Println(secret)
+		}
+		return err
+	})(ctx, log)
 }
 
 func configured(command func(context.Context, app.Config, *slog.Logger) error) func(context.Context, *slog.Logger) error {

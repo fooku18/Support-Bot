@@ -1,0 +1,57 @@
+{{define "body"}}
+{{- $base := printf "/workspaces/%s/tools" .Workspace.TeamID}}{{$path := printf "%s/%s" $base .Data.ID}}
+{{- $used := count (len .Data.Used) "channel"}}
+{{- with .Data.Trouble}}
+<div class="notice {{.Tone}}"><p><strong>{{.Word}}:</strong> {{.Detail}}</p>
+{{- if and (eq .Tone "bad") $.Data.Used}}<p>Until it works, the assistant answers without it in {{$used}}.</p>{{end}}</div>
+{{- end}}
+<form class="card" method="post" action="{{if .Data.ID}}{{$path}}{{else}}{{$base}}{{end}}">
+<fieldset{{if not (and .Admin .Data.Known)}} disabled{{end}}>
+{{- if not .Data.ID}}
+<input type="hidden" name="kind" value="{{.Data.Kind.Name}}">
+{{- end}}
+<label class="field">Label <input name="label" value="{{.Data.Label}}" maxlength="64" autocomplete="off" required></label>
+{{- range .Data.Fields}}
+{{- $name := printf "field_%s" .Name}}
+<label class="field">{{.Label}}{{if .Optional}} (optional){{end}}
+{{- if .Secret}} <input name="{{$name}}" type="password" autocomplete="off">
+{{- if .Stored}}<span class="help">A stored credential is never shown. Leave this empty to keep it.</span>{{end}}
+{{- else if .List}} <textarea name="{{$name}}" rows="3" spellcheck="false">
+{{.Value}}</textarea>
+{{- else}} <input name="{{$name}}" value="{{.Value}}" autocomplete="off" spellcheck="false">
+{{- end}}
+{{- with .Must}}<span class="help">Must be {{.}}.</span>{{end}}</label>
+{{- end}}
+<label class="field">Note for the assistant (optional)
+<textarea name="note" rows="3" maxlength="500">
+{{.Data.Note}}</textarea><span class="help">It is added to the descriptions of these tools. At most 500 characters.</span></label>
+</fieldset>
+{{- if and .Admin .Data.Known}}
+<button>{{if .Data.ID}}Save and check{{else}}Add and check{{end}}</button>
+{{- else if not .Admin}}
+<p class="help">Only administrators change connections.</p>
+{{- end}}
+</form>
+{{- if .Data.ID}}
+<section class="card">
+<h2>Used by {{$used}}</h2>
+<p>{{range $i, $c := .Data.Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it under the tools of a channel.{{end}}</p>
+</section>
+{{- if .Admin}}
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Check</h2><p class="help">{{with .Data.Checked}}Checked {{time .}}.{{else}}Not checked since its last change.{{end}} The assistant repeats it every few minutes.</p></div>
+{{template "button" (list (printf "%s/check" $path) "Check now" "quiet")}}</div>
+{{- if .Data.Enabled}}
+<div class="row"><div class="grow"><h2>Turn off</h2><p class="help">The assistant stops using it in {{$used}}. Their settings stay.</p></div>
+<form method="post" action="{{$path}}/enabled"><button class="quiet" name="enabled" value="false">Turn off</button></form></div>
+{{- else}}
+<div class="row"><div class="grow"><h2>Turn on</h2><p class="help">The assistant uses it again in {{$used}}.</p></div>
+<form method="post" action="{{$path}}/enabled"><button name="enabled" value="true">Turn on</button></form></div>
+{{- end}}
+<div class="row"><div class="grow"><h2>Delete</h2><p class="help">{{if .Data.Used}}Take it out of its channels first.{{else}}Deletes the connection and its stored credential.{{end}}</p></div>
+{{- if not .Data.Used}}
+{{template "confirm" (list (printf "%s/delete" $path) "Delete" "The connection and its credential are gone for good. This cannot be undone.")}}
+{{- end}}</div>
+</section>
+{{- end}}{{end}}
+{{end}}

@@ -13,14 +13,23 @@ import (
 
 const unavailable = "These assigned tools are unavailable in this run: %s. If the request needs one of them, say that it is temporarily unavailable and answer what you can without it."
 
-func (b *Toolbox) Offer(ctx context.Context, team, channel, run string) (Offered, error) {
-	now, err := b.assigned(ctx, team, channel, run)
+type Without func(t Tool) bool
+
+func (w Without) from(tools []Tool) []Tool {
+	if w == nil {
+		return tools
+	}
+	return slices.DeleteFunc(slices.Clone(tools), w)
+}
+
+func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without Without) (Offered, error) {
+	now, err := b.assigned(ctx, team, channel, run, without)
 	if err != nil {
 		return Offered{}, err
 	}
-	offered := Offered{Tools: append(slices.Clone(b.Own), now.tools...)}
+	offered := Offered{Tools: append(slices.Clone(without.from(b.Own)), now.tools...)}
 	for _, one := range now.combining {
-		reads := b.reads(now, team, channel, run, one)
+		reads := b.reads(now, team, channel, run, without, one)
 		if len(reads.Tools) > 0 {
 			kind, _ := b.kind(one.Kind)
 			offered.Tools = append(offered.Tools, noted(one, kind.Combine(reads))...)
@@ -49,7 +58,7 @@ type missing struct {
 	why  error
 }
 
-func (b *Toolbox) assigned(ctx context.Context, team, channel, run string) (assigned, error) {
+func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, without Without) (assigned, error) {
 	usable, err := b.Settings.UsableIn(ctx, team, channel, run)
 	var now assigned
 	for _, one := range usable {
@@ -60,7 +69,7 @@ func (b *Toolbox) assigned(ctx context.Context, team, channel, run string) (assi
 		case kind.Combine != nil:
 			now.combining = append(now.combining, one)
 		default:
-			now.tools = append(now.tools, noted(one, its...)...)
+			now.tools = append(now.tools, noted(one, without.from(its)...)...)
 		}
 	}
 	return now, err

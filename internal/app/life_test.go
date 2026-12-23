@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -147,21 +147,42 @@ func TestOldDataIsDeletedEveryHour(t *testing.T) {
 func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 	spec.Covers(t, "OPS-6")
 	d := dbtest.New(t)
-	var working, connected atomic.Bool
-	state := health(d, &working, &connected, true)
+	state := &health{db: d, slack: true}
+	routes := state.routes(nil, nil)
 	ask := func(path string, status int, body string) {
 		t.Helper()
 		got := httptest.NewRecorder()
-		state.ServeHTTP(got, httptest.NewRequest("GET", path, nil))
+		routes.ServeHTTP(got, httptest.NewRequest("GET", path, nil))
 		if got.Code != status || strings.TrimSpace(got.Body.String()) != body {
 			t.Errorf("%s answers %d %s, want %d %s", path, got.Code, got.Body, status, body)
 		}
 	}
 	ask("/readyz", 200, `{"database":true,"slack":false,"working":false}`)
-	working.Store(true)
-	connected.Store(true)
+	state.working.Store(true)
+	state.connected.Store(true)
 	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
 	d.Close()
 	ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
 	ask("/livez", 200, "")
+}
+
+func TestACrashOfAPageIsAnError(t *testing.T) {
+	spec.Covers(t, "OPS-10")
+	var out strings.Builder
+	pages := guarded(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken" {
+			panic("a bug")
+		}
+		io.WriteString(w, "fine")
+	}), NewLog(&out))
+	for path, want := range map[string]string{"/": "200 fine", "/broken": "500 Something went wrong here. Try again; if it stays, look into the log of the server.\n"} {
+		got := httptest.NewRecorder()
+		pages.ServeHTTP(got, httptest.NewRequest("POST", path, nil))
+		if text := fmt.Sprint(got.Code, " ", got.Body); text != want {
+			t.Errorf("%s: %q", path, text)
+		}
+	}
+	if !strings.Contains(out.String(), `"error":"a bug"`) || !strings.Contains(out.String(), "TestACrashOfAPageIsAnError") {
+		t.Errorf("logged %s", &out)
+	}
 }

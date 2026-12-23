@@ -209,3 +209,33 @@ The image has what most repositories expect: Git, Docker with Compose and Buildx
 with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything
 else runs from its own image with `docker run`. There is no SSH client, because port 22
 is closed and a clone over SSH should fail at once.
+
+## D30: `golang.org/x/crypto` for scrypt
+
+The passwords of the TypeScript version are scrypt hashes, and people keep them
+when their accounts move. Go's standard library has PBKDF2 but no scrypt. A
+second hash next to it would mean two ways to check a password for good.
+
+## D31: Settings pages without a script
+
+The pages are forms that the server renders with `html/template`. There is no
+build step, no framework and no copy of the state in the browser. The policy can
+forbid scripts altogether, which makes text from Slack or a service harmless even
+where escaping would fail. Lost: a page does not notice a colleague's change until
+it is saved or opened again.
+
+`ADMIN_PUBLIC_URL`, `ADMIN_OIDC_*`, `ADMIN_PASSWORD_LOGIN`, `SLACK_CLIENT_ID` and
+`SLACK_CLIENT_SECRET` keep their names, so an operator copies them. The pages are
+on when the address is known, single sign-on when its provider is (D6).
+`ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
+one place must be able to close the other door.
+
+## D40: Webhooks need an address, not a switch
+
+`ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server
+answers under `/hooks/` and the model may offer webhooks, without it neither
+exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
+
+A delivery is stored as a run that waits, not in a queue of its own. So the
+limits count runs, a restart loses none, and a process that waits for its turn can
+take deliveries too: the one that works finds them in the database.

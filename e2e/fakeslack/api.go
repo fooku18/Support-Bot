@@ -1,7 +1,6 @@
 package fakeslack
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -195,7 +194,7 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 	}
 	switch method {
 	case "chat.postMessage":
-		if !member && c.Private {
+		if !member && (c.Private || slices.Contains(s.lacking, "chat:write.public")) {
 			return failure("not_in_channel")
 		}
 		return s.post(c, p)
@@ -349,39 +348,39 @@ func (s *Slack) shareLate() {
 }
 
 func (s *Slack) oauth(p url.Values, r *http.Request) reply {
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(ClientID+":"+ClientSecret))
-	if r.Header.Get("Authorization") != want {
+	id, secret, basic := r.BasicAuth()
+	if !basic {
+		id, secret = p.Get("client_id"), p.Get("client_secret")
+	}
+	if id != ClientID {
 		return failure("invalid_client_id")
+	}
+	if secret != ClientSecret {
+		return failure("bad_client_secret")
 	}
 	if p.Get("code") != OAuthCode {
 		return failure("invalid_code")
 	}
-	return reply{
+	out := reply{
 		"ok": true, "app_id": AppID, "authed_user": reply{"id": "U0E2EADMIN"}, "scope": "chat:write,app_mentions:read,channels:history,channels:read,files:read,files:write,groups:history,groups:read,reactions:write,users:read,users:read.email,search:read.public",
 		"token_type": "bot", "access_token": BotToken, "bot_user_id": BotUser,
 		"team": reply{"id": TeamID, "name": "E2E"}, "enterprise": nil, "is_enterprise_install": false,
 	}
+	maps.Copy(out, s.installed)
+	return out
 }
 
-func (s *Slack) search(p url.Values) reply {
-	query := strings.ToLower(p.Get("query"))
-	rows := []reply{}
-	for _, id := range slices.Sorted(maps.Keys(s.channels)) {
-		c := s.channels[id]
-		if c.Private {
-			continue
-		}
-		for _, m := range c.messages {
-			if !m.Deleted && strings.Contains(strings.ToLower(m.Text), query) {
-				rows = append(rows, reply{"author_user_id": m.User, "team_id": TeamID, "channel_id": c.ID, "channel_name": c.Name, "message_ts": m.TS, "content": m.Text, "permalink": Permalink(c.ID, m.TS, m.ThreadTS), "is_author_bot": m.BotID != ""})
-			}
-		}
-	}
-	return reply{"ok": true, "results": reply{"messages": rows}, "response_metadata": reply{"next_cursor": ""}}
+func (s *Slack) Installs(differences map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.installed = differences
 }
 
 func (s *Slack) replies(c *Channel, p url.Values) reply {
 	s.shareLate()
+	if !slices.Contains(c.Members, BotUser) {
+		return failure("not_in_channel")
+	}
 	root := s.find(c.ID, p.Get("ts"))
 	if root == nil {
 		return failure("thread_not_found")

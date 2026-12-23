@@ -26,10 +26,11 @@ func fingerprint(p proof, claims []claim) string {
 	}
 	slices.Sort(dirs)
 	for _, dir := range slices.Compact(dirs) {
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+		files, _ := os.ReadDir(dir)
 		for _, f := range files {
-			if src, err := os.Open(f); err == nil {
-				io.WriteString(h, filepath.ToSlash(f))
+			name := filepath.Join(dir, f.Name())
+			if src, err := os.Open(name); err == nil && !f.IsDir() {
+				io.WriteString(h, filepath.ToSlash(name))
 				io.Copy(h, src)
 				src.Close()
 			}

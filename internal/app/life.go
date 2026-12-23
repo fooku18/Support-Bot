@@ -12,6 +12,7 @@ import (
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/run"
+	"lumi/internal/trigger"
 )
 
 const (
@@ -35,6 +36,9 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 		case home != "" && home != here:
 			if open, err = run.Abandon(ctx, tx); err == nil {
 				events, err = bot.Abandon(ctx, tx)
+			}
+			if err == nil {
+				err = trigger.Abandon(ctx, tx, time.Now())
 			}
 		case !stopped:
 			err = run.CountCrash(ctx, tx)

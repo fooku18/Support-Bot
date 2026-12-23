@@ -63,7 +63,7 @@ should not show the start of a long description. Return data with `tool.JSON`,
 or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
 much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
 write certainly did not happen. A tool of a service belongs to the `Tools` of its
-integration, one of the bot itself to `Own` in `internal/app/tools.go`. Scripts of
+integration, one of the bot itself to `own` in `internal/app/tools.go`. Scripts of
 Code Mode can call every read of a connection that is not `Public`;
 `Request.Script` tells a tool about it.
 
@@ -91,10 +91,11 @@ servers of another kind, which `!help` and `!config` then count and name. What t
 settings pages change is not changed in Slack.
 
 **Add an integration.** A package under `internal/integrations` that returns one
-`tool.Integration`, listed under `Kinds` in `internal/app/tools.go`. Its `Kind`
+`tool.Integration`, listed in `integrations` in `internal/app/tools.go`. Its `Kind`
 describes the fields an administrator fills in, which is all that checking,
-storing and showing them needs, and `Ask` a question to try for `!help`. `Tools` gets a connection with its credential and
-returns its tools. `Probe` asks the service whether it accepts the credential and
+storing and showing them needs; `About` says in one line what a channel gets from
+it, and `Ask` is a question to try for `!help`. `Tools` gets a connection with its
+credential and returns its tools. `Probe` asks the service whether it accepts the credential and
 returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
 of the connection still works. Talk to the service with `rest.Client`: it keeps
 the credential in the API of the service, waits when it is asked to and explains
@@ -112,6 +113,21 @@ server that speaks MCP. What an operator has to prepare goes into
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
 `Choices` or `Channel`, and its check in `internal/settings`. A change goes through
 a function there that records it with `settings.Record` in the same transaction.
+
+**Add a page or a section.** One file in `internal/ui` and a template of the same
+name, like `trustedbots.go` and `trustedbots.html`. An `add…` function, called in
+`New`, names the addresses, each with who may use it: `u.on("POST /…", member, f)`.
+`u.addCard(page, template, load)` puts a section below an existing page (`defaults`,
+`channel-settings`, …) and `u.link` a page into a menu. `f` gets a `visit` with the
+session, the workspace of the address and the parsed form. It ends with `v.show`
+for a page, `v.done` after a change, or `v.again(err, page)`, which shows the page
+with the reason; there the template fills its fields with `.Typed`. A form that
+changes what a colleague may have changed too carries a fingerprint of what the
+person saw (`saveDefaults`). Use the parts in `parts.html`, `confirm` for whatever
+loses something, and no script or inline style: the browser refuses both. The same
+change for scripts is a route in `api.go`. Test with `signedIn(t, …)`, `open` and
+`submit` in `internal/ui/browser_test.go`; `TestWhatAMemberMayDo` lists every
+address that changes something.
 
 **Add a migration.** A new file in `internal/db/migrations` with the next number.
 It runs inside a transaction, before the new version starts.

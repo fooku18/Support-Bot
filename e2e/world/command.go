@@ -32,3 +32,12 @@ func (w *World) Run(input string, args ...string) Outcome {
 	}
 	return Outcome{Out: out.String(), Err: failure.String(), Code: cmd.ProcessState.ExitCode()}
 }
+
+func (w *World) Command(args ...string) string {
+	w.T.Helper()
+	got := w.Run("", args...)
+	if got.Code != 0 {
+		w.T.Fatalf("lumi %s ends with %d: %s", args[0], got.Code, got.Err)
+	}
+	return strings.TrimSpace(got.Out)
+}

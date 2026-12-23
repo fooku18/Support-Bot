@@ -3,6 +3,70 @@
 What an operator or administrator has to do outside the bot. What each capability
 does stands in its [spec](../specs/README.md).
 
+## Settings pages
+
+Set `ADMIN_PUBLIC_URL` to the public address of the server, such as
+`https://lumi.example.com`, without a path. Without it the pages, the API and
+[webhooks](#webhooks) are off, and the bot links to no settings in Slack. The server
+speaks HTTP on `LISTEN` (`:8080`), so put a proxy with a certificate in front of it.
+The proxy must set `X-Forwarded-Proto: https` itself and never pass on the one of the
+sender: requests without it are refused. Only the health checks work without HTTPS:
+
+| Address | Answers 200 | For |
+| --- | --- | --- |
+| `/livez` | always | restarting a process that hangs |
+| `/healthz` | while the process can use its database | the proxy |
+| `/readyz` | the same, and says whether this process works and is connected to Slack | people and monitors |
+
+Create the first administrator with `lumi admin <name>` where the server runs, with
+its environment. It prints a password once; sign in and change it under your name.
+The same command lets an administrator in again whose password is lost, unless
+passwords are turned off.
+
+**Single sign-on.** Register a confidential OpenID Connect client with your
+provider, with the redirect address `<ADMIN_PUBLIC_URL>/login/oidc/callback` and the
+scopes `openid email`. Then set all four:
+
+| Variable | Value |
+| --- | --- |
+| `ADMIN_OIDC_ISSUER` | the address of the provider, such as `https://accounts.example.com` |
+| `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET` | the client |
+| `ADMIN_OIDC_EMAIL_DOMAINS` | the domains that may sign in, separated by commas; a subdomain needs its own entry |
+
+- The provider must send `email` and `email_verified: true`. Microsoft Entra ID
+  sends no `email_verified` and does not work.
+- With Google (`https://accounts.google.com`) the account must also belong to a
+  Workspace with one of the domains, which keeps out personal accounts that use an
+  address of the company.
+- The server needs HTTPS to the provider. For Google that is `accounts.google.com`
+  and `oauth2.googleapis.com`.
+- Everybody of these domains becomes a member with the first sign-in. Make one of
+  them an administrator under **Accounts**, then `ADMIN_PASSWORD_LOGIN=false` turns
+  passwords off. To get in without single sign-on, set it to `true` again.
+
+**API.** `lumi token <name>` or **API tokens** creates a token; send it as
+`Authorization: Bearer <token>`. It can do whatever an administrator can and does not
+expire, so give each script its own and delete it when the script goes.
+
+## Slack app
+
+1. Put the host of `ADMIN_PUBLIC_URL` into `redirect_urls` of the
+   [manifest](../deploy/slack-app-settings.json), choose a name, and create the app
+   with **Create New App → From a manifest**. It asks for the scopes and events the
+   bot uses.
+2. Create an app-level token with the scope `connections:write` and set it as
+   `SLACK_APP_TOKEN`. One app belongs to one database: Slack gives each event to
+   only one of the connections of an app.
+3. Set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`, open **Workspaces** and choose
+   **Add to Slack**. The link works for ten minutes and once, so somebody else who
+   may install apps can use it. Send it to nobody else: it can add any workspace, and
+   everybody there can then use the bot at your cost.
+4. Invite the bot to a channel, which turns the channel on.
+
+Install the app again the same way after its scopes changed; that stores the new
+token. `chat:write.public` is optional: without it the bot posts in another channel
+only where it was invited.
+
 ## Sandboxes
 
 Work on code needs a place to run it ([spec](../specs/sandbox.md)). The server
@@ -248,6 +312,24 @@ To renew a credential, create the new one, enter it, wait for the check, then
 revoke the old one. A field that stays empty keeps its credential. Note the date
 on which a credential expires: the bot cannot see it coming.
 
+### Slack
+
+The connection has no credential of its own: it uses the token of the installed app.
+With it the bot follows links to messages, lists earlier threads of its channel,
+searches public channels and looks up people. The
+[manifest](../deploy/slack-app-settings.json) has everything it needs:
+
+| What | Scopes |
+| --- | --- |
+| Links and threads | `channels:history`, `groups:history`, `channels:read`, `groups:read` |
+| People | `users:read`, and `users:read.email` for addresses |
+| Search | `search:read.public` and the feature **Agents & AI Apps** |
+
+Install the app again through the settings after a change of its scopes. A link is
+read only when the bot is a member of that channel, so invite it where people link to.
+Slack allows a search only after somebody has mentioned the bot, and the bot forgets
+that at a restart: a new mention brings the search back.
+
 ### GitLab
 
 Enter the host and an access token with the scope `read_api`. The bot reads every
@@ -349,6 +431,33 @@ Optimizely are what the model chooses by.
 
 The server needs HTTPS to `api.optimizely.com`.
 
+## Webhooks
+
+A webhook lets another system wake the bot in a channel. It needs the same
+`ADMIN_PUBLIC_URL` and the same proxy as the [settings pages](#settings-pages).
+
+- The systems that send deliveries must reach `/hooks/` through the proxy, also when
+  the pages are open to your own network only.
+- The address of a webhook holds its secret. Keep the path out of the access log of
+  the proxy. Whoever has the address can wake the bot; a new webhook replaces one
+  that has leaked.
+- 202 means that the delivery is stored and will run. A sender should repeat it after
+  a 429 or 503, with the same `Idempotency-Key`, `Webhook-Id` or
+  `X-GitHub-Delivery`, so that it never runs twice.
+- When a run fails, the channel reads nothing. Look for `nothing is posted` in the log;
+  the line has the ID of the webhook.
+
+## Cross-posts
+
+Cross-posting is off until an administrator turns it on for a whole workspace. It
+then holds for every public channel in which the bot is on. When it is turned off, a
+card that is open already posts nothing.
+
+The Slack app may post in public channels that it has not joined only with the scope
+`chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
+it, invite the bot to the destination. A new scope counts after the app was installed
+again through the settings, which store the new token.
+
 ## Connections of the server
 
 The server connects directly to Slack, the models and the services of its
@@ -385,6 +494,9 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 | A Deployment `registry-proxy` with `REGISTRY_PROXY_*` | The same settings on `lumi egress`, without `REGISTRY_PROXY_TOKEN_SERVICE` and `REGISTRY_PROXY_PORT` |
 | `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
 | The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
+| `WEBHOOKS`, `FOLLOWUPS` | Gone. [Webhooks](#webhooks) are there once `ADMIN_PUBLIC_URL` is set, follow-ups always |
+| `ADMIN_UI_LOGIN_REQUIRED` | Gone. Everybody signs in; a colleague without single sign-on gets a password account |
+| `ADMIN_SESSION_KEY`, `ADMIN_STUDIO_URL`, `ADMIN_URL`, `ADMIN_ADAPTER_TOKEN`, `ADMIN_SECRET_TOKEN`, `ADMIN_CODING_SECRET_TOKEN`, `ADMIN_INTERNAL_TOKEN` | Gone; the settings are part of the server |
 | `EGRESS_MODE`, `EGRESS_CONNECT_PASSTHROUGH`, `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Gone; the limits are fixed |
 
 The pods and claims of old sandboxes are not taken over. Delete them once the old

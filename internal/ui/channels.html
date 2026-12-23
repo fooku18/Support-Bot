@@ -1,0 +1,28 @@
+{{define "body"}}
+{{- with .Data.List}}{{if .Problem}}
+<div class="notice bad" role="status">Slack did not list the channels ({{.Problem}}). {{if .Known}}This is the list of {{time .At}}.{{else}}Only channels with settings are shown, and the assistant may not be in all of them.{{end}}</div>
+{{- end}}{{end}}
+<div class="card rows">
+{{- range .Data.Rows}}
+<div class="row"><span class="avatar">{{if .Private}}{{icon "lock"}}{{else}}{{icon "channels"}}{{end}}</span>
+<div class="grow">{{if .Stored}}<a class="whole" href="/workspaces/{{.TeamID}}/channels/{{.ChannelID}}/settings"><strong>#{{.Shown}}</strong></a>{{else}}<strong>#{{.Shown}}</strong>{{end}}
+{{- if .Test}} <span class="tag">Test</span>{{end}}
+{{- if .Shared}} <span class="tag">Shared</span>{{end}}</div>
+<div class="tags">
+{{- if not .Enabled}}<span class="state idle">Off</span>
+{{- if not .Inside}} <span class="help">Invite the assistant first: /invite in the channel.</span>
+{{- else if or $.Admin (not .Shared)}} {{template "turn" .}}
+{{- else}} <span class="help">An administrator has to turn it on.</span>{{end}}
+{{- else if not .Inside}}<span class="state bad">Not in the channel</span> <span class="help">Invite it again with /invite.</span>
+{{- else if .Waits}}<span class="state warn">Waits for an administrator</span>
+{{- else}}{{range .Differences}}<span class="tag">{{.}}</span>{{else}}<span class="help">Uses the defaults</span>{{end}}
+{{- end}}</div></div>
+{{- else}}
+<p class="empty">The assistant is in no channel yet. Invite it to one with /invite.</p>
+{{- end}}
+</div>
+<div class="aside"><p class="help">Inviting the assistant with /invite turns a channel on, except one shared beyond the workspace. Just invited?</p>
+<form method="post" action="/workspaces/{{.Workspace.TeamID}}/channels/refresh"><button class="quiet">Refresh the list</button></form></div>
+{{end}}
+
+{{define "turn"}}<form method="post" action="/workspaces/{{.TeamID}}/channels/{{.ChannelID}}"><button name="enabled" value="true">Turn on</button></form>{{end}}

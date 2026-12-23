@@ -1,0 +1,28 @@
+{{define "actions"}}{{if not .Data.Workspaces}}{{template "add-to-slack" .}}{{end}}{{end}}
+
+{{define "body"}}
+<section class="card rows">
+<h2>Needs attention</h2>
+{{- range .Data.Attention}}
+<div class="row"><span class="avatar bad">{{icon "alert"}}</span>
+<div class="grow"><a class="whole" href="{{.Path}}"><strong>{{.Title}}</strong></a><p class="help">{{.Detail}}</p></div></div>
+{{- else}}
+<p class="empty">Nothing needs attention.</p>
+{{- end}}
+</section>
+<section class="card rows">
+<h2>Workspaces</h2>
+{{- range .Data.Workspaces}}
+<div class="row"><span class="avatar" aria-hidden="true">{{initials .Shown}}</span>
+<div class="grow"><a class="whole" href="/workspaces/{{.TeamID}}/channels"><strong>{{.Shown}}</strong></a>
+<p class="help">Answers in {{.Answers}} of {{count .Channels "channel"}}</p></div></div>
+{{- else}}
+<p class="empty">No workspace yet. An administrator installs the app with Add to Slack.</p>
+{{- end}}
+</section>
+<section class="card rows">
+<h2>Recent changes</h2>
+{{template "changes" .Data.Changes}}
+<p class="help"><a href="/audit">Audit log</a></p>
+</section>
+{{end}}

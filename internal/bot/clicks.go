@@ -126,7 +126,7 @@ func (b *Bot) handleClick(ctx context.Context, id string, payload []byte) error 
 	_, err := b.Guard.DuringRun(ctx, c.Subject)
 	if access.IsDenied(err) || do == nil {
 		b.Log.Info("click refused", "event", id, "action", c.Action, "reason", err)
-		return b.settle(ctx, id, c.Subject, func(context.Context, pgx.Tx) (Then, error) { return says(noticeRefused) })
+		return b.settle(ctx, id, c.Subject, func(context.Context, pgx.Tx) (Then, error) { return says(cmp.Or(refusal(err), noticeRefused)) })
 	}
 	if err != nil {
 		return err
@@ -146,7 +146,7 @@ func (b *Bot) choose(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 	if t.Asked().UserID != c.User {
 		return says(noticeAnswer)
 	}
-	taken, err := t.Answer(ctx, t.Asked(), c.Block, tool.Answer{By: c.User, Text: choice})
+	taken, err := t.Answer(ctx, t.Asked(), c.Block, tool.Answer{By: c.User, Text: choice, Pressed: true})
 	if err != nil || !taken {
 		return Then{Tell: noticeOld}, err
 	}

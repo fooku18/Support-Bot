@@ -38,10 +38,14 @@ type Workspace struct {
 const (
 	defaultColumns    = "instructions, model, planning_model, coding_model, effort"
 	selectWorkspaces  = "select team_id, name, bot_user_id, bot_id, scopes, installed_by, installed_at, cross_post, " + defaultColumns + " from workspaces"
-	longestText       = 4000
+	LongestText       = 4000
 	mostTrustedBots   = 100
 	setDefaultsClause = "instructions = $1, model = $2, planning_model = $3, coding_model = $4, effort = $5"
 )
+
+func (w Workspace) Allows(scope string) bool {
+	return w.Scopes == "" || slices.Contains(strings.Split(w.Scopes, ","), scope)
+}
 
 func (d Defaults) values() []any {
 	return []any{d.Instructions, d.Model, d.PlanningModel, d.CodingModel, d.Effort}
@@ -130,8 +134,8 @@ var (
 
 func (s *Store) check(was Defaults, now *Defaults) error {
 	now.Instructions = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(now.Instructions))
-	if n := utf8.RuneCountInString(now.Instructions); n > longestText {
-		return invalid("The instructions have %d characters; at most %d are possible.", n, longestText)
+	if n := utf8.RuneCountInString(now.Instructions); n > LongestText {
+		return invalid("The instructions have %d characters; at most %d are possible.", n, LongestText)
 	}
 	if control.MatchString(now.Instructions) {
 		return invalid("The instructions contain a control character.")
@@ -186,6 +190,10 @@ func (s *Store) Trusts(ctx context.Context, team, channel, bot string) (bool, er
 }
 
 func (s *Store) SaveTrustedBots(ctx context.Context, actor, team string, bots []TrustedBot) (bool, error) {
+	return s.EditTrustedBots(ctx, actor, team, func([]TrustedBot) []TrustedBot { return bots })
+}
+
+func (s *Store) EditTrustedBots(ctx context.Context, actor, team string, edit func([]TrustedBot) []TrustedBot) (bool, error) {
 	return s.change(ctx, func(tx pgx.Tx) error {
 		var self string
 		if err := tx.QueryRow(ctx, "select bot_id from workspaces where team_id = $1 for update", team).Scan(&self); errors.Is(err, db.ErrNotFound) {
@@ -193,11 +201,11 @@ func (s *Store) SaveTrustedBots(ctx context.Context, actor, team string, bots []
 		} else if err != nil {
 			return err
 		}
-		now, err := cleanBots(bots, self)
+		was, err := trustedBots(ctx, tx, team)
 		if err != nil {
 			return err
 		}
-		was, err := trustedBots(ctx, tx, team)
+		now, err := cleanBots(edit(slices.Clone(was)), self)
 		if err != nil {
 			return err
 		}

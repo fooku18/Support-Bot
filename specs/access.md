@@ -9,8 +9,10 @@ which workspaces and channels it serves; Slack decides who is a member.
 - **ACC-3** Access is checked again before every Slack post.
 - **ACC-4** A deleted request is withdrawn: its run stops, and nothing more is called or posted for it. An edit changes nothing.
 - **ACC-5** A post never relies on a check older than 5 seconds, also when Slack asks to wait before it takes the post, and a check counts only for the person and message it was made for.
-- **ACC-6** The bot posts only in channels it is a member of, also when it posts for nobody, such as its greeting.
+- **ACC-6** The bot posts only in channels it is a member of, also when it posts for nobody, such as its greeting. Only a [cross-post](cross-post.md) may go to a public channel without the bot.
 - **ACC-10** After the first message of a thread was deleted, nothing more is called or posted in that thread.
+- **ACC-11** A channel that is shared beyond the workspace is served only after an administrator turned it on or confirmed it while it was shared. One that is shared later stops being served with the next check, and whoever mentions the bot, presses a button or sends a form there reads privately that an administrator has to turn it on.
+- **ACC-12** The confirmation holds until the channel is no longer shared. Shared again, it has to be confirmed again.
 
 ## Failures
 - **ACC-7** When Slack cannot say whether somebody is a member, the bot treats it as unknown: nothing is called or posted, and the check is tried again.

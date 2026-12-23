@@ -19,6 +19,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/effect"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/redact"
@@ -26,6 +27,7 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/secretbox"
 	"lumi/internal/settings"
+	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
 )
@@ -155,13 +157,17 @@ func askEngine(ctx context.Context, a asked, t *trace, d *db.DB, store *settings
 		return out, nil
 	})
 	effects := effect.New(d)
+	kinds := integrations(slacktool.Slack{Guard: guard, Settings: store, People: slackapi.NewPeople(time.Now), Actions: slacktool.NewActions(time.Now), Log: log, Now: time.Now})
+	box := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(progress.New(ctx, d, guard, log)), Log: log}
 	return run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose: func(_ context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			return []llm.Block{{Kind: llm.Text, Text: request.Opening(channel.Name, r.UserID, time.Now(), "") + r.Request}}, nil
 		},
-		Offer:    offer(toolbox(store, guard, progress.New(ctx, d, guard, log), log)),
+		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == slacktool.Search || t.Name == slacktool.Threads })
+		},
 		Observer: t,
 		Trace:    t.step,
 	})
