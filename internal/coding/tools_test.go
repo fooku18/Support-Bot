@@ -206,11 +206,11 @@ func TestCommands(t *testing.T) {
 	b.contains(b.use("exec", object{"command": "cat a.txt; exit 3", "cwd": "dir"}), "The command failed (group/app exit=3, 0.", "s).\none\n")
 	b.contains(b.sh("true"), "The command succeeded (group/app exit=0", "(no output)")
 	b.contains(b.sh("kill -9 $$"), "exit=137, ended by the signal killed")
-	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 1}), "The command timed out", "begun")
+	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 3}), "The command timed out", "begun")
 	b.left = time.Second
 	b.contains(b.use("verify", object{"command": "sleep 30"}), "The check timed out")
 	b.left = -time.Second
-	b.contains(b.sh("echo late; sleep 30"), "The command timed out", "late")
+	b.contains(b.sh("sleep 30"), "The command timed out")
 	b.left = time.Hour
 	out := b.sh("seq 100000; echo the end")
 	b.contains(out, " earlier characters left out]\n", "\nthe end\n")

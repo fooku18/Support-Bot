@@ -16,7 +16,7 @@ import (
 	"lumi/internal/db"
 )
 
-const local = "postgres://postgres:postgres@127.0.0.1:54329/postgres?sslmode=disable"
+const local = "postgres://postgres:postgres@127.0.0.1:54330/postgres?sslmode=disable"
 
 var (
 	once     sync.Once

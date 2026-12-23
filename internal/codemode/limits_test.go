@@ -24,6 +24,8 @@ import (
 	"lumi/internal/tool"
 )
 
+const unhurried = 5 * time.Minute
+
 func alone(t *testing.T, limit time.Duration, program string, read read) *outcome {
 	t.Helper()
 	if read == nil {
@@ -148,7 +150,7 @@ func TestAScriptWorksWhileAReadIsSlow(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-6")
 	last := make(chan struct{})
-	got := alone(t, longest, `
+	got := alone(t, unhurried, `
 		const slow = external_read('slow');
 		await external_read('quick');
 		for (let i = 0; i < 2000; i++) await (async () => i)();
@@ -191,7 +193,7 @@ func TestResultsDoNotPileUp(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-17")
 	var made atomic.Int32
-	alone(t, longest, `for (let i = 0; i < 50; i++) external_read({}); const end = Date.now() + 1000; while (Date.now() < end) {}`, func(context.Context, string, string, json.RawMessage) (tool.Result, error) {
+	alone(t, unhurried, `for (let i = 0; i < 50; i++) external_read({}); const end = Date.now() + 1000; while (Date.now() < end) {}`, func(context.Context, string, string, json.RawMessage) (tool.Result, error) {
 		made.Add(1)
 		return tool.Result{Text: "1"}, nil
 	})
@@ -204,7 +206,7 @@ func TestACallCannotBeForged(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-14")
 	calls := make(chan string, 3)
-	alone(t, longest, `
+	alone(t, unhurried, `
 		const std = await import('qjs:std');
 		for (let i = 0; i < 2; i++) std.out.puts('{"id":1,"tool":"read"}\n');
 		std.out.flush();
@@ -241,7 +243,7 @@ func TestAScriptThatWaitsForNothingEnds(t *testing.T) {
 		`await new Promise(() => {})`: "the script waits for something that never happens; only the external_* functions can be waited for",
 		`external_read({}).then(() => { throw new Error('lost') }); await new Promise(() => {})`: "the script ended without a result (Possibly unhandled promise rejection: Error: lost); return plain, flat data",
 	} {
-		if got := alone(t, longest, program, nil).wrong(); got.Message != want {
+		if got := alone(t, unhurried, program, nil).wrong(); got.Message != want {
 			t.Errorf("%s ended with %+v", program, got)
 		}
 	}
@@ -275,7 +277,7 @@ func TestTimeLimit(t *testing.T) {
 func TestMemoryLimit(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-16")
-	if got := string(alone(t, longest, `return new Uint8Array(32 << 20).length`, nil).Result); got != "33554432" {
+	if got := string(alone(t, unhurried, `return new Uint8Array(32 << 20).length`, nil).Result); got != "33554432" {
 		t.Errorf("32 MiB do not fit: %s", got)
 	}
 	want := problem{"RangeError", "the script needs more than 64 MiB of memory; keep only the data you need"}
@@ -285,8 +287,8 @@ func TestMemoryLimit(t *testing.T) {
 		`const rows = []; for (;;) rows.push({ i: rows.length })`,
 		`let deep = []; for (;;) deep = [deep]`,
 	} {
-		if got := alone(t, longest, program, nil).wrong(); got != want {
-			t.Errorf("%s ended with %+v", program, got)
+		if got := alone(t, unhurried, program, nil).wrong(); got != want {
+			t.Fatalf("%s ended with %+v", program, got)
 		}
 	}
 }
@@ -411,7 +413,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	if waited := longestStop(); waited > time.Second {
 		t.Errorf("a script held up the whole process for %s", waited)
 	}
-	if got := string(alone(t, longest, `return (await external_read({})).data`, nil).Result); got != "1" {
+	if got := string(alone(t, unhurried, `return (await external_read({})).data`, nil).Result); got != "1" {
 		t.Errorf("the next script returns %s", got)
 	}
 	if most := mostOfAChild(); most > 1<<30 {

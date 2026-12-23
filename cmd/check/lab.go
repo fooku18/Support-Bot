@@ -16,7 +16,7 @@ import (
 
 const (
 	labNetwork  = "lumi-check"
-	labPostgres = "lumi-check-postgres"
+	labPostgres = "lumi-check-database"
 	labSandbox  = "lumi-check-sandbox"
 	labLabel    = "lumi.check"
 	postgres    = "postgres:17-bookworm"
@@ -150,9 +150,9 @@ func startPostgres() error {
 	}
 	if state, _ := command("docker", "inspect", "-f", "{{.State.Running}}", labPostgres); strings.TrimSpace(state) != "true" {
 		command("docker", "rm", "-f", labPostgres)
-		if out, err := command("docker", "run", "-d", "--name", labPostgres, "--network", labNetwork, "-p", "127.0.0.1:54329:5432",
-			"--tmpfs", "/var/lib/postgresql/data:size=2g", "-e", "POSTGRES_PASSWORD=postgres", postgres,
-			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=1000"); err != nil && !strings.Contains(out, "already in use") {
+		if out, err := command("docker", "run", "-d", "--name", labPostgres, "--network", labNetwork, "-p", "127.0.0.1:54330:5432",
+			"--tmpfs", "/var/lib/postgresql/data:size=6g", "-e", "POSTGRES_PASSWORD=postgres", postgres,
+			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=1000", "-c", "max_wal_size=256MB"); err != nil && !strings.Contains(out, "already in use") {
 			return errors.New(out)
 		}
 	}
