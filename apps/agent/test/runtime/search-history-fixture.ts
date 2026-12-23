@@ -143,10 +143,13 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
     /** What the private read returns. */
     read: 'PRIVATE_FACT_452',
     humanUrls: new Set<string>(),
+    /** What the person writes during the run's first page read; the next step delivers it. */
+    whileReading: '',
     /** What happened, in order: the committed latch, private reads and page reads. */
     events: [] as string[],
   };
   const storage = new InMemoryStore();
+  const corrections: string[] = [];
   const start = () => {
     const model: ModelBinding = {
       selection: {
@@ -194,6 +197,8 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
           description: 'Synthetic public page read',
           inputSchema: z.object({ url: z.string() }),
           execute: async ({ url }) => {
+            if (settings.whileReading) corrections.push(settings.whileReading);
+            settings.whileReading = '';
             await policy.checkFetch(new URL(url));
             settings.events.push(`fetch ${url}`);
             return 'PUBLIC_PAGE_452';
@@ -201,6 +206,7 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
         }),
       },
       beforeDispatch: async () => {},
+      corrections: async () => corrections.splice(0),
       ...(settings.search ? { webSearch: { authorize: async () => {} } } : {}),
       webAccess: () => policy,
       webLinksFromUserMessages: true,
