@@ -1,0 +1,175 @@
+{{define "body"}}
+{{- if .Data.Budgets}}
+<section class="card rows" id="budgets">
+<h2>This month's budgets</h2>
+{{- range .Data.Budgets}}
+<div class="row"><div class="grow"><a class="whole" href="{{.Path}}"><strong>{{.Place}}</strong></a>{{if .UsedUp}} <span class="state bad">Used up</span>{{end}}
+<p class="help">{{.Says}}{{with .Priced}} · {{.}}{{end}}</p></div>
+<div class="used"><span>{{.Share}}</span>{{template "bar" .Bar}}</div></div>
+{{- end}}
+<p class="help">Every channel and day of the month in UTC, whatever is chosen below.</p>
+</section>
+{{- end}}
+<form class="filter" method="get" action="/analytics">
+<nav class="presets" aria-label="Range">{{range .Data.Presets}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>
+<label class="field">From <input type="date" name="from" value="{{day .Data.From}}"></label>
+<label class="field">To <input type="date" name="to" value="{{day .Data.To}}"></label>
+<label class="field wide">Channel <select name="channel">
+{{- range .Data.Channels}}
+<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select></label>
+<label class="choice"><input type="checkbox" name="tests" value="1"{{if .Data.Tests}} checked{{end}}> <span>Include test channels</span></label>
+{{- with .Data.Tab}}<input type="hidden" name="tab" value="{{.}}">{{end}}
+<button class="quiet">Show</button>
+</form>
+{{- if .Data.Tab}}{{template "models" .Data}}{{else}}{{template "overview" .}}{{end}}
+{{end}}
+
+{{define "overview"}}{{$ := .}}{{with .Data}}
+{{- with .Figures.Totals}}
+<dl class="tiles">
+<div><dt>Runs</dt><dd>{{grouped .Runs}}</dd><dd class="help">Each once, on the day of its first request</dd></div>
+<div><dt>Threads</dt><dd>{{grouped .Threads}}</dd><dd class="help">{{if .Threads}}{{count .InThreads "run"}} in them{{else}}No thread in this range{{end}}</dd></div>
+<div><dt>Requesters</dt><dd>{{grouped .Requesters}}</dd><dd class="help">People and bots</dd></div>
+<div><dt>Model requests</dt><dd>{{grouped .Requests}}</dd><dd class="help">{{if .Requests}}{{grouped .NotCompleted}} did not complete ({{share .NotCompleted .Requests}}){{else}}No request in this range{{end}}</dd></div>
+{{template "cost-tile" .Cost}}
+<div><dt>Output tokens</dt><dd>{{short .Written}}</dd><dd class="help">{{short .Read}} read</dd></div>
+</dl>
+{{- end}}
+<section class="card">
+<h2>Runs per day</h2>
+{{template "chart" .Chart}}
+</section>
+<section class="card">
+<h2>Channels</h2>
+{{- if .Figures.Channels}}
+<div class="table"><table>
+<thead><tr><th>Channel</th><th class="num">Runs</th><th class="num">Threads</th><th class="num">Requesters</th><th class="num">Days with a run</th><th>Last run</th><th class="num">Estimated cost</th><th class="num">Cost per run (median)</th></tr></thead>
+<tbody>
+{{- range .Figures.Channels}}
+<tr><td>{{if .ChannelID}}<a href="{{$.Data.Of .TeamID .ChannelID}}">{{$.Data.Place .TeamID .ChannelID}}</a>{{else}}No channel{{end}}{{if .Test}} <span class="tag">Test</span>{{end}}</td>
+<td class="num">{{grouped .Runs}}{{template "bar" (part .Runs $.Data.Busiest)}}</td><td class="num">{{grouped .Threads}}</td><td class="num">{{grouped .Requesters}}</td><td class="num">{{grouped .Days}}</td>
+<td>{{with .Last}}{{day .}}{{else}}—{{end}}</td><td class="num">{{template "cost" .Cost}}</td><td class="num">{{with .PerRun}}{{usd .}}{{else}}—{{end}}</td></tr>
+{{- end}}
+</tbody></table></div>
+{{- else}}
+<p class="empty">No model request in this range.</p>
+{{- end}}
+</section>
+<section class="card">
+<h2>Votes on answers</h2>
+<p class="help">The latest answers somebody voted on, of all channels and days.</p>
+{{- if .Votes}}
+<div class="table"><table>
+<thead><tr><th>Answer</th><th>Model</th><th class="num">Helpful</th><th class="num">Not helpful</th><th>Reasons</th><th>Last vote</th></tr></thead>
+<tbody>
+{{- range .Votes}}
+<tr><td>{{.Place}}{{with .Link}} <a class="sub" href="{{.}}" target="_blank" rel="noopener noreferrer">Open in Slack</a>{{end}}</td>
+<td>{{.Model}}{{with .Effort}}<span class="help">{{.}}</span>{{end}}</td><td class="num">{{grouped .Helpful}}</td><td class="num">{{grouped .NotHelpful}}</td><td>{{.Why}}</td><td>{{time .VotedAt}}</td></tr>
+{{- end}}
+</tbody></table></div>
+{{- else}}
+<p class="empty">No votes yet.</p>
+{{- end}}
+</section>
+<section class="card rows" id="written-feedback">
+<h2>Written feedback</h2>
+<p class="help">What people sent with !feedback, of all channels and days, newest first.</p>
+{{- range .Written}}
+<div class="row"><div class="grow"><p class="said">{{.Text}}</p>
+<p class="help">{{time .CreatedAt}} · {{.Place}} · {{.UserID}}{{with .Link}} · <a href="{{.}}" target="_blank" rel="noopener noreferrer">Open thread</a>{{end}}</p></div>
+{{- if $.Admin}}
+{{template "confirm" (list ($.Data.Deletes .ID) "Delete" "The text is gone for good. The audit log keeps who deleted it, not what it said.")}}
+{{- end}}</div>
+{{- else}}
+<p class="empty">No written feedback{{if .Newer}} on this page{{else}} yet{{end}}.</p>
+{{- end}}
+{{- if or .Newer .Older}}
+<p class="pager">{{with .Newer}}<a href="{{.}}">Newer</a>{{end}}{{with .Older}}<a href="{{.}}">Older</a>{{end}}</p>
+{{- end}}
+</section>
+{{end}}{{end}}
+
+{{define "models"}}
+<dl class="tiles">
+{{template "cost-tile" .Figures.Totals.Cost}}
+{{- with .Figures.PerRun}}
+<div><dt>Cost per run</dt><dd>{{with .Median}}{{usd .}}{{else}}—{{end}}</dd>
+<dd class="help">{{if .Runs}}Median of {{count .Runs "run"}}{{with .P90}} · 90% under {{usd .}}{{end}}{{with .Most}} · highest {{usd .}}{{end}}{{else}}No run whose requests all have a price{{end}}
+{{- if .LeftBy}} · {{count .LeftBy "run"}} left out, without a price for every request{{end}}</dd></div>
+{{- end}}
+</dl>
+<section class="card">
+<h2>Estimated cost per day by model</h2>
+{{template "chart" .Chart}}
+</section>
+<section class="card">
+<h2>Models</h2>
+{{- if .Figures.Models}}
+<div class="table"><table>
+<thead><tr><th>Model</th><th class="num">Requests</th><th class="num">Runs</th><th class="num">Estimated cost</th><th class="num">Tokens read</th><th class="num">Output tokens</th><th class="num">Time per request (median)</th><th class="num">Not completed</th></tr></thead>
+<tbody>
+{{- range .Figures.Models}}
+<tr><td>{{.Model}}<span class="help">{{.Route}}</span></td><td class="num">{{grouped .Requests}}</td><td class="num">{{grouped .Runs}}</td><td class="num">{{template "cost" .Cost}}</td>
+<td class="num">{{short .Read}}</td><td class="num">{{short .Written}}</td><td class="num">{{duration .MedianMS}}{{with .P90MS}}<span class="help">90% under {{duration .}}</span>{{end}}</td><td class="num">{{share .NotCompleted .Requests}}</td></tr>
+{{- end}}
+</tbody></table></div>
+{{- else}}
+<p class="empty">No model request in this range.</p>
+{{- end}}
+</section>
+{{- if .Figures.Purposes}}
+<section class="card">
+<h2>What the requests were for</h2>
+<div class="table"><table>
+<thead><tr><th>Purpose</th><th class="num">Requests</th><th class="num">Estimated cost</th></tr></thead>
+<tbody>
+{{- range .Figures.Purposes}}
+<tr><td>{{purpose .Purpose}}</td><td class="num">{{grouped .Requests}}</td><td class="num">{{template "cost" .Cost}}</td></tr>
+{{- end}}
+</tbody></table></div>
+</section>
+{{- end}}
+<section class="card">
+<h2>Most expensive threads</h2>
+{{- if .Figures.Threads}}
+<div class="table"><table>
+<thead><tr><th>Thread</th><th>First request</th><th class="num">Runs</th><th class="num">Requests</th><th class="num">Estimated cost</th></tr></thead>
+<tbody>
+{{- range .Figures.Threads}}
+<tr><td>{{$.Place .TeamID .ChannelID}} <a class="sub" href="{{slack .ChannelID .ThreadTS}}" target="_blank" rel="noopener noreferrer">Open in Slack</a></td><td>{{time .First}}</td><td class="num">{{grouped .Runs}}</td><td class="num">{{grouped .Requests}}</td><td class="num">{{template "cost" .Cost}}</td></tr>
+{{- end}}
+</tbody></table></div>
+{{- else}}
+<p class="empty">No thread with a known cost in this range.</p>
+{{- end}}
+</section>
+<section class="card">
+<h2>Export</h2>
+<p class="help">The ledger of {{day .From}} to {{day .To}}, with every channel and the test channels.</p>
+<p class="files">{{range list "day" "channel" "purpose" "model" "route"}}<a class="button quiet" href="{{$.File .}}">{{icon "download"}}By {{.}}</a>{{end}}</p>
+<p class="help">{{if .Kept.Requests}}The ledger holds {{count .Kept.Requests "request"}} since {{day .Kept.First}}, the last one of {{time .Kept.Last}}.{{else}}The ledger is empty.{{end}} It keeps {{.KeptDays}} days.</p>
+</section>
+{{end}}
+
+{{define "cost"}}{{if .Measured}}{{with .USD}}{{usd .}}{{else}}Unknown{{end}}{{if lt .Priced .Measured}}<span class="help">{{priced .Priced .Measured}}</span>{{end}}{{else}}—{{end}}{{end}}
+
+{{define "chart"}}{{if .}}
+<div class="chart">
+<div class="scale" aria-hidden="true"><span>{{.Top}}</span><span>{{.Half}}</span><span>0</span></div>
+<div class="plot" role="img" aria-label="{{.Title}}, {{day .Range.From}} to {{day .Range.To}}">
+{{- range .Days}}<span title="{{.Says}}">{{if .Blocks}}<svg aria-hidden="true">{{range .Blocks}}<rect class="{{.Class}}" y="{{.Y}}" width="100%" height="{{.Height}}" rx="2"/>{{end}}</svg>{{end}}</span>{{end}}</div>
+<div class="days" aria-hidden="true">{{range .Days}}<span>{{.Label}}</span>{{end}}</div>
+</div>
+{{- if gt (len .Series) 1}}
+<p class="legend">{{range .Series}}<span><i class="{{.Class}}"></i>{{.Name}}</span>{{end}}</p>
+{{- end}}
+<details class="more"><summary>Show as a table</summary>
+<div class="table"><table><thead><tr><th>Day</th>{{range .Series}}<th class="num">{{.Name}}</th>{{end}}</tr></thead>
+<tbody>{{range .Days}}
+<tr><td>{{.Day}}</td>{{range .Values}}<td class="num">{{.}}</td>{{end}}</tr>{{end}}
+</tbody></table></div></details>
+{{- else}}
+<p class="help">A chart shows at most 92 days. Choose a shorter range to see it.</p>
+{{- end}}{{end}}

@@ -43,8 +43,8 @@ func SaveReport(ctx context.Context, tx pgx.Tx, r Report) error {
 	return err
 }
 
-func (s *Store) Reports(ctx context.Context, most int) ([]Report, error) {
-	return db.All[Report](ctx, s.db, "select id, team_id, channel_id, thread_ts, source_ts, user_id, text, created_at from feedback_reports order by id desc limit $1", most)
+func (s *Store) Reports(ctx context.Context, most, skip int) ([]Report, error) {
+	return db.All[Report](ctx, s.db, "select id, team_id, channel_id, thread_ts, source_ts, user_id, text, created_at from feedback_reports order by id desc limit $1 offset $2", most, skip)
 }
 
 func (s *Store) DeleteReport(ctx context.Context, actor string, id int64) error {

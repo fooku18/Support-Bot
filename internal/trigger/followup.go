@@ -274,7 +274,13 @@ func (s *Scheduler) followup(ctx context.Context, f followup) (waits bool, err e
 			waits = true
 			return nil
 		}
-		conversation, _, err = run.Accept(ctx, tx, run.Start{Subject: f.subject(), EventKey: fmt.Sprintf("followup:%s:%d", f.ID, f.Due.Unix()), Kind: run.FollowUp, Text: f.request()})
+		if affords, err := affordable(ctx, tx, f.subject().Team, f.subject().Channel); err != nil {
+			return err
+		} else if !affords {
+			log.Info("follow-up skipped; the monthly budget is used up")
+			return s.moveOn(ctx, tx, f)
+		}
+		conversation, _, err = run.Accept(ctx, tx, run.Start{Subject: f.subject(), EventKey: fmt.Sprintf("followup:%s:%d", f.ID, f.Due.Unix()), Kind: run.FollowUp, Text: f.request(), InBudget: true})
 		if err != nil {
 			return err
 		}

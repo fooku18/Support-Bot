@@ -26,6 +26,7 @@ import (
 	"lumi/internal/oidc"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/usage"
 )
 
 const (
@@ -86,7 +87,7 @@ func open(t *testing.T, change ...func(*Config)) *site {
 	t.Cleanup(s.server.Close)
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(&s.log), nil))
 	c := Config{
-		Settings: s.Settings, Accounts: s.Accounts, Guard: s.Guard, Models: models, Slack: s.Transport, Passwords: true, PublicURL: s.server.URL, Log: log, Now: s.Clock.Now,
+		Settings: s.Settings, Accounts: s.Accounts, Guard: s.Guard, Models: models, Usage: &usage.Store{DB: s.DB, Log: log}, Slack: s.Transport, Passwords: true, PublicURL: s.server.URL, Log: log, Now: s.Clock.Now,
 		SlackApp: SlackApp{fakeslack.ClientID, fakeslack.ClientSecret},
 		SingleSignOn: &oidc.Provider{
 			Issuer: fakeoidc.Issuer, ClientID: fakeoidc.ClientID, ClientSecret: fakeoidc.ClientSecret, Domains: []string{"example.com"},

@@ -257,6 +257,13 @@ func (s *Store) RunNow(ctx context.Context, by Editor, team, channel, id string)
 		if tag.RowsAffected() == 0 {
 			return conflict("Turn the schedule and its channel on to run it.")
 		}
+		err = WithinBudget(ctx, tx, team, channel)
+		if used, over := errors.AsType[*UsedUp](err); over {
+			return conflict("%s", used.Error())
+		}
+		if err != nil {
+			return err
+		}
 		t.NextRun = &now
 		return Record(ctx, tx, by.Actor, t.Kind+".run", target(team, channel), map[string]any{"id": id, "name": t.Name})
 	})

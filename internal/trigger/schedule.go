@@ -48,12 +48,16 @@ func (s *Scheduler) schedule(ctx context.Context, id string, now time.Time) erro
 			return err
 		}
 		log := s.Log.With("schedule", d.ID, "due", *d.NextRun)
-		if late := now.Sub(*d.NextRun) > grace; late || !d.ChannelOn {
-			log.Info("schedule skipped", "late", late, "channel_on", d.ChannelOn)
+		affords, err := affordable(ctx, tx, d.TeamID, d.ChannelID)
+		if err != nil {
+			return err
+		}
+		if late := now.Sub(*d.NextRun) > grace; late || !d.ChannelOn || !affords {
+			log.Info("schedule skipped", "late", late, "channel_on", d.ChannelOn, "within_budget", affords)
 		} else {
 			conversation, _, err = run.Accept(ctx, tx, run.Start{
 				Subject:  access.Subject{Team: d.TeamID, Channel: d.ChannelID, User: d.Creator},
-				EventKey: fmt.Sprintf("schedule:%s:%d", d.ID, d.NextRun.Unix()), Kind: run.Schedule, Trigger: d.Trigger,
+				EventKey: fmt.Sprintf("schedule:%s:%d", d.ID, d.NextRun.Unix()), Kind: run.Schedule, Trigger: d.Trigger, InBudget: true,
 				Text: fmt.Sprintf("The schedule `%s` (%s) was due at %s; it is now %s. Do this run now.", d.Cron, d.Zone, utc(*d.NextRun), utc(now)),
 			})
 			if err != nil {

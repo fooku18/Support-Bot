@@ -43,7 +43,7 @@ show.
 - **UIX-26** The list shows connections that do not work first, with the reason, and how many channels use each.
 
 ## Overview and record
-- **UIX-27** The first page lists what keeps the bot from answering or using a tool: connections that are refused or lack their credential, channels that wait because they are shared, and channels the bot was removed from.
+- **UIX-27** The first page lists what keeps the bot from answering or using a tool: connections that are refused or lack their credential, channels that wait because they are shared, channels the bot was removed from, and [budgets](budgets.md) that are used up.
 - **UIX-28** The audit log shows the latest 200 changes with who made them, when and what changed. Sign-ins, sign-outs and refused sign-ins of existing accounts are in it too.
 
 ## API

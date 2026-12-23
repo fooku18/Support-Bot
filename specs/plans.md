@@ -43,7 +43,7 @@ the run.
 - **PLN-23** Everybody who may use the bot in the channel can press it. That person becomes the requester of a new run, which plans the change the answer describes and knows what was written in the thread since. The press confirms no plan.
 - **PLN-24** After a colleague's press, the plan begins with a line that names the person who can confirm it. The one who asked the question cannot.
 - **PLN-25** An answer starts one run, however often and by however many people the button is pressed. Later presses get a private note.
-- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, and when the channel cannot change code at the moment.
+- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, when the channel cannot change code at the moment, and when a [budget](budgets.md) is used up.
 - **PLN-27** There is no button in a thread that has a confirmed plan or a merge request, on an answer of a run that plans or codes, and on a long answer whose file is missing.
 
 ## Limits
