@@ -266,8 +266,8 @@
   "UIX-45": {
     "break": "an administrator names somebody who is not in the channel",
     "file": "internal/ui/members.go",
-    "old": "err = &settings.Invalid{Text: user + \" is not a member of this channel.\"}",
-    "new": "err = nil"
+    "old": "if err != nil || in {",
+    "new": "if err != nil || in || user != \"\" {"
   },
   "UIX-46": {
     "break": "the page after adding a webhook leaves the secret out of its address",

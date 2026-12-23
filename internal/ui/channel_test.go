@@ -223,7 +223,7 @@ func TestMarkingAndResettingAChannel(t *testing.T) {
 	}
 	lacks(t, "the page of a member", b.shown(alerts+"/settings"), "Reset")
 	p = chief.open(alerts + "/settings")
-	has(t, "the page", p.text(), "Turns the channel off and deletes its instructions, models, tools, schedules, webhooks, notes and everything else kept for it here. This cannot be undone.")
+	has(t, "the page", p.text(), "Turns the channel off and deletes its instructions, models, tools, skills, schedules, webhooks, notes and everything else kept for it here. This cannot be undone.")
 	if p = chief.submit(p, "Reset channel"); p.Path != base+"/channels" || s.channel().Enabled {
 		t.Errorf("after the reset the page is %s and the channel %+v", p.Path, s.channel())
 	}

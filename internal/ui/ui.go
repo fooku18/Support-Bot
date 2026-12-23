@@ -69,6 +69,7 @@ func New(c Config) *UI {
 	u.addTriggers()
 	u.addNotes()
 	u.addConnections()
+	u.addSkills()
 	u.addDefaults()
 	u.addTrustedBots()
 	u.addAudit()

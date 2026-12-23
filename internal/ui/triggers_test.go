@@ -16,16 +16,6 @@ import (
 	"lumi/internal/spec"
 )
 
-func (s *site) colleague() *browser {
-	s.T.Helper()
-	s.Slack.AddUser(fakeslack.User{ID: rig.Colleague, Name: "colleague", Email: "colleague@example.com"})
-	b := s.visitor()
-	if p := b.signInWithProvider(colleague()); p.Status != http.StatusOK {
-		s.T.Fatalf("the colleague is not signed in: %d", p.Status)
-	}
-	return b
-}
-
 func (s *site) failing(broken string) {
 	s.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == broken {

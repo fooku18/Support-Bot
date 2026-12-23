@@ -60,10 +60,10 @@ func (v *visit) mustHaveMember(channel, user string) error {
 	if s, ok := errors.AsType[*slacktransport.Error](err); ok {
 		return &refusal{http.StatusBadGateway, "Slack does not say whether " + user + " is in this channel (" + s.Code + "). Try again later."}
 	}
-	if err == nil && !in {
-		err = &settings.Invalid{Text: user + " is not a member of this channel."}
+	if err != nil || in {
+		return err
 	}
-	return err
+	return &settings.Invalid{Text: user + " is not a member of this channel."}
 }
 
 func (u *UI) people(ctx context.Context, team string, ids []string) func(id string) string {

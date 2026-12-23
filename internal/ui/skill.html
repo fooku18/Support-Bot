@@ -1,0 +1,45 @@
+{{define "body"}}{{with .Data}}
+{{- with .Locked}}
+<div class="notice warn"><p>{{.}}</p></div>
+{{- end}}
+<form class="card" method="post" action="{{.Path}}">
+<input type="hidden" name="revision" value="{{.Revision}}">
+<input type="hidden" name="was_instructions" value="{{.Stored}}">
+<fieldset{{if .Locked}} disabled{{end}}>
+<label class="field">Slug <input name="slug" value="{{.Slug}}" maxlength="64" placeholder="incident-triage" autocomplete="off" spellcheck="false" required>
+<span class="help">The name the assistant loads it by: at most 64 lowercase letters, digits and hyphens.</span></label>
+<label class="field">Description <input name="description" value="{{.Description}}" maxlength="256" placeholder="When should the assistant load this skill?" autocomplete="off" required>
+<span class="help">One line, at most 256 characters. The assistant reads it with every request and decides by it.</span></label>
+<label class="field">Instructions
+<textarea name="instructions" rows="14" maxlength="8000" required>
+{{.Instructions}}</textarea>
+<span class="help">Markdown, at most 8,000 characters. Everybody who can sign in reads them, and the audit log keeps every version: never put credentials or confidential data here. They give the assistant no tool it does not have.</span></label>
+{{- if .Channel}}
+<p>This skill belongs to {{.Channel}}. It counts only there, and the members of that channel can change it.</p>
+{{- else}}
+<label class="field">Counts in
+<select name="scope"><option value="selected">The channels that choose it</option><option value="all"{{if .Everywhere}} selected{{end}}>All channels of this workspace</option></select>
+<span class="help">Choosing all channels forgets which channels had chosen it.</span></label>
+{{- end}}
+<label class="choice"><input type="checkbox" name="enabled" value="true"{{if .Enabled}} checked{{end}}>
+<span><strong>On</strong><span class="help">Turned off, it counts nowhere.{{if not .Channel}} The channels that chose it keep their choice.{{end}}</span></span></label>
+</fieldset>
+{{- if not .Locked}}
+<button>{{if .ID}}Save changes{{else}}Create skill{{end}}</button>
+{{- end}}
+</form>
+{{- if .ID}}
+{{- if .Selectable}}
+<section class="card">
+<h2>Used by {{count (len .Used) "channel"}}</h2>
+<p>{{range $i, $c := .Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it on the tools page of a channel.{{end}}</p>
+</section>
+{{- end}}
+{{- if not .Locked}}
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Delete</h2><p class="help">Threads that loaded it stop following it with their next request.</p></div>
+{{template "confirm" (list (printf "%s/delete?revision=%d" .Path .Revision) "Delete skill" "No channel has this skill any more. Its text stays in the audit log only.")}}</div>
+</section>
+{{- end}}
+{{- end}}
+{{end}}{{end}}
