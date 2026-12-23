@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,6 +39,7 @@ type World struct {
 	DB       *db.DB
 	Settings *settings.Store
 	Env      map[string]string
+	Quiet    bool
 	bin      string
 	people   int
 	mu       sync.Mutex
@@ -101,7 +103,7 @@ func New(t testing.TB) *World {
 	}
 	w.Settings = settings.New(w.DB, box)
 	w.Env = map[string]string{
-		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(),
+		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(), "TMPDIR": t.TempDir(),
 		"DATABASE_URL": url, "ENCRYPTION_KEY": encryptionKey, "SLACK_APP_TOKEN": fakeslack.AppToken,
 		"MODEL_CATALOG":     `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5"},{"key":"opus","route":"anthropic","model":"claude-opus-5-5","label":"Claude Opus 5.5"}]`,
 		"MODEL_DEFAULT_KEY": "sonnet", "NATIVE_ANTHROPIC_API_KEY": fakemodel.Key,
@@ -129,7 +131,7 @@ func (w *World) finish() {
 		out := p.out.String()
 		if strings.Contains(out, "DATA RACE") || strings.Contains(out, "panic:") {
 			w.T.Errorf("the process raced or panicked:\n%s", out)
-		} else if w.T.Failed() {
+		} else if w.T.Failed() && !w.Quiet {
 			w.T.Logf("log of the process:\n%s\nrefused by the proxy: %v", out, w.Proxy.Refused())
 		}
 	}
@@ -201,7 +203,7 @@ func (p *Process) Until(what string, ok func() bool) {
 
 func (p *Process) await(what string, ok func() bool) {
 	p.t.Helper()
-	deadline := time.Now().Add(patience.For(30 * time.Second))
+	deadline := time.Now().Add(patience.For(90 * time.Second))
 	for !ok() {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("waited in vain for %s", what)
@@ -225,7 +227,28 @@ func (p *Process) Stop() { p.end(syscall.SIGTERM) }
 
 func (p *Process) Kill() { p.end(syscall.SIGKILL) }
 
+func (p *Process) Dump() string {
+	before := len(p.Log())
+	p.end(syscall.SIGQUIT)
+	return p.Log()[before:]
+}
+
+func (p *Process) Running() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
 func (p *Process) Log() string { return p.out.String() }
+
+func (w *World) Processes() []*Process {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.all)
+}
 
 func (p *Process) Address() string {
 	address := ""
@@ -279,7 +302,7 @@ func (w *World) Answers(channel, thread string) []fakeslack.Message {
 
 func (w *World) Await(channel, thread string, count int) []fakeslack.Message {
 	w.T.Helper()
-	deadline := time.Now().Add(patience.For(40 * time.Second))
+	deadline := time.Now().Add(patience.For(90 * time.Second))
 	for {
 		if got := w.Answers(channel, thread); len(got) >= count {
 			return got

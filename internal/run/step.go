@@ -187,7 +187,6 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 				}
 				if asked {
 					j.State = stateAsking
-					e.observer(j.Run).Ended(ctx, j.Run)
 					return nil
 				}
 				result = tool.Result{Text: occupied, Error: true}
@@ -239,7 +238,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 }
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
-	text := llm.JoinText(last.Blocks)
+	text := strings.ReplaceAll(llm.JoinText(last.Blocks), "\x00", "\uFFFD")
 	if j.silent(last) {
 		ended, err := e.store.endSilently(ctx, j.Run)
 		if err != nil {

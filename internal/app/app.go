@@ -114,6 +114,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	go func() {
 		if err := leader.Lost(ctx); err != nil {
 			stop(err)
+			endIfSilent(d, log)
 		}
 	}()
 
@@ -169,6 +170,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	keep("the check of connections", func(ctx context.Context) { tools.Watch(ctx, tool.CheckEvery) })
 	keep("schedules and follow-ups", timer.Run)
+	keep("the search for open work", func(ctx context.Context) {
+		lookAgain(ctx, log, board.Recover, counted(engine.Recover), counted(intake.Recover))
+	})
 	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
 	if work != nil {
 		keep("the care of sandboxes", work.Tend)

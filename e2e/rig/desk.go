@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"lumi/e2e/fakeslack"
 	"lumi/internal/access"
 	"lumi/internal/effect"
 	"lumi/internal/settings"
@@ -14,25 +15,34 @@ import (
 
 type Desk struct {
 	*Rig
-	Box        *tool.Toolbox
-	Connection settings.Connection
-	kind       tool.Integration
-	credential settings.Credential
-	dispatch   *tool.Dispatcher
-	subject    access.Subject
-	calls      int
+	Box          *tool.Toolbox
+	Connection   settings.Connection
+	dispatch     *tool.Dispatcher
+	subject      access.Subject
+	conversation string
+	run          string
+	calls        int
 }
 
 func (r *Rig) Use(kind tool.Integration, given map[string]any, credential settings.Credential) *Desk {
 	r.T.Helper()
-	c, err := Connect(r.T.Context(), r.Settings, kind.Kind, kind.Title, given, credential)
+	ctx := r.T.Context()
+	c, err := Connect(ctx, r.Settings, kind.Kind, kind.Title, given, credential)
 	r.Must(err)
-	return &Desk{
-		Rig: r, Connection: c, kind: kind, credential: credential,
+	if c.Kind == settings.Remote {
+		err = GiveServers(ctx, r.Settings, Channel, c.ID)
+	} else {
+		_, err = r.Settings.Assign(ctx, Actor, fakeslack.TeamID, Channel, map[string]string{c.Kind: c.ID})
+	}
+	r.Must(err)
+	d := &Desk{
+		Rig: r, Connection: c,
 		Box:      &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{kind}, Log: r.Log},
 		dispatch: &tool.Dispatcher{Guard: r.Guard, Effects: effect.New(r.DB), Log: r.Log, Latch: func(context.Context, string) error { return nil }},
 		subject:  r.Ask(Requester, "", "go"),
 	}
+	d.conversation, d.run = r.Begin(d.subject)
+	return d
 }
 
 func (d *Desk) By(s access.Subject) *Desk {
@@ -43,14 +53,9 @@ func (d *Desk) By(s access.Subject) *Desk {
 
 func (d *Desk) Tools() []tool.Tool {
 	d.T.Helper()
-	if d.kind.Together != nil {
-		shared, err := d.kind.Together(d.T.Context(), []tool.Opened{{Connection: d.Connection, Credential: d.credential}})
-		d.Must(err)
-		return shared.Tools
-	}
-	tools, err := d.kind.Tools(d.T.Context(), d.Connection, d.credential)
+	offered, err := d.Box.Offer(d.T.Context(), d.subject.Team, d.subject.Channel, d.run, nil)
 	d.Must(err)
-	return tools
+	return offered.Tools
 }
 
 func (d *Desk) Call(name, input string) tool.Result {
@@ -58,7 +63,7 @@ func (d *Desk) Call(name, input string) tool.Result {
 	d.calls++
 	tools := d.Tools()
 	result, err := d.dispatch.Call(d.T.Context(), tools, name, tool.Request{
-		Subject: d.subject, Run: "run", Conversation: "conversation", Call: strconv.Itoa(d.calls), Input: json.RawMessage(input), InReach: tool.Discover(tools, nil).InReach,
+		Subject: d.subject, Run: d.run, Conversation: d.conversation, Call: strconv.Itoa(d.calls), Input: json.RawMessage(input), InReach: tool.Discover(tools, nil).InReach,
 	})
 	d.Must(err)
 	return result

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ type socketHub struct {
 	sequence  int
 	responses []Response
 	inbox     chan *envelope
+	disorder  func(kind string) []time.Duration
 }
 
 type Response struct {
@@ -120,6 +122,11 @@ func (h *socketHub) enqueue(kind string, payload reply) *envelope {
 	e := &envelope{id: fmt.Sprintf("env-%06d", h.sequence), kind: kind, payload: payload}
 	h.envelopes = append(h.envelopes, e)
 	inbox := h.inbox
+	if inbox == nil && h.disorder != nil {
+		defer h.mu.Unlock()
+		h.scatter(e)
+		return e
+	}
 	h.mu.Unlock()
 	if inbox != nil {
 		h.deliver(e)
@@ -251,22 +258,7 @@ func (s *Slack) Unacknowledged() int {
 	return n
 }
 
-func (s *Slack) Redeliver() {
-	s.sockets.mu.Lock()
-	all := slices.Clone(s.sockets.envelopes)
-	for _, e := range all {
-		if e.kind == "events_api" {
-			e.acked = false
-			e.retries++
-		}
-	}
-	s.sockets.mu.Unlock()
-	for _, e := range all {
-		if e.kind == "events_api" {
-			s.sockets.deliver(e)
-		}
-	}
-}
+func (s *Slack) Redeliver() { s.Repeat(math.MaxInt) }
 
 func (s *Slack) RepeatMention(channel, ts string) {
 	s.mu.Lock()

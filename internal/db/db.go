@@ -25,6 +25,19 @@ type Querier interface {
 
 var ErrNotFound = pgx.ErrNoRows
 
+const (
+	badData     = "22"
+	brokenCheck = "23514"
+	beyondLimit = "54"
+)
+
+func Refuses(err error) bool {
+	e, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && (e.Code == brokenCheck || strings.HasPrefix(e.Code, badData) || strings.HasPrefix(e.Code, beyondLimit))
+}
+
+const answersWithin = 5 * time.Second
+
 func Taken(err error, index string) bool {
 	refused, ok := errors.AsType[*pgconn.PgError](err)
 	return ok && refused.Code == "23505" && refused.ConstraintName == index
@@ -66,6 +79,8 @@ func Open(ctx context.Context, url string) (*DB, error) {
 		return nil, err
 	}
 	config.MaxConns = 32
+	config.PingTimeout = answersWithin
+	config.ConnConfig.ConnectTimeout = answersWithin
 	config.ConnConfig.RuntimeParams["application_name"] = "lumi"
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	config.ConnConfig.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
@@ -80,6 +95,12 @@ func Open(ctx context.Context, url string) (*DB, error) {
 
 func (d *DB) Tx(ctx context.Context, f func(tx pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, d.Pool, f)
+}
+
+func (d *DB) Silent(ctx context.Context) bool {
+	limited, cancel := context.WithTimeout(ctx, answersWithin)
+	defer cancel()
+	return d.Ping(limited) != nil && limited.Err() != nil && ctx.Err() == nil
 }
 
 func One[T any](ctx context.Context, q Querier, sql string, args ...any) (T, error) {
