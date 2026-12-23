@@ -817,9 +817,16 @@ Cross-posting is off until an administrator turns it on for a whole workspace. I
 then holds for every public channel in which the bot is on. When it is turned off, a
 card that is open already posts nothing.
 
-When somebody names the destination only in words, the bot offers matching public
+One request can name up to 80 channels, which get the same message after one press on
+Post. When somebody names the destination only in words, the bot offers matching public
 channels. For that it needs the [Slack](#slack) connection in the channel of the thread
 and its scope for searches. Without them it asks for the channel, picked with `#`.
+
+A request can also describe the channels, such as "all channels that are not alert
+channels". The bot then chooses among the public channels it is a member of, by their
+names, topics and purposes, and needs neither the connection nor another scope. When it
+says that it could not read the complete list of its channels, look for
+`list_unavailable` in the log: `error` in that line names the cause.
 
 The Slack app may post in public channels that it has not joined only with the scope
 `chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
