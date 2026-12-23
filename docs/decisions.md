@@ -341,3 +341,7 @@ to the code first and stops at the first one that fails.
 The race detector leaves out the compiler of wazero and scrypt. Both compute and
 start no goroutine. With it the first script of a test took 6 seconds instead of one
 and a password half a second, on a machine that has other work.
+
+A test runs again only when what it is built from has changed, also one that starts
+containers. The gate does not notice a newer image behind the same tag;
+`go run ./cmd/check test <package> -run <name>` always runs the test.

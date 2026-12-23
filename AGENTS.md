@@ -60,7 +60,8 @@ depend on how long something takes:
   `testing/synctest`.
 - `patience.Work` measures processor time, for a test that something is not slow.
 
-A test that needs the Docker engine goes into a file tagged
+For a sandbox take `boxes.New`: it runs as a process on a small program, without
+Docker. A test that needs the Docker engine goes into a file tagged
 `//go:build linux && docker`; only those get its socket. Do not skip a test: the
 gate counts a skipped one as failed.
 
