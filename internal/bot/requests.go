@@ -55,6 +55,9 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 		}
 		return b.command(ctx, m)
 	}
+	if do := b.phrase(m); do != nil && m.mentioned {
+		return do, unsure
+	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		t, err := run.Lock(ctx, tx, m.Subject)
 		if err != nil {
@@ -64,7 +67,14 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 			if unsure != nil && m.endsOthers(t) {
 				return Then{}, unsure
 			}
+			halted, err := b.halt(ctx, tx, m, unsure == nil)
+			if err != nil {
+				return Then{}, err
+			}
 			if then, done, err := b.controlled(ctx, t, m); done || err != nil {
+				if halted && len(then.Interrupt) == 0 {
+					then.Tell = textStopped
+				}
 				return then, err
 			}
 			if holds, err := t.Held(ctx); err != nil {

@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/coding/plan"
 	"lumi/internal/db"
@@ -126,11 +130,25 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	}
 	out := tool.Offered{System: []string{prompt(now.Stage, r.MayChange())}}
 	for _, t := range s.tools {
-		if t.in(now) {
+		if t.in(now) && !(r.Narrow() && slices.Contains(beyondProject, t.Name)) {
 			out.Tools = append(out.Tools, t.Tool)
 		}
 	}
 	return out, nil
+}
+
+var beyondProject = []string{"clone_repository", "provide_git_dependency", "propose_plan", "route_to_coding", "offer_change", "close_merge_request", "reopen_merge_request"}
+
+func (s *Service) bound(ctx context.Context, run, project string) error {
+	var only string
+	err := s.DB.QueryRow(ctx, "select project from bound b join publications p using (project_id) join runs r on r.id = b.run_id and r.conversation_id = p.conversation_id where b.run_id = $1 and b.project_id <> $2", run, project).Scan(&only)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf(otherProject, only)
+	}
+	return err
 }
 
 type staged struct {

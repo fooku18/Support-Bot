@@ -18,6 +18,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
+	"lumi/internal/coding/follow"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
@@ -49,6 +50,8 @@ type flow struct {
 	script func(q asked) move
 	seen   []asked
 	halt   func()
+
+	follower *follow.Follower
 }
 
 func (f *flow) Send(_ context.Context, m llm.Model, r llm.Request) (llm.Reply, error) {
@@ -80,6 +83,10 @@ func newFlow(t *testing.T, script func(q asked) move) *flow {
 	b := newBench(t)
 	b.free = false
 	b.exec("delete from conversations")
+	return flowOn(b, script)
+}
+
+func flowOn(b *bench, script func(q asked) move) *flow {
 	f := &flow{bench: b, script: script}
 	b.project("group/app", map[string]string{"a.txt": "one\n", "price.go": "func Price() {}\n", "cart.go": "Price()\n"})
 	f.serve()
@@ -122,7 +129,7 @@ func (f *flow) serve() {
 		},
 		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
 	})
-	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Log: f.Log})
+	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Log: f.Log, Now: f.Clock.Now})
 	intake.OnClick(coding.CreateAction, func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
 		conversation, notice, err := svc.Create(ctx, tx, c.Subject, c.Value)
 		if err != nil || notice != "" {
@@ -130,6 +137,10 @@ func (f *flow) serve() {
 		}
 		return bot.Then{Wake: []string{conversation}}, nil
 	})
+	f.follower = follow.New(follow.Config{
+		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
+	})
+	intake.Follow(f.follower)
 	f.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})

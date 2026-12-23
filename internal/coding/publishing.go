@@ -21,7 +21,9 @@ const (
 	mostPictures = 4
 	keptInside   = "nothing was published: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation"
 	notInPlan    = "nothing was published: the confirmed plan changes nothing in %s. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
-	stillFails   = "nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
+	otherProject = "nothing was published: this run may publish only %s, whose merge request it was started for"
+	followed     = "The bot follows the pipeline from here: it repairs what a change can repair and shows the state in a message of its own in this thread. Do not wait for the pipeline."
+	stillFails   ="nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
 	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, each once"
 	openedHere   = "this thread has no merge request; only the merge requests publish opened in this thread can be closed or reopened, any other one is for a person to change on GitLab"
 )
@@ -88,6 +90,9 @@ func (s *Service) publishTools() []staged {
 func (s *Service) publish(ctx context.Context, r tool.Request, one *session, in publishInput) (string, error) {
 	c, err := one.checkout(in.Project)
 	if err != nil {
+		return "", err
+	}
+	if err := s.bound(ctx, r.Run, c.ProjectID); err != nil {
 		return "", err
 	}
 	row, err := s.inForce(ctx, r.Conversation)
@@ -283,9 +288,13 @@ func told(done publish.Published, target string, left []string, checks []publish
 			parts = append(parts, fmt.Sprintf(format, strings.Join(items, ", ")))
 		}
 	}
-	if done.Draft {
+	switch {
+	case done.Draft && done.Begun:
+		parts = append(parts, "It is a draft until its pipeline has passed; then the bot marks it as ready.")
+	case done.Draft:
 		parts = append(parts, "It is a draft, because a person made it one.")
 	}
+	parts = append(parts, followed)
 	add(done.Conflicts, "It conflicts with what is on "+target+" by now, in %s. A person has to resolve that; say so in your answer.")
 	add(left, "Not in the commit, because of their size or as a repository of their own: %s.")
 	add(done.Left, "Not attached: %s.")
@@ -320,6 +329,11 @@ func (s *Service) turn(ctx context.Context, r tool.Request, project string, t pu
 	var lines []string
 	for _, k := range chosen {
 		lines = append(lines, s.Publisher.Turn(ctx, caller(r), r.Permitted, k, t))
+		if t == publish.Reopen {
+			if _, err := s.DB.Exec(ctx, "update followed set ended = '' where conversation_id = $1 and project_id = $2", r.Conversation, k.ProjectID); err != nil {
+				return "", err
+			}
+		}
 	}
 	return strings.Join(lines, "\n"), ctx.Err()
 }

@@ -3,6 +3,7 @@ package gitlabtool
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -20,7 +21,30 @@ var Kind = settings.Kind{Name: "gitlab", Title: "GitLab", Ask: "Why did this pip
 		Lower: true,
 	},
 	{Name: "token", Label: "Access token", Secret: true},
+	{
+		Name:     "reviewers",
+		Label:    "Reviewers",
+		Must:     fmt.Sprintf("up to %d GitLab user names, such as reviewer.one, who are asked to review what the bot publishes", mostReviewers),
+		Like:     `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$`,
+		List:     true,
+		Optional: true,
+	},
+}, Check: func(given map[string]any, _ settings.Credential) error {
+	if names, _ := given["reviewers"].([]string); len(names) > mostReviewers {
+		return &settings.Invalid{Text: fmt.Sprintf("A GitLab connection takes at most %d reviewers.", mostReviewers)}
+	}
+	return nil
 }}
+
+const mostReviewers = 5
+
+func Reviewers(c settings.Connection) []string {
+	var at struct{ Reviewers []string }
+	if c.Read(&at) != nil {
+		return nil
+	}
+	return at.Reviewers
+}
 
 func Host(c settings.Connection) (string, error) {
 	var at struct{ Host string }

@@ -37,9 +37,10 @@ type GitLab struct {
 }
 
 type access struct {
-	host  string
-	token string
-	api   *gitlabapi.Client
+	host      string
+	token     string
+	api       *gitlabapi.Client
+	reviewers []string
 }
 
 func (g *GitLab) connection(ctx context.Context, by Caller) (*settings.Connection, error) {
@@ -81,7 +82,7 @@ func (g *GitLab) open(ctx context.Context, by Caller) (access, error) {
 	if err != nil {
 		return access{}, err
 	}
-	return access{host, credential["token"], gitlabapi.New(g.Web, host, credential["token"])}, nil
+	return access{host, credential["token"], gitlabapi.New(g.Web, host, credential["token"]), gitlabtool.Reviewers(*c)}, nil
 }
 
 func (a access) project(ctx context.Context, name string) (gitlabapi.Project, error) {

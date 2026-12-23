@@ -52,9 +52,16 @@ type Published struct {
 	Number    int64
 	URL       string
 	Draft     bool
+	Begun     bool
 	Conflicts []string
 	Left      []string
 }
+
+const (
+	draftPrefix = "Draft: "
+	DraftBegun  = "begun"
+	DraftEnding = "ending"
+)
 
 type row struct {
 	Base    string   `db:"base"`
@@ -62,6 +69,12 @@ type row struct {
 	Commit  string   `db:"commit"`
 	Number  int64    `db:"iid"`
 	Title   string   `db:"title"`
+	Adopted string   `db:"adopted"`
+	Draft   string   `db:"draft"`
+}
+
+func (r row) knows(commit string) bool {
+	return slices.Contains(r.Commits, commit) || commit == r.Adopted
 }
 
 type job struct {
@@ -101,7 +114,7 @@ func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 	}
 	p.Log.Info("published", "run", o.Run, "project", j.to.PathWithNamespace, "merge_request", j.mr.IID, "commit", j.mark.commit)
 	return Published{Project: j.to.PathWithNamespace, Branch: j.branch, Commit: j.mark.commit, Number: j.mr.IID, URL: j.mr.WebURL,
-		Draft: draftMark.MatchString(j.mr.Title), Conflicts: conflicts, Left: left}, nil
+		Draft: j.mr.IsDraft(), Begun: j.row.Draft != "", Conflicts: conflicts, Left: left}, nil
 }
 
 func nothing(err error) error { return fmt.Errorf("nothing was published: %w", err) }
@@ -147,7 +160,7 @@ func (j *job) ready(ctx context.Context) (own, into depot.Head, who depot.Person
 	switch {
 	case own.Commit == "" && j.row.Commit != "":
 		err = fmt.Errorf("the branch %s, which this thread published before, was deleted at GitLab. A person decides how to go on; a new thread opens a new merge request", j.branch)
-	case own.Commit != "" && !slices.Contains(j.row.Commits, own.Commit):
+	case own.Commit != "" && !j.row.knows(own.Commit):
 		err = j.foreign(own)
 	case into.Commit == "":
 		err = fmt.Errorf("the branch %s, into which the plan wants to merge, does not exist any more at GitLab. A person decides how to go on", j.Target)
@@ -159,7 +172,7 @@ func (j *job) known(ctx context.Context) error {
 	if err := j.DB.QueryRow(ctx, "select count(*) from runs r join runs own on own.conversation_id = r.conversation_id and r.created_at <= own.created_at where own.id = $1", j.Run).Scan(&j.mark.run); err != nil {
 		return err
 	}
-	found, err := db.One[row](ctx, j.DB, "select base, commits, commit, iid, title from publications where conversation_id = $1 and project_id = $2", j.Conversation, j.ProjectID)
+	found, err := db.One[row](ctx, j.DB, "select base, commits, commit, iid, title, adopted, draft from publications where conversation_id = $1 and project_id = $2", j.Conversation, j.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil
 	}
@@ -251,7 +264,7 @@ func (j *job) lookForPush(ctx context.Context, before string, cause error) error
 		case err != nil || own.Commit == before:
 		case own.Commit == j.mark.commit:
 			return j.arrived(ctx)
-		case own.Commit != "" && !slices.Contains(j.row.Commits, own.Commit):
+		case own.Commit != "" && !j.row.knows(own.Commit):
 			return j.ended(ctx, nothing(j.foreign(own)))
 		}
 		if ctx.Err() != nil {
@@ -266,7 +279,7 @@ func (j *job) begin(ctx context.Context) error {
 	j.row.Commits = append(j.row.Commits, j.mark.commit)
 	_, err := j.DB.Exec(ctx, `insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		on conflict (conversation_id, project_id) do update set project = excluded.project, plan_id = excluded.plan_id, target = excluded.target, run_id = excluded.run_id,
-		commits = excluded.commits, sending = true, updated_at = clock_timestamp()`,
+		commits = excluded.commits, sending = true, updated_at = clock_timestamp(), pushed_at = clock_timestamp()`,
 		j.Conversation, j.ProjectID, j.to.PathWithNamespace, j.Plan, j.Target, j.Run, j.branch, j.Work.Base, j.row.Commits)
 	return err
 }
@@ -281,7 +294,7 @@ func (j *job) ended(ctx context.Context, why error) error {
 }
 
 func (j *job) arrived(ctx context.Context) error {
-	return j.store(ctx, "commit = $3, project = $4, run_id = $5, plan_id = $6, target = $7, sending = true", j.mark.commit, j.to.PathWithNamespace, j.Run, j.Plan, j.Target)
+	return j.store(ctx, "commit = $3, project = $4, run_id = $5, plan_id = $6, target = $7, tree = $8, sending = true", j.mark.commit, j.to.PathWithNamespace, j.Run, j.Plan, j.Target, j.Work.Tree)
 }
 
 func (j *job) upload(ctx context.Context) (left []string, err error) {
@@ -390,11 +403,19 @@ func (j *job) change(section string) (c write.Change, needed bool) {
 	return c, needed
 }
 
+func (j *job) drafted(ctx context.Context, state string) error {
+	j.row.Draft = state
+	return j.store(ctx, "draft = $3", state)
+}
+
 func (j *job) create(ctx context.Context, section string) (made bool, err error) {
 	if err := j.admit(ctx); err != nil {
 		return false, j.ended(ctx, err)
 	}
-	got, err := j.writer().Create(context.WithoutCancel(ctx), j.to.ID, write.Request{Source: j.branch, Target: j.Target, Title: j.Title, Description: section})
+	if err := j.drafted(ctx, DraftBegun); err != nil {
+		return false, err
+	}
+	got, err := j.writer().Create(context.WithoutCancel(ctx), j.to.ID, write.Request{Source: j.branch, Target: j.Target, Title: draftPrefix + j.Title, Description: section})
 	if err == nil {
 		j.mr, j.row.Title = &mergeRequest{MergeRequest: got}, j.Title
 		return true, j.done(ctx)
@@ -402,6 +423,11 @@ func (j *job) create(ctx context.Context, section string) (made bool, err error)
 	no, refused := errors.AsType[*write.Refused](err)
 	if refused && !no.Conflict() {
 		return false, j.failed(ctx, "", err)
+	}
+	if refused {
+		if err := j.drafted(ctx, ""); err != nil {
+			return false, err
+		}
 	}
 	for range looks {
 		found, again := j.at.find(ctx, j.to, 0, j.branch)

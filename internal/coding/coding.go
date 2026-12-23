@@ -53,6 +53,8 @@ const (
 	longestBoot = 5 * time.Minute
 	reconnect   = time.Minute
 	sweepEvery  = 30 * time.Second
+
+	longestPipeline = 24 * time.Hour
 )
 
 type Service struct {

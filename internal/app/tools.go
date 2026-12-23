@@ -46,8 +46,11 @@ func kinds(box *tool.Toolbox) []settings.Kind {
 	return out
 }
 
-func offer(box *tool.Toolbox) run.Offer {
+func offer(box *tool.Toolbox, board *progress.Board) run.Offer {
 	return func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+		if r.Narrow() {
+			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
+		}
 		return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
 	}
 }

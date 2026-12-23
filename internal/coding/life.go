@@ -409,7 +409,9 @@ func (s *Service) saveDue(ctx context.Context) error {
 }
 
 func (s *Service) retireIdle(ctx context.Context) error {
-	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork, s.Now().Add(-idleAfter))
+	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork+`
+		and not exists (select 1 from followed f join publications p using (conversation_id, project_id) where f.conversation_id = s.conversation_id and f.running and p.pushed_at > $2)`,
+		s.Now().Add(-idleAfter), s.Now().Add(-longestPipeline))
 	for _, conversation := range idle {
 		if _, one := s.retire(ctx, conversation, forIdling, idleAfter); one != nil {
 			err = errors.Join(err, one)

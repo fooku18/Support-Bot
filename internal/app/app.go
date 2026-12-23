@@ -15,6 +15,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
+	"lumi/internal/coding/follow"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
@@ -102,7 +103,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, log).Compose,
-		Offer:      offer(tools),
+		Offer:      offer(tools, board),
 		Observer:   board,
 	}
 	var work *coding.Service
@@ -115,8 +116,13 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
+	var follower *follow.Follower
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
+		follower = follow.New(follow.Config{
+			DB: d, Guard: guard, GitLab: work.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Log: log, Now: time.Now, Sleep: pause,
+		})
+		intake.Follow(follower)
 	}
 	if err := board.Recover(ctx); err != nil {
 		return err
@@ -132,6 +138,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	go tools.Watch(ctx, tool.CheckEvery)
 	if work != nil {
 		go work.Tend(ctx)
+		go follower.Tend(ctx)
 		defer work.Wait()
 	}
 	working.Store(true)

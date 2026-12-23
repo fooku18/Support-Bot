@@ -56,13 +56,17 @@ func (rd reader) leavesOut(m slackapi.Message) bool {
 	return m.BotID == "" && Command(m.Text, rd.botUser) != ""
 }
 
+func (rd reader) remembers(m slackapi.Message) bool {
+	return m.BotID == rd.bot && m.Metadata.EventType != NewsEvent && !slices.Contains(rd.forgotten, m.TS)
+}
+
 func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, error) {
 	oldest := after
 	if r.ThreadTS == r.SourceTS || after >= r.SourceTS {
 		oldest = r.SourceTS
 	}
 	latest := r.SourceTS
-	if r.Kind == run.Change {
+	if r.Kind == run.Change || r.Kind == run.Repair {
 		latest = ""
 	}
 	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, latest, mostPages)
@@ -76,7 +80,7 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 		switch {
 		case m.TS == r.SourceTS:
 			request = &m
-		case latest != "" && m.TS > latest || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot && !slices.Contains(rd.forgotten, m.TS)) || rd.leavesOut(m):
+		case latest != "" && m.TS > latest || m.TS < oldest || m.TS <= after || (after != "" && rd.remembers(m)) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}

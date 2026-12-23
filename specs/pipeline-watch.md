@@ -48,6 +48,8 @@ requester" is the person whose request published last.
 - **WCH-30** What comes from GitLab is shown as plain text. It cannot mention anybody in Slack, hide a link or look like formatting.
 - **WCH-31** In a muted thread only the status message changes. Nothing new is posted and no repair starts.
 
+- **WCH-34** The next request in the thread reads what the bot told there about a merge request, so that "what does that mean?" can be answered.
+
 ## Failures
 - **WCH-32** When GitLab or Slack does not answer, the status message stays as it is and the bot looks again a minute later. One merge request that cannot be read holds up no other.
 
