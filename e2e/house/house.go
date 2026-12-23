@@ -36,7 +36,7 @@ type House struct {
 	Searches *slacktool.Actions
 	Tools    func(r run.Run) []tool.Tool
 	Kinds    []tool.Integration
-	Aside    func(ctx context.Context, r run.Run) string
+	Parts    []run.Part
 	Limits   run.Limits
 	Stop     func()
 	Stopping <-chan struct{}
@@ -65,7 +65,6 @@ func New(t testing.TB) *House {
 	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
 	h.Model.Watch(t)
 	h.Log = slog.New(slog.NewTextHandler(h, nil))
-	h.Aside = func(context.Context, run.Run) string { return "" }
 	h.Tools = func(r run.Run) []tool.Tool {
 		if r.Unattended() {
 			return nil
@@ -76,15 +75,20 @@ func New(t testing.TB) *House {
 	return h
 }
 
-func (h *House) Working(_ context.Context, r run.Run) {
+func (h *House) working(_ context.Context, r run.Run) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.shown = append(h.shown, r.Kind)
 }
 
-func (h *House) Calling(context.Context, run.Run, llm.Block) {}
-
-func (h *House) Ended(context.Context, run.Run) {}
+func (h *House) offer(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+	box := tool.Toolbox{Settings: h.Settings, Kinds: h.Kinds, Own: h.Tools(r), Log: h.Log}
+	offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
+	for i := range offered.Tools {
+		offered.Tools[i].Always = true
+	}
+	return offered, err
+}
 
 func (h *House) Shown() []string {
 	h.mu.Lock()
@@ -107,16 +111,9 @@ func (h *House) Start() {
 	h.Searches = slacktool.NewActions(h.Clock.Now)
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
-		DB: h.DB, Guard: h.Guard, Models: models, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
-		Aside: func(ctx context.Context, r run.Run) string { return h.Aside(ctx, r) },
-		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
-			box := tool.Toolbox{Settings: h.Settings, Kinds: h.Kinds, Own: h.Tools(r), Log: h.Log}
-			offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
-			for i := range offered.Tools {
-				offered.Tools[i].Always = true
-			}
-			return offered, err
-		}})
+		DB: h.DB, Guard: h.Guard, Models: models, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose,
+		Parts: append([]run.Part{{Working: h.working, Offer: h.offer}}, append(h.Parts, run.Part{Buttons: bot.VoteButtons})...),
+	})
 	h.Timer.Start = h.Engine.Wake
 	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, Searches: h.Searches, Log: h.Log, Now: h.Clock.Now})
 	h.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {

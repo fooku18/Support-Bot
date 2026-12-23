@@ -3,11 +3,13 @@ package rig
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
 	"lumi/e2e/fakeslack"
 	"lumi/internal/access"
+	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
@@ -42,6 +44,16 @@ func (r *Rig) Use(kind tool.Integration, given map[string]any, credential settin
 	}
 	d.conversation, d.run = r.Begin(d.subject)
 	return d
+}
+
+func Offering(tools []tool.Tool) run.Part {
+	tools = slices.Clone(tools)
+	for i := range tools {
+		tools[i].Always = true
+	}
+	return run.Part{Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
+		return tool.Offered{Tools: tools}, nil
+	}}
 }
 
 func (d *Desk) By(s access.Subject) *Desk {

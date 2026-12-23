@@ -52,6 +52,10 @@ func New(ctx context.Context, d *db.DB, guard *access.Guard, log *slog.Logger) *
 	return b
 }
 
+func (b *Board) Part() run.Part {
+	return run.Part{Working: b.Working, Calling: b.Calling, Ended: b.Ended}
+}
+
 func (b *Board) work(ctx context.Context, id string) (again bool) {
 	again, err := crash.Safely(func() (bool, error) { return b.tend(ctx, id), nil })
 	if err != nil {

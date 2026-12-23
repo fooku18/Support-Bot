@@ -36,60 +36,18 @@ const (
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
-type Offer func(ctx context.Context, r Run, channel settings.Channel) (tool.Offered, error)
-
-type Observer interface {
-	Working(ctx context.Context, r Run)
-	Calling(ctx context.Context, r Run, call llm.Block)
-	Ended(ctx context.Context, r Run)
-}
-
-type Observers []Observer
-
-func (all Observers) Working(ctx context.Context, r Run) {
-	for _, one := range all {
-		one.Working(ctx, r)
-	}
-}
-
-func (all Observers) Calling(ctx context.Context, r Run, call llm.Block) {
-	for _, one := range all {
-		one.Calling(ctx, r, call)
-	}
-}
-
-func (all Observers) Ended(ctx context.Context, r Run) {
-	for _, one := range all {
-		one.Ended(ctx, r)
-	}
-}
-
-type Buttons func(ctx context.Context, r Run, whole bool) []any
-
-func Below(all ...Buttons) Buttons {
-	return func(ctx context.Context, r Run, whole bool) (out []any) {
-		for _, one := range all {
-			out = append(out, one(ctx, r, whole)...)
-		}
-		return out
-	}
-}
-
 type Config struct {
-	DB       *db.DB
-	Guard    *access.Guard
-	Models   *llm.Catalog
-	Compose  Compose
-	Offer    Offer
-	Observer Observer
-	Buttons  Buttons
-	Aside    func(ctx context.Context, r Run) string
-	Trace    func(request llm.Request, reply llm.Reply)
-	Limits   Limits
-	Stage    Staging
-	Log      *slog.Logger
-	Now      func() time.Time
-	Sleep    func(ctx context.Context, d time.Duration)
+	DB      *db.DB
+	Guard   *access.Guard
+	Models  *llm.Catalog
+	Compose Compose
+	Parts   []Part
+	Trace   func(request llm.Request, reply llm.Reply)
+	Limits  Limits
+	Stage   Staging
+	Log     *slog.Logger
+	Now     func() time.Time
+	Sleep   func(ctx context.Context, d time.Duration)
 }
 
 type Engine struct {
@@ -128,7 +86,7 @@ func (e *Engine) Interrupt(ctx context.Context, r Run) {
 	}
 	e.mu.Unlock()
 	if r.State == stateDone {
-		e.observer(r).Ended(ctx, r)
+		e.ended(ctx, r)
 	}
 	e.Wake(r.ConversationID)
 }
@@ -178,7 +136,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	}
 	if over, _ := e.store.over(ctx, r.ID); over {
 		e.Log.Info("run withdrawn", "run", r.ID)
-		e.observer(r).Ended(ctx, r)
+		e.ended(ctx, r)
 	}
 	return true
 }
@@ -256,7 +214,7 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if err = e.enter(ctx, j); err != nil {
 		return err
 	}
-	e.observer(j.Run).Working(ctx, j.Run)
+	e.working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
 		readBy := j.channel
@@ -413,6 +371,6 @@ func (e *Engine) close(ctx context.Context, r Run) error {
 		return err
 	}
 	r.State = stateDone
-	e.observer(r).Ended(ctx, r)
+	e.ended(ctx, r)
 	return nil
 }

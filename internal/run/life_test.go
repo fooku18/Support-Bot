@@ -82,7 +82,7 @@ func TestACrashEndsOneRequest(t *testing.T) {
 		}
 		return bare(ctx, r, c)
 	}
-	b.below = func(_ context.Context, r run.Run, _ bool) []any {
+	b.part.Buttons = func(_ context.Context, r run.Run, _ bool) []any {
 		if strings.Contains(r.Request, "at the answer") && r.Outcome == "answer" || strings.Contains(r.Request, "always at the end") {
 			panic("a bug in the buttons")
 		}

@@ -77,11 +77,9 @@ func newTrace(a asked, models *llm.Catalog) *trace {
 	return &trace{Question: a.question, Channel: a.channel, models: models, began: time.Now()}
 }
 
-func (t *trace) Working(context.Context, run.Run) {}
+func (t *trace) ended(context.Context, run.Run) { t.called() }
 
-func (t *trace) Ended(context.Context, run.Run) { t.called() }
-
-func (t *trace) Calling(_ context.Context, _ run.Run, call llm.Block) {
+func (t *trace) calling(_ context.Context, _ run.Run, call llm.Block) {
 	t.called()
 	t.took = append(t.took, timed{id: call.ID, at: time.Now()})
 }

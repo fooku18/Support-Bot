@@ -165,11 +165,10 @@ func askEngine(ctx context.Context, c Config, a asked, t *trace, d *db.DB, store
 			text := request.Opening(channel.Name, r.UserID, time.Now(), "") + r.Request
 			return []llm.Block{{Kind: llm.Text, Text: text}}, weblink.Keep(ctx, d, r.ConversationID, r.Request)
 		},
-		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+		Parts: []run.Part{{Calling: t.calling, Ended: t.ended, Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == slacktool.Search || t.Name == slacktool.Threads })
-		},
-		Observer: t,
-		Trace:    t.step,
+		}}},
+		Trace: t.step,
 	})
 }
 

@@ -68,7 +68,7 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		return e.close(ctx, r)
 	}
 	if r.State == stateAsking {
-		e.observer(r).Ended(ctx, r)
+		e.ended(ctx, r)
 	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
@@ -132,8 +132,8 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.State == stateAsking {
 		return "", e.sendQuestion(ctx, r)
 	}
-	if e.Aside != nil && r.Outcome != outcomeAnswer {
-		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.Aside(ctx, r))
+	if r.Outcome != outcomeAnswer {
+		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.asides(ctx, r))
 	}
 	if r.Outcome == outcomeCanceled {
 		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, text: r.Answer})
@@ -163,9 +163,7 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
-	if e.Buttons != nil {
-		below = append(below, e.Buttons(ctx, r, !long || file != "")...)
-	}
+	below = append(below, e.buttons(ctx, r, !long || file != "")...)
 	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: text, below: below, plain: footer})
 }
 

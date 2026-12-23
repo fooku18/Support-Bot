@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -131,24 +130,17 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
 	config := run.Config{
 		DB: d, Guard: guard, Models: models, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
-		Compose:  composer(c, d, guard, store, models, people, log).Compose,
-		Offer:    offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log)),
-		Observer: board,
-		Buttons:  bot.VoteButtons,
+		Compose: composer(c, d, guard, store, models, people, log).Compose,
 	}
 	reviews := review.New(review.Config{DB: d, GitLab: &publish.GitLab{Settings: store, Web: httpClient()}, Effects: effects, Log: log, Now: time.Now, Sleep: pause})
-	config.Offer, config.Aside = offers(config.Offer, reviews.Offer), reviews.Aside
+	config.Parts = []run.Part{{Offer: offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log))}, board.Part(), reviews.Part()}
 	var work *coding.Service
 	var follower *follow.Follower
 	if c.Sandboxes.Image != "" {
 		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
-		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(config.Limits), run.Observers{board, work}
-		config.Buttons = run.Below(work.Buttons, bot.VoteButtons)
-		config.Aside = func(ctx context.Context, r run.Run) string {
-			return strings.TrimSpace(work.Aside(ctx, r) + "\n\n" + reviews.Aside(ctx, r))
-		}
+		config.Parts, config.Stage = append(config.Parts, work.Part()), work.Stage(config.Limits)
 		fromSlack := config.Compose
 		config.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			if r.Apart() {
@@ -157,6 +149,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 			return fromSlack(ctx, r, channel)
 		}
 	}
+	config.Parts = append(config.Parts, run.Part{Buttons: bot.VoteButtons})
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
 	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, Searches: searches, Log: log, Now: time.Now}

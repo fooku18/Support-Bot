@@ -57,6 +57,8 @@ type Reviews struct{ Config }
 
 func New(c Config) *Reviews { return &Reviews{c} }
 
+func (s *Reviews) Part() run.Part { return run.Part{Offer: s.Offer, Aside: s.Aside} }
+
 type confirmInput struct {
 	MergeRequests []string `json:"merge_requests"`
 }

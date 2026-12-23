@@ -55,14 +55,9 @@ func newDesk(t *testing.T) *desk {
 	reviews := review.New(review.Config{
 		DB: d.DB, GitLab: &publish.GitLab{Settings: d.Settings, Web: server.Client()}, Effects: d.Guard.Effects, Log: d.Log, Now: d.Clock.Now, Sleep: d.Clock.Sleep,
 	})
-	d.Tools = func(r run.Run) []tool.Tool {
-		offered, err := reviews.Offer(context.Background(), r, settings.Channel{})
-		if err != nil {
-			t.Error(err)
-		}
-		return offered.Tools
-	}
-	d.Aside = reviews.Aside
+	d.Stop()
+	d.Tools, d.Parts = func(run.Run) []tool.Tool { return nil }, []run.Part{reviews.Part()}
+	d.Start()
 	return d
 }
 
@@ -466,8 +461,9 @@ func TestWhoCanStartAReview(t *testing.T) {
 	d.Must(d.DB.QueryRow(t.Context(), "select id from runs limit 1").Scan(&id))
 	may := []string{run.Mention, run.Again}
 	for _, kind := range append(may, run.BotMention, run.Reply, run.NewMessage, run.Alert, run.AgainReads, run.AgainOther, run.AgainApp, run.Change, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook) {
-		if tools := d.Tools(run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}); (len(tools) > 0) != slices.Contains(may, kind) {
-			t.Errorf("a request of the kind %s gets %d tools for a review", kind, len(tools))
+		review, err := d.Parts[0].Offer(t.Context(), run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}, settings.Channel{})
+		if err != nil || (len(review.Tools) > 0) != slices.Contains(may, kind) {
+			t.Errorf("a request of the kind %s gets %d tools for a review: %v", kind, len(review.Tools), err)
 		}
 	}
 	d.turnOff()

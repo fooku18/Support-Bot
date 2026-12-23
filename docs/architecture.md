@@ -288,16 +288,20 @@ stateDiagram-v2
   the conversation, and `request` leaves its message out of the thread.
 
 **What the engine posts** goes through `Engine.post`: an answer, "Stopped." or a
-question. The metadata names the run, and the call of a question. Below an answer stand its footer, **Try
-again** when it can be repeated, and what `Buttons` of `run.Config` adds. `run.Below`
-puts those of several packages in their order; the vote stands last. `Aside`
-adds to a notice what a run did before it ended without an answer. The greeting in
-a channel, which no request asked for, goes through `Guard.Announce`. A post in
-another channel goes through
-`Guard.PostAcross`, which checks both channels, the switch and the person again;
-`Guard.Across` makes the same checks for the card and `Guard.Destinations` for the
-channels that are offered when the request names one in words. A writing tool with text for the
-model about an outcome nobody knows sets `Spec.Unsure`.
+question. The metadata names the run, and the call of a question. Below an answer
+stand its footer and **Try again** when it can be repeated. The greeting in a channel,
+which no request asked for, goes through `Guard.Announce`. A post in another channel
+goes through `Guard.PostAcross`, which checks both channels, the switch and the person
+again; `Guard.Across` makes the same checks for the card and `Guard.Destinations` for
+the channels that are offered when the request names one in words. A writing tool with
+text for the model about an outcome nobody knows sets `Spec.Unsure`.
+
+**Other packages join a run** as a `run.Part`: the tools and prompts it offers
+(`Offer`), what it learns of the work (`Working`, `Calling`, `Ended`; not of a run
+nobody waits for), the buttons it puts below an answer (`Buttons`) and what a notice
+says about what the run did before it ended without an answer (`Aside`). Each field is
+optional. `run.Config.Parts` holds them in the order in which their tools, prompts and
+buttons appear.
 
 ## Crashes, starts and copies
 
@@ -327,8 +331,8 @@ conversation belongs into `run.Forget`.
 **`lumi ask`** is a run like others: `internal/app/ask.go` stores one of the kind `Ask`,
 works on it with an engine of its own (`Engine.Try`) and deletes its conversation. The
 server passes over the kind `Ask`, and `run.Forget` deletes after a day what a killed
-`lumi ask` left. `trace.go` collects the requests to the model and the calls through
-`Observer` and `Trace` of `run.Config` and prints them.
+`lumi ask` left. `trace.go` is a `run.Part` of that engine and its `Trace`; it collects
+the requests to the model and the calls, and prints them.
 
 **The files for the operator** in `deploy/` are read by `internal/app/deploy_test.go`: a
 setting they name must exist, and every setting of the program must stand in

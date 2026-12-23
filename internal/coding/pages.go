@@ -63,18 +63,3 @@ func (s *Service) recordVideo(ctx context.Context, r tool.Request, one *session,
 	return one.mask(fmt.Sprintf("Recorded %s (%d bytes, %s) of %s; it stays in %s/.media in the sandbox until a merge request can attach it.\n%s",
 		video.Name, video.Size, seconds(video.Length), in.URL, sandbox.Root, console(video.Errors))).text, nil
 }
-
-func (s *Service) Media(ctx context.Context, conversation, name string) ([]byte, error) {
-	one, err := s.load(ctx, conversation)
-	if err != nil {
-		return nil, err
-	}
-	if err := one.lock(ctx); err != nil {
-		return nil, err
-	}
-	defer one.unlock()
-	if there, err := one.connected(ctx); err != nil || !there {
-		return nil, fmt.Errorf("the recording %s is gone with its sandbox", name)
-	}
-	return one.client.Media(ctx, name)
-}

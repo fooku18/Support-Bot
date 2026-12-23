@@ -58,7 +58,7 @@ type flow struct {
 }
 
 type works struct {
-	*coding.Service
+	svc    *coding.Service
 	ending sync.Mutex
 	mu     sync.Mutex
 	runs   map[string]bool
@@ -76,12 +76,12 @@ func (w *works) none() bool {
 	return !slices.Contains(slices.Collect(maps.Values(w.runs)), true)
 }
 
-func (w *works) Working(_ context.Context, r run.Run) { w.set(r, true) }
+func (w *works) working(_ context.Context, r run.Run) { w.set(r, true) }
 
-func (w *works) Ended(ctx context.Context, r run.Run) {
+func (w *works) ended(ctx context.Context, r run.Run) {
 	w.ending.Lock()
-	w.Service.Ended(ctx, r)
-	w.Service.Wait()
+	w.svc.Ended(ctx, r)
+	w.svc.Wait()
 	w.ending.Unlock()
 	w.set(r, false)
 }
@@ -164,9 +164,18 @@ func (f *flow) serve() {
 	f.board = board
 	f.start()
 	svc := f.svc
-	f.works = &works{Service: svc, runs: map[string]bool{}}
+	f.works = &works{svc: svc, runs: map[string]bool{}}
 	people := slackapi.NewPeople(f.Clock.Now)
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: people, Now: f.Clock.Now, Log: f.Log}
+	work := svc.Part()
+	work.Working, work.Ended = f.works.working, f.works.ended
+	pins := board.Part()
+	pins.Offer = func(_ context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+		if r.Apart() {
+			return tool.Offered{}, nil
+		}
+		return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
+	}
 	engine := run.New(ctx, run.Config{
 		DB: f.DB, Guard: f.Guard, Models: models, Limits: run.WithSandbox, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
 		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
@@ -175,14 +184,8 @@ func (f *flow) serve() {
 			}
 			return composer.Compose(ctx, r, c)
 		},
-		Stage: svc.Stage(run.WithSandbox), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, f.works},
-		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
-			offered, err := svc.Offer(ctx, r, c)
-			if !r.Apart() {
-				offered.Tools = append(offered.Tools, board.Tool())
-			}
-			return offered, err
-		}})
+		Stage: svc.Stage(run.WithSandbox), Parts: []run.Part{pins, work, {Buttons: bot.VoteButtons}},
+	})
 	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Models: models, Decider: &decide.Decider{Models: models}, People: people, OnCode: coding.OnCode, Log: f.Log, Now: f.Clock.Now})
 	intake.OnClick(coding.CreateAction, func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
 		conversation, notice, err := svc.Create(ctx, tx, c.Subject, c.Value)

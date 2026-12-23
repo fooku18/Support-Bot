@@ -39,12 +39,6 @@ var kinds = []settings.Kind{
 	{Name: settings.Remote, Title: "MCP server", Ask: "What is on the servers?", Fields: []settings.Field{{Name: "slug", Label: "Slug"}}},
 }
 
-type quiet struct{}
-
-func (quiet) Working(context.Context, run.Run)            {}
-func (quiet) Calling(context.Context, run.Run, llm.Block) {}
-func (quiet) Ended(context.Context, run.Run)              {}
-
 func newBench(t *testing.T, tools ...tool.Tool) *bench {
 	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: tools, add: func(*bot.Bot) {}}
 	b.start(run.Standard)
@@ -67,14 +61,9 @@ func (b *bench) start(limits run.Limits) {
 	people := slackapi.NewPeople(b.Clock.Now)
 	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: people, Now: b.Clock.Now, Log: b.Log}
 	engine := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{}, Buttons: bot.VoteButtons,
-		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
-			tools := slices.Clone(b.tools)
-			for i := range tools {
-				tools[i].Always = true
-			}
-			return tool.Offered{Tools: tools}, nil
-		}})
+		DB: b.DB, Guard: b.Guard, Models: models, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose,
+		Parts: []run.Part{rig.Offering(b.tools), {Buttons: bot.VoteButtons}},
+	})
 	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Models: models, Kinds: kinds,
 		Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
 	b.add(intake)

@@ -2,8 +2,8 @@
   "FBK-1": {
     "break": "a notice without an answer has no vote buttons",
     "file": "internal/run/deliver.go",
-    "old": "if e.Buttons != nil {",
-    "new": "if e.Buttons != nil && r.Outcome == outcomeAnswer {"
+    "old": "\tbelow = append(below, e.buttons(ctx, r, !long || file != \"\")...)",
+    "new": "\tif r.Outcome == outcomeAnswer {\n\t\tbelow = append(below, e.buttons(ctx, r, !long || file != \"\")...)\n\t}"
   },
   "FBK-2": {
     "break": "the first vote of a person stays",
