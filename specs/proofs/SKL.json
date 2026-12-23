@@ -1,0 +1,110 @@
+{
+  "SKL-1": {
+    "break": "the choices of a skill outlive making it one for all channels",
+    "file": "internal/settings/skills.go",
+    "old": "\t\tif now.Everywhere {",
+    "new": "\t\tif now.Everywhere && now.Slug == \"\" {"
+  },
+  "SKL-2": {
+    "break": "a skill of a channel counts in every channel",
+    "file": "internal/settings/skills.go",
+    "old": "(s.everywhere or s.channel_id = c.channel_id",
+    "new": "(s.everywhere or s.channel_id is not null"
+  },
+  "SKL-3": {
+    "break": "a skill that is turned off still counts",
+    "file": "internal/settings/skills.go",
+    "old": "s.team_id = c.team_id and s.enabled and",
+    "new": "s.team_id = c.team_id and"
+  },
+  "SKL-4": {
+    "break": "the record of a reset does not say which skills went with it",
+    "file": "internal/settings/channel.go",
+    "old": "if len(own) > 0 {",
+    "new": "if len(own) > 99 {"
+  },
+  "SKL-5": {
+    "break": "a description can close the list",
+    "file": "internal/run/skills.go",
+    "old": "k.Slug+\": \"+render.Escape(k.Description)",
+    "new": "render.Escape(k.Slug)+\": \"+k.Description"
+  },
+  "SKL-6": {
+    "break": "the text of a skill can end its mark",
+    "file": "internal/run/skills.go",
+    "old": "skillEnd.ReplaceAllString(k.Instructions, \"&lt;$1\")",
+    "new": "k.Instructions"
+  },
+  "SKL-7": {
+    "break": "for an unknown slug the model does not read which skills there are",
+    "file": "internal/run/skills.go",
+    "old": "Available skills: \" + strings.Join(slugs, \", \") + \".\"",
+    "new": "\" + strings.Join(slugs[:0], \", \")"
+  },
+  "SKL-8": {
+    "break": "the old text of a changed skill still counts",
+    "file": "internal/run/step.go",
+    "old": "withCurrentSkills(j.messages(), j.skills)",
+    "new": "j.messages()"
+  },
+  "SKL-9": {
+    "break": "loading a skill does not count as reading private data",
+    "file": "internal/run/skills.go",
+    "old": "Always:      true,",
+    "new": "Always:      true,\n\t\tPublic:      true,"
+  },
+  "SKL-10": {
+    "break": "the page offers a member to change the library",
+    "file": "internal/ui/skills.go",
+    "old": "if !v.Session.Admin {",
+    "new": "if v.Session.Name == \"\" {"
+  },
+  "SKL-11": {
+    "break": "a save takes away what a colleague chose meanwhile",
+    "file": "internal/ui/channelskills.go",
+    "old": "shown && now != v.PostFormValue(field)",
+    "new": "shown"
+  },
+  "SKL-12": {
+    "break": "everybody with single sign-on writes the skills of every channel",
+    "file": "internal/ui/members.go",
+    "old": "if err == nil && !in {",
+    "new": "if err == nil && !in && what == \"\" {"
+  },
+  "SKL-13": {
+    "break": "a save overwrites what a colleague changed meanwhile",
+    "file": "internal/settings/skills.go",
+    "old": "if k.Revision != revision {",
+    "new": "if k.Revision < revision {"
+  },
+  "SKL-14": {
+    "break": "the record of a change does not hold the texts",
+    "file": "internal/settings/skills.go",
+    "old": "difference(was.SkillDraft, now)",
+    "new": "nil"
+  },
+  "SKL-15": {
+    "break": "the API changes the choices of a channel without looking at what the script read",
+    "file": "internal/ui/apiskills.go",
+    "old": "in.Fingerprint != settings.ChoiceFingerprint(chosen)",
+    "new": "in.Fingerprint == \"\""
+  },
+  "SKL-16": {
+    "break": "whoever Slack says nothing about writes the skills of a channel",
+    "file": "internal/ui/members.go",
+    "old": "\t\treturn refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
+    "new": "\t\terr, in = nil, s.Code != \"\""
+  },
+  "SKL-17": {
+    "break": "two channels of a workspace have a skill with the same slug",
+    "file": "internal/settings/skills.go",
+    "old": "where team_id = $1 and slug = $2 and id <> $3)\"",
+    "new": "where team_id = $1 and slug = $2 and id <> $3 and channel_id is null)\""
+  },
+  "SKL-18": {
+    "break": "a channel gets more skills than the limit",
+    "file": "internal/settings/skills.go",
+    "old": "mostSkills         = 16",
+    "new": "mostSkills         = 17"
+  }
+}

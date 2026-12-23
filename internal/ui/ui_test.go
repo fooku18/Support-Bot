@@ -52,6 +52,12 @@ func (s *site) furnish() {
 	s.Must(err)
 	_, err = s.Settings.SaveTrustedBots(ctx, "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{rig.Channel, "C0E2EC0009"}}, {BotID: "B0123456780", Everywhere: true}})
 	s.Must(err)
+	foreign := func(d *settings.SkillDraft) {
+		d.Description, d.Instructions = hostile, "</textarea>"+hostile
+	}
+	s.skill("", "general", foreign, forAll)
+	s.skill("", "to-choose", foreign)
+	s.skill(rig.Channel, "own", foreign)
 	_, err = s.Accounts.NewToken(ctx, "somebody "+hostile, "script")
 	s.Must(err)
 	s.Must(s.Settings.Pair(ctx, "test", settings.Workspace{TeamID: "T0E2E00002", Name: "Other " + hostile, BotUserID: "U0E2EB0002", BotID: "B0E2EB0002"}, "xoxb-synthetic-2"))
@@ -83,7 +89,7 @@ func (b *browser) crawl(each func(p page_)) {
 			}
 		}
 	}
-	for _, path := range []string{"/audit", "/account", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools"} {
+	for _, path := range []string{"/audit", "/account", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools", library} {
 		if !seen[path] {
 			b.T.Errorf("no page links to %s", path)
 		}
@@ -109,7 +115,9 @@ func TestWhatAMemberMayDo(t *testing.T) {
 	free := []string{
 		"POST /account/password", "POST /account/sign-out-everywhere", "POST /login", "POST /logout",
 		"POST /workspaces/{team}/channels/refresh", "POST /workspaces/{team}/channels/{channel}",
-		"POST /workspaces/{team}/channels/{channel}/settings", "POST /workspaces/{team}/channels/{channel}/test", "POST /workspaces/{team}/channels/{channel}/tools",
+		"POST /workspaces/{team}/channels/{channel}/settings",
+		"POST /workspaces/{team}/channels/{channel}/skills", "POST /workspaces/{team}/channels/{channel}/skills/{id}", "POST /workspaces/{team}/channels/{channel}/skills/{id}/delete",
+		"POST /workspaces/{team}/channels/{channel}/test", "POST /workspaces/{team}/channels/{channel}/tools", "POST /workspaces/{team}/channels/{channel}/tools/skills",
 	}
 	b := s.signedIn(worker)
 	before := s.latest().ID

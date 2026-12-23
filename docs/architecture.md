@@ -142,6 +142,12 @@ A stored message changes only through `run.Rewrite`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
 
+**Skills.** The list in the prompt and the tool `load_skill` (`internal/run/skills.go`)
+come from the settings of the moment, again for every request to the model. A
+loaded text that changed or does not count any more is replaced only in what is
+sent. The stored conversation keeps it, so nothing has to look for the threads that
+loaded a skill when somebody edits it.
+
 **GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
 It only reads: every request it makes is a `GET`, whatever the caller passes.
 The tools of an answer are in `integrations/gitlabtool`, whose `Client` opens a
@@ -371,6 +377,9 @@ pages only read and write the database.
   `admin`. `visit.enter` finds the account by its session, or by its token under
   `/api/`, with every request, so a disabled account or a closed way in counts at
   once. A page and the API route next to it call the same function of `settings`.
+- **Members of a channel.** What only people in a channel may change, such as its
+  skills, is registered for `member` and calls `visit.mustBeInChannel`: it asks Slack
+  for the account with the e-mail address of the single sign-on, each time.
 - **Changes** go through `settings` or `accounts`, which check and record them. What
   two people may edit at once carries a fingerprint of what the page showed, and
   the write compares it under the lock of the row.

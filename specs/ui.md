@@ -16,7 +16,7 @@ show.
 - **UIX-8** Nothing but the health checks answers a request that did not arrive over HTTPS.
 
 ## Accounts
-- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
+- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off, changes a channel's settings and tools and writes the skills of channels they are in (SKL-12). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
