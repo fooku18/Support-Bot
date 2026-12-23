@@ -88,6 +88,8 @@ func (s *Slack) messageView(m *Message, metadata bool) reply {
 	v := reply{"type": "message", "ts": m.TS, "text": m.Text, "team": TeamID}
 	if m.User != "" {
 		v["user"] = m.User
+	} else if m.BotID != "" {
+		v["subtype"] = "bot_message"
 	}
 	if m.BotID != "" {
 		app, name := AppID, "lumi"

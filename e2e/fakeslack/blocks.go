@@ -67,7 +67,7 @@ func validBlocks(p url.Values) string {
 				return "invalid_blocks"
 			}
 		case "context", "actions":
-			if len(b.Elements) == 0 || len(b.Elements) > 25 {
+			if len(b.Elements) == 0 || len(b.Elements) > 25 || b.Type == "actions" && !b.validButtons() {
 				return "invalid_blocks"
 			}
 		case "table":
@@ -84,6 +84,18 @@ func validBlocks(p url.Values) string {
 		return "msg_blocks_too_long"
 	}
 	return ""
+}
+
+func (b block) validButtons() bool {
+	actions := map[string]bool{}
+	for _, raw := range b.Elements {
+		var e element
+		if json.Unmarshal(raw, &e) != nil || actions[e.ActionID] || e.Type == "button" && (e.label() == "" || units(e.label()) > 75 || units(e.Value) > 2000) {
+			return false
+		}
+		actions[e.ActionID] = true
+	}
+	return true
 }
 
 func (b block) validTable() bool {

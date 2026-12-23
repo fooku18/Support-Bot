@@ -300,6 +300,31 @@ offline. Files of the proxy that are replaced count at once. It warns in its log
 30 days before the certificate ends. If the registry itself has a certificate of a
 private CA, mount that CA into the proxy and add its directory to `SSL_CERT_DIR`.
 
+## Messages without a mention
+
+The settings of a channel say whether the bot answers replies in its threads and new
+messages there; the [spec](../specs/replies.md) says which. An app that was not made
+from the [manifest](../deploy/slack-app-settings.json) needs the events
+`message.channels` and `message.groups` beside `app_mention`.
+
+- **The model that decides.** `THREAD_REPLY_MODEL` holds a key of `MODEL_CATALOG`.
+  It has 5 seconds. Take a model of middle size, such as Claude Sonnet: the
+  smallest ones answer more of what people say to each other.
+- **Trusting another app.** Turn on new messages in its channel and let the app
+  post something. The log line `bot message skipped` with
+  `reason=sender_not_trusted` holds the bot ID to enter in the settings.
+- **Why it answered or kept quiet.** The lines `automatic reply accepted` and
+  `automatic reply skipped` name the reason, channel, message and thread. The reason
+  `decider` is the judgement of the model, and `decider_unavailable` means that it gave
+  none. The others name a rule or a limit.
+
+## Models for another try
+
+`REANSWER_LADDER` lists the models that the buttons after a **Not helpful** vote
+offer: at most two families of keys of `MODEL_CATALOG`, each from the weakest to
+the strongest, such as `{"claude":["sonnet","opus"],"gemini":["flash","pro"]}`.
+Without it the buttons offer the same model again and more effort.
+
 ## Connections
 
 An administrator adds a connection in the settings and assigns it to the

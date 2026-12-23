@@ -8,8 +8,8 @@
   "SCH-2": {
     "break": "the run of a schedule may ask, although nobody can answer",
     "file": "internal/run/kinds.go",
-    "old": "Schedule: {Unattended: true},",
-    "new": "Schedule: {Unattended: true, Asks: true},"
+    "old": "Schedule:   {Unattended: true},",
+    "new": "Schedule:   {Unattended: true, Asks: true},"
   },
   "SCH-3": {
     "break": "a schedule runs with the access of anybody in the channel",
@@ -32,8 +32,8 @@
   "SCH-6": {
     "break": "a reply without a mention can change schedules",
     "file": "internal/run/kinds.go",
-    "old": "Reply:    {Retry: true, Asks: true, Correct: true},",
-    "new": "Reply:    {Retry: true, Asks: true, Correct: true, Changes: true},"
+    "old": "Reply:      {",
+    "new": "Reply:      {Changes: true, "
   },
   "SCH-7": {
     "break": "a member who rewrites the instructions leaves them running as somebody else",
@@ -74,8 +74,8 @@
   "SCH-13": {
     "break": "a failed run of a schedule offers to try it again",
     "file": "internal/run/kinds.go",
-    "old": "Schedule: {Unattended: true},",
-    "new": "Schedule: {Unattended: true, Retry: true},"
+    "old": "Schedule:   {Unattended: true},",
+    "new": "Schedule:   {Unattended: true, Retry: true},"
   },
   "SCH-14": {
     "break": "the requester is asked to apply a change that is not possible",
@@ -98,8 +98,8 @@
   "SCH-17": {
     "break": "runs of schedules take the places of people's requests",
     "file": "internal/run/engine.go",
-    "old": "mostUnasked   = 4",
-    "new": "mostUnasked   = 16"
+    "old": "mostInChannel = 4",
+    "new": "mostInChannel = 16"
   },
   "SCH-18": {
     "break": "the end of a long answer is missing without a word",

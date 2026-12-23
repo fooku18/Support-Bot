@@ -88,5 +88,11 @@
     "file": "internal/cron/cron.go",
     "old": "case shown(first) && shown(second) && s.hours == everyHour:",
     "new": "case shown(first) && shown(second):"
+  },
+  "FUP-16": {
+    "break": "a mention is added to a follow-up, which cannot do what it asks for",
+    "file": "internal/run/thread.go",
+    "old": "(r.kind().Changes || !mentioned)",
+    "new": "(r.kind().Changes || !mentioned || r.Unattended())"
   }
 }

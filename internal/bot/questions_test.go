@@ -273,6 +273,9 @@ func TestFileIsNoAnswer(t *testing.T) {
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "here is the log", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.told(rig.Requester, "A question is waiting in this thread. Answer it or reply `stop`.")
 	b.never("a file ended the question", func() bool { return b.state(root) != "waiting" || len(b.model.Requests()) != 1 })
+	if len(b.model.Decisions()) != 0 {
+		t.Error("a model decided about a file that cannot count while the question waits")
+	}
 	b.say(rig.Requester, root, "staging")
 	b.posted(root, "User answered: staging")
 }

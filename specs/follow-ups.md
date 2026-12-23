@@ -16,6 +16,7 @@ time has come.
 - **FUP-7** A follow-up that comes due in a muted thread is skipped. A repeated one goes on to its next time.
 - **FUP-8** A follow-up ends without a word when its requester left the channel, deleted the request, or the channel was turned off.
 - **FUP-9** A due follow-up waits while the bot works in the thread or a question is open there.
+- **FUP-16** While a follow-up works, a reply of its requester that is meant for the bot (REP-1) is added to it. A mention is a request of its own, which may change something, and waits until the follow-up has ended.
 - **FUP-15** Cron times follow the clock of their zone. A time that the change to summer time skips comes the same number of minutes after the change; a time that the change back repeats comes once, unless the pattern runs every hour.
 
 ## Failures

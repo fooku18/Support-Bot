@@ -170,20 +170,20 @@
   "CMD-29": {
     "break": "the words that control are ignored in a muted thread",
     "file": "internal/bot/requests.go",
-    "old": "if mine || t.Concerns(m.User) {",
-    "new": "if (mine || t.Concerns(m.User)) && !t.Muted {"
+    "old": "if mine || m.dropped || t.Concerns(m.User) {",
+    "new": "if (mine || m.dropped || t.Concerns(m.User)) && !t.Muted {"
   },
   "CMD-30": {
     "break": "a new request leaves the thread muted",
     "file": "internal/bot/requests.go",
-    "old": "if t == nil || !t.Muted || !m.mentioned {",
-    "new": "if t == nil || t.Muted || !m.mentioned {"
+    "old": "if t == nil || !t.Muted || !m.mentioned || m.IsBot() {",
+    "new": "if t == nil || t.Muted || !m.mentioned || m.IsBot() {"
   },
   "CMD-31": {
     "break": "a restart keeps the conversation",
     "file": "internal/run/thread.go",
-    "old": "set epoch = epoch + 1 where",
-    "new": "set epoch = epoch where"
+    "old": "set epoch = epoch + 1,",
+    "new": "set epoch = epoch,"
   },
   "CMD-32": {
     "break": "a restart does not wait for the end of a run",

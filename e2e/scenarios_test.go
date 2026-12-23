@@ -67,6 +67,7 @@ var ofThisRun = []struct {
 	{regexp.MustCompile(`\bC0E2EC\d+\b`), "CHANNEL"},
 	{regexp.MustCompile(`\b\d{10}\.\d{6}\b|\bp\d{16}\b`), "TS"},
 	{regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\dZ`), "TIME"},
+	{regexp.MustCompile(`\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`), "RUN"},
 }
 
 var toolResult = regexp.MustCompile(`\{"content":".*","isError":false\}`)
@@ -110,9 +111,8 @@ func looks(t *testing.T, messages []fakeslack.Message) []look {
 			}
 		}
 		for _, b := range blocks {
-			if b.(map[string]any)["type"] != "actions" {
-				one.Blocks = append(one.Blocks, leveled(b))
-			}
+			delete(b.(map[string]any), "block_id")
+			one.Blocks = append(one.Blocks, leveled(b))
 		}
 		for _, f := range m.Files {
 			one.File = f.Name + "\n" + string(f.Data)

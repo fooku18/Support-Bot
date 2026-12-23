@@ -70,14 +70,14 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	var request *slackapi.Message
 	for _, m := range all {
 		switch {
-		case m.TS == to:
+		case m.TS == r.SourceTS && !r.Unattended():
 			request = &m
 		case m.TS > to || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot && !slices.Contains(rd.forgotten, m.TS)) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}
 	}
-	if request == nil && to == r.SourceTS {
+	if request == nil && !r.Unattended() {
 		m, _, err := rd.slack.Message(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
 		if err != nil {
 			return thread{}, err

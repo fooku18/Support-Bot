@@ -16,6 +16,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
+	"lumi/internal/decide"
 	"lumi/internal/effect"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
@@ -102,7 +103,7 @@ func (h *House) Start() {
 	h.Searches = slacktool.NewActions(h.Clock.Now)
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
-		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h,
+		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
 		Offer: func(_ context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			tools := h.Tools(r)
 			for i := range tools {
@@ -113,7 +114,7 @@ func (h *House) Start() {
 		Dispatcher: &tool.Dispatcher{Guard: h.Guard, Effects: effects, Latch: run.Latch(h.DB), Log: h.Log},
 	})
 	h.Timer.Start = h.Engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Effects: effects, Models: models, MaySearch: h.Searches.Keep, Log: h.Log, Now: h.Clock.Now})
+	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, MaySearch: h.Searches.Keep, Log: h.Log, Now: h.Clock.Now})
 	h.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})

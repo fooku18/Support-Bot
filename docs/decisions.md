@@ -154,6 +154,23 @@ operator's network.
 `REFUSED_DESTINATIONS` replaces `MCP_DENY_CIDRS` and `MCP_MESH_ROUTED_HOSTS` and holds
 for web pages and links too. The `REGISTRY_PROXY_*` settings keep their names.
 
+## D18: A model of the catalog decides about messages without a mention
+
+`THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides whether a
+message without a mention is meant for the bot. Without it the default model does,
+so nobody has to set it. It replaces a classification service and its three
+settings. Of 147 real messages that were not for the bot, the service would have
+answered 19, Claude Sonnet 1, and the smallest models 10 and 17. A decision takes
+about a second and 1,300 tokens, and is recorded like any other model request,
+with the purpose `decide`.
+
+`REANSWER_LADDER` orders the models of the catalog by strength, which nothing else
+knows. The buttons for another model after a vote need it; without it the bot
+offers the same model and more thought.
+
+Lost: a decision about an alert costs more than the classifier's. At most 200
+decisions in an hour and channel bound that.
+
 ## D20: A sandbox can be thrown away
 
 The TypeScript version kept the disk of an idle sandbox for two days, compared a

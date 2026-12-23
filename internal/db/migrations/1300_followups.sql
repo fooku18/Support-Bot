@@ -13,7 +13,7 @@ create table followups (
 create index followups_by_time on followups (due_at);
 
 alter table runs drop constraint runs_outcome_check;
-alter table runs add constraint runs_outcome_check check (outcome in ('', 'answer', 'silent', 'stopped', 'failed', 'canceled', 'withheld', 'unanswered'));
+alter table runs add constraint runs_outcome_check check (outcome in ('', 'answer', 'silent', 'stopped', 'failed', 'canceled', 'withheld', 'unanswered', 'replaced'));
 
 alter table runs add column read_to text not null default '';
 update runs set read_to = source_ts where thread_read;

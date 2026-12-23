@@ -17,6 +17,7 @@ type place struct {
 	Channel     string `json:"channel"`
 	Thread      string `json:"thread"`
 	Source      string `json:"source"`
+	Run         string `json:"run,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
@@ -116,6 +117,18 @@ const (
 )
 
 func (b *Bot) open(c Click, form func(ctx context.Context) (any, error)) (Then, error) {
+	return b.openOr(c, form, func(err error) string {
+		if notice := refusal(err); notice != "" {
+			return notice
+		}
+		if access.PostRefused(err) && !strings.Contains(slacktransport.Code(err), "trigger") {
+			return badForm
+		}
+		return lateForm
+	})
+}
+
+func (b *Bot) openOr(c Click, form func(ctx context.Context) (any, error), otherwise func(err error) string) (Then, error) {
 	return Then{Do: func(ctx context.Context) {
 		view, err := form(ctx)
 		if err == nil {
@@ -125,14 +138,7 @@ func (b *Bot) open(c Click, form func(ctx context.Context) (any, error)) (Then, 
 			return
 		}
 		b.Log.Warn("form not opened", "action", c.Action, "error", err)
-		notice := refusal(err)
-		if notice == "" {
-			notice = lateForm
-			if access.PostRefused(err) && !strings.Contains(slacktransport.Code(err), "trigger") {
-				notice = badForm
-			}
-		}
-		if err := b.Guard.Tell(ctx, c.Subject, notice); err != nil {
+		if err := b.Guard.Tell(ctx, c.Subject, otherwise(err)); err != nil {
 			b.Log.Warn("private note not sent", "action", c.Action, "error", err)
 		}
 	}}, nil
