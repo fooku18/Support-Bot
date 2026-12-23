@@ -169,13 +169,22 @@ func TestAnEarlierSearchIsRemembered(t *testing.T) {
 				b.keep(&r, "1", first)
 				r.Messages = append(r.Messages, said("2", "what did you find?"))
 				b.send(reader, r)
+				now := b.last()
 				for i := range before.Messages {
-					if now := b.last(); withoutThinking(now, i) != withoutThinking(before, i) {
+					if withoutThinking(now, i) != withoutThinking(before, i) {
 						t.Errorf("%s by %s, read by %s: message %d changed to %s", name, by, reader, i, now.Messages[i].Content)
 					}
 				}
+				if thoughts := now.Blocks(len(before.Messages)); reader != "gemini" && thoughts[0].Type != "thinking" {
+					t.Errorf("%s by %s, read by %s: the thinking behind the record is gone: %+v", name, by, reader, thoughts)
+				}
 			}
 		}
+	}
+	b := newBench(t, searchable)
+	b.send("gpt", b.searched("gpt", hosted(page.URL)))
+	if _, records := b.order(); !slices.Equal(records, []record{{"", pagesGone}}) || !strings.Contains(string(b.last().Raw), `"arguments":"{}"`) {
+		t.Errorf("a page that was opened: %+v", records)
 	}
 }
 

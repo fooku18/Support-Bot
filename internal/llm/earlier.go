@@ -103,11 +103,12 @@ func earlier(rest []Message, at int) Block {
 		call.ID, call.Name = "earlier_"+notInID.ReplaceAllString(strings.TrimPrefix(search.ID, "srvtoolu_"), "_"), earlierSearch
 		call.Text, call.Error = recorded(found, texts), found.Error
 	}
-	words := map[string]string{}
-	if _, address := webAddress(search.Text); address == "" && search.Text != "" {
-		words["query"] = line(search.Text, mostWords)
+	input := map[string]string{}
+	_, opened := webAddress(search.Text)
+	if words := line(search.Text, mostWords); words != "" && opened == "" {
+		input["query"] = words
 	}
-	raw, _ := encode(words)
+	raw, _ := encode(input)
 	call.Input = bytes.TrimSpace(raw)
 	return call
 }
@@ -116,8 +117,8 @@ func recorded(found Block, texts []Block) string {
 	switch {
 	case found.Error:
 		return searchFailed
-	case len(found.Sources) == 0:
-		return map[bool]string{true: searchEmpty, false: searchFinished}[originalOf(found).Type == antFound]
+	case len(found.Sources) == 0 && originalOf(found).Type == antFound:
+		return searchEmpty
 	}
 	passages, count := map[string][]string{}, 0
 	for _, t := range texts {
