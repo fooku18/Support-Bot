@@ -2,6 +2,7 @@ package fakeslack
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -21,6 +22,34 @@ func (h *socketHub) scatter(e *envelope) {
 		}
 		time.AfterFunc(after, func() { h.deliver(one) })
 	}
+}
+
+func (s *Slack) Repeat(last int) {
+	s.sockets.mu.Lock()
+	var again []*envelope
+	for _, e := range slices.Backward(s.sockets.envelopes) {
+		if e.kind == "events_api" && len(again) < last {
+			e.acked = false
+			e.retries++
+			again = append(again, e)
+		}
+	}
+	s.sockets.mu.Unlock()
+	for _, e := range slices.Backward(again) {
+		s.sockets.deliver(e)
+	}
+}
+
+func (s *Slack) Unheard() int {
+	s.sockets.mu.Lock()
+	defer s.sockets.mu.Unlock()
+	n := 0
+	for _, e := range s.sockets.envelopes {
+		if e.kind == "events_api" && !e.acked {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Slack) Acknowledged(trigger string) bool {

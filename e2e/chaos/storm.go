@@ -241,7 +241,7 @@ func (s *Storm) hit(ctx context.Context, one *strike, d time.Duration) bool {
 
 var posts = []string{"chat.postMessage", "chat.postMessage", "chat.postMessage", "files.completeUploadExternal", "chat.update", "chat.delete", "reactions.add", "reactions.remove", "chat.postEphemeral", "conversations.replies", "views.open", ""}
 
-var moments = []string{"push false", "push true", "POST false", "POST true"}
+var moments = []string{"docker false", "push false", "push true", "POST false", "POST true"}
 
 func (s *Storm) aim(roll *rand.Rand, do func()) *strike {
 	one := &strike{after: roll.IntN(2) == 0, do: do}
@@ -345,8 +345,8 @@ func (s *Storm) weather(ctx context.Context) {
 			rest(d)
 			s.rough.Store(breeze)
 		case 19:
-			s.note("slack sends every event again")
-			s.w.Slack.Redeliver()
+			s.note("slack sends the last events again")
+			s.w.Slack.Repeat(100)
 		}
 	}
 	s.armed.Store(nil)

@@ -48,13 +48,15 @@ func openShop(ctx context.Context, s *Storm) coder {
 	for n := range mostApps {
 		path := fmt.Sprintf("group/app-%d", n)
 		w.git.Project(path, map[string]string{"price.txt": "1.5\n"})
-		w.apps = append(w.apps, change{path: path, project: w.gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"path_with_namespace": path}})})
+		w.apps = append(w.apps, change{path: path, project: w.gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": 100 + n, "path_with_namespace": path}})})
 	}
 	s.w.Proxy.Handle(fakegitlab.Host, w.gitlab.Handler())
 	if _, err := rig.Connect(ctx, s.w.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password}); err != nil {
 		t.Fatal(err)
 	}
-	s.w.Env["SANDBOX_IMAGE"], s.w.Env["SANDBOX_NETWORK"], s.w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, boxes.New(t).Docker()
+	sandboxes := boxes.New(t)
+	s.w.Env["SANDBOX_IMAGE"], s.w.Env["SANDBOX_NETWORK"], s.w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, sandboxes.Docker()
+	sandboxes.Dies = func() bool { return w.loses("docker", false) }
 	w.git.SetLost(func(pushed bool) bool { return w.loses("push", pushed) })
 	w.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool { return w.loses(c.Method, done) })
 	return w

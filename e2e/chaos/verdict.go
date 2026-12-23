@@ -59,7 +59,7 @@ func (s *Storm) open(ctx context.Context) string {
 	if err != nil {
 		return err.Error()
 	}
-	if left := s.w.Slack.Unacknowledged(); runs+events+shown+due > 0 {
+	if left := s.w.Slack.Unheard(); runs+events+shown+due+left > 0 {
 		return fmt.Sprintf("%d runs, %d events, %d status messages and %d follow-ups are open, %d events are not acknowledged", runs, events, shown, due, left)
 	}
 	return ""

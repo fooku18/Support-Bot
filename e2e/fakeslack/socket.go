@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -257,22 +258,7 @@ func (s *Slack) Unacknowledged() int {
 	return n
 }
 
-func (s *Slack) Redeliver() {
-	s.sockets.mu.Lock()
-	all := slices.Clone(s.sockets.envelopes)
-	for _, e := range all {
-		if e.kind == "events_api" {
-			e.acked = false
-			e.retries++
-		}
-	}
-	s.sockets.mu.Unlock()
-	for _, e := range all {
-		if e.kind == "events_api" {
-			s.sockets.deliver(e)
-		}
-	}
-}
+func (s *Slack) Redeliver() { s.Repeat(math.MaxInt) }
 
 func (s *Slack) RepeatMention(channel, ts string) {
 	s.mu.Lock()
