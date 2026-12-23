@@ -10,6 +10,7 @@ import (
 )
 
 func TestInAChannelSharedLaterPeopleReadWhoCanTurnItOn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-11")
 	for what, act := range map[string]func(b *bench, root string, notice fakeslack.Message){
 		"a mention": func(b *bench, root string, _ fakeslack.Message) { b.mention(rig.Requester, root, "STUB_REPLY second") },

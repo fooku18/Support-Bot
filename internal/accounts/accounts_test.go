@@ -88,6 +88,7 @@ func (b bench) changes() string {
 }
 
 func TestAWrongPasswordAnUnknownNameAndADisabledAccountLookAlike(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-2")
 	b := newBench(t)
 	first := b.add("first", true)
@@ -117,6 +118,7 @@ func TestAWrongPasswordAnUnknownNameAndADisabledAccountLookAlike(t *testing.T) {
 }
 
 func TestSessionsEnd(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-6", "UIX-39")
 	b := newBench(t)
 	admin := b.add("admin", true)
@@ -158,6 +160,7 @@ func TestSessionsEnd(t *testing.T) {
 }
 
 func TestAPasswordIsChangedOnlyWithTheCurrentOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-12")
 	b := newBench(t)
 	who := b.add("member", false)
@@ -179,6 +182,7 @@ func TestAPasswordIsChangedOnlyWithTheCurrentOne(t *testing.T) {
 }
 
 func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-10", "UIX-12", "UIX-39")
 	b := newBench(t)
 	admin := b.add("admin", true)
@@ -235,6 +239,7 @@ func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
 }
 
 func TestAnImportedPasswordWorksAndNoneIsStoredReadable(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-12")
 	b := newBench(t)
 	_, err := b.db.Exec(t.Context(), "insert into accounts (name, password, admin) values ('old', $1, true)",
@@ -254,6 +259,7 @@ func TestAnImportedPasswordWorksAndNoneIsStoredReadable(t *testing.T) {
 }
 
 func TestTheTerminalLetsSomebodyInAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-11")
 	b := newBench(t)
 	password, err := b.Rescue(t.Context(), "terminal", "first")
@@ -279,6 +285,7 @@ func TestTheTerminalLetsSomebodyInAgain(t *testing.T) {
 }
 
 func TestFiveFailuresLockAName(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-38")
 	b := newBench(t)
 	b.must(b.Add(t.Context(), "test", "admin", good, true))
@@ -314,6 +321,7 @@ func TestFiveFailuresLockAName(t *testing.T) {
 }
 
 func TestFourPasswordsAreCheckedAtATime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-38")
 	b := newBench(t)
 	const people = 40
@@ -345,6 +353,7 @@ func TestFourPasswordsAreCheckedAtATime(t *testing.T) {
 }
 
 func TestATokenIsShownOnceAndEndsWhenItIsDeleted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-29")
 	b := newBench(t)
 	token, err := b.NewToken(t.Context(), "admin", "harness")
@@ -386,6 +395,7 @@ func TestATokenIsShownOnceAndEndsWhenItIsDeleted(t *testing.T) {
 }
 
 func TestAnInstallationLinkWorksOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-13", "UIX-39")
 	b := newBench(t)
 	link, err := b.NewInstallLink(t.Context())

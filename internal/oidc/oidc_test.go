@@ -39,6 +39,7 @@ func browse(t *testing.T, p *oidc.Provider, address string) url.Values {
 }
 
 func TestWhoMaySignIn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-3", "UIX-4")
 	verified := func(email string, more map[string]any) map[string]any {
 		out := map[string]any{"email": email, "email_verified": true}
@@ -102,6 +103,7 @@ func TestWhoMaySignIn(t *testing.T) {
 }
 
 func TestTheCodeOfAnotherBrowserIsWorthless(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-4")
 	fake := fakeoidc.New()
 	fake.Person(map[string]any{"email": "colleague@example.com", "email_verified": true})
@@ -120,6 +122,7 @@ func TestTheCodeOfAnotherBrowserIsWorthless(t *testing.T) {
 }
 
 func TestAProviderThatCannotBeUsedIsAskedAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-4")
 	var answer any
 	p := provider(t, fakeoidc.Issuer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

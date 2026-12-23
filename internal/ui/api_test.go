@@ -81,6 +81,7 @@ func same(t *testing.T, what string, got any, want string) {
 const api = "/api/installations/" + team
 
 func TestWhoUsesTheAPI(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-29", "UIX-31")
 	s := open(t)
 	c := s.script()
@@ -103,6 +104,7 @@ func TestWhoUsesTheAPI(t *testing.T) {
 }
 
 func TestTheAPIRefusesWhatItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-31")
 	s := open(t)
 	c := s.script()
@@ -152,6 +154,7 @@ func TestTheAPIRefusesWhatItDoesNotKnow(t *testing.T) {
 }
 
 func TestTheAPIChangesAWorkspace(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-30")
 	s := open(t)
 	c := s.script()
@@ -198,6 +201,7 @@ func TestTheAPIChangesAWorkspace(t *testing.T) {
 }
 
 func TestTheAPIChangesAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-30", "UIX-41")
 	s := open(t)
 	c := s.script()
@@ -254,6 +258,7 @@ func TestTheAPIChangesAChannel(t *testing.T) {
 }
 
 func TestTheAPIChangesAConnection(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-30", "UIX-24", "UIX-25")
 	s := open(t)
 	c := s.script()

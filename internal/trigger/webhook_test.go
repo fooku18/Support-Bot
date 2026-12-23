@@ -71,6 +71,7 @@ func delivered(h *house.House) int {
 }
 
 func TestADeliveryWakesTheBot(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-1", "HOK-2", "HOK-3")
 	h := house.New(t)
 	h.Must(rig.Choose(t.Context(), h.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = "Answer in verse." }))
@@ -126,6 +127,7 @@ func TestADeliveryWakesTheBot(t *testing.T) {
 }
 
 func TestWhatIsNoDelivery(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-9", "HOK-10")
 	h := house.New(t)
 	one, off := hooked(h, "Builds", "x"), hooked(h, "Off", "x")
@@ -152,6 +154,7 @@ func TestWhatIsNoDelivery(t *testing.T) {
 }
 
 func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-7", "HOK-2")
 	h := house.New(t)
 	one, two := hooked(h, "Builds", "x"), hooked(h, "Alerts", "x")
@@ -184,6 +187,7 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 }
 
 func TestADeliveryThatIsRepeated(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-12")
 	h := house.New(t)
 	one, two := hooked(h, "Builds", "x"), hooked(h, "Alerts", "x")
@@ -210,6 +214,7 @@ func TestADeliveryThatIsRepeated(t *testing.T) {
 }
 
 func TestAWebhookThatFails(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-13", "HOK-11")
 	h := house.New(t)
 	one := hooked(h, "Builds", "x")
@@ -242,6 +247,7 @@ func TestAWebhookThatFails(t *testing.T) {
 }
 
 func TestTheLimitsOfDeliveries(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-15", "HOK-16")
 	h := house.New(t)
 	one := hooked(h, "Builds", "x")
@@ -289,6 +295,7 @@ func (c *timed) SetReadDeadline(until time.Time) error {
 }
 
 func TestASenderThatNeverFinishes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-15")
 	h := house.New(t)
 	one := hooked(h, "Builds", "x")
@@ -307,6 +314,7 @@ func TestASenderThatNeverFinishes(t *testing.T) {
 }
 
 func TestAWebhookFromAThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-4", "HOK-5", "HOK-6")
 	h := house.New(t)
 	manage := func(input map[string]any) string {
@@ -394,6 +402,7 @@ func TestAWebhookFromAThread(t *testing.T) {
 }
 
 func TestWithoutAnAddressThereAreNoWebhooks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "HOK-5")
 	h := house.New(t)
 	h.Timer.Address = ""

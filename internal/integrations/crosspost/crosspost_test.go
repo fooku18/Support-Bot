@@ -71,6 +71,7 @@ func attribution(root string) string {
 }
 
 func TestASummaryGoesToAnotherChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-1", "XPO-2", "XPO-3", "XPO-5", "XPO-6", "XPO-16")
 	h := newHouse(t)
 	const start = "Orders *fail* since <!date^1797930000^{time}|9:00>, see <https://example.com/x|the graph> and <#C0E2EC0009>.\n```\ncode\n```\n"
@@ -118,6 +119,7 @@ func TestASummaryGoesToAnotherChannel(t *testing.T) {
 }
 
 func TestOnlyTheRequestersPostPosts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-4", "XPO-16")
 	h := newHouse(t)
 	root, card := carded(h, "News.")
@@ -145,6 +147,7 @@ func TestOnlyTheRequestersPostPosts(t *testing.T) {
 }
 
 func TestWhereNothingIsPosted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-6", "XPO-8", "XPO-12", "XPO-15", "XPO-16")
 	h := newHouse(t)
 	const (
@@ -207,6 +210,7 @@ func TestWhereNothingIsPosted(t *testing.T) {
 }
 
 func TestTheChecksAreRepeatedBeforeThePost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-7", "XPO-9", "XPO-12")
 	for what, c := range map[string]struct {
 		change func(h *house.House)
@@ -252,6 +256,7 @@ func TestTheChecksAreRepeatedBeforeThePost(t *testing.T) {
 }
 
 func TestASourceThatIsSharedWhileTheCardIsOpen(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-9", "ACC-11")
 	h := newHouse(t)
 	root, card := carded(h, "News.")
@@ -268,6 +273,7 @@ func TestASourceThatIsSharedWhileTheCardIsOpen(t *testing.T) {
 }
 
 func TestAPostNobodyConfirms(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-11")
 	const unsure = "Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again."
 	h := newHouse(t)
@@ -300,6 +306,7 @@ func TestAPostNobodyConfirms(t *testing.T) {
 }
 
 func TestSlackRefusesThePost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "XPO-12", "XPO-13", "XPO-14")
 	h := newHouse(t)
 	const scope = "A workspace admin can add the `chat:write.public` scope to the Slack app and reinstall it in the workspace, or someone can invite me to that channel."

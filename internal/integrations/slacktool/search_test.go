@@ -38,6 +38,7 @@ func (b *bench) search(input string) (out found) {
 }
 
 func TestASearch(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-7")
 	b := newBench(t)
 	b.searches.Keep(b.subject(), b.Slack.Action(rig.Requester))
@@ -77,6 +78,7 @@ func TestASearch(t *testing.T) {
 }
 
 func TestPagesOfASearch(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-19")
 	b := newBench(t)
 	b.searches.Keep(b.subject(), b.Slack.Action(rig.Requester))
@@ -107,6 +109,7 @@ func TestPagesOfASearch(t *testing.T) {
 }
 
 func TestARefusedSearch(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-13", "SLT-14", "SLT-8")
 	b := newBench(t)
 	const ask = "Slack rejected the search permission of this request (it expired). Tell the user to mention the bot again in a new message to search Slack."
@@ -148,6 +151,7 @@ func TestARefusedSearch(t *testing.T) {
 }
 
 func TestAnOlderMentionThatComesLate(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-8")
 	b := newBench(t)
 	older := b.subject()
@@ -160,6 +164,7 @@ func TestAnOlderMentionThatComesLate(t *testing.T) {
 }
 
 func TestATokenBelongsToOnePersonInOneThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-8")
 	h := house.New(t)
 	hold := make(chan struct{})

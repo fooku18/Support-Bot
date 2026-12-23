@@ -61,6 +61,7 @@ func pending(h *house.House) int { return h.Count("select count(*) from followup
 func runs(h *house.House) int { return h.Count("select count(*) from runs where kind = 'followup'") }
 
 func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-2", "FUP-3")
 	h := house.New(t)
 	due := h.Clock.Now().Add(2 * time.Hour)
@@ -111,6 +112,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 }
 
 func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-3")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "STUB_LENGTH"))
@@ -126,6 +128,7 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 }
 
 func TestAFollowUpCanStaySilent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-4")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "look again"))
@@ -165,6 +168,7 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 }
 
 func TestARepeatedFollowUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-5", "FUP-10")
 	h := house.New(t)
 	hour := h.Clock.Now().UTC().Truncate(time.Hour).Add(time.Hour)
@@ -202,6 +206,7 @@ func TestARepeatedFollowUp(t *testing.T) {
 }
 
 func TestALateFollowUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-10")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "STUB_REPLY a little late"))
@@ -221,6 +226,7 @@ func TestALateFollowUp(t *testing.T) {
 }
 
 func TestStopCancelsFollowUps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-6")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "x"))
@@ -277,6 +283,7 @@ func TestStopCancelsFollowUps(t *testing.T) {
 }
 
 func TestAMutedThreadSkipsFollowUps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-7")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "x"))
@@ -294,6 +301,7 @@ func TestAMutedThreadSkipsFollowUps(t *testing.T) {
 }
 
 func TestAFollowUpNeedsItsRequester(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-8", "FUP-13")
 	for name, revoke := range map[string]func(h *house.House, root string){
 		"left": func(h *house.House, _ string) { h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) },
@@ -338,6 +346,7 @@ func TestAFollowUpNeedsItsRequester(t *testing.T) {
 }
 
 func TestAFollowUpWaitsForTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-9")
 	h := house.New(t)
 	root := plan(h, "", in(h, time.Hour, "STUB_REPLY its turn"))
@@ -356,6 +365,7 @@ func TestAFollowUpWaitsForTheThread(t *testing.T) {
 }
 
 func TestOneTimeOneRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-11")
 	h := house.New(t)
 	h.Mention(rig.Requester, "", ask(in(h, time.Hour, "STUB_REPLY once"))+"\nSTUB_HOLD 0.5")
@@ -391,6 +401,7 @@ func TestOneTimeOneRun(t *testing.T) {
 }
 
 func TestWhatCannotBePlanned(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-12", "FUP-14")
 	h := house.New(t)
 	now := h.Clock.Now()
@@ -459,6 +470,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 }
 
 func TestTheSchedulerWakesUpByItself(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FUP-2")
 	h := house.New(t)
 	ctx, cancel := context.WithCancel(t.Context())

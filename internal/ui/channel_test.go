@@ -12,6 +12,7 @@ import (
 )
 
 func TestThePageOfAChannelSaysWhatHappensThere(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-19")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -50,6 +51,7 @@ func TestThePageOfAChannelSaysWhatHappensThere(t *testing.T) {
 }
 
 func TestASaveThatAColleagueOvertook(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-20")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -80,6 +82,7 @@ func TestASaveThatAColleagueOvertook(t *testing.T) {
 }
 
 func TestARefusedFormKeepsWhatWasTyped(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-34")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -97,6 +100,7 @@ func TestARefusedFormKeepsWhatWasTyped(t *testing.T) {
 }
 
 func TestAModelThatIsNoLongerOffered(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-22")
 	s := open(t)
 	_, err := s.DB.Exec(t.Context(), "update channels set model = 'retired', coding_model = 'old'")
@@ -129,6 +133,7 @@ func (s *site) assigned() map[string]string {
 }
 
 func TestTheToolsOfAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-21")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -168,6 +173,7 @@ func TestTheToolsOfAChannel(t *testing.T) {
 }
 
 func TestAChannelSharedWithOthersWaits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-23")
 	s := open(t)
 	s.Slack.SetShared(rig.Channel, true)
@@ -188,6 +194,7 @@ func TestAChannelSharedWithOthersWaits(t *testing.T) {
 }
 
 func TestOnlyAnAdministratorChoosesToolsWhereOthersRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-42")
 	s := open(t)
 	one := s.forge("One")
@@ -210,6 +217,7 @@ func TestOnlyAnAdministratorChoosesToolsWhereOthersRead(t *testing.T) {
 }
 
 func TestMarkingAndResettingAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-35", "UIX-9")
 	s := open(t)
 	b, chief := s.signedIn(worker), s.signedIn(boss)
