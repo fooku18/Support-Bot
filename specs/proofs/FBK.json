@@ -115,8 +115,8 @@
   },
   "FBK-20": {
     "break": "whoever presses has the linked messages read that the person who asked may read",
-    "file": "internal/app/tools.go",
-    "old": "r.InChannel() || r.Borrowed() ||",
-    "new": "r.InChannel() ||"
+    "file": "internal/run/kinds.go",
+    "old": "(r.Borrowed() || r.Guided)",
+    "new": "r.Guided"
   }
 }

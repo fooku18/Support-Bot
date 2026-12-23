@@ -4,6 +4,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/llm"
 	"lumi/internal/settings"
+	"lumi/internal/tool"
 )
 
 const (
@@ -70,6 +71,13 @@ func (r Run) kind() Kind { return kinds[r.Kind] }
 func (r Run) SendsLinks() bool { return r.kind().Links }
 
 func (r Run) mayAsk() bool { return r.kind().Asks && !r.Borrowed() && !r.Subject().IsBot() }
+
+func (r Run) Without(t tool.Tool) bool {
+	return t.InThread && r.InChannel() ||
+		t.Attended && r.Unattended() ||
+		t.InName && (r.Borrowed() || r.Guided) ||
+		t.ByPerson && (r.Unattended() || r.Borrowed() || r.Subject().IsBot())
+}
 
 func (r Run) caller() llm.Caller {
 	c := llm.Caller{Purpose: "run", Run: r.ID, Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID}

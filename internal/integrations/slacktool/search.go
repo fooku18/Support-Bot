@@ -55,6 +55,8 @@ func (s Slack) search() tool.Tool {
 			schema.Need("query", schema.String("Search words, optionally with Slack search modifiers").Between(1, mostQuery)),
 			schema.May("page", schema.Int("Result page 1 to 3 (default 1); see nextPage in the result").Between(1, hitPages)),
 		),
+		Attended: true,
+		InName:   true,
 	}, func(ctx context.Context, r tool.Request, in input) (tool.Result, error) {
 		by, ok := s.Actions.of(r.Subject)
 		if !ok {

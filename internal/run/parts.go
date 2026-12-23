@@ -30,6 +30,7 @@ func (e *Engine) offered(ctx context.Context, r Run, channel settings.Channel) (
 		}
 		out.Tools, out.System, out.Searches = slices.Concat(out.Tools, more.Tools), slices.Concat(out.System, more.System), max(out.Searches, more.Searches)
 	}
+	out.Tools = slices.DeleteFunc(out.Tools, r.Without)
 	return out, nil
 }
 

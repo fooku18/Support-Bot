@@ -39,12 +39,7 @@ func New(t testing.TB) *House {
 	t.Helper()
 	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
 	h.Model.Watch(t)
-	h.Tools = func(r run.Run) []tool.Tool {
-		if r.Unattended() {
-			return nil
-		}
-		return h.Timer.Tools()
-	}
+	h.Tools = func(run.Run) []tool.Tool { return h.Timer.Tools() }
 	h.Start()
 	return h
 }

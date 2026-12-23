@@ -193,9 +193,9 @@
   },
   "REP-33": {
     "break": "an app can plan follow-ups",
-    "file": "internal/app/tools.go",
-    "old": " || r.Subject().IsBot() {",
-    "new": " {"
+    "file": "internal/run/kinds.go",
+    "old": "r.Borrowed() || r.Subject().IsBot())",
+    "new": "r.Borrowed())"
   },
   "REP-34": {
     "break": "the thread is read from its first request on",

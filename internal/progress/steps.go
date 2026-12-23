@@ -39,8 +39,9 @@ func (b *Board) Tool() tool.Tool {
 			schema.Need("title", schema.String(fmt.Sprintf("Short plain step title (%d chars max, no formatting characters, secrets, customer PII or raw untrusted text).", longestTitle))),
 			schema.Need("status", schema.String("").OneOf(statuses...)),
 		)))),
-		Public: true,
-		Always: true,
+		Public:   true,
+		Always:   true,
+		Attended: true,
 	}, func(ctx context.Context, r tool.Request, in input) (tool.Result, error) {
 		steps, ok := clean(in.Steps)
 		if !ok {

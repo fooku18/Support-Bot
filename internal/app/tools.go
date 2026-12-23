@@ -52,22 +52,6 @@ func own(board *progress.Board) []tool.Tool {
 	return []tool.Tool{board.Tool(), chart.Tool()}
 }
 
-func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
-	return func(t tool.Tool) bool {
-		switch t.Name {
-		case progress.Checklist:
-			return r.Unattended()
-		case slacktool.Search:
-			return r.Unattended() || r.Borrowed() || r.Guided || !searches.Allow(r.Subject())
-		case slacktool.Link:
-			return r.InChannel() || r.Borrowed() || r.Guided
-		case slacktool.Threads, web.Fetch:
-			return r.InChannel()
-		}
-		return false
-	}
-}
-
 func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		if r.Apart() {
@@ -76,14 +60,13 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 		if r.Narrow() {
 			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
 		}
-		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
+		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool {
+			return r.Without(t) || t.Name == slacktool.Search && !searches.Allow(r.Subject())
+		})
 		if r.InChannel() {
 			offered.Searches = 0
 		}
-		if r.Unattended() || r.Borrowed() || r.Subject().IsBot() {
-			return offered, err
-		}
-		offered.Tools = append(offered.Tools, slices.DeleteFunc(timer.Tools(), func(t tool.Tool) bool { return r.Guided && t.Name == trigger.Later })...)
+		offered.Tools = append(offered.Tools, timer.Tools()...)
 		if channel.CrossPost {
 			offered.Tools = append(offered.Tools, share)
 		}

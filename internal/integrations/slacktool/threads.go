@@ -79,6 +79,7 @@ func (s Slack) threads() tool.Tool {
 			schema.May("query", schema.String(fmt.Sprintf("Words that must all appear in one message, e.g. a service, host or error; beyond %d hours only in the first message of a thread", hoursOfReply)).Between(1, mostWords)),
 			schema.May("before", schema.String(`The "next" value of an earlier listing, to continue with older threads; repeat its hours`).Like(`^[0-9]{10}\.[0-9]{6}$`)),
 		),
+		InThread: true,
 	}, func(ctx context.Context, r tool.Request, in input) (tool.Result, error) {
 		hours := cmp.Or(in.Hours, usualHours)
 		now := s.Now()

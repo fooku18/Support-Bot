@@ -22,6 +22,10 @@ type Spec struct {
 	Changes     bool
 	Public      bool
 	Always      bool
+	InThread    bool
+	Attended    bool
+	InName      bool
+	ByPerson    bool
 	Longest     time.Duration
 	Unsure      string
 }

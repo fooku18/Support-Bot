@@ -106,6 +106,7 @@ func Tool(guard *access.Guard, search Search, log *slog.Logger) tool.Tool {
 		Writes:      true,
 		Public:      true,
 		Always:      true,
+		ByPerson:    true,
 		Unsure:      "Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again.",
 		Input: schema.Object(
 			schema.Need("channel", schema.String("The destination channel reference from the thread, e.g. <#C0123456789>, or without one the words the requester used for the channel’s name").Between(0, 200)),

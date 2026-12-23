@@ -173,9 +173,8 @@ for every link; its list of threads takes no channel, and its search asks Slack 
 public channels only, with the rights of the requester. The token for that comes with
 a mention: `bot` takes it out of the event before the event is stored and gives it to
 `slacktool.Actions`, which lives in memory. A cross-post finds its destination with the
-same token (`slacktool.Slack.Channels`), wherever the run may search. `leftOut` in `app` says which of these
-tools a run does not get; `Request.InReach` tells a tool which others the model can
-find.
+same token (`slacktool.Slack.Channels`), wherever the run may search. `Request.InReach`
+tells a tool which others the model can find.
 
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished
@@ -252,15 +251,15 @@ stateDiagram-v2
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.
-- **Who asked and who pressed.** A run of a `Borrowed` kind has the requester of the
-  first run as its `Subject`, but somebody else started it. So a tool that uses more
-  than the requester's place in the channel, such as their search token, or that
-  plans something in their name, is left out for it: `leftOut` and `offer` in `app`
-  do that. They do the same once somebody else has answered a question of the run
-  (`Run.Guided`), except for what the requester confirms with a press. They also
-  leave out for an app what only a person can confirm. A tool that is
-  there for both and only sometimes needs a click, such as `mcp_call`, looks at
-  `Request.MayAsk`.
+- **Which tools it has.** A tool says in its `tool.Spec` what it needs of the run, and
+  `Run.Without` leaves it out where that is missing, before the model, `search_tools` or
+  a script sees it. `InThread` needs a thread, `Attended` somebody who waits for the
+  answer. `InName` uses more than the requester's place in the channel, such as their
+  search token, or plans something in their name: a run of a `Borrowed` kind, which
+  somebody else started, does not have it, nor one in which somebody else answered a
+  question (`Run.Guided`). `ByPerson` needs the requester at hand to confirm it, which an
+  app cannot. A tool that is there anyway and only sometimes needs a click, such as
+  `mcp_call`, looks at `Request.MayAsk`.
 - **Asked or not.** `Asked` in that table means that a person asked for this run just
   now. The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
   of alerts leaves places for mentions.
