@@ -69,7 +69,7 @@ func TestTheHealthOfTheProcess(t *testing.T) {
 	spec.Covers(t, "UIX-37")
 	d := dbtest.New(t)
 	state := &health{db: d}
-	routes := state.routes(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	routes := state.routes(map[string]http.Handler{"/": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })})
 	ask := func(path string) (int, string) {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))

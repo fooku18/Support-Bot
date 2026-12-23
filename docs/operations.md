@@ -311,6 +311,24 @@ To renew a credential, create the new one, enter it, wait for the check, then
 revoke the old one. A field that stays empty keeps its credential. Note the date
 on which a credential expires: the bot cannot see it coming.
 
+### Slack
+
+The connection has no credential of its own: it uses the token of the installed app.
+With it the bot follows links to messages, lists earlier threads of its channel,
+searches public channels and looks up people. The
+[manifest](../deploy/slack-app-settings.json) has everything it needs:
+
+| What | Scopes |
+| --- | --- |
+| Links and threads | `channels:history`, `groups:history`, `channels:read`, `groups:read` |
+| People | `users:read`, and `users:read.email` for addresses |
+| Search | `search:read.public` and the feature **Agents & AI Apps** |
+
+Install the app again through the settings after a change of its scopes. A link is
+read only when the bot is a member of that channel, so invite it where people link to.
+Slack allows a search only after somebody has mentioned the bot, and the bot forgets
+that at a restart: a new mention brings the search back.
+
 ### GitLab
 
 Enter the host and an access token with the scope `read_api`. The bot reads every
@@ -411,6 +429,35 @@ only those projects is the safest. The names and descriptions of the projects in
 Optimizely are what the model chooses by.
 
 The server needs HTTPS to `api.optimizely.com`.
+
+## Webhooks
+
+A webhook lets another system wake the bot in a channel. Set `ADMIN_PUBLIC_URL` to
+the public address of the server, such as `https://lumi.example.com`, without a
+path. Without it there are no webhooks.
+
+- The server speaks HTTP on `LISTEN`, so a proxy with a certificate stands in front
+  of it. It must pass `/hooks/` on and set `X-Forwarded-Proto: https` itself, never
+  the one of the sender: deliveries without it get a 403.
+- The address of a webhook holds its secret. Keep the path out of the access log of
+  the proxy. Whoever has the address can wake the bot; a new webhook replaces one
+  that has leaked.
+- 202 means that the delivery is stored and will run. A sender should repeat it after
+  a 429 or 503, with the same `Idempotency-Key`, `Webhook-Id` or
+  `X-GitHub-Delivery`, so that it never runs twice.
+- When a run fails, the channel reads nothing. Look for `nothing is posted` in the log;
+  the line has the ID of the webhook.
+
+## Cross-posts
+
+Cross-posting is off until an administrator turns it on for a whole workspace. It
+then holds for every public channel in which the bot is on. When it is turned off, a
+card that is open already posts nothing.
+
+The Slack app may post in public channels that it has not joined only with the scope
+`chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
+it, invite the bot to the destination. A new scope counts after the app was installed
+again through the settings, which store the new token.
 
 ## Connections of the server
 

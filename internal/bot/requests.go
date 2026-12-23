@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,7 @@ const (
 	noticeOld       = "These buttons no longer work. If a question is still open, answer it in this thread, or ask again."
 	textStopped     = "Stopped."
 	textStoppedBy   = "Stopped by <@%s>."
+	textCanceledBy  = "<@%s> canceled the scheduled follow-ups in this thread."
 )
 
 func says(notice string) (Then, error) { return Then{Tell: notice}, nil }
@@ -64,8 +66,10 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 			return Then{}, err
 		}
 		if t != nil {
-			if unsure != nil && m.endsOthers(t) {
-				return Then{}, unsure
+			if unsure != nil {
+				if others, err := m.endsOthers(ctx, t); others || err != nil {
+					return Then{}, cmp.Or(err, unsure)
+				}
 			}
 			if then, done, err := b.controlled(ctx, t, m); done || err != nil {
 				return then, err
@@ -81,11 +85,19 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 	}, nil
 }
 
-func (m message) endsOthers(t *run.Thread) bool {
+func (m message) endsOthers(ctx context.Context, t *run.Thread) (bool, error) {
 	if m.control == "" {
-		return t.Asked() != nil && t.Asked().UserID != m.User
+		return t.Asked() != nil && t.Asked().UserID != m.User, nil
 	}
-	return m.control != controlStatus && t.Others(m.User)
+	if m.control != controlStop || t.Others(m.User) {
+		return m.control != controlStatus && t.Others(m.User), nil
+	}
+	planned, err := t.Planned(ctx)
+	return notOnly(planned, m.User), err
+}
+
+func notOnly(users []string, user string) bool {
+	return slices.ContainsFunc(users, func(one string) bool { return one != user })
 }
 
 func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, kind string) (Then, error) {
@@ -121,11 +133,20 @@ func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message) (then Th
 		then, err = says(t.Status())
 		return then, true, err
 	case controlStop:
+		planned, err := t.Planned(ctx)
+		if err != nil {
+			return Then{}, true, err
+		}
+		if err := t.CancelPlanned(ctx); err != nil {
+			return Then{}, true, err
+		}
 		ended, public, err := t.Stop(ctx, fmt.Sprintf(textStoppedBy, m.User))
 		switch {
 		case public:
 			return Then{Interrupt: ended}, true, err
-		case len(ended) > 0 || stopped != nil:
+		case notOnly(planned, m.User):
+			return Then{Interrupt: ended, Say: &Reply{Subject: m.Subject.OfThread(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, m.User)}}, true, err
+		case len(ended) > 0 || stopped != nil || len(planned) > 0:
 			return Then{Interrupt: ended, Tell: textStopped}, true, err
 		case m.mentioned || t.Newest().UserID == m.User:
 			return Then{Tell: noticeNotToStop}, true, err

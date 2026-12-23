@@ -3,6 +3,7 @@ package slackapi
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,12 +24,32 @@ const mostNamed = 30
 
 var unprintable = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f]+`)
 
-func (m Message) View(own bool, limit int) (v View, shortened bool) {
+func (m Message) Read(own bool) string {
 	text := m.Content()
 	if own {
 		text = m.Answer()
 	}
-	text = strings.TrimSpace(unprintable.ReplaceAllString(text, " "))
+	return strings.TrimSpace(unprintable.ReplaceAllString(text, " "))
+}
+
+const beforeWord = 40
+
+func (m Message) Around(word string, own bool, limit int) View {
+	v, shortened := m.View(own, limit)
+	search := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(word))
+	if !shortened || search.MatchString(v.Text) {
+		return v
+	}
+	text := m.Read(own)
+	if at := search.FindStringIndex(text); at != nil {
+		start := len(cut(text, max(0, at[0]-beforeWord)))
+		v.Text = cut(text, limit/2) + " …" + cut(text[start:], limit/2) + "…"
+	}
+	return v
+}
+
+func (m Message) View(own bool, limit int) (v View, shortened bool) {
+	text := m.Read(own)
 	v = View{TS: m.TS, Date: Date(m.TS), Own: own, Text: cut(text, limit)}
 	if shortened = len(v.Text) < len(text); shortened {
 		v.Text += "…"
@@ -48,6 +69,10 @@ func Date(ts string) string {
 	s, _ := strconv.ParseInt(seconds, 10, 64)
 	micro, _ := strconv.ParseInt(fraction, 10, 64)
 	return time.Unix(s, micro*1000).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+func Timestamp(at time.Time) string {
+	return fmt.Sprintf("%d.%06d", at.Unix(), at.Nanosecond()/1000)
 }
 
 func (p *People) Names(ctx context.Context, c *Client, team string, views []View) map[string]string {

@@ -228,3 +228,13 @@ it is saved or opened again.
 on when the address is known, single sign-on when its provider is (D6).
 `ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
 one place must be able to close the other door.
+
+## D40: Webhooks need an address, not a switch
+
+`ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server
+answers under `/hooks/` and the model may offer webhooks, without it neither
+exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
+
+A delivery is stored as a run that waits, not in a queue of its own. So the
+limits count runs, a restart loses none, and a process that waits for its turn can
+take deliveries too: the one that works finds them in the database.
