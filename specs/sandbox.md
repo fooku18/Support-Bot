@@ -36,6 +36,7 @@ thrown away at any time.
 - **SBX-21** When a person cancels the run, its command ends. Processes in the background stay for the next run.
 - **SBX-22** When a sandbox dies during a command, the run goes on: the model reads that the command was cut off.
 - **SBX-23** After a crash, sandboxes nobody knows are removed, and only those of this installation.
+- **SBX-35** When the server ends while it is making a sandbox, the one after it does not wait for a container that nobody will start. It removes it and makes a new one at once.
 - **SBX-24** Before each run uses a checkout again, and before one that waited for a person goes on, the project must still be readable with the access of its channel. If it is not, the thread's sandbox is closed to the run.
 
 ## Limits

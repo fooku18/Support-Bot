@@ -56,6 +56,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
 - **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.
 - **CTL-39** An answer that Slack does not take holds up the thread for six hours at most. `cancel` and `stop` drop it at once; when they end nothing else, only who sent them is told. An answer that is on its way at that moment may still appear.
+- **CTL-40** A private note that answers a message or a click arrives also when Slack fails or the bot restarts in between: the bot tries for two minutes. When Slack does not confirm it, it is not sent again, so that nobody reads it twice.
 
 ## Limits
 - **CTL-31** A question has at most 3,000 characters, and 12,000 together with options that are listed as text, so that Slack shows it whole. A longer one goes back to the model.

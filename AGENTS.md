@@ -188,6 +188,19 @@ its database. Tests and proofs run in a container that holds the Docker socket,
 because `internal/coding/docker_test.go` starts real sandboxes. So a test can do on
 this machine whatever its user can do with Docker; no other test may use the socket.
 
+**Break the running program.** `e2e/chaos` runs many threads at once while the
+process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose
+answers. Then it checks that every request has one answer or one notice, that no write
+happened twice and that nothing is left open. The gate runs one short storm. Run
+another, or a longer one, after a change to recovery, delivery, locks or `effect`:
+
+    LUMI_CHAOS="seed=7 lives=20 storm=40s" go run ./cmd/check test ./e2e/chaos -run TestManyThreads
+
+The same seed brings the same requests and faults; when they meet depends on the
+machine, so repeat a seed that failed a few times. `kills=off` keeps one process alive
+and notes its live heap, `coding=off` leaves out the coding run. A new kind of request
+belongs in `lives.go`, what must hold for it in `verdict.go`.
+
 # Public content
 
 This repository is public: code, tests, docs, commit messages, branch names and

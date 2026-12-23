@@ -96,3 +96,23 @@ func note(ctx context.Context, s bot.Submission) (any, error) {
 	}
 	return nil, nil
 }
+
+func TestMessagesAndClicksWaitForTheDatabase(t *testing.T) {
+	spec.Covers(t, "SLK-32")
+	b := newBench(t)
+	b.model.SetScript(ask("staging", "production"))
+	root := b.mention(rig.Requester, "", "deploy?")
+	question := b.posted(root, "Which environment?")
+	b.until(root, "waiting")
+	rename := func(from, to string) {
+		_, err := b.DB.Exec(t.Context(), "alter table "+from+" rename to "+to)
+		b.Must(err)
+	}
+	rename("slack_events", "elsewhere")
+	b.press(rig.Requester, question, "staging")
+	b.mention(rig.Colleague, root, "status")
+	time.Sleep(500 * time.Millisecond)
+	rename("elsewhere", "slack_events")
+	b.until(root, "done")
+	b.told(rig.Colleague, "in this thread")
+}

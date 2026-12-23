@@ -183,6 +183,14 @@ which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was
 started is reported to the model as uncertain. There is no drain and no fence.
 
+**A broken connection to the database.** It can hide that a transaction was committed.
+Then something is open and nobody was woken for it, so `lookAgain` in `app` repeats
+the look of the start every few seconds. A new kind of open work needs a `Recover` and
+its place there. `bot.Receive` waits for the database for a moment before it refuses an
+event. An error that `db.Refuses` ends the run, because a repetition brings the same.
+Writes that must not be torn use a context without an end, so a database that says
+nothing would hold the process for ever: after the lock is lost, `endIfSilent` ends it.
+
 ## The states of a run
 
 ```mermaid

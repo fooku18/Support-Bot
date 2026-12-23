@@ -74,6 +74,9 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		e.Log.Warn("run ended without an answer; nothing is posted", "run", r.ID, "trigger", r.Origin, "why", r.Answer)
 		return e.close(ctx, r)
 	}
+	if r.State == stateAsking {
+		e.observer(r).Ended(ctx, r)
+	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
 		ts, err := e.send(ctx, r, try)

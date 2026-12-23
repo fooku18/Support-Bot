@@ -15,7 +15,9 @@ version, follow the [cutover](cutover.md).
 
 Nothing else keeps state. One server works at a time. A second one on the same
 database waits until the first has gone, and then takes over: at once when it was stopped
-or killed, after about a minute when its machine or network failed.
+or killed, after about a minute when its machine or network failed. The server ends with
+status 1 when it loses its database, so whatever runs it has to start it again, as
+Compose and Kubernetes do with the files in `deploy/`.
 
 Both images are built from one commit and carry the same tag, `sha-<commit>`. Always
 use the two of the same commit. The tag `main` moves; its label
@@ -180,10 +182,12 @@ happened before.
 | Message | What to do |
 | --- | --- |
 | `run failed` | `status` and `reason` are of the provider: a wrong key, no credit, a model that is gone |
+| `run failed; the database refuses to store it` | a bug, unless PostgreSQL is at one of its limits: report it with `error` |
 | `run crashed`, `tool crashed`, `a request to the server crashed`, `work in the background crashed…` | a bug: report it with `error` and `stack` |
 | `run given up: the process died again and again…` | the process ended three times while it worked on this request. Most likely it ran out of memory; look at its limit and at the files of the thread |
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
+| `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
 | `the process before this one ended without a stop` | it was killed, its machine was, or it lost the database |
 
 `lumi ask` runs one question the way the bot would and prints the answer with
