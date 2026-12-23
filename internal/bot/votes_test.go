@@ -2,11 +2,14 @@ package bot_test
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
@@ -167,6 +170,32 @@ func TestTheReasonOfAVote(t *testing.T) {
 	b.press(rig.Colleague, answer, "Not helpful")
 	if note := b.told(rig.Colleague, "Thanks"); note.Text != "Thanks, your vote was saved: Not helpful." {
 		t.Errorf("without a form the voter is told %q", note.Text)
+	}
+}
+
+func TestAVoteWhileItsReasonIsSaved(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FBK-2", "FBK-5")
+	b := newBench(t)
+	b.stop()
+	failures := &problems{}
+	b.Log = slog.New(slog.NewTextHandler(failures, &slog.HandlerOptions{Level: slog.LevelError}))
+	b.start(run.Standard)
+	answer := b.Own(b.finished("42"))[0]
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(t.Context(), "select id from runs for update").Scan(&id); err != nil {
+			return err
+		}
+		b.press(rig.Requester, answer, "Helpful")
+		rig.Eventually(t, "the vote to wait", func() bool {
+			return b.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") > 0
+		})
+		return settings.SaveVote(t.Context(), tx, id, rig.Requester, settings.NotHelpful, "wrong")
+	}))
+	b.handled()
+	if got := b.votes(); got != rig.Requester+":up:" || failures.all() != "" {
+		t.Errorf("the votes are %q after %s", got, failures.all())
 	}
 }
 
