@@ -327,7 +327,7 @@ func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, serv
 			continue
 		}
 		if remote := slot == cmp.Or(id, was[slot]); remote != servers {
-			return invalid("An administrator gives MCP servers to a channel, in a list of their own.")
+			return invalid("MCP servers are given to a channel in a list of their own.")
 		}
 		if err := assign(ctx, tx, team, channel, slot, id); err != nil {
 			return err

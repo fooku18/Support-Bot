@@ -35,7 +35,7 @@
    signs: none
  ben says #6:
      <@lumi> cancel
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 -  lumi posts #6.1 in the thread of #1:
 -    text and markdown: Stopped.
 +  lumi tells ben alone in the thread of #1:
@@ -43,7 +43,7 @@
    signs: none
  ada says #7:
      <@lumi> cancel
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 +  lumi tells ada alone in the thread of #1:
 +    text: There’s nothing here to stop.
    signs: none

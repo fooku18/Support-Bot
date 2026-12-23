@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +18,9 @@ func (u *UI) addServers() {
 	u.on("POST "+server+"/permissions", admin, u.savePermissions)
 	u.on("POST "+server+"/when-to-use", admin, u.saveHints)
 	u.on("POST "+server+"/new-channels", admin, u.saveNewChannels)
+	u.on("POST "+server+"/channel-members", admin, u.saveChannelMembers)
 	u.on("POST "+server+"/limit", admin, u.saveLimit)
-	u.on("POST "+servers, admin, u.saveChannelServers)
+	u.on("POST "+servers, member, u.saveChannelServers)
 	u.on("POST "+servers+"/{id}/limit", admin, u.saveChannelLimit)
 }
 
@@ -211,6 +213,13 @@ func (u *UI) saveNewChannels(v *visit) error {
 	return v.toServer("New channels setting saved.")
 }
 
+func (u *UI) saveChannelMembers(v *visit) error {
+	if err := u.Settings.OpenToMembers(v.Context(), v.Actor(), v.Workspace.TeamID, v.PathValue("id"), v.PostFormValue("on") == "true"); err != nil {
+		return v.again(err, u.connection)
+	}
+	return v.toServer("Channel members setting saved.")
+}
+
 func mostCalls(text string) *int {
 	if text = strings.TrimSpace(text); text == "" {
 		return nil
@@ -251,28 +260,44 @@ func (u *UI) saveChannelLimit(v *visit) error {
 
 type channelServers struct {
 	Fingerprint string
+	Open        []string
+	MayChoose   bool
+	Locked      string
 	Servers     []serverChoice
 	Limits      []limit
 }
 
 type serverChoice struct {
 	settings.Connection
-	Used    bool
-	Problem string
+	Open, Checked bool
+	Problem       string
 }
 
-func (u *UI) channelServers(v *visit, all []settings.Connection, channel string) (*channelServers, error) {
-	_, fingerprint, err := u.Settings.ServersOf(v.Context(), v.Workspace.TeamID, channel)
-	if err != nil {
-		return nil, err
+func (u *UI) channelServersNow(v *visit, channel string) (out channelServers, err error) {
+	if v.Session.Admin {
+		_, out.Fingerprint, err = u.Settings.ServersOf(v.Context(), v.Workspace.TeamID, channel)
+	} else {
+		out.Open, out.Fingerprint, err = u.Settings.OpenServersOf(v.Context(), v.Workspace.TeamID, channel)
 	}
-	out := &channelServers{Fingerprint: fingerprint}
+	return out, err
+}
+
+func (u *UI) channelServers(v *visit, out channelServers, all []settings.Connection, channel string) (*channelServers, error) {
+	typed := v.Problem != "" && v.status != http.StatusConflict && v.PostForm.Has("fingerprint")
+	if typed {
+		out.Fingerprint = v.PostFormValue("fingerprint")
+	}
 	for _, c := range all {
 		used := slices.Contains(c.Channels, channel)
 		if c.Kind != settings.Remote || !used && !c.Enabled {
 			continue
 		}
-		out.Servers = append(out.Servers, serverChoice{c, used, u.troubleOf(c)})
+		one := serverChoice{c, v.Session.Admin || slices.Contains(out.Open, c.ID), used, u.troubleOf(c)}
+		if typed && one.Open {
+			one.Checked = slices.Contains(v.PostForm["server"], c.ID)
+		}
+		out.Servers = append(out.Servers, one)
+		out.MayChoose = out.MayChoose || one.Open
 		if !used {
 			continue
 		}
@@ -289,11 +314,26 @@ func (u *UI) channelServers(v *visit, all []settings.Connection, channel string)
 	if len(out.Servers) == 0 {
 		return nil, nil
 	}
-	return out, nil
+	if out.MayChoose && !typed {
+		var err error
+		if out.Locked, err = lockedBy(v.mayChooseServers(channel)); err != nil {
+			return nil, err
+		}
+		out.MayChoose = out.Locked == ""
+	}
+	return &out, nil
 }
 
 func (u *UI) saveChannelServers(v *visit) error {
-	if err := u.Settings.AssignServers(v.Context(), v.Actor(), v.Workspace.TeamID, v.PathValue("channel"), v.PostFormValue("fingerprint"), v.PostForm["server"]); err != nil {
+	channel, save := v.PathValue("channel"), u.Settings.AssignOpenServers
+	if v.Session.Admin {
+		save = u.Settings.AssignServers
+	}
+	err := v.mayChooseServers(channel)
+	if err == nil {
+		err = save(v.Context(), v.Actor(), v.Workspace.TeamID, channel, v.PostFormValue("fingerprint"), v.PostForm["server"])
+	}
+	if err != nil {
 		return v.again(err, u.channelTools)
 	}
 	return v.done(v.channelBase()+"/tools", savedOr(true))

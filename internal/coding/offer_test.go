@@ -4,12 +4,15 @@ package coding_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"lumi/e2e/fakegit"
+	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
@@ -128,6 +131,41 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 	refuses("An earlier request in this thread stopped without an answer.")
 	f.reply(rig.Requester, root, "cancel")
 	f.told(rig.Requester, "Stopped.")
+	f.says(planner(written))
+	f.press(rig.Colleague, answer, "Create MR")
+	f.waits(root)
+}
+
+func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-22", "PLN-26")
+	f := newFlow(t, suggests)
+	f.onGitLab()
+	f.hub.SetToken(fakegit.Password, "read_api", "read_repository")
+	root := f.mention(rig.Requester, "", "Why is the price wrong?")
+	if offers(f.posted(root, "Price rounds down")) {
+		t.Error("the answer offers a change that nobody can publish")
+	}
+	if q := f.requests()[1]; !strings.Contains(q.last, "No button: this thread or channel can’t take a new merge request now.") {
+		t.Errorf("the model reads %q", q.last)
+	}
+	f.quiet(root)
+	f.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
+		return &fakegitlab.Fault{Status: http.StatusBadGateway}
+	})
+	root = f.mention(rig.Requester, "", "And why this one?")
+	answer := f.posted(root, "Price rounds down")
+	if !offers(answer) {
+		t.Fatal("no change is offered although nothing is known against the token")
+	}
+	f.quiet(root)
+	f.hub.SetFault(nil)
+	f.press(rig.Colleague, answer, "Create MR")
+	f.told(rig.Colleague, "its GitLab access token can only read. An administrator can enter one with the scope api.")
+	if f.count("runs where kind = 'change'") != 0 {
+		t.Error("the press started a run")
+	}
+	f.hub.SetToken(fakegit.Password, "api")
 	f.says(planner(written))
 	f.press(rig.Colleague, answer, "Create MR")
 	f.waits(root)

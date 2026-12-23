@@ -15,6 +15,7 @@ type ending struct {
 	Thread      string   `db:"thread_ts"`
 	User        string   `db:"user_id"`
 	Kind        string   `db:"kind"`
+	Trigger     string   `db:"origin"`
 	Outcome     string   `db:"outcome"`
 	Model       string   `db:"model"`
 	Effort      string   `db:"effort"`
@@ -32,7 +33,7 @@ type ending struct {
 
 func (s store) ended(ctx context.Context, conversation string) ([]ending, error) {
 	return db.All[ending](ctx, s.db, `with ended as (update runs set reported = true where state = 'done' and not reported and ($1 = $2 or conversation_id = $1::uuid) returning *)
-		select id, team_id, channel_id, thread_ts, user_id, kind, outcome, model, effort, steps, tools, tools_failed, input, output, cache_read, cache_write, usd,
+		select id, team_id, channel_id, thread_ts, user_id, kind, origin, outcome, model, effort, steps, tools, tools_failed, input, output, cache_read, cache_write, usd,
 			round(worked_ms / 1000.0, 1)::float8 as worked, round(extract(epoch from coalesce(ended_at, now()) - created_at), 1)::float8 as took
 		from ended e
 		cross join lateral (select count(*) as tools, count(*) filter (where (result->>'error')::boolean) as tools_failed from tool_results where run_id = e.id) t
@@ -48,7 +49,7 @@ func (e *Engine) report(ctx context.Context, conversation string) {
 		e.Log.Warn("the end of a request is not in the log yet", "conversation", conversation, "error", err)
 	}
 	for _, r := range all {
-		e.Log.Info("request finished", "run", r.ID, "team", r.Team, "channel", r.Channel, "thread", r.Thread, "user", r.User, "kind", r.Kind, "outcome", r.Outcome,
+		e.Log.Info("request finished", "run", r.ID, "team", r.Team, "channel", r.Channel, "thread", r.Thread, "user", r.User, "kind", r.Kind, "trigger", r.Trigger, "outcome", r.Outcome,
 			"model", r.Model, "effort", r.Effort, "steps", r.Steps, "tools", r.Tools, "tools_failed", r.ToolsFailed,
 			"input", r.Input, "output", r.Output, "cache_read", r.CacheRead, "cache_write", r.CacheWrite, "usd", r.USD, "worked_s", r.Worked, "took_s", r.Took)
 	}

@@ -40,6 +40,7 @@ type Channel struct {
 	Archived bool
 	Members  []string
 	Topic    string
+	FoundAt  string
 	Flags    map[string]any
 	messages []*Message
 }

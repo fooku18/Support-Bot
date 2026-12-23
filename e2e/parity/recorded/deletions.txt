@@ -12,8 +12,10 @@
      <@lumi> Only for May.
    signs: :eyes: on #3, :hourglass_flowing_sand: on #1, status
  ada deletes #1:
-@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
+@ ACC-13: who mentioned the bot learns that no answer comes
 -  signs: :eyes: on #3, :hourglass_flowing_sand: on #1, status
++  lumi tells ben alone in the thread of #1:
++    text: I can’t show the result here, because access to this thread changed. Ask again in a new thread.
 +  signs: :eyes: on #3, :hourglass_flowing_sand: on #1
  the model goes on with:
      deletions-1

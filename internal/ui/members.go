@@ -30,40 +30,59 @@ func lockedBy(err error) (string, error) {
 	return reason, nil
 }
 
-func (v *visit) slackSelf(channel, what string) (string, error) {
+func (v *visit) mayChooseServers(channel string) error {
+	self, err := v.slackSelf(channel, "MCP servers")
+	if err != nil || v.Session.Admin {
+		return err
+	}
+	if !self.FullMember(v.Workspace.TeamID) {
+		return &refusal{http.StatusForbidden, "Only full members of the Slack workspace can add or remove MCP servers, not Slack guests."}
+	}
+	slack, err := v.Guard.Slack(v.Context(), v.Workspace.TeamID)
+	if err != nil {
+		return err
+	}
+	info, err := slack.Channel(v.Context(), channel)
+	if err == nil && info.Shared() {
+		return &refusal{http.StatusForbidden, "Only administrators can add or remove MCP servers in a channel shared beyond the workspace."}
+	}
+	return err
+}
+
+func (v *visit) slackSelf(channel, what string) (self slackapi.User, err error) {
 	if v.Session.Admin {
-		return "", nil
+		return self, nil
 	}
 	refused := func(status int, reason string) error {
 		return &refusal{status, "Only members of this channel can change its " + what + ". " + reason}
 	}
 	if !v.Session.Single {
-		return "", refused(http.StatusForbidden, "Your account has a password and no e-mail address, so nobody can tell whether you are one. Sign in with single sign-on, or ask an administrator.")
+		return self, refused(http.StatusForbidden, "Your account has a password and no e-mail address, so nobody can tell whether you are one. Sign in with single sign-on, or ask an administrator.")
 	}
 	slack, err := v.Guard.Slack(v.Context(), v.Workspace.TeamID)
 	if err != nil {
-		return "", err
+		return self, err
 	}
-	person, err := slack.UserByEmail(v.Context(), v.Session.Name)
-	if slacktransport.Code(err) == "users_not_found" || err == nil && person.ID == "" {
-		return "", refused(http.StatusForbidden, "No Slack account in this workspace has your e-mail address.")
+	self, err = slack.UserByEmail(v.Context(), v.Session.Name)
+	if slacktransport.Code(err) == "users_not_found" || err == nil && self.ID == "" {
+		return self, refused(http.StatusForbidden, "No Slack account in this workspace has your e-mail address.")
 	}
 	in := false
 	if err == nil {
-		in, err = slack.IsMember(v.Context(), channel, person.ID)
+		in, err = slack.IsMember(v.Context(), channel, self.ID)
 	}
 	if s, ok := errors.AsType[*slacktransport.Error](err); ok {
-		return "", refused(http.StatusBadGateway, "Slack does not say whether you are one ("+s.Code+"). Try again later.")
+		return self, refused(http.StatusBadGateway, "Slack does not say whether you are one ("+s.Code+"). Try again later.")
 	}
 	if err == nil && !in {
 		err = refused(http.StatusForbidden, "You are not in it.")
 	}
-	return person.ID, err
+	return self, err
 }
 
 func (v *visit) editor(channel, what string) (settings.Editor, error) {
 	self, err := v.slackSelf(channel, what)
-	return settings.Editor{Actor: v.Actor(), Member: self}, err
+	return settings.Editor{Actor: v.Actor(), Member: self.ID}, err
 }
 
 func (v *visit) mustHaveMember(channel, user string) error {

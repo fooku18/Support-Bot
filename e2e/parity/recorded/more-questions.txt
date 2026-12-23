@@ -12,7 +12,7 @@
    signs: none; came and went: :hourglass_flowing_sand: on #2
  ada says #3:
      stop
-@ CTL-42: a stop that ends nothing is not for the thread
+@ CTL-44: a stop that ends nothing is not for the thread
 -  lumi posts #3.1 in the thread of #1:
 -    text and markdown: Stopped by <@ada>.
    signs: none

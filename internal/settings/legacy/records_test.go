@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/accounts"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 func TestWorkspaces(t *testing.T) {
@@ -74,6 +76,8 @@ func TestConnections(t *testing.T) {
 			`codeMode|Code Mode||{}|true|[C0123456789]|map[]`,
 			`datadog|Datadog EU||{"site": "datadoghq.eu", "toolsets": ["apm", "core"], "denyTools": ["search_datadog_rum_events"]}|true|[C0123456789]|map[token:synthetic-datadog-token]`,
 			`gitlab|Main GitLab|Our own projects only.|{"host": "gitlab.example.com"}|true|[C0123456789 G0123456789]|map[token:synthetic-gitlab-token]`,
+			`mcp|Docs||{"slug": "docs", "endpoint": "https://mcp.example.com/docs"}|true|[C0123456789]|map[token:synthetic-mcp-bearer]`,
+			`mcp|Shop||{"slug": "shop", "clientId": "lumi", "endpoint": "https://shop.example.com/mcp", "tokenUrl": "https://shop.example.com/token"}|true|[C0123456789]|map[clientSecret:synthetic-client-secret]`,
 			`opsgenie|On call||{}|true|[C0123456789]|map[]`,
 			`optimizely|Experiments||{}|false|[C0123456789]|map[token:synthetic-optimizely-token]`,
 			`slack|Slack||{}|true|[C0123456789 G0123456789]|map[]`,
@@ -226,6 +230,61 @@ func TestTablesNobodyKnows(t *testing.T) {
 	})
 }
 
+func TestSkills(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-27")
+	both(t, func(b *bench) {
+		b.change("update skills set revision = 3, updated_at = 1700000000000 where slug = 'incident'")
+		b.says(b.run(), "- 4 skills.", "- 1 skill chosen for a channel.")
+		b.same("skills", b.rows("select id ~ '^sk-[0-9a-f]{16}$', team_id, channel_id, slug, description, instructions, everywhere, enabled, revision from skills order by slug"),
+			"true|T0123456789|C0123456789|alert-triage|Sort an alert.|Look at the monitor.|false|true|1\n"+
+				"true|T0123456789|<nil>|incident|Handle an incident.|Ask for the time first.|false|true|3\n"+
+				"true|T0123456789|<nil>|release-notes|Write release notes.|List what changed.|true|true|1\n"+
+				"true|T0123456789|<nil>|unused|Off.|Nothing.|false|false|1")
+		b.same("its time", b.rows("select updated_at from skills where slug = 'incident'"), "2023-11-14 22:13:20")
+		for channel, want := range map[string]string{alerts: "alert-triage incident release-notes ", "C0000000003": "release-notes "} {
+			active, err := settings.ActiveSkills(b.Context(), b.db, team, channel)
+			b.must(err)
+			got := ""
+			for _, k := range active {
+				got += k.Slug + " "
+			}
+			b.same("the skills that count in "+channel, got, want)
+		}
+	})
+}
+
+func TestBudgets(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-28")
+	both(t, func(b *bench) {
+		today := time.Now().UTC().Format(time.DateOnly)
+		b.change("update agent_step_estimates set day = '"+today+"'", fmt.Sprintf("update provider_requests set day = '%s', completed_at = %d", today, time.Now().UnixMilli()))
+		b.says(b.run(), "- 2 monthly budgets. What was spent this month counts.")
+		for channel, want := range map[string]string{"": "500.00 0.875", alerts: "12.50 0.875", "C0000000003": " 0"} {
+			budget, err := b.store().Budget(b.Context(), team, channel)
+			b.must(err)
+			b.same("the budget of "+team+"/"+channel, fmt.Sprint(budget.USD, " ", budget.Spent), want)
+		}
+	})
+}
+
+func TestRecordsOfAWorkspaceThatIsGone(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-15")
+	b := newBench(t, sqlite)
+	b.change(
+		"insert into skills (id, team_id, channel_id, slug, description, instructions, scope, created_at, updated_at, created_by, updated_by) values ('sk-1', 'T0000000009', null, 'a', 'A.', 'A.', 'all_channels', 1, 1, 'casey', 'casey'), ('sk-2', '"+team+"', 'C0000000009', 'b', 'B.', 'B.', 'selected_channels', 1, 1, 'casey', 'casey')",
+		"insert into channel_skills values ('"+team+"', 'C0000000009', 'sk-2')",
+		"insert into workspace_budgets values ('T0000000009', 100, 1)", "insert into channel_budgets values ('"+team+"', 'C0000000009', 100, 1)",
+		"update mcp_servers set team_id = 'T0000000009' where slug = 'shop'", "insert into channel_mcp_servers select team_id, 'C0000000009', id from mcp_servers where slug = 'docs'",
+		"insert into workspace_mcp_limits select team_id, id, 'search', 5, 1 from mcp_servers where slug = 'shop'", "insert into channel_mcp_limits select team_id, 'C0000000009', id, 'search', 5, 1 from mcp_servers where slug = 'docs'",
+	)
+	const gone = " of a workspace or channel that is not in the old settings any more."
+	b.says(b.run(), "- 2 skills"+gone, "- 1 choice of a skill"+gone, "- 1 monthly budget of a workspace"+gone, "- 1 monthly budget of a channel"+gone, "- 1 MCP server"+gone, "- 1 choice of an MCP server"+gone,
+		"- 1 daily limit of an MCP tool"+gone, "- 1 daily limit of an MCP tool in a channel"+gone, "- 4 skills.", "- 2 monthly budgets.", "1 MCP server,", "- 2 daily limits of MCP tools.")
+}
+
 func TestDamagedRecords(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "IMP-25")
@@ -238,9 +297,11 @@ func TestDamagedRecords(t *testing.T) {
 			"update tool_instances set settings_json = 'null' where kind = 'optimizely'",
 			"update channel_webhooks set secret_hash = 'damaged' where name = 'Build'",
 			"update api_tokens set hash = 'damaged' where id = 1",
+			"update mcp_servers set allowed_json = 'damaged' where slug = 'shop'",
 		)
 		b.says(b.run(), "The note #1 of #alerts (Example) cannot be read", "The note #2 of #alerts (Example) cannot be read", "The list of trusted bots in Example cannot be read",
-			`The connection "Datadog EU" (Datadog): Its settings cannot be read; the old store is damaged there. Used in #alerts (Example).`, "10 connections", "2 Optimizely",
+			`The connection "Datadog EU" (Datadog): Its settings cannot be read; the old store is damaged there. Used in #alerts (Example).`, "11 connections", "2 Optimizely",
+			`The connection "Shop" (MCP server): Its settings cannot be read; the old store is damaged there. Used in #alerts (Example).`, "1 MCP server",
 			`The webhook "Build" of #alerts (Example) cannot be read; the old store is damaged there. Create it again, its sender needs the new address.`, "- 1 webhook.",
 			`The API token "deploy" cannot be read; the old store is damaged there. Create it again.`, "- 1 API token.", "The import is complete.")
 	})
@@ -259,12 +320,15 @@ func TestConnectionsThatStay(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "IMP-16")
 	both(t, func(b *bench) {
-		b.change(`update tool_instances set settings_json = '{"toolsets":"core","region":"eu"}' where kind = 'datadog'`, "update tool_instances set kind = 'runbooks' where label = 'Pages'")
+		b.change(`update tool_instances set settings_json = '{"toolsets":"core","region":"eu"}' where kind = 'datadog'`, "update tool_instances set kind = 'runbooks' where label = 'Pages'",
+			"update mcp_servers set endpoint = 'https://mcp.internal/docs' where slug = 'docs'")
 		report := b.run()
 		b.says(report, `The connection "Pages" of the kind runbooks: this version has no such kind. Used in #alerts (Example).`,
 			`The connection "Old GitLab" (GitLab): Host must be`, "Used in #general (Second <Team>).",
-			`The connection "Datadog EU" (Datadog): A Datadog connection has no setting "region". Used in #alerts (Example).`, "- 9 connections", "- 10 tools chosen for channels.")
-		b.same("connections", b.rows("select label from connections where label in ('Pages', 'Old GitLab', 'Datadog EU', 'Slack')"), "Slack")
+			`The connection "Datadog EU" (Datadog): A Datadog connection has no setting "region". Used in #alerts (Example).`,
+			`The connection "Docs" (MCP server): the endpoint must be an address such as https://example.org/mcp`, "a fragment. Used in #alerts (Example).", "- 10 connections", "- 11 tools chosen for channels.")
+		b.hides(report, "of MCP tools")
+		b.same("connections", b.rows("select label from connections where label in ('Pages', 'Old GitLab', 'Datadog EU', 'Docs', 'Slack')"), "Slack")
 		b.same("tools of its channel", b.rows("select count(*) from channel_connections where channel_id = 'C0000000004' or kind = 'datadog'"), "0")
 	})
 }
@@ -273,11 +337,22 @@ func TestCredentialsOfAnEarlierKey(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "IMP-17")
 	both(t, func(b *bench) {
-		b.change("update tool_instances set credential_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where kind = 'datadog'")
+		b.change("update tool_instances set credential_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where kind = 'datadog'",
+			"update mcp_server_credentials set bearer_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where auth_kind = 'bearer'")
 		b.says(b.run(), "The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.",
 			`The credential of the connection "Lost" (Optimizely): it does not open, so it was stored with an earlier key or is damaged. Enter it again.`,
-			`The credential of the connection "Datadog EU" (Datadog): it does not open`)
-		b.same("without credentials", b.rows("select label from connections where credential is null order by label"), "Code Mode\nDatadog EU\nLost\nOn call\nPages\nSearch\nSlack")
+			`The credential of the connection "Datadog EU" (Datadog): it does not open`, `The credential of the connection "Docs" (MCP server): it does not open`)
+		b.same("without credentials", b.rows("select label from connections where credential is null order by label"), "Code Mode\nDatadog EU\nDocs\nLost\nOn call\nPages\nSearch\nSlack")
+		if err := b.check(b.server("Docs"), nil); err == nil || !strings.Contains(err.Error(), "the token or the client secret is missing. Enter it again.") {
+			b.Errorf("the check of a server without its credential: %v", err)
+		}
+		kind, none := b.remote(b.server("Docs"), nil)
+		_, held := b.remote(b.server("Shop"), nil)
+		shared, err := kind.Together(b.Context(), []tool.Opened{{Connection: b.server("Docs"), Credential: none}, {Connection: b.server("Shop"), Credential: held}})
+		if err != nil {
+			b.Errorf("a server without its credential takes the others of the channel along: %v", err)
+		}
+		b.says(shared.System, "- docs (Docs)", "- shop (Shop)")
 		token, err := b.store().BotToken(b.Context(), "T0000000003")
 		b.must(err)
 		b.same("the token of the third workspace", token, "")

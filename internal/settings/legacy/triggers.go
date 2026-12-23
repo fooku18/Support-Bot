@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	inChannel  = " a join channels c on c.team_id = a.team_id and c.channel_id = a.channel_id join installations i on i.team_id = a.team_id order by a.created_at, a.id"
+	inChannel  = ofChannels + " order by a.created_at, a.id"
 	putTrigger = `insert into triggers (id, team_id, channel_id, kind, name, instructions, creator, enabled, created_at, cron, zone, next_run, secret)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`
 )

@@ -95,7 +95,7 @@ func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
 
 func TestStopEndsEverything(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-3", "CTL-42")
+	spec.Covers(t, "CTL-3", "CTL-44")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
 	b.requests(1)
@@ -522,9 +522,11 @@ func TestAPrivateNoteIsNotLost(t *testing.T) {
 			return &fault
 		})
 	}
-	answers(fakeslack.Fault{RetryAfter: 1})
+	answers(fakeslack.Fault{RetryAfter: 60})
 	b.mention(rig.Requester, root, "status")
-	rig.Eventually(t, "the refused note", func() bool { return tried.Load() > 0 })
+	rig.Eventually(t, "the refused note", func() bool {
+		return tried.Load() > 0 && b.count("select count(*) from effects where key like 'reply:%'") == 0
+	})
 	b.stop()
 	answers(fakeslack.Fault{Status: 503, AfterEffect: true})
 	b.start(run.Standard)

@@ -86,6 +86,13 @@ func TestACallThatDoesNotFitIsNotMade(t *testing.T) {
 		t.Fatalf("the tool ran %d times", made)
 	}
 	b.reads(b.call(read, `{"project":"group/project"}`), false, "ok")
+	list := reading(tool.Spec{Input: schema.Object(schema.Need("list", schema.Object(schema.Need("name", schema.String("Name"))).Or("same", "The list, or the one before.")))}, func(context.Context) (string, error) { return "ok", nil })
+	b.reads(b.call(list, `{"list":"another"}`), true, `input.list must be an object, or exactly "same"`)
+	b.reads(b.call(list, `{"list":"[]"}`), true, "input.list must be an object")
+	b.reads(b.call(list, `{"list":"{\"name\":7}"}`), true, "input.list.name must be a string")
+	for _, fits := range []string{`{"list":"same"}`, `{"list":{"name":"x"}}`, `{"list":"{\"name\":\"x\"}"}`} {
+		b.reads(b.call(list, fits), false, "ok")
+	}
 }
 
 func TestPrivateDataIsAnnouncedFirst(t *testing.T) {

@@ -2,6 +2,8 @@ package slacktool
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,20 +65,54 @@ func (s Slack) search() tool.Tool {
 			return no("query must be a non-empty search string"), nil
 		}
 		found, err := s.found(ctx, r, by, query, max(in.Page, 1))
-		outcome := "completed"
-		if err != nil {
-			outcome = "failed"
-		}
-		if strings.Contains(slacktransport.Code(err), "action_token") {
-			outcome = "token_refused"
-			s.Actions.drop(r.Subject, by)
-		}
-		s.Log.Info("slack search", "run", r.Run, "outcome", outcome, "token_age", s.Now().Sub(by.since).Round(time.Second), "messages", len(found.Messages))
+		s.searched(r, by, err, "messages", len(found.Messages))
 		if err != nil {
 			return tool.Result{}, trouble(err, searchScopes)
 		}
 		return tool.JSON(found)
 	})
+}
+
+func (s Slack) searched(r tool.Request, by action, err error, what string, count int) {
+	outcome := "completed"
+	if err != nil {
+		outcome = "failed"
+	}
+	if strings.Contains(slacktransport.Code(err), "action_token") {
+		outcome = "token_refused"
+		s.Actions.drop(r.Subject, by)
+	}
+	s.Log.Info("slack search", "run", r.Run, "outcome", outcome, "token_age", s.Now().Sub(by.since).Round(time.Second), what, count)
+}
+
+func (s Slack) Channels(ctx context.Context, r tool.Request, words string) []string {
+	by, ok := s.Actions.of(r.Subject)
+	words = strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(words), "#")), " ")
+	if !ok || words == "" || !slices.Contains(r.InReach, Search) {
+		return nil
+	}
+	found, err := s.channels(ctx, r, by, words)
+	s.searched(r, by, err, "channels", len(found))
+	if err != nil {
+		s.Log.Warn("channels not searched", "run", r.Run, "error", err)
+	}
+	return found
+}
+
+func (s Slack) channels(ctx context.Context, r tool.Request, by action, words string) ([]string, error) {
+	slack, err := s.Guard.Slack(ctx, r.Team)
+	if err != nil {
+		return nil, err
+	}
+	here, err := slack.Permalink(ctx, r.Channel, r.Thread)
+	if err != nil {
+		return nil, err
+	}
+	link, ok := slackapi.ParseLink(here)
+	if !ok {
+		return nil, errors.New("slack gives no link to this thread, so the links of a search cannot be told from those of another workspace")
+	}
+	return slack.SearchChannels(ctx, by.token, words, link.Host)
 }
 
 func (s Slack) found(ctx context.Context, r tool.Request, by action, query string, page int) (hits, error) {

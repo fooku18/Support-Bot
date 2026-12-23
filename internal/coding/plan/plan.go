@@ -61,6 +61,11 @@ type Caller struct {
 type Check struct {
 	Cwd     string `json:"cwd"`
 	Command string `json:"command"`
+	CIOnly  bool   `json:"ciOnly,omitempty"`
+}
+
+type Target struct {
+	Checkout, Project, Branch string
 }
 
 type Broad struct {
@@ -75,6 +80,13 @@ type Checked struct {
 	Broad    []Broad
 	Searched int
 	Callers  int
+	Targets  []Target
+}
+
+type Asked struct {
+	Plan    Plan
+	Checked Checked
+	Seen    bool
 }
 
 type Search func(text string) (sandbox.Referring, error)

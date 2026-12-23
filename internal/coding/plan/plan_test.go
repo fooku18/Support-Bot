@@ -76,7 +76,7 @@ func TestEveryCallerIsNamed(t *testing.T) {
 	lacks(t, "gaps", got.Gaps, "caller `app/src/cart.ts` needs a change, so add it to changes", "its search `formatPrice(` also matches `app/src/mail.ts`, `shop/list.ts`. Read each")
 	lacks(t, "nothing found", price().Check([]string{"app"}, finds()).Gaps, "matches no file at the base commit")
 	lacks(t, "a broken search", price().Check([]string{"app"}, func(string) (sandbox.Referring, error) { return sandbox.Referring{}, errors.New("no") }).Gaps, "could not run, so its callers are not checked")
-	if text := p.Ask(got, nil); !strings.Contains(text, "**Not checked:** 2 caller gaps") || !strings.Contains(p.Brief(got, "r"), "- Not checked: symbol `formatPrice`") {
+	if text := p.Show(got); !strings.Contains(text, "**Not checked:** 2 caller gaps") || !strings.Contains(p.Brief(got, "r"), "- Not checked: symbol `formatPrice`") {
 		t.Errorf("the gaps are not told: %s", text)
 	}
 }
@@ -91,7 +91,7 @@ func TestATextFoundEverywhereIsTooBroad(t *testing.T) {
 		return out
 	}
 	got := price().Check([]string{"app"}, finds(files(26)...))
-	if len(got.Gaps) != 0 || len(got.Broad) != 1 || !strings.Contains(price().Ask(got, nil), "**Too broad to check:** `formatPrice` (26 files).") {
+	if len(got.Gaps) != 0 || len(got.Broad) != 1 || !strings.Contains(price().Show(got), "**Too broad to check:** `formatPrice` (26 files).") {
 		t.Errorf("26 files give %+v", got)
 	}
 	if got := price().Check([]string{"app"}, finds(files(25)...)); len(got.Gaps) != 1 || len(got.Broad) != 0 {
@@ -111,22 +111,93 @@ func TestThePlanAsItIsShown(t *testing.T) {
 	checked := p.Check([]string{"app"}, finds("app/src/price.ts", "app/src/cart.ts"))
 	want := strings.Join([]string{
 		"**Goal:** Show prices with two decimals.",
+		"**Changes**\n- `app/src`: round <!here> to `cents`\n- `app/docs`: describe it",
+		"**Defaults I chose (reply to change one):** round half up",
+		"**Not in scope:** other currencies",
+		"**Acceptance case:** The cart shows 1.50. Fixture: a cart with one item. Expected: two decimals.",
+		"**Checks in the sandbox:** `npm test` in `app`",
 		"**Deliverable:** Merge request per repository",
 		"**Targets:** `group/app`: MR into `main`",
-		"**Changes**\n- `app/src`: round <!here> to `cents`\n- `app/docs`: describe it",
-		"**Acceptance case:** The cart shows 1.50. Fixture: a cart with one item. Expected: two decimals.",
-		"**Checks:** `npm test` in `app`",
-		"**Not in scope:** other currencies",
-		"**Defaults I chose (reply to change one):** round half up",
 		"**Callers checked:** 1 files for 1 symbols.",
-		"To start, press **Confirm plan** or reply `Confirm plan`. To change it, press **Change it** or reply with what to change.",
+		howTo,
 	}, "\n\n")
-	if got := p.Ask(checked, []plan.Target{{Checkout: "app", Project: "group/app", Branch: "main"}, {Checkout: "api", Project: "group/api", Branch: "main"}}); got != want {
+	checked.Targets = []plan.Target{{Checkout: "app", Project: "group/app", Branch: "main"}, {Checkout: "api", Project: "group/api", Branch: "main"}}
+	if got := p.Ask(checked, "", nil, false); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 	p.Deliverable = plan.SandboxOnly
-	if got := p.Ask(checked, []plan.Target{{Checkout: "app", Project: "group/app", Branch: "main"}}); strings.Contains(got, "MR into") || !strings.Contains(got, "**Deliverable:** Sandbox only") {
+	if got := p.Show(checked); strings.Contains(got, "MR into") || !strings.Contains(got, "**Deliverable:** Sandbox only") {
 		t.Errorf("a plan for the sandbox alone shows\n%s", got)
+	}
+}
+
+const howTo = "To start, press **Confirm plan** or reply `Confirm plan`. To change it, press **Change it** or reply with what to change."
+
+func TestAPlanIsRepeatedWhenPeopleCouldSeeAChange(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-32")
+	const (
+		same    = "No.\n\n**Goal:** Show prices with two decimals.\n\nThe plan is unchanged: it stays exactly as you saw it.\n\n" + howTo
+		details = "No.\n\n**Goal:** Show prices with two decimals.\n\nThe plan you saw still applies. Only internal details for the implementation changed.\n\n" + howTo
+	)
+	checked := price().Check([]string{"app"}, finds("app/src/price.ts", "app/src/cart.ts"))
+	checked.Targets = []plan.Target{{Checkout: "app", Project: "group/app", Branch: "main"}}
+	for name, c := range map[string]struct {
+		edit func(p *plan.Plan, c *plan.Checked, last *plan.Asked)
+		want string
+	}{
+		"the same plan":   {func(*plan.Plan, *plan.Checked, *plan.Asked) {}, same},
+		"other notes":     {func(p *plan.Plan, _ *plan.Checked, _ *plan.Asked) { p.Notes = "ask the shop" }, details},
+		"nobody saw it":   {func(_ *plan.Plan, _ *plan.Checked, last *plan.Asked) { last.Seen = false }, ""},
+		"another default": {func(p *plan.Plan, _ *plan.Checked, _ *plan.Asked) { p.Assumptions = []string{"round down"} }, ""},
+		"another file":    {func(p *plan.Plan, _ *plan.Checked, _ *plan.Asked) { p.Changes[1].File = "app/docs/prices.md" }, ""},
+		"another branch": {func(_ *plan.Plan, c *plan.Checked, _ *plan.Asked) {
+			c.Targets = []plan.Target{{Checkout: "app", Project: "group/app", Branch: "release"}}
+		}, ""},
+		"a new gap": {func(_ *plan.Plan, c *plan.Checked, _ *plan.Asked) { c.Gaps = []string{"one"} }, ""},
+		"a gap for another": {func(_ *plan.Plan, c *plan.Checked, last *plan.Asked) {
+			c.Gaps, last.Checked.Gaps = []string{"one"}, []string{"two"}
+		}, ""},
+	} {
+		p, now, last := price(), checked, plan.Asked{Plan: price(), Checked: checked, Seen: true}
+		c.edit(&p, &now, &last)
+		for unchanged, opening := range map[bool]string{true: "The plan is unchanged. Here it is in full:\n\n", false: ""} {
+			want := c.want
+			if !last.Seen {
+				opening = ""
+			}
+			if want == "" {
+				want = "No.\n\n" + opening + p.Show(now) + "\n\n" + howTo
+			}
+			if got := p.Ask(now, "No.", &last, unchanged); got != want {
+				t.Errorf("%s: got\n%s\nwant\n%s", name, got, want)
+			}
+		}
+	}
+}
+
+func TestChecksThatOnlyCICanRunStandApart(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-34")
+	p := price()
+	p.Checks = append(p.Checks, plan.Check{Cwd: "app/ios", Command: "xcodebuild test", CIOnly: true})
+	if got := p.Show(plan.Checked{}); !strings.Contains(got, "\n\n**Checks in the sandbox:** `npm test` in `app`\n\n**Checks in CI only:** `xcodebuild test` in `app/ios`\n\n") {
+		t.Errorf("people read\n%s", got)
+	}
+	const apart = "## Checks\n\n- `npm test` in `app`\n\n## Checks in CI only\n\n%s\n\n- `xcodebuild test` in `app/ios`\n\n## Defaults chosen"
+	if got, want := p.Text(plan.Checked{}), fmt.Sprintf(apart, "The sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them."); !strings.Contains(got, want) {
+		t.Errorf("the implementer reads\n%s\nand not\n%s", got, want)
+	}
+	p.Deliverable = plan.SandboxOnly
+	if got, want := p.Text(plan.Checked{}), fmt.Sprintf(apart, "The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run."); !strings.Contains(got, want) {
+		t.Errorf("without a merge request the implementer reads\n%s\nand not\n%s", got, want)
+	}
+	p.Checks = p.Checks[1:]
+	if got := p.Show(plan.Checked{}) + p.Text(plan.Checked{}); strings.Contains(got, "Checks in the sandbox") || strings.Contains(got, "## Checks\n") {
+		t.Errorf("a plan with no check for the sandbox reads\n%s", got)
+	}
+	if got := price().Show(plan.Checked{}) + price().Text(plan.Checked{}); strings.Contains(got, "CI only") {
+		t.Errorf("a plan with no check for CI reads\n%s", got)
 	}
 }
 

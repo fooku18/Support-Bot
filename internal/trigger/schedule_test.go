@@ -528,3 +528,42 @@ func TestAScheduleThatFails(t *testing.T) {
 		t.Errorf("%d runs can be tried again", n)
 	}
 }
+
+func TestTheLogSaysHowEachRunEnded(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SCH-20", "HOK-13")
+	h := house.New(t)
+	schedule, webhook := scheduled(h, "Alerts", "List the open alerts.", "0 * * * *"), hooked(h, "Builds", "x")
+	failing := func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} }
+	says := func(text string) func(fakemodel.Request) *fakemodel.Reply {
+		return func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Text(text) }
+	}
+	for _, one := range []struct {
+		outcome string
+		script  func(fakemodel.Request) *fakemodel.Reply
+		gone    bool
+	}{{"answer", says("Two are open."), false}, {"silent", says(" \n"), false}, {"failed", failing, false}, {"canceled", says("Two are open."), true}} {
+		h.Model.SetScript(one.script)
+		if one.gone {
+			h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague)
+		}
+		toNextHour(h)
+		taken(h, "a delivery").of(deliver(h, "POST", webhook.Path(), "x"))
+		h.Due()
+		h.Idle()
+		for _, id := range []string{schedule.ID, webhook.ID} {
+			rig.Eventually(t, "the line of a run that ended with "+one.outcome, func() bool {
+				found := 0
+				for line := range strings.Lines(h.Logged()) {
+					if strings.Contains(line, `msg="request finished"`) && strings.Contains(line, " trigger="+id+" ") && strings.Contains(line, " outcome="+one.outcome+" ") {
+						found++
+					}
+				}
+				return found == 1
+			})
+		}
+	}
+	if n := strings.Count(h.Logged(), `msg="request finished"`); n != 8 {
+		t.Errorf("%d lines for 8 runs", n)
+	}
+}

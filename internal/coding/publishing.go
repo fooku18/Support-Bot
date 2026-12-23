@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/plan"
 	"lumi/internal/coding/publish"
 	"lumi/internal/db"
 	"lumi/internal/run"
+	"lumi/internal/sandbox"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
 )
@@ -24,7 +26,7 @@ const (
 	otherProject = "nothing was published: this run may publish only %s, whose merge request it was started for"
 	followed     = "The bot follows the pipeline from here: it repairs what a change can repair and shows the state in a message of its own in this thread. Do not wait for the pipeline."
 	stillFails   = "nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
-	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, each once"
+	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, or paths of recordings in <checkout>/.acceptance/, each once"
 	openedHere   = "this thread has no merge request; only the merge requests publish opened in this thread can be closed or reopened, any other one is for a person to change on GitLab"
 )
 
@@ -72,7 +74,7 @@ func (s *Service) publishTools() []staged {
 				schema.Need("title", text("The merge request title in the repository's own form (its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles); a ticket key only when the thread names one.", 240)),
 				schema.Need("description", text(`What changed and why. No verification section: publish adds "How I verified" from the verify results.`, publish.MostWhat)),
 				schema.May("media", schema.List("Screenshots and videos to show in the merge request description.", schema.Object(
-					schema.Need("name", text("The name screenshot or record_video returned.", 100)),
+					schema.Need("name", text("The name screenshot or record_video returned, or the path of a WebM or MP4 recording a script made: <checkout>/.acceptance/<file>.", 300)),
 					schema.Need("caption", text("What it shows, for example Before or After.", 80)),
 				)).Between(0, mostPictures)),
 				schema.May("planDeviations", schema.List("A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.", schema.Object(
@@ -189,14 +191,22 @@ func (one *session) pictures(ctx context.Context, in publishInput) (out []publis
 			return nil, fmt.Errorf(noMedia, m.Name, errors.New("it is named twice"))
 		}
 		seen[m.Name] = true
-		data, err := one.client.Media(ctx, m.Name)
+		name := m.Name
+		if strings.Contains(name, "/") {
+			kept, err := sandbox.CallFor[sandbox.Media](ctx, one.client, "attach", sandbox.Path{Path: name}, 4*time.Minute)
+			if err != nil {
+				return nil, fmt.Errorf(noMedia, name, one.lost(err))
+			}
+			name = kept.Name
+		}
+		data, err := one.client.Media(ctx, name)
 		if err != nil {
-			return nil, fmt.Errorf(noMedia, m.Name, one.lost(err))
+			return nil, fmt.Errorf(noMedia, name, one.lost(err))
 		}
 		if kind := http.DetectContentType(data); kind != "image/png" && kind != "video/mp4" {
-			return nil, fmt.Errorf(noMedia, m.Name, errors.New("it is neither a PNG picture nor an MP4 video"))
+			return nil, fmt.Errorf(noMedia, name, errors.New("it is neither a PNG picture nor an MP4 video"))
 		}
-		out = append(out, publish.Media{Name: m.Name, Caption: one.hide(m.Caption), Data: data})
+		out = append(out, publish.Media{Name: name, Caption: one.hide(m.Caption), Data: data})
 	}
 	return out, nil
 }

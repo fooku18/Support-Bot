@@ -27,6 +27,7 @@ import (
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/integrations/optimizely"
+	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/integrations/web"
 	"lumi/internal/secretbox"
@@ -135,7 +136,7 @@ func kinds() []settings.Kind {
 	client := &http.Client{}
 	return []settings.Kind{
 		slacktool.Kind, gitlabtool.Kind, atlassian.Integration(client).Kind, datadog.Integration(client).Kind, cloudflare.Integration(client).Kind,
-		opsgenie.Integration(client).Kind, optimizely.Integration(client).Kind, web.Reading(web.Pages{}).Kind, web.Searching(true).Kind, codemode.Integration(nil).Kind,
+		opsgenie.Integration(client).Kind, optimizely.Integration(client).Kind, remotemcp.Integration(nil, client, nil).Kind, web.Reading(web.Pages{}).Kind, web.Searching(true).Kind, codemode.Integration(nil).Kind,
 	}
 }
 

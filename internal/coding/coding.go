@@ -32,10 +32,12 @@ type Config struct {
 	Depot     *depot.Depot
 	Find      func(ctx context.Context, for_ Caller, project string) (Repository, error)
 	Reach     func(ctx context.Context, for_ Caller) (bool, error)
+	ReadsOnly func(ctx context.Context, for_ Caller) bool
 	Unfit     func(ctx context.Context, for_ Caller, project string) (reason string, err error)
 	Models    *llm.Catalog
 	Publisher *publish.Publisher
 	Pin       func(ctx context.Context, run string, steps []progress.Step) error
+	Meanwhile func(run, line string) (back func())
 	Key       func(name string) string
 	Most      int
 	HTTP      *http.Client
@@ -52,6 +54,7 @@ const (
 	keepWork    = 30 * 24 * time.Hour
 	keepCache   = 7 * 24 * time.Hour
 	longestBoot = 5 * time.Minute
+	slowBoot    = 10 * time.Second
 	reconnect   = time.Minute
 	sweepEvery  = 30 * time.Second
 

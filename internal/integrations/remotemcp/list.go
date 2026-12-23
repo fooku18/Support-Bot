@@ -62,7 +62,10 @@ func (all servers) list() string {
 	size := utf8.RuneCountInString(enclosed(nil))
 	for i, s := range all {
 		heads[i] = "- " + s.slug + " (" + render.Escape(s.Label) + ")"
-		if len(s.offered()) == 0 {
+		switch {
+		case !s.Listed:
+			heads[i] += ": it has not listed its tools yet, so it cannot be used at the moment"
+		case len(s.offered()) == 0:
 			heads[i] += ": an administrator has not allowed any of its tools"
 		}
 		size += utf8.RuneCountInString(heads[i]) + 1

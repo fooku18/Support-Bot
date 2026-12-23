@@ -24,8 +24,8 @@ func TestMCPServersByScript(t *testing.T) {
 	id := at(added, "server", "id").(string)
 	path := api + "/mcp-servers/" + id
 	view := c.must("GET", path, "")
-	same(t, "the new server", []any{at(view, "server", "slug"), at(view, "server", "mode"), at(view, "server", "allowed"), at(view, "server", "giveToNewChannels"), at(view, "auth"), at(view, "status", "ready"), at(view, "channels")},
-		`["docs", "custom", [], true, {"kind": "bearer"}, true, []]`)
+	same(t, "the new server", []any{at(view, "server", "slug"), at(view, "server", "mode"), at(view, "server", "allowed"), at(view, "server", "giveToNewChannels"), at(view, "server", "membersCanAssign"), at(view, "auth"), at(view, "status", "ready"), at(view, "channels")},
+		`["docs", "custom", [], true, false, {"kind": "bearer"}, true, []]`)
 	hashes := map[string]string{}
 	for _, one := range at(view, "status", "inventory").([]any) {
 		hashes[at(one, "name").(string)] = at(one, "schemaHash").(string)
@@ -65,6 +65,14 @@ func TestMCPServersByScript(t *testing.T) {
 	made(`"whenToUse":{"read_page":"Reads one page.","find_page":"Finds pages."},"giveToNewChannels":false`)
 	now = made(`"label":"Handbook","whenToUse":{"read_page":"Reads a page."}`)
 	same(t, "the texts", []any{now["whenToUse"], now["giveToNewChannels"], now["label"]}, `[{"read_page": "Reads a page."}, false, "Handbook"]`)
+	unchanged := revision
+	for _, on := range []string{"true", "false"} {
+		now = made(`"membersCanAssign":` + on)
+		same(t, "the switch for members, and the permissions", []any{now["membersCanAssign"], now["mode"], now["allowed"]}, `[`+on+`, "custom", [{"name": "read_page", "schemaHash": "`+hashes["read_page"]+`"}]]`)
+	}
+	if revision != unchanged {
+		t.Errorf("the switch for members changes the revision %s to %s", unchanged, revision)
+	}
 	now = made(`"mode":"auto","denied":["find_page"]`)
 	same(t, "Auto", []any{now["mode"], now["allowed"], now["denied"]}, `["auto", [], ["find_page"]]`)
 

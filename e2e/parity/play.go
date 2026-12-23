@@ -70,7 +70,7 @@ func (s *Stage) cast(t testing.TB, n int, name string) *Play {
 	members := []string{fakeslack.BotUser}
 	for i, who := range cast {
 		p.people[who] = fmt.Sprintf("U0PLAY%03d%c", n, 'A'+i)
-		s.Slack.AddUser(fakeslack.User{ID: p.people[who], Name: who, Email: fmt.Sprintf("%s%d@example.com", who, n), Guest: who == "cleo"})
+		s.Slack.AddUser(fakeslack.User{ID: p.people[who], Name: who, Email: who + "." + name + "@example.com", Guest: who == "cleo"})
 		members = append(members, p.people[who])
 	}
 	s.Slack.AddChannel(fakeslack.Channel{ID: p.Channel, Name: name, Members: members})

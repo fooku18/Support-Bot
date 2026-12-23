@@ -19,7 +19,7 @@ const (
 	Remote       = "mcp"
 	LongestHint  = 300
 	MostCalls    = 1_000_000
-	mostServers  = 16
+	MostServers  = 16
 	keptCallDays = 30
 )
 
@@ -59,11 +59,15 @@ type ServerTool struct {
 type Server struct {
 	Auto        bool
 	NewChannels bool
+	ForMembers  bool
 	Listed      bool
 	Tools       []ServerTool
 }
 
 func (s Server) Offers(t ServerTool) bool {
+	if !s.Listed {
+		return false
+	}
 	if s.Auto {
 		return t.Listed && t.Class == ReadOnly && !t.Denied
 	}
@@ -97,6 +101,7 @@ type serverRow struct {
 	ID          string     `db:"connection_id"`
 	Auto        bool       `db:"auto"`
 	NewChannels bool       `db:"new_channels"`
+	ForMembers  bool       `db:"for_members"`
 	ListedAt    *time.Time `db:"listed_at"`
 }
 
@@ -106,13 +111,13 @@ type toolRow struct {
 }
 
 func servers(ctx context.Context, q db.Querier, lock string, connections ...string) (map[string]Server, error) {
-	rows, err := db.All[serverRow](ctx, q, "select connection_id, auto, new_channels, listed_at from mcp_servers where connection_id = any($1)"+lock, connections)
+	rows, err := db.All[serverRow](ctx, q, "select connection_id, auto, new_channels, for_members, listed_at from mcp_servers where connection_id = any($1)"+lock, connections)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]Server{}
 	for _, r := range rows {
-		out[r.ID] = Server{Auto: r.Auto, NewChannels: r.NewChannels, Listed: r.ListedAt != nil}
+		out[r.ID] = Server{Auto: r.Auto, NewChannels: r.NewChannels, ForMembers: r.ForMembers, Listed: r.ListedAt != nil}
 	}
 	tools, err := db.All[toolRow](ctx, q, "select connection_id, name, class, reason, hash, reserved, confirms, listed, new, allowed, denied, hint from mcp_tools where connection_id = any($1) order by name", connections)
 	for _, t := range tools {
@@ -166,7 +171,7 @@ func (s *Store) ListTools(ctx context.Context, c Connection, found []FoundTool) 
 				as f(name text, class text, reason text, hash text, input json, reserved bool, confirms bool)
 			on conflict (connection_id, name) do update set class = excluded.class, reason = excluded.reason, hash = excluded.hash, input = excluded.input,
 				reserved = excluded.reserved, confirms = excluded.confirms, listed = true
-				where not t.listed or (t.class, t.reason, t.hash, t.confirms) is distinct from (excluded.class, excluded.reason, excluded.hash, excluded.confirms)`,
+				where not $3 or not t.listed or (t.class, t.reason, t.hash, t.confirms) is distinct from (excluded.class, excluded.reason, excluded.hash, excluded.confirms)`,
 			c.ID, raw, before != nil); err != nil {
 			return err
 		}
@@ -370,11 +375,25 @@ func giveToNew(on bool) serverChange {
 		if err := tx.QueryRow(ctx, "select count(*) from mcp_servers join connections on id = connection_id where team_id = $1 and new_channels", team).Scan(&others); err != nil {
 			return nil, err
 		}
-		if on && others >= mostServers {
-			return nil, conflict("New channels can get at most %d MCP servers.", mostServers)
+		if on && others >= MostServers {
+			return nil, conflict("New channels can get at most %d MCP servers.", MostServers)
 		}
 		_, err := tx.Exec(ctx, "update mcp_servers set new_channels = $2 where connection_id = $1", id, on)
 		return map[string]any{"new channels": on}, err
+	}
+}
+
+func (s *Store) OpenToMembers(ctx context.Context, actor, team, id string, on bool) error {
+	return s.changeServer(ctx, actor, team, id, openToMembers(on))
+}
+
+func openToMembers(on bool) serverChange {
+	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
+		if was.ForMembers == on {
+			return nil, nil
+		}
+		_, err := tx.Exec(ctx, "update mcp_servers set for_members = $2 where connection_id = $1", id, on)
+		return map[string]any{"channel members": on}, err
 	}
 }
 
@@ -512,12 +531,41 @@ func serversOf(ctx context.Context, q db.Querier, team, channel string) ([]strin
 	return ids, fingerprint(append([]string{team, channel}, ids...)), err
 }
 
+func (s *Store) OpenServersOf(ctx context.Context, team, channel string) (open []string, fingerprint string, err error) {
+	_, used, err := serversOf(ctx, s.db, team, channel)
+	if err != nil {
+		return nil, "", err
+	}
+	return openServers(ctx, s.db, team, used)
+}
+
+func openServers(ctx context.Context, q db.Querier, team, used string) ([]string, string, error) {
+	rows, err := q.Query(ctx, "select connection_id from mcp_servers join connections on id = connection_id where team_id = $1 and for_members order by connection_id", team)
+	if err != nil {
+		return nil, "", err
+	}
+	open, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return open, fingerprint([]any{used, open}), err
+}
+
 func (s *Store) AssignServers(ctx context.Context, actor, team, channel, fingerprint string, ids []string) error {
+	return s.assignServers(ctx, actor, team, channel, fingerprint, ids, false)
+}
+
+func (s *Store) AssignOpenServers(ctx context.Context, actor, team, channel, fingerprint string, ids []string) error {
+	return s.assignServers(ctx, actor, team, channel, fingerprint, ids, true)
+}
+
+func (s *Store) assignServers(ctx context.Context, actor, team, channel, fingerprint string, ids []string, onlyOpen bool) error {
 	_, err := s.change(ctx, func(tx pgx.Tx) error {
 		if _, err := lockChoices(ctx, tx, team, channel); err != nil {
 			return err
 		}
 		was, now, err := serversOf(ctx, tx, team, channel)
+		var open []string
+		if err == nil && onlyOpen {
+			open, now, err = openServers(ctx, tx, team, now)
+		}
 		if err != nil {
 			return err
 		}
@@ -531,6 +579,9 @@ func (s *Store) AssignServers(ctx context.Context, actor, team, channel, fingerp
 		for _, id := range ids {
 			changes[id] = id
 		}
+		if onlyOpen {
+			maps.DeleteFunc(changes, func(id, _ string) bool { return !slices.Contains(open, id) })
+		}
 		return assignAll(ctx, tx, actor, team, channel, true, changes)
 	})
 	return err
@@ -538,8 +589,8 @@ func (s *Store) AssignServers(ctx context.Context, actor, team, channel, fingerp
 
 func atMostServers(ctx context.Context, tx pgx.Tx, team, channel string) error {
 	ids, _, err := serversOf(ctx, tx, team, channel)
-	if err == nil && len(ids) > mostServers {
-		return conflict("A channel can use at most %d MCP servers.", mostServers)
+	if err == nil && len(ids) > MostServers {
+		return conflict("A channel can use at most %d MCP servers.", MostServers)
 	}
 	return err
 }

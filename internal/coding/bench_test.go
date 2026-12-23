@@ -52,7 +52,7 @@ func (f *forge) find(_ context.Context, _ coding.Caller, project string) (coding
 		if project == path || project == id {
 			return coding.Repository{ID: id, Project: path, URL: f.git.Address(path), Branch: "main", Login: func(context.Context) (string, string, error) {
 				return fakegit.User, fakegit.Password, nil
-			}}, f.shut[path]
+			}, Lacks: func(context.Context) string { return "" }}, f.shut[path]
 		}
 	}
 	return coding.Repository{}, coding.ErrUnreadable
@@ -76,6 +76,7 @@ type bench struct {
 	free   bool
 	unfit  string
 	board  *progress.Board
+	lines  *said
 	most   int
 	svc    *coding.Service
 	stop   context.CancelFunc
@@ -96,7 +97,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour, second: &reader{}}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &said{}, most: 5, left: time.Hour, second: &reader{}}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })
@@ -114,19 +115,24 @@ func (b *bench) start() {
 	config := coding.Config{
 		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
 		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
-		Reach:  func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
-		Unfit:  func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
-		Models: models(b, b.second),
+		Reach:     func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
+		ReadsOnly: func(context.Context, coding.Caller) bool { return false },
+		Unfit:     func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
+		Models:    models(b, b.second),
 		Pin: func(ctx context.Context, run string, steps []progress.Step) error {
 			if b.board == nil {
 				return nil
 			}
 			return b.board.Pin(ctx, run, steps)
 		},
+		Meanwhile: func(run, line string) func() {
+			fmt.Fprintf(b.lines, "%s: %s", run, line)
+			return func() { fmt.Fprint(b.lines, " over") }
+		},
 		Sleep: soon,
 	}
 	if b.hub != nil {
-		config.Find, config.Reach, config.Unfit = config.Publisher.Find, config.Publisher.Reach, config.Publisher.Unfit
+		config.Find, config.Reach, config.ReadsOnly, config.Unfit = config.Publisher.Find, config.Publisher.Reach, config.Publisher.ReadsOnly, config.Publisher.Unfit
 	}
 	b.svc = coding.New(ctx, config)
 }

@@ -155,7 +155,7 @@ func TestWhatIsNoDelivery(t *testing.T) {
 
 func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "HOK-7", "HOK-2")
+	spec.Covers(t, "HOK-7", "HOK-2", "SCH-20")
 	h := house.New(t)
 	one, two := hooked(h, "Builds", "x"), hooked(h, "Alerts", "x")
 	release := make(chan struct{})
@@ -188,6 +188,7 @@ func TestDeliveriesOfAWebhookThatIsSwitchedOff(t *testing.T) {
 	if n := len(posts(h)) - 1; n != 4 {
 		t.Fatalf("%d posts, want those of the 4 runs that had begun", n)
 	}
+	rig.Eventually(t, "the lines of the two deliveries that were dropped", func() bool { return strings.Count(h.Logged(), " outcome=canceled ") == 2 })
 	expected{t, "deleted", 404, `{"error":"not found"}`}.of(deliver(h, "POST", two.Path(), "x"))
 	_, err = h.Settings.SwitchTrigger(t.Context(), by, fakeslack.TeamID, rig.Channel, one.ID, true)
 	h.Must(err)

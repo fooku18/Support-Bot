@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"lumi/internal/coding/depot"
+	"lumi/internal/coding/publish"
 	"lumi/internal/db"
 	"lumi/internal/sandbox"
 	"lumi/internal/tool"
@@ -22,6 +23,7 @@ type cloneInput struct {
 
 const (
 	otherBase    = "%s is already cloned in this thread from %s, and this thread cannot change its base, so it was not cloned from %s. Continue on %s (omit ref), or tell the user that a change against another branch needs a new thread"
+	ownBranch    = "%s holds the change of another thread of this bot, and no change is based on it. Clone the branch its merge request goes into, or tell the user that the change belongs into that thread"
 	cloned       = "%s %s (project %s) into %s/ from %s at %s (default branch %s). Read its files under %s/."
 	mostCheckout = 10
 )
@@ -43,6 +45,9 @@ func (s *Service) clone(ctx context.Context, r tool.Request, in cloneInput) (str
 	found, err := s.find(ctx, r, in.Project)
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(in.Ref, publish.OwnBranches) {
+		return "", fmt.Errorf(ownBranch, in.Ref)
 	}
 	one, err := s.open(ctx, r, found.ID)
 	if err != nil {
@@ -72,7 +77,7 @@ func (s *Service) clone(ctx context.Context, r tool.Request, in cloneInput) (str
 }
 
 func (one *session) add(ctx context.Context, r tool.Request, found Repository, branch string) (checkout, error) {
-	base, err := one.Depot.Clone(ctx, depot.Remote{URL: found.URL, Login: found.Login}, branch)
+	base, err := one.Depot.Clone(ctx, depot.Remote{URL: found.URL, Login: found.Login, Lacks: found.Lacks}, branch)
 	if err != nil {
 		return checkout{}, err
 	}

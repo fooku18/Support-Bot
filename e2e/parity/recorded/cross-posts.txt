@@ -165,13 +165,15 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #9
  ada says #10:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"the other channel","text":"Where?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channel":"cross-posts-other","text":"Where?"}
    lumi posts #10.1 in the thread of #1:
-@ XPO-6: one refusal for every channel that is not named
+@ XPO-17: a channel named in words is searched for and offered
 -    text and markdown: STUB_TOOL_RESULT Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.
-+    text and markdown: STUB_TOOL_RESULT That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.
-     small print (mrkdwn): ✅ Done · *sonnet*
-     buttons: [Helpful] [Not helpful]
+-    small print (mrkdwn): ✅ Done · *sonnet*
+-    buttons: [Helpful] [Not helpful]
++    text and markdown: **Which channel shall this go to?** <#OTHER>
++    Nothing is posted yet: you see the message first. If the right channel is missing, reply with it, picked with `#`.
++    buttons: [#cross-posts-other]
    signs: none; came and went: :hourglass_flowing_sand: on #10
  ada says #11:
      <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":" "}
@@ -324,22 +326,20 @@
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"the other channel","text":"Where?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channel":"cross-posts-other","text":"Where?"}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"the other channel","text":"Where?"}]
+     [calls slack_cross_post {"channel":"cross-posts-other","text":"Where?"}]
    user:
-@ XPO-6: one refusal for every channel that is not named
+@ XPO-17: a channel named in words is searched for and offered
 -    [gets Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.]
-+    [gets That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.]
- request to claude-sonnet-5-5:
-   the conversation before, then
-   assistant:
-@ XPO-6: one refusal for every channel that is not named
+-request to claude-sonnet-5-5:
+-  the conversation before, then
+-  assistant:
 -    STUB_TOOL_RESULT Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.
-+    STUB_TOOL_RESULT That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.
-   user:
+-  user:
++    [gets Nobody answered this question. A new request in the thread took its place.]
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
  
      <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":" "}

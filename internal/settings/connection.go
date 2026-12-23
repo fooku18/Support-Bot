@@ -179,7 +179,7 @@ type Edit struct {
 }
 
 const (
-	longestLabel = 64
+	longestLabel = 80
 	longestNote  = 500
 )
 

@@ -26,7 +26,7 @@
    signs: none
  ada says #4:
      <@lumi> cancel
-@ CTL-42: what nobody else noticed is told to the sender alone
+@ CTL-44: what nobody else noticed is told to the sender alone
 -  lumi posts #4.1 in the thread of #1:
 -    text and markdown: Stopped.
 +  lumi tells ada alone in the thread of #1:
@@ -34,7 +34,7 @@
    signs: none
  ada says #5:
      <@lumi> cancel
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 -  lumi posts #5.1 in the thread of #1:
 -    text and markdown: Stopped.
 +  lumi tells ada alone in the thread of #1:

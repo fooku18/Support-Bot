@@ -10,7 +10,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-3** `stop` ends everything unfinished in the thread, also what waits for its turn. The thread says once: "Stopped by <@U0123456789>."
 - **CTL-4** `status` tells only the person who sent it what the bot does in the thread: works, waits for its turn, waits for an answer, finishes a change after a stop, stopped without an answer, or nothing.
 - **CTL-5** With a mention everybody who may use the bot in the channel can use these words. Without one the requester can, for their own request only and also when a colleague has asked something since, and `stop` works for everyone in the thread. Who may not gets the reason privately; without a mention nobody but the requester hears anything.
-- **CTL-42** What nobody else could notice is not told to the thread. When `stop` or `cancel` ends nothing, only a request that had stopped already, or only follow-ups of the sender, the sender reads "There’s nothing here to stop." or "Stopped." privately.
+- **CTL-44** What nobody else could notice is not told to the thread. When `stop` or `cancel` ends nothing, only a request that had stopped already, or only follow-ups of the sender, the sender reads "There’s nothing here to stop." or "Stopped." privately.
 - **CTL-43** A private note stands where its reader is: in the thread, or in the channel below a message that has no thread yet, because nobody opens a thread without replies.
 
 ## Trying again
@@ -21,6 +21,7 @@ started the run. "The thread" is one the bot has worked in.
 ## Questions
 - **CTL-9** The model can ask the requester with `ask_user`. The question is posted in the thread, its options as buttons. Several choices at once, more than 25 options and options longer than 75 characters are listed as text.
 - **CTL-10** The run waits for the answer as long as it takes, also across restarts, and lets other runs work meanwhile.
+- **CTL-42** A question or a plan can be answered whatever changed since it was asked: the version of the bot, or the notes, instructions, skills, models and tools of the channel. The run goes on with the instructions, notes and tools of now. If the answer needs something that is gone, such as the GitLab connection of a plan, the model reads that and can say so.
 - **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. That message may also say `continue` or `retry`. Everybody else who may use the bot can answer with a mention and `continue <answer>`; a mention with only `continue` or `retry` is no answer of theirs. The model reads the answer, and who gave it if that was not the requester.
 - **CTL-41** Once somebody else has answered a question of a run, that run no longer searches Slack, reads no linked message and plans no follow-up. All three act with the rights of the requester, and whoever answered, a guest for example, may not be in the requester's channels. What the requester confirms with a press works as before.
 - **CTL-12** A question takes one answer. The chosen option then stands where the buttons were. A later click gets a private note.
@@ -43,7 +44,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.
-- **CTL-23** When the first message of a thread is deleted, all requests in the thread are withdrawn, and a later one is refused.
+- **CTL-23** When the first message of a thread is deleted, all requests in the thread are withdrawn, and a later one is refused. Who had mentioned the bot in a reply is told (ACC-13).
 
 ## Buttons and forms
 - **CTL-24** A click is stored, then acknowledged, within Slack's 3 seconds, however long its handling takes. It takes effect once, also after a restart in between.
@@ -54,7 +55,7 @@ started the run. "The thread" is one the bot has worked in.
 
 ## Failures
 - **CTL-27** A mention in a channel where the bot is off, or in a thread whose first message is gone, gets a private note: "I can’t take this request right now."
-- **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted.
+- **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted in the thread.
 - **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a change nobody confirmed it reads that the outcome is unknown. Secrets are removed from these results as from all others.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
 - **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.
@@ -68,7 +69,8 @@ started the run. "The thread" is one the bot has worked in.
 ## Dropped
 - Refusing a mention or a file while the bot works in the thread. They wait their turn.
 - Telling the whole thread that a run is active or a question waits. Only the person whose reply was not taken needs to know.
-- Withdrawing a question because the channel's settings changed. The run goes on with its model, so the answer still counts.
+- Withdrawing a question because the bot was updated or the channel's settings changed, with a notice that says so. The answer still counts (CTL-42), so nobody has to ask again.
+- Going on with the instructions and notes a question was asked under. The run reads those of now, so a rule that a new version brings, and a note that was deleted, count at once.
 - Losing unread corrections when the bot restarts.
 - Refusing `continue` when nothing waits and nothing stopped. It is an ordinary message then, and the conversation goes on.
 - Refusing to try a request with files again. The conversation still holds them.

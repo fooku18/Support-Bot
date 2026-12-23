@@ -97,9 +97,10 @@ that was refused again:
 **Prove a requirement.** Add the smallest edit that breaks it to
 `specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate
 applies the edit to a copy and insists that the requirement's test fails, by an
-assertion and not by hanging. It replays a proof again when the proof, the package
-it breaks or the package of its test has changed. `prove` without an ID replays all
-of them; do that after a change that reaches far.
+assertion and not by hanging. It replays a proof again when the proof, the file it
+breaks or the file of its test has changed. `prove` without an ID replays all of them:
+do that after a change to a helper of many tests, a move of code or a large merge, and
+before a release.
 
 **Repair the gate.** It stops after the first group of checks that fails and says
 what to do. A test that failed and then passed alone still fails the gate, because it

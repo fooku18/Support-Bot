@@ -23,6 +23,7 @@ type Schema struct {
 	pattern     *regexp.Regexp
 	low, high   *float64
 	free        bool
+	word        string
 }
 
 type Field struct {
@@ -68,7 +69,20 @@ func (s Schema) Between(low, high float64) Schema {
 	return s
 }
 
+func (s Schema) Or(word, description string) Schema {
+	s.word, s.description = word, description
+	return s
+}
+
+func (s Schema) alone() Schema {
+	s.word, s.description = "", ""
+	return s
+}
+
 func (s Schema) MarshalJSON() ([]byte, error) {
+	if s.word != "" {
+		return marshal(map[string]any{"description": s.description, "anyOf": []Schema{s.alone(), String("").OneOf(s.word)}})
+	}
 	var b bytes.Buffer
 	put := func(key string, v any) {
 		raw, _ := marshal(v)
@@ -124,6 +138,9 @@ func (s Schema) MarshalJSON() ([]byte, error) {
 var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 func (s Schema) TypeScript() string {
+	if s.word != "" {
+		return s.alone().TypeScript() + " | " + strconv.Quote(s.word)
+	}
 	switch s.kind {
 	case "object":
 		if s.free {
@@ -187,6 +204,14 @@ func (s Schema) Check(raw json.RawMessage) error {
 
 func (s Schema) check(at string, v any) error {
 	wrong := func() error { return fmt.Errorf("%s must be %s", at, article(s.kind)) }
+	if text, ok := v.(string); ok && s.word != "" {
+		if text == s.word {
+			return nil
+		}
+		if json.Unmarshal([]byte(text), &v) != nil {
+			return fmt.Errorf("%s must be %s, or exactly %q", at, article(s.kind), s.word)
+		}
+	}
 	switch s.kind {
 	case "object":
 		m, ok := v.(map[string]any)

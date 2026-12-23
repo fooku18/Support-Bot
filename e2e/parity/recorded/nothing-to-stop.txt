@@ -7,7 +7,7 @@
    signs: none; came and went: :hourglass_flowing_sand: on #1
  ada says #2:
      <@lumi> stop
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 -  lumi posts #2.1 in the thread of #1:
 -    text and markdown: Stopped by <@ada>.
 +  lumi tells ada alone in the thread of #1:
@@ -15,13 +15,13 @@
    signs: none
  ben says #3:
      stop
-@ CTL-42: a stop that ends nothing is not for the thread
+@ CTL-44: a stop that ends nothing is not for the thread
 -  lumi posts #3.1 in the thread of #1:
 -    text and markdown: Stopped by <@ben>.
    signs: none
  ada says #4:
      cancel
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 -  lumi posts #4.1 in the thread of #1:
 -    text and markdown: Stopped.
 +  lumi tells ada alone in the thread of #1:
@@ -29,7 +29,7 @@
    signs: none
  ada says #5:
      <@lumi> cancel
-@ CTL-42: when nothing works, stop and cancel are answered privately
+@ CTL-44: when nothing works, stop and cancel are answered privately
 +  lumi tells ada alone in the thread of #1:
 +    text: There’s nothing here to stop.
    signs: none

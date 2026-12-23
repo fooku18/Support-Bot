@@ -138,12 +138,16 @@ func (v *visit) MayChooseTools(c settings.Channel) bool { return v.Session.Admin
 
 func (u *UI) channelTools(v *visit) error {
 	return u.showChannel(v, "tools", func(p *channelPage) error {
+		servers, err := u.channelServersNow(v, p.ChannelID)
+		if err != nil {
+			return err
+		}
 		all, err := u.Settings.Connections(v.Context(), v.Workspace.TeamID)
 		if err != nil {
 			return err
 		}
 		p.Choices = u.toolChoices(v, all, p.ChannelID)
-		p.Servers, err = u.channelServers(v, all, p.ChannelID)
+		p.Servers, err = u.channelServers(v, servers, all, p.ChannelID)
 		return err
 	})
 }

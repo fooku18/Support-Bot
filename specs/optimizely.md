@@ -14,10 +14,10 @@ Experimentation with a personal access token. It never writes.
 - **OPT-5** A project is named by its ID or its name; with one project it can be left out. When it is missing, unknown or shared by two, the answer lists the projects, and nothing is read.
 - **OPT-6** `optimizely_search` finds flags by text in key, name or description, archived ones on request, with their state and rules in each environment, those with a running experiment first. Without a text it lists the projects.
 - **OPT-7** When nothing matches, the answer says to look among the archived flags, which is why an SDK reports a flag as missing.
-- **OPT-8** `optimizely_flag` returns one flag: its variables, its variations, and for one environment, production unless another is named, the rules in the order they apply, with audiences in words and traffic in percent. The other environments take one line each. An unknown flag or environment is said to be that.
-- **OPT-9** `optimizely_results` returns the results of an experiment rule as Optimizely last calculated them, and says whether they are stale. The rule can be left out when the flag has one; otherwise the answer names them.
+- **OPT-8** `optimizely_flag` returns one flag: its variables, its variations, and for one environment, production unless another is named, the rules in the order they apply, with audiences in words and traffic in percent, and of an experiment the metrics, the hypothesis, when it was made and changed, and the link to its results in Optimizely. The other environments take one line each. An unknown flag or environment is said to be that.
+- **OPT-9** `optimizely_results` returns the results of an experiment rule as Optimizely last calculated them, and says whether they are stale: how many visitors it reached and with which variation, and for each metric, the primary one first, the value of every variation and its lift with confidence interval and significance. The link to the page with the results is there too. The rule can be left out when the flag has one; otherwise the answer names them.
 - **OPT-10** `optimizely_changes` returns the latest changes of a flag and its rules, newest first, with who made them and what they changed.
-- **OPT-11** Without a flag it returns the changes of the whole project since a time, each with its flag, which answers what changed before an alert.
+- **OPT-11** Without a flag it returns the changes of the whole project since a time, and until one if that is given, each with its flag, which answers what changed before an alert.
 
 ## Privacy
 - **OPT-12** Users on an allow list are counted, not named. The values an audience compares user IDs, e-mail addresses, phone numbers and IP addresses with are hidden.

@@ -119,7 +119,7 @@ func (d *Daemon) prepare() error {
 		}
 	}
 	d.reserve()
-	if err := d.installDocker(); err != nil {
+	if err := errors.Join(os.WriteFile(d.hidden("excluded"), []byte("/"+aside+"/\n"), 0o644), d.installDocker()); err != nil {
 		return err
 	}
 	d.env = d.environment()
@@ -212,6 +212,7 @@ func (d *Daemon) handler() http.Handler {
 	plain(mux, "references", d.references)
 	once(mux, d, "screenshot", func(in sandbox.Page) string { return in.Call }, d.screenshot)
 	once(mux, d, "video", func(in sandbox.Page) string { return in.Call }, d.video)
+	plain(mux, "attach", d.attach)
 	mux.HandleFunc("PUT /v1/import", d.upload(d.importProject))
 	mux.HandleFunc("PUT /v1/restore", d.upload(d.restore))
 	mux.HandleFunc("PUT /v1/dependency", d.upload(d.dependency))

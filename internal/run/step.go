@@ -247,7 +247,6 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 			return err
 		}
 		if ended {
-			e.Log.Info("run ended silently", "run", j.ID, "trigger", j.Origin)
 			j.State = stateDone
 			return nil
 		}

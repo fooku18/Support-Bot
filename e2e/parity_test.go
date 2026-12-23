@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,16 +29,18 @@ func TestConversations(t *testing.T) {
 			return w.DB.QueryRow(t.Context(), sql, channel).Scan(&open) == nil && !open
 		}
 	}
+	var dues atomic.Int64
 	stage := &parity.Stage{
 		Slack: w.Slack, Model: w.Model, Admin: world.Admin{World: w},
 		TurnOn:  func(channel, name string) error { return rig.TurnOn(t.Context(), w.Settings, channel, name) },
 		Handled: none("select exists (select 1 from slack_events where handled_at is null and lane like '%:' || $1 || ':%')"),
 		Idle:    none("select exists (select 1 from runs where channel_id = $1 and state not in ('waiting', 'done'))"),
 		Due: func(channel string) error {
-			if _, err := w.DB.Exec(t.Context(), "update followups f set due_at = now() from runs r where r.id = f.run_id and r.channel_id = $1", channel); err != nil {
+			inASecondOfItsOwn := time.Now().Add(time.Duration(dues.Add(1))*time.Second - time.Minute)
+			if _, err := w.DB.Exec(t.Context(), "update followups f set due_at = $2 from runs r where r.id = f.run_id and r.channel_id = $1", channel, inASecondOfItsOwn); err != nil {
 				return err
 			}
-			_, err := w.DB.Exec(t.Context(), "update triggers set next_run = now() where channel_id = $1 and next_run is not null", channel)
+			_, err := w.DB.Exec(t.Context(), "update triggers set next_run = $2 where channel_id = $1 and next_run is not null", channel, inASecondOfItsOwn)
 			return err
 		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(100 * time.Second),

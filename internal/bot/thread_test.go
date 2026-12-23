@@ -298,7 +298,7 @@ func TestDeletedMessage(t *testing.T) {
 
 func TestDeletedThread(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-23", "CTL-27")
+	spec.Covers(t, "CTL-23", "CTL-27", "ACC-13")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY first")
 	b.posted(root, "first")
@@ -306,6 +306,10 @@ func TestDeletedThread(t *testing.T) {
 	b.requests(2)
 	b.Slack.Delete(rig.Channel, root)
 	b.until(second, "done")
+	b.told(rig.Colleague, "I can’t show the result here, because access to this thread changed.")
+	if n := len(b.Slack.Ephemerals(rig.Requester)); n != 0 {
+		t.Errorf("%d notes to who deleted the thread and has the answer", n)
+	}
 	b.Clock.Advance(11 * time.Second)
 	b.mention(rig.Requester, root, "STUB_REPLY third")
 	b.told(rig.Requester, "I can’t take this request right now.")

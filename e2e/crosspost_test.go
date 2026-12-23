@@ -75,4 +75,15 @@ func TestACrossPostAcrossARestart(t *testing.T) {
 	if n := len(posts()); n != 1 {
 		t.Errorf("%d posts", n)
 	}
+
+	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channel\":\"the incidents\",\"text\":\"Orders fail.\"}")
+	if text := w.Await(source, root, 1)[0].Plain(); !strings.Contains(text, "pick it with Slack’s #channel autocomplete") {
+		t.Errorf("a name that no channel has: %s", text)
+	}
+	root = w.Say(source, user, "", "Tell the others.\nSTUB_TOOL slack_cross_post {\"channel\":\"Incidents\",\"text\":\"Orders fail.\"}")
+	p.Until("the offer", func() bool { return len(card().Buttons()) == 1 })
+	w.Slack.Click(user, source, card().TS, card().Buttons()[0])
+	if text := w.Await(source, root, 1)[0].Plain(); !strings.Contains(text, `"candidates":[{"channel":"<#`+target+`>","label":"#incidents"}],"answer":"#incidents"`) || len(posts()) != 1 {
+		t.Errorf("after the choice there are %d posts and the model reads %s", len(posts()), text)
+	}
 }

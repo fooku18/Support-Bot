@@ -135,8 +135,10 @@ func (d *Daemon) unpack(ctx context.Context, c *checkout, in sandbox.Import, bun
 	if err := errors.Join(os.MkdirAll(c.store, 0o755), os.Mkdir(c.dir, 0o755), os.Chown(c.dir, d.worker, d.worker)); err != nil {
 		return err
 	}
-	if _, err := d.git(ctx, c, nil, "init", "-q", "--template="); err != nil {
-		return err
+	for _, args := range [][]string{{"init", "-q", "--template="}, {"config", "core.excludesFile", d.hidden("excluded")}} {
+		if _, err := d.git(ctx, c, nil, args...); err != nil {
+			return err
+		}
 	}
 	grafts := []byte(strings.Join(in.Shallow, "\n") + "\n")
 	if len(in.Shallow) > 0 {
@@ -462,6 +464,7 @@ func (d *Daemon) dependency(ctx context.Context, raw []byte, r *http.Request) (a
 func (d *Daemon) configureGit() error {
 	var b strings.Builder
 	b.WriteString("[user]\n\tname = Lumi\n\temail = lumi@example.invalid\n[init]\n\tdefaultBranch = main\n[safe]\n\tdirectory = *\n[protocol \"file\"]\n\tallow = always\n")
+	fmt.Fprintf(&b, "[core]\n\texcludesFile = %q\n", d.hidden("excluded"))
 	for _, at := range slices.Sorted(maps.Keys(d.provided)) {
 		fmt.Fprintf(&b, "[url %q]\n", at)
 		for _, url := range d.provided[at] {

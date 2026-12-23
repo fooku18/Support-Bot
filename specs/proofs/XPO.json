@@ -50,8 +50,8 @@
   "XPO-9": {
     "break": "a channel shared with another organization is a source",
     "file": "internal/access/across.go",
-    "old": "if !source.public() || !source.ours() || ",
-    "new": "if !source.public() || "
+    "old": "if !here.public() || !here.ours() || ",
+    "new": "if !here.public() || "
   },
   "XPO-10": {
     "break": "the model has the tool everywhere",
@@ -94,5 +94,29 @@
     "file": "internal/integrations/crosspost/crosspost.go",
     "old": "p.note(r, \"refused\", target, \"reason\", why.code)",
     "new": "_ = target"
+  },
+  "XPO-17": {
+    "break": "the question names the channels without referring to them",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "strings.Join(channels, \", \")",
+    "new": "strings.Join(labels, \", \")"
+  },
+  "XPO-18": {
+    "break": "every public channel that Slack finds is offered",
+    "file": "internal/access/across.go",
+    "old": "name, err := from.to(ctx, id)",
+    "new": "_, name, err := placeOf(ctx, from.slack, id)"
+  },
+  "XPO-19": {
+    "break": "who gets no offer is told to try again and not to pick the channel",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "err = refused{notInThread}",
+    "new": "err = refused{tryAgain}"
+  },
+  "XPO-20": {
+    "break": "one request looks at one more channel",
+    "file": "internal/slackapi/search.go",
+    "old": "const mostChannels = 10",
+    "new": "const mostChannels = 11"
   }
 }

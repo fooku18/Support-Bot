@@ -14,7 +14,7 @@ import (
 
 const (
 	MostWhat     = 8000
-	mostTitle    = 120
+	mostTitle    = 240
 	mostChecks   = 8000
 	mostBeyond   = 4000
 	mostCell     = 120

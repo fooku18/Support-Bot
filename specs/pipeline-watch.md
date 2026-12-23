@@ -70,6 +70,7 @@ requester" is the person whose request published last.
 - `CI_FIX_MAX_ATTEMPTS`, `CODING_MR_DRAFT`, `CODING_MR_REVIEWERS`, `CODING_MR_STATUS` and `CODING_MR_DIGESTS`. Three repairs were the usual setting. Drafts and the status message are always there, comments come only when somebody asks for them, and reviewers belong to the connection, because they differ between GitLab groups.
 - Repairs with a conversation of their own, and none in a thread with several repositories. The conversation of the thread knows what was asked, and the tools of a repair reach nothing beyond the confirmed plan.
 - Two more attempts for a repair that failed because the settings could not be read. There is no separate settings service.
+- "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
 - "The CI watch ends." in every message. Nobody has to know that there is a watch.
 - Restricting `watch !7` to the person who asked for the merge request. The thread belongs to everybody in it.
 - Merge requests that the TypeScript version opened. Its records are not taken over.

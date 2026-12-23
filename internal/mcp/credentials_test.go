@@ -30,7 +30,7 @@ func (s *tokens) RoundTrip(r *http.Request) (*http.Response, error) {
 		s.asked = append(s.asked, time.Since(s.start))
 		id, secret, _ := r.BasicAuth()
 		body, _ := io.ReadAll(r.Body)
-		if r.Method != "POST" || r.URL.String() != "https://mcp.example.com/oauth/token" || id != "lumi%3Aread" || secret != "a+synthetic%2Fsecret" || string(body) != "grant_type=client_credentials" {
+		if r.Method != "POST" || r.URL.String() != "https://mcp.example.com/oauth/token" || id != "lumi%3Aread" || secret != "a+synthetic%2Fsecret!*'()" || string(body) != "grant_type=client_credentials" {
 			s.t.Errorf("%s %s by %s:%s with %s", r.Method, r.URL, id, secret, body)
 		}
 		if s.refuse != nil && s.refuse(w, len(s.asked)) {
@@ -44,7 +44,7 @@ func (s *tokens) token(n int) string { return fmt.Sprintf("synthetic-access-toke
 
 func signingIn(t *testing.T, life int) (*tokens, *mcp.Credentials) {
 	s := &tokens{t: t, life: life, start: time.Now()}
-	return s, &mcp.Credentials{HTTP: &http.Client{Transport: s}, URL: "https://mcp.example.com/oauth/token", ID: "lumi:read", Secret: "a synthetic/secret"}
+	return s, &mcp.Credentials{HTTP: &http.Client{Transport: s}, URL: "https://mcp.example.com/oauth/token", ID: "lumi:read", Secret: "a synthetic/secret!*'()"}
 }
 
 func (s *tokens) want(c *mcp.Credentials, value string, asked int) {

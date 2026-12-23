@@ -364,8 +364,8 @@ func (p *page) film(length time.Duration) error {
 func encode(ctx context.Context, frames []frame, length time.Duration, to string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", strconv.Itoa(framesPerTime), "-i", "-",
-		"-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart", to)
+	args := append([]string{"-v", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", strconv.Itoa(framesPerTime), "-i", "-"}, asMP4...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, to)...)
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	in, err := cmd.StdinPipe()

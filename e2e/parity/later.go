@@ -162,14 +162,15 @@ var later = map[string]func(p *Play){
 		p.call("ada", crossPost, given{"channel": p.Other, "text": "Fourth."})
 		p.Say("ada", "No, write fifth")
 		p.call("ada", crossPost, given{"channel": p.Channel, "text": "Here."})
-		p.call("ada", crossPost, given{"channel": "the other channel", "text": "Where?"})
+		p.call("ada", crossPost, given{"channel": "cross-posts-other", "text": "Where?"})
 		p.call("ada", crossPost, given{"channel": p.Other, "text": " "})
 		p.call("cleo", crossPost, given{"channel": p.Other, "text": "From a guest."})
 		p.Mention("ada", "Tell <#C0NOWHERE1> too. STUB_REPLY what?")
 		p.call("ada", crossPost, given{"channel": "C0NOWHERE1", "text": "Nowhere."})
 		p.Send(Alerts, fakeslack.Draft{Text: lumi + ` STUB_TOOL slack_cross_post {"channel":"` + p.Other + `","text":"From an app."}`})
 	},
-	"refused-cross-posts": func(p *Play) {
+	"cross-posts-refused": func(p *Play) {
+		p.call("ada", crossPost, given{"channel": "the shop channel", "text": "Which one?"})
 		p.Mention("ada", "Tell <#"+p.Other+"> about it. STUB_REPLY what?")
 		p.call("ada", crossPost, given{"channel": p.Other, "text": "Hello."})
 		p.Refuse(p.Other, "chat.postMessage channel_not_found")

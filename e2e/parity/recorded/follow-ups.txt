@@ -48,7 +48,7 @@
    signs: none
  ada says #6:
      stop
-@ CTL-42: a stop that only cancels follow-ups of the sender is answered privately
+@ CTL-44: a stop that only cancels follow-ups of the sender is answered privately
 -  lumi posts #6.1 in the thread of #1:
 -    text and markdown: Stopped by <@ada>.
 +  lumi tells ada alone in the thread of #1:

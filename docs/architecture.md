@@ -21,6 +21,7 @@ flowchart LR
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
 | `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
+| `lumi sandbox-check` | makes a sandbox and proves that it is shut in | yes |
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
@@ -180,7 +181,8 @@ one place, `Guard.Readable`, before and after a read. `integrations/slacktool` c
 for every link; its list of threads takes no channel, and its search asks Slack for
 public channels only, with the rights of the requester. The token for that comes with
 a mention: `bot` takes it out of the event before the event is stored and gives it to
-`slacktool.Actions`, which lives in memory. `leftOut` in `app` says which of these
+`slacktool.Actions`, which lives in memory. A cross-post finds its destination with the
+same token (`slacktool.Slack.Channels`), wherever the run may search. `leftOut` in `app` says which of these
 tools a run does not get; `Request.InReach` tells a tool which others the model can
 find.
 
@@ -271,7 +273,8 @@ stateDiagram-v2
   of alerts leaves places for mentions.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
-  is closed with `Engine.close`, as one without access is today.
+  is closed with `Engine.close`, and one without access with `Engine.withhold`, which
+  tells who mentioned the bot.
 - **A monthly budget** that is used up makes `run.Accept`, `Thread.Again` and
   `Thread.Improve` return `*settings.UsedUp`, whose text is for people. So does
   `Thread.Answer` for a question with `Holds`, because the work of a plan begins with
@@ -300,7 +303,8 @@ adds to a notice what a run did before it ended without an answer. A post
 outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.Announce` and `effect`. A post in another channel goes through
 `Guard.PostAcross`, which checks both channels, the switch and the person again;
-`Guard.Across` makes the same checks for the card. A writing tool with text for the
+`Guard.Across` makes the same checks for the card and `Guard.Destinations` for the
+channels that are offered when the request names one in words. A writing tool with text for the
 model about an outcome nobody knows sets `Spec.Unsure`.
 
 ## Crashes, starts and copies
@@ -512,6 +516,9 @@ same work with a rollback at the end.
   tables go through `copy`.
 - `rest.go` names what does not come over, table by table, with the reason. A table
   that is in none of its lists is reported as unknown, so nothing is lost in silence.
+- The old store has the names and hashes of the tools of an MCP server, not their inputs.
+  Both versions hash a tool the same way, so a selection stays valid. The rows wait
+  without inputs until `ListTools` has the first list (`Server.Listed`).
 - `vacant` refuses a database with rows. It takes the lock of the working server
   (`db.Unused`), so neither a server nor a second import can write meanwhile.
 - A SQLite file without a `-wal` file is in use by nobody and is read as immutable,
@@ -572,7 +579,9 @@ flowchart LR
 - **The daemon** is `lumi sandbox`. It answers calls on port 17080 and starts
   nothing by itself. Every call that changes something carries the ID of the tool
   call, and the daemon keeps the outcome, so a server that lost the answer or was
-  restarted asks again and gets it.
+  restarted asks again and gets it. Raise `Protocol` in `sandbox/wire.go` with every
+  release that adds or changes a call: only that number tells a server that a sandbox is
+  of another version (SBX-38).
 - **Commands** are started and then followed with long polls. The name of the last
   one is stored before it starts. After a restart the same call finds it running or
   finished; if the sandbox is gone, the model reads that nobody knows what the
@@ -581,7 +590,13 @@ flowchart LR
   container is made, so whatever a runtime lists beyond that is an orphan. Each tool
   call goes through `Service.open`: may the channel still read the projects, is the
   sandbox there, and if not, a new one with the stored work. One lock for each thread
-  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
+  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds. `Config.boot`
+  waits for a sandbox; `lumi sandbox-check` uses it too, with an installation of its own,
+  so that no server takes that sandbox for an orphan (`isolation.go`).
+- **Recordings** of scripts lie in `.acceptance/` of a checkout, which the daemon hides
+  from its own Git and from that of the commands. `publish` has it `attach` one: the
+  daemon converts it as the user of the commands and keeps it under a name made from its
+  content, so asking again gives the same file.
 - **Secrets in files** go through `session.mask` on the way to the model and
   `place.restoreSecrets` on the way back (D21). A tool that shows output of the sandbox
   must use them. What goes to GitLab goes through `session.hide`, which leaves no
@@ -597,16 +612,20 @@ flowchart LR
 - **Stages.** Before each step `Service.stands` reads from the database where the
   thread stands: answering, planning or changing. That decides which tools the run
   has, its model, and what this model is shown (`run.Stage`). Nothing is handed from
-  one run to another (D24). `Service.tools` pairs each tool with the stages it exists
-  in. A run nobody asked for (`Run.Unprompted`) has no tools for code. An app has no
-  tool that asks for a plan, because only a person can confirm one. A run that may
-  change code can search the web in every channel (`Offered.Searches`), until the
-  conversation is private.
+  one run to another (D24). A run that asked about a plan stays in planning when the
+  models of its channel change, so the plan can still be answered. `Service.tools` pairs
+  each tool with the stages it exists in. A run nobody asked for (`Run.Unprompted`) has
+  no tools for code. An app has no tool that asks for a plan, because only a person can
+  confirm one. A run that may change code can search the web in every channel
+  (`Offered.Searches`), until the conversation is private.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
   asks. The plan in force is the last one that was asked about, if it is confirmed and
   nobody canceled since: the view `plans_in_force`. Its projects are in
   `planned_projects`. A row in `publications` refers to the row of its project there,
-  so the database refuses one for a project or a target nobody confirmed.
+  so the database refuses one for a project or a target nobody confirmed. The next plan
+  of a run is compared with the one it asked about last (`lastAsked`). Only a plan whose
+  question has a `message_ts` or was answered by a press counts as seen, so any other is
+  shown in full, and a message does not confirm it.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
