@@ -12,7 +12,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it.
 
 ## State
-- **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer.
+- **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer. `GET /healthz` has the same status and no details (UIX-37).
 - **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
@@ -31,17 +31,18 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 
 ## Backup
 - **OPS-16** A copy of the database is a complete backup, also when it is taken while the server works. Credentials in it are encrypted; the key is not in it.
-- **OPS-17** A server that starts on a restored copy continues nothing that was open in it, because it may have been finished after the backup: no answer is posted twice and no write repeated. The log names each thread. New requests in these threads work as always.
+- **OPS-17** A server that starts on a restored copy continues nothing that was open in it, because it may have been finished after the backup: no answer is posted twice and no write repeated. The log names each thread. Schedules and follow-ups that are due already are skipped. New requests in these threads work as always.
 
 ## `lumi ask`
 - **OPS-18** `lumi ask` runs one question as the bot would run it and prints the answer with its trace as Markdown: the instructions, the tools, every step, each tool call with its input, result and time, and tokens, price and seconds. `-json` prints the same as JSON.
 - **OPS-19** With `-channel` it runs with the settings, notes and connections of that channel, without it with the standard instructions, the default model and no connection. `-model` and `-effort` take the place of what is set.
-- **OPS-20** It posts nothing to Slack and offers the model no tool that changes something. A question of the model ends it and is printed.
+- **OPS-20** It posts nothing to Slack and offers the model no tool that changes something, and none that needs the thread of a request: the search of Slack and the list of the channel's threads. A question of the model ends it and is printed.
 - **OPS-21** It works beside a running server, which never sees its request. Afterwards nothing of it is left in the database but its rows in the ledger, where its purpose is `ask`.
 - **OPS-22** When there is no answer, it prints the reason and ends with status 1.
 
 ## Files for the operator
 - **OPS-23** The files in `deploy/` name only settings the program knows, every setting it needs, and a sandbox template it accepts.
+- **OPS-24** The server works with a role that can only read and write rows, so an operator can keep the owner of the tables for `lumi migrate`.
 
 ## Dropped
 - Fence, drain and lease before a deploy, with their endpoints and the limits on what survives it. Every step is stored, so a deploy is a restart (D3).

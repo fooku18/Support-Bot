@@ -136,5 +136,11 @@
     "file": "internal/app/config.go",
     "old": "{name: \"SANDBOX_PROXY\",",
     "new": "{name: \"SANDBOX_GATEWAY\","
+  },
+  "OPS-24": {
+    "break": "the server asks the database for something only a superuser may read",
+    "file": "internal/app/life.go",
+    "old": "from pg_control_system())",
+    "new": "from pg_control_system() where pg_read_file('PG_VERSION') <> '')"
   }
 }

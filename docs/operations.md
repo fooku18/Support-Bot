@@ -1,7 +1,279 @@
 # Operations
 
-What an operator or administrator has to do outside the bot. What each capability
-does stands in its [spec](../specs/README.md).
+How to run the bot: set it up, start it, watch it, deploy it, save it. What each
+capability does stands in its [spec](../specs/README.md). Coming from the TypeScript
+version, follow the [cutover](cutover.md).
+
+## What runs
+
+| Part | Image | Needs |
+| --- | --- | --- |
+| The server, `lumi serve`: Slack, agent, settings, webhooks | `ghcr.io/fooku18/support-bot` | about 20 MiB of memory at rest, a limit of 1 GiB, a writable `/tmp` |
+| PostgreSQL 17 with everything the bot knows | yours | backups |
+| For work on code only: the [proxy](#the-proxy-of-the-sandboxes), `lumi egress` | the same | a limit of 1 GiB |
+| For work on code only: a [sandbox](#sandboxes) for each thread | `ghcr.io/fooku18/support-bot-sandbox` | 8 GiB for each |
+
+Nothing else keeps state. One server works at a time. A second one on the same
+database waits until the first has gone, and then takes over.
+
+Both images are built from one commit and carry the same tag, `sha-<commit>`. Always
+use the two of the same commit. The tag `main` moves; its label
+`org.opencontainers.image.revision` names the commit it stands for.
+
+## Settings of the server
+
+The server reads environment variables. Instead of each one it also takes the path of
+a file with the value, in a variable with `_FILE` at the end, such as
+`ENCRYPTION_KEY_FILE`. A wrong setting keeps it from starting, with one message for
+all of them. `lumi check` says the same without starting anything.
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | required: `postgres://user:password@host:5432/lumi`, see [PostgreSQL](#postgresql) |
+| `ENCRYPTION_KEY` | required: 32 bytes, `openssl rand -hex 32`. It encrypts every stored credential. Keep a copy apart from the backups; [without it](#a-lost-encryption-key) they are lost |
+| `MODEL_CATALOG`, `MODEL_DEFAULT_KEY` | required: the [models](#models) |
+| `NATIVE_ANTHROPIC_…`, `NATIVE_OPENAI_…`, `NATIVE_VERTEX_…` | the credentials of the models |
+| `SLACK_APP_TOKEN` | the app-level token of the [Slack app](#slack-app). Without it the bot hears nothing |
+| `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | the Slack app, for **Add to Slack** |
+| `ADMIN_PUBLIC_URL`, `ADMIN_OIDC_…`, `ADMIN_PASSWORD_LOGIN` | the [settings pages](#settings-pages) |
+| `PAGE_READER_MODEL`, `PAGE_READER_API_KEY`, `PAGE_READER_BASE_URL` | a Gemini model that watches videos, and its key. The third is for a gateway |
+| `SANDBOX_…`, `DOCKER_HOST` | [work on code](#sandboxes) |
+| `REFUSED_DESTINATIONS` | addresses the bot [must not reach](#connections-of-the-server) |
+| `LISTEN` | the address of the HTTP server, default `:8080` |
+
+Everything else is set on the settings pages and stored in the database. A changed
+variable counts after a restart.
+
+### Models
+
+`MODEL_CATALOG` is a JSON list of 1 to 16 models, `MODEL_DEFAULT_KEY` the key of the
+one that channels get which chose none. Keep a key when you replace the model behind
+it: the channels keep their choice.
+
+```json
+[{"key":"claude","route":"anthropic","model":"claude-sonnet-5-5","label":"Claude Sonnet 5.5","webSearch":true},
+ {"key":"gemini","route":"vertex-gemini","model":"gemini-2.5-pro"}]
+```
+
+| Field | Value |
+| --- | --- |
+| `key` | the name in the settings and in `!config` |
+| `route` | `anthropic`, `openai`, `vertex-claude` or `vertex-gemini` |
+| `model` | the ID the provider or gateway knows |
+| `label` | what people read, default the key |
+| `webSearch` | `true` when the model may use the web search of its provider |
+| `contextTokens` | how much of a conversation one request holds, default 64000. More keeps more and costs more with every step; stay below what the model takes, because the descriptions of the tools and the answer come on top |
+| `maxOutputTokens` | the longest reply, default 32000 |
+
+Only the routes the catalog uses need credentials:
+
+| Route | Directly | Through a gateway, in addition |
+| --- | --- | --- |
+| `anthropic` | `NATIVE_ANTHROPIC_API_KEY` | `NATIVE_ANTHROPIC_BASE_URL`, and `NATIVE_ANTHROPIC_AUTH_MODE=bearer` if it does not read `x-api-key` |
+| `openai` | `NATIVE_OPENAI_API_KEY` | `NATIVE_OPENAI_BASE_URL` |
+| `vertex-claude`, `vertex-gemini` | `NATIVE_VERTEX_CREDENTIALS_FILE` with the JSON key of a service account, `NATIVE_VERTEX_PROJECT`, `NATIVE_VERTEX_LOCATION` | instead of the service account `NATIVE_VERTEX_BASE_URL` and `NATIVE_VERTEX_API_KEY`, and `NATIVE_VERTEX_AUTH_MODE` with `x-goog-api-key` or `x-api-key` if it does not read a bearer token |
+
+Choose the route by the API the gateway speaks, not by who made the model: Claude
+behind a gateway with the Messages API has the route `anthropic`. The address is
+`https://` and ends in front of `/v1/messages`, `/v1/responses` or, for Vertex, in
+front of `/v1/projects`. A gateway that sets project and location itself gets the
+address up to `/publishers` and neither variable. A gateway that lists prices under
+`/model/info` is asked for them, otherwise the list prices of the provider count.
+
+### PostgreSQL
+
+The bot needs one database of its own. It is tested with PostgreSQL 17 and needs no
+extension. Over a network, check the certificate:
+`?sslmode=verify-full&sslrootcert=/run/secrets/database-ca.crt`; without `sslrootcert`
+the CAs of the image count. A pooler in transaction mode, such as PgBouncer, does not
+work in between: the server holds a lock for as long as its connection lives.
+
+`lumi migrate` needs the owner of the database. The server can have a role of its own
+that only reads and writes rows. Create it once, as the owner, and give `lumi migrate`
+and `lumi serve` different values of `DATABASE_URL`:
+
+```sql
+create role lumi_server login password '…';
+grant usage on schema public to lumi_server;
+grant select, insert, update, delete on all tables in schema public to lumi_server;
+grant usage, select on all sequences in schema public to lumi_server;
+alter default privileges in schema public grant select, insert, update, delete on tables to lumi_server;
+alter default privileges in schema public grant usage, select on sequences to lumi_server;
+```
+
+## On one machine
+
+[`deploy/compose.yaml`](../deploy/compose.yaml) runs PostgreSQL and the server. It
+needs Docker with Compose 2.24 or later.
+
+1. Create the [Slack app](#slack-app).
+2. Copy `deploy/.env.example` to `deploy/.env`, readable for you alone, and fill in
+   what you use. `POSTGRES_PASSWORD` goes into an address, so make it with
+   `openssl rand -hex 24`.
+3. Check the settings and start:
+
+   ```sh
+   cd deploy
+   docker compose run --rm --no-deps lumi check
+   docker compose up -d --wait
+   docker compose exec lumi lumi admin <your name>
+   ```
+
+4. Put a proxy with a certificate in front of port 8080 (`LUMI_PORT`), which is open
+   on this machine only. See [settings pages](#settings-pages) for what it must send.
+5. Sign in, add the bot to Slack, add connections, invite the bot to a channel.
+
+For work on code add `-f compose.yaml -f compose.sandbox.yaml` to every command, or
+set `COMPOSE_FILE=compose.yaml:compose.sandbox.yaml`, and read
+[its warning](#sandboxes-with-docker) first. `DOCKER_GID` is what
+`stat -c %g /var/run/docker.sock` prints.
+
+## In Kubernetes
+
+The files in [`deploy/kubernetes`](../deploy/kubernetes) are templates. Copy them to
+where you keep your manifests and adapt them.
+
+| File | Holds |
+| --- | --- |
+| `lumi.yaml` | the server with its settings, service, network policy |
+| `secret.example.yaml` | the names of the secrets. Create the Secret `lumi` with your own means |
+| `sandboxes.yaml` | only for work on code: namespace, template and rights of the sandboxes, their proxy, the network policies |
+
+- Set the image in all places to the same `sha-<commit>`, best with its digest.
+- PostgreSQL is not included. Use a managed one, or an operator that makes backups.
+- The migrations run in an init container. The new pod must be ready before the old
+  one ends, so a wrong setting or a failed migration leaves the old one at work.
+- `terminationGracePeriodSeconds` is 150, because a change that a tool has begun may
+  take two minutes to end.
+- `GOMEMLIMIT` stays about a tenth below the memory limit.
+- Send `ADMIN_PUBLIC_URL` to the Service with your ingress or gateway, which must set
+  `X-Forwarded-Proto`. The network policy lets every pod reach port 8080; narrow it to
+  your ingress.
+- `kubectl -n lumi exec deploy/lumi -c lumi -- lumi admin <name>` creates the first
+  administrator.
+- To check changed settings before a deploy, run the image with the same environment
+  and the argument `check`, for example in your pipeline.
+
+## Watching it
+
+`GET /livez`, `/healthz` and `/readyz` are for probes and monitors
+([what each says](#settings-pages)). Alert when `/readyz` answers something other than
+200, or `"working":false` or `"slack":false` for more than a few minutes.
+
+The log is JSON on standard error, one object a line. It has IDs, names, numbers and
+errors, never what people, models or tools wrote, and no credentials. For each request
+there is a line `request finished`:
+
+```json
+{"level":"INFO","msg":"request finished","run":"…","team":"T0123456789","channel":"C0123456789","thread":"1700000000.000100","user":"U0123456789","kind":"mention","outcome":"answer","model":"claude","effort":"high","steps":4,"tools":6,"tools_failed":1,"input":51234,"output":1830,"cache_read":40210,"cache_write":9120,"usd":0.0713,"worked_s":38.2,"took_s":41}
+```
+
+`outcome` is `answer`, `silent`, `stopped`, `canceled`, `unanswered`, `failed` or
+`withheld`. The last two are worth a look: somebody read that something went wrong, or
+nothing at all. The lines `model step` and `tool call` with the same `run` show what
+happened before.
+
+| Message | What to do |
+| --- | --- |
+| `run failed` | `status` and `reason` are of the provider: a wrong key, no credit, a model that is gone |
+| `run crashed`, `tool crashed`, `a request to the server crashed`, `work in the background crashed…` | a bug: report it with `error` and `stack` |
+| `run given up: the process died again and again…` | the process ended three times while it worked on this request. Most likely it ran out of memory; look at its limit and at the files of the thread |
+| `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
+| `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
+| `the process before this one ended without a stop` | it was killed, or its machine was |
+
+`lumi ask` runs one question the way the bot would and prints the answer with
+everything behind it: the instructions, the tools, each step, each call with its
+result, tokens, price and time. It posts nothing to Slack and changes nothing, so it
+works beside the server and answers what the log cannot: why did it say that? Run it
+where the server runs, with `docker compose exec lumi` or `kubectl -n lumi exec
+deploy/lumi -c lumi --` in front:
+
+```sh
+lumi ask "Which pipeline failed last night?"                      # standard instructions, no connections
+lumi ask -channel C0123456789 "Which pipeline failed last night?" # as in this channel
+lumi ask -channel C0123456789 -model gpt -effort high -json -     # another model, question from standard input, JSON
+```
+
+Whoever runs it reads everything the connections of the channel can read. The question
+comes from no thread, so the search of Slack and the list of the threads of the channel
+are missing. Its cost is in the usage records under `ask`.
+
+## Deploying and going back
+
+1. If the new version has migrations, make a [backup](#backup-and-restore).
+2. Change the tag of both images and start: `docker compose up -d --wait`, or your
+   deploy to Kubernetes.
+3. See `working` in the log.
+
+A stop loses nothing. What a tool has begun to change is finished; everything else
+continues with the new version from its last step, and people read their answers a
+little later. Slack sends messages again that nobody took.
+
+To go back, start the version before in the same way. A release only adds to the
+database, so the version before works on it and says in its log which migrations it
+does not know. Never undo a migration by hand; when a release has damaged data,
+restore the backup.
+
+`lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
+that somebody uses and then fails with nothing changed; run it again.
+
+## Backup and restore
+
+Everything is in the database, so a copy of it is a complete backup, also while the
+server works:
+
+```sh
+docker compose exec -T postgres pg_dump -U lumi -Fc lumi > lumi.dump   # Compose
+pg_dump -Fc -f lumi.dump "$DATABASE_URL"                               # elsewhere
+```
+
+A backup holds conversations and their files, so protect it like them. Credentials in
+it are encrypted, and `ENCRYPTION_KEY` is not in it. You need both.
+
+To restore, stop the server, create an empty database and run:
+
+```sh
+docker compose exec -T postgres pg_restore -U lumi --no-owner --exit-on-error -d lumi < lumi.dump
+```
+
+Then start the same version or a newer one. The server sees that this is another
+database than the one it ran on, and continues nothing that was open in it: it may
+have been finished after the backup, and nobody wants an answer or a change twice.
+Schedules and follow-ups that are due already are skipped. The log names each thread
+(`request of the backup not continued`), so you can tell the people to ask again.
+Everything newer than the backup is gone; Slack still has the threads, and the bot
+reads them again.
+
+- A snapshot of a disk or of a managed database looks like the same database. Say so
+  before the server starts on it: `update installation set home = 'restored';`
+- A server on a copy is the bot: it answers and runs the schedules of all channels. To
+  look into a backup, use `psql`, or run `update workspaces set bot_token = '';` first.
+- Try a restore before you need one.
+
+### A lost encryption key
+
+Without `ENCRYPTION_KEY` the stored credentials cannot be opened, and the server does
+not start with another key. Everything else is still there. Set a new key, delete the
+credentials and enter them again:
+
+```sql
+update workspaces set bot_token = '';
+update connections set credential = null where credential is not null;
+```
+
+Start the server, choose **Add to Slack** for each workspace and enter the credential
+of each connection. Do the same to replace a key that has leaked, and renew the
+credentials at their services as well.
+
+## What is kept
+
+| What | How long |
+| --- | --- |
+| Events of Slack, once handled | 7 days |
+| What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
+| Requests and answers, who asked, usage records, the history of the settings | for ever |
+| Work on code that was not published | 30 days |
 
 ## Settings pages
 
@@ -75,8 +347,8 @@ there is no work on code.
 
 | Setting | Meaning |
 | --- | --- |
-| `SANDBOX_IMAGE` | Image of the sandbox, built from the same commit as the server: `docker build -f deploy/sandbox/Dockerfile .` |
-| `SANDBOX_POD_TEMPLATE_FILE` | Path of the template below. The sandboxes are then pods |
+| `SANDBOX_IMAGE` | Image of the sandbox, `ghcr.io/fooku18/support-bot-sandbox` with the tag of the server |
+| `SANDBOX_POD_TEMPLATE` | The template below, or its path in `SANDBOX_POD_TEMPLATE_FILE`. The sandboxes are then pods |
 | `SANDBOX_NETWORK` | Name of a Docker network. The sandboxes are then containers in it |
 | `SANDBOX_PROXY` | Address of [their proxy](#the-proxy-of-the-sandboxes), such as `http://egress:3128`. They get it as `HTTPS_PROXY` and `HTTP_PROXY` |
 | `SANDBOX_MAX` | How many may exist at a time, default 5. Plan 8 GiB of memory for each |
@@ -87,53 +359,20 @@ clones, 10 GiB is ample. It reaches every sandbox on port 17080.
 
 ### Sandboxes in Kubernetes
 
+[`deploy/kubernetes/sandboxes.yaml`](../deploy/kubernetes/sandboxes.yaml) has all of
+it. Its ConfigMap `lumi-sandboxes` turns work on code on after a restart of the
+server. Adapt the names of the runtime class and the storage class, and the hosts.
+
 The runtime class must hold back hostile code, as gVisor does. Give the sandboxes a
 namespace of their own: whoever may create pods in a namespace can read its secrets.
 
-```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  namespace: sandboxes
-spec:
-  runtimeClassName: gvisor
-  terminationGracePeriodSeconds: 20
-  containers:
-    - name: sandbox
-      securityContext:
-        seccompProfile: { type: RuntimeDefault }
-        capabilities:
-          drop: [ALL]
-          add: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_ADMIN, NET_BIND_SERVICE,
-            NET_RAW, SETFCAP, SETGID, SETPCAP, SETUID, SYS_ADMIN, SYS_CHROOT, SYS_PTRACE]
-      resources:
-        requests: { cpu: "1", memory: 4Gi }
-        limits: { memory: 8Gi }
-      volumeMounts:
-        - { name: workspace, mountPath: /workspace }
-        - { name: workspace, mountPath: /tmp, subPath: .tmp }
-  volumes:
-    - name: workspace
-      ephemeral:
-        volumeClaimTemplate:
-          spec:
-            accessModes: [ReadWriteOnce]
-            storageClassName: fast
-            resources: { requests: { storage: 50Gi } }
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: fast
-  resources: { requests: { storage: 20Gi } }
-```
-
-The capabilities are for Docker inside the sandbox and count only within gVisor. The
-second document is optional: with it, downloaded packages are kept for the next
-sandbox of the same project. The server fills in name, labels, image and key, and
-adds `SANDBOX_PROXY`. Its service account needs, in that namespace, `create`, `get`,
-`list` and `delete` on `pods` and `create` and `delete` on `persistentvolumeclaims`.
+The template has one Pod with a container `sandbox` and a volume `workspace`. The
+capabilities in it are for Docker inside the sandbox and count only within gVisor. A
+PersistentVolumeClaim as second document is optional: with it, downloaded packages are
+kept for the next sandbox of the same project. The server fills in name, labels, image
+and key, and adds `SANDBOX_PROXY`. Its service account needs, in that namespace,
+`create`, `get`, `list` and `delete` on `pods` and `create` and `delete` on
+`persistentvolumeclaims`.
 
 Nothing in a pod keeps its code away from the cluster network, the metadata service of
 the cloud or the other sandboxes. The [network policies](#the-proxy-in-kubernetes) do.
@@ -193,82 +432,24 @@ The sandboxes stand in a network without a way out. The proxy is in that one and
 one that has it. Put nothing else but the server into either: whoever reaches the proxy
 can use it, the private images included.
 
-```yaml
-services:
-  egress:
-    image: <image of the server>
-    command: [egress]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 1g
-    networks: [sandbox, outbound]
-    environment:
-      EGRESS_HOSTS: registry.npmjs.org, pypi.org, files.pythonhosted.org
-networks:
-  sandbox: { internal: true, name: lumi-sandboxes }
-  outbound: {}
-```
-
-The server joins `sandbox` as well, because it talks to the sandboxes, and gets
-`SANDBOX_NETWORK=lumi-sandboxes` and `SANDBOX_PROXY=http://egress:3128`. Use Docker 26
-or later: before, the DNS of an `internal` network also asked outside, and a query can
+[`deploy/compose.sandbox.yaml`](../deploy/compose.sandbox.yaml) has it that way. The
+server joins the network of the sandboxes as well, because it talks to them. Use Docker
+26 or later: before, the DNS of an `internal` network also asked outside, and a query can
 carry data out.
 
 ### The proxy in Kubernetes
 
-A Deployment with the argument `egress`, a Service on port 3128 and the probe
-`GET /livez` on the same port. It needs no service account token. Give it a memory limit
-of 1 GiB: at rest it uses about 10 MiB, but a hostile sandbox can make it use several
-hundred. In a service mesh name the port `tcp-proxy`, so that the mesh leaves it alone.
+It is a Deployment with the argument `egress`, a Service on port 3128 and the probe
+`GET /livez` on the same port, without a service account token. Leave its memory limit at
+1 GiB: at rest it uses about 10 MiB, but a hostile sandbox can make it use several
+hundred. In a service mesh keep the name `tcp-proxy` of the port, so that the mesh leaves
+it alone.
 
 NetworkPolicies make the proxy the only way out, if the network plugin of the cluster
-enforces them. Without them it is an offer. This example has the sandboxes in the
-namespace `sandboxes`, the server and the proxy in `lumi`:
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: sandboxes, namespace: sandboxes }
-spec:
-  podSelector: {}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
-          podSelector: { matchLabels: { app: lumi } }
-      ports: [{ port: 17080 }]
-  egress:
-    - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
-          podSelector: { matchLabels: { app: lumi-egress } }
-      ports: [{ port: 3128 }]
-    - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
-          podSelector: { matchLabels: { k8s-app: kube-dns } }
-      ports: [{ port: 53, protocol: UDP }, { port: 53 }]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: lumi-egress, namespace: lumi }
-spec:
-  podSelector: { matchLabels: { app: lumi-egress } }
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sandboxes } }
-          podSelector: { matchLabels: { support-agent/sandbox: "true" } }
-      ports: [{ port: 3128 }]
-  egress:
-    - ports: [{ port: 53, protocol: UDP }, { port: 53 }, { port: 443 }, { port: 80 }]
-```
-
-The server gives each sandbox the label `support-agent/sandbox`. If a listed host has
-another port, add it to the last rule. The sandboxes are in another namespace than the
-proxy, so with a Service named `lumi-egress` they need
-`SANDBOX_PROXY=http://lumi-egress.lumi:3128`. DNS is only there to find it, but a query
-can carry data out. To close that, leave the rule for DNS out and put the cluster IP of
-the Service into `SANDBOX_PROXY`.
+enforces them. Without them it is an offer. If a listed host has another port than 443 or
+80, add it to the last rule of the policy `lumi-egress`. DNS is only there to find the
+proxy, but a query can carry data out. To close that, leave the rule for DNS out and put
+the cluster IP of the Service into `SANDBOX_PROXY`.
 
 ### Images of a private registry
 
@@ -467,8 +648,7 @@ services.
 
 With `HTTPS_PROXY` set, the requests to Slack, the models and the services go through
 that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
-list of hosts, as `egress-agent` and `egress-tools` did, run a second `lumi egress`
-with those hosts and point the server at it.
+list of hosts, run a second `lumi egress` with those hosts and point the server at it.
 
 Where somebody else chooses the address, such as a web page or a remote MCP server,
 the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
@@ -476,28 +656,3 @@ way out. It reaches public addresses only. If your
 network uses public addresses inside, or a service mesh sends certain names to inside
 services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 `*.example.com`, separated by commas.
-
-## Coming from the TypeScript version
-
-| Before | Now |
-| --- | --- |
-| `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
-| `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
-| `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache |
-| `SANDBOX_NAMESPACE` | `metadata.namespace` in the template |
-| `SUPPORT_AGENT_INSTANCE` | An ID in the database |
-| `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `CODING_WORKSPACE_TTL_DAYS` | Gone; the limits are in the spec |
-| `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `SANDBOX_RUNC_COMPAT` | Gone; `SANDBOX_NETWORK` makes a sandbox for each thread |
-| `NATIVE_CODING_STORE` and its volume | Gone; the work is in the database |
-| `EXECUTOR_EGRESS_HOSTS`, `EXECUTOR_EGRESS_RUNTIME_HOSTS` | `EGRESS_HOSTS`. A host with a private address now belongs to `EGRESS_INTERNAL_HOSTS` and is refused otherwise |
-| `EGRESS_PROXY_PORT` | `LISTEN` |
-| A Deployment `registry-proxy` with `REGISTRY_PROXY_*` | The same settings on `lumi egress`, without `REGISTRY_PROXY_TOKEN_SERVICE` and `REGISTRY_PROXY_PORT` |
-| `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
-| The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
-| `WEBHOOKS`, `FOLLOWUPS` | Gone. [Webhooks](#webhooks) are there once `ADMIN_PUBLIC_URL` is set, follow-ups always |
-| `ADMIN_UI_LOGIN_REQUIRED` | Gone. Everybody signs in; a colleague without single sign-on gets a password account |
-| `ADMIN_SESSION_KEY`, `ADMIN_STUDIO_URL`, `ADMIN_URL`, `ADMIN_ADAPTER_TOKEN`, `ADMIN_SECRET_TOKEN`, `ADMIN_CODING_SECRET_TOKEN`, `ADMIN_INTERNAL_TOKEN` | Gone; the settings are part of the server |
-| `EGRESS_MODE`, `EGRESS_CONNECT_PASSTHROUGH`, `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Gone; the limits are fixed |
-
-The pods and claims of old sandboxes are not taken over. Delete them once the old
-version is off.

@@ -1,11 +1,14 @@
 package e2e
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -377,4 +380,45 @@ func rows(t *testing.T, w *world.World) map[string]int {
 		out[name] = n
 	}
 	return out
+}
+
+func TestTheServerNeedsNoTableOfItsOwn(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-24")
+	w := world.New(t)
+	document, err := os.ReadFile("../docs/operations.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(document), "```sql\ncreate role lumi_server")
+	sql, _, _ := strings.Cut(rest, "```")
+	role := "lumi_" + strings.ToLower(rand.Text())
+	sql = strings.NewReplacer("lumi_server", role, "…", "synthetic").Replace("create role lumi_server" + sql)
+	if _, err := w.DB.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("the statements of docs/operations.md: %v\n%s", err, sql)
+	}
+	t.Cleanup(func() {
+		if _, err := w.DB.Exec(context.Background(), "drop owned by "+role+"; drop role "+role); err != nil {
+			t.Error(err)
+		}
+	})
+	owner := w.Env["DATABASE_URL"]
+	address, err := url.Parse(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address.User = url.UserPassword(role, "synthetic")
+	w.Env["DATABASE_URL"] = address.String()
+	if got := w.Run("", "migrate"); got.Code == 0 {
+		t.Error("the role of the server may migrate")
+	}
+	channel, user := w.Channel("alerts")
+	p := w.Start()
+	thread := w.Say(channel, user, "", "STUB_REPLY the code is 4711")
+	w.Await(channel, thread, 1)
+	p.Stop()
+	w.Env["DATABASE_URL"] = owner
+	if got := w.Run("", "migrate"); got.Code != 0 {
+		t.Errorf("lumi migrate as the owner: %+v", got)
+	}
 }
