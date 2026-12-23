@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	_ "time/tzdata"
 
 	"lumi/cmd/lumi/inside"
 	"lumi/internal/app"

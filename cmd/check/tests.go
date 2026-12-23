@@ -168,7 +168,27 @@ func runTests(j job) error {
 		bad = append(bad, tail(o.stray.String(), 60))
 	}
 	bad = append(bad, o.again(args)...)
-	return errors.New(strings.Join(append(bad, "run one test again: go run ./cmd/check test ./internal/run -run TestName"), "\n"))
+	return errors.New(strings.Join(append(bad, rerun(o.failed)), "\n"))
+}
+
+func rerun(failed []string) string {
+	var pkgs, tests []string
+	for _, key := range failed {
+		pkg, test, _ := strings.Cut(key, " ")
+		if _, err := os.Stat(pkg); err == nil {
+			pkgs = append(pkgs, "./"+pkg)
+		}
+		if name, _, _ := strings.Cut(test, "/"); strings.HasPrefix(name, "Test") {
+			tests = append(tests, name)
+		}
+	}
+	slices.Sort(pkgs)
+	slices.Sort(tests)
+	again := "run what failed alone: go run ./cmd/check test " + strings.Join(slices.Compact(pkgs), " ")
+	if len(tests) > 0 {
+		again += " -run '^(" + strings.Join(slices.Compact(tests), "|") + ")$'"
+	}
+	return again
 }
 
 const worthRepeating = 5
