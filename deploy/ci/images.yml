@@ -12,6 +12,8 @@ permissions:
 env:
   SERVER: ghcr.io/fooku18/support-bot
   SANDBOX: ghcr.io/fooku18/support-bot-sandbox
+  GVISOR: '20261109'
+  GVISOR_SHA512: 1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
 
 jobs:
   publish:
@@ -58,6 +60,17 @@ jobs:
         run: |
           docker run --rm --entrypoint bash "$SANDBOX:sha-$GITHUB_SHA" -ec \
             'for tool in chromium docker ffmpeg git go jq make node npm pnpm python3 rg task yarn; do command -v "$tool"; done; lumi 2>&1 | grep -q "lumi sandbox"'
+      - name: Install gVisor
+        if: steps.known.outputs.published != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/x86_64/gvisor.tar.bz2"
+          echo "$GVISOR_SHA512  $RUNNER_TEMP/gvisor.tar.bz2" | sha512sum -c -
+          sudo tar -xjf "$RUNNER_TEMP/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --platform=systrap
+          sudo systemctl restart docker
+      - name: Try the sandbox under gVisor, as in Kubernetes
+        if: steps.known.outputs.published != 'true'
+        run: go run ./e2e/sandbox "$SANDBOX:sha-$GITHUB_SHA" runsc
       - name: Publish both
         run: |
           for image in "$SERVER" "$SANDBOX"; do

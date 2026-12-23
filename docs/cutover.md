@@ -5,9 +5,9 @@ which order the work goes, what to check, and how to go back. How this version r
 stands in [operations](operations.md); read that first.
 
 It has been tried with synthetic services only: [`deploy/compose.yaml`](../deploy/compose.yaml)
-as a whole, and the templates for Kubernetes against their schema. Nobody has yet moved
-a real deployment or started a sandbox of this version under gVisor. Do both on a test
-installation, with a Slack app of its own, before the real one.
+as a whole, the sandbox under gVisor in Docker, and the templates for Kubernetes against
+their schema. Nobody has yet moved a real deployment or run this version in a real
+cluster. Do it on a test installation, with a Slack app of its own, before the real one.
 
 ## In short
 

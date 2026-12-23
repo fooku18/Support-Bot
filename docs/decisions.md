@@ -270,7 +270,8 @@ the operator has to say it, with one statement.
 The server and the proxy are one program and one image, because an operator must keep
 them on the same version anyway. The sandbox has compilers and browsers and is an image of
 its own, ten times as large, from the same build. Both are published together
-or not at all, under `sha-<commit>`. The record `main-pair` answered which two images
+or not at all, under `sha-<commit>`, after the server has run as a Compose stack with the
+fakes and the sandbox has worked under gVisor. The record `main-pair` answered which two images
 belong together; the common tag does.
 
 The server waits for its predecessor by a lock in the database. So a new pod may start

@@ -56,7 +56,8 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - `sandbox-check`, a test of the cluster with a report. The first sandbox does the same, and its failure names the reason (SBX-33); the operator's document says what to try.
 - `gitlab-probe`. The check of a connection says whether GitLab takes its token (SVC), and the first clone says it of the project.
 - The switches of the rollout: `CODING_MODE`, `FOLLOWUPS`, `WEBHOOKS` and the rest (D6).
-- Images for each role and the promotion record `main-pair`. There are two images, built from one commit and published together with the same tag.
+- Images for each role and the promotion record `main-pair`. There are two images, built from one commit and published together with the same tag, after both were tried: the server as a Compose stack, the sandbox under gVisor.
+- A scan of the images that only reported. Nobody read its table, and it never stopped an image. The gate checks the program and its libraries for known vulnerabilities, and that does stop.
 - Backups of the settings alone, with their own script and rotation. Settings and conversations are in one database.
 - Comparing every row and right of a database after it was restored. PostgreSQL checks what it restores, and a server without its tables does not start (OPS-3).
 - Keeping conversations for ever. The model read the last 40 messages only; what is older than 90 days costs space and holds private data nobody uses.

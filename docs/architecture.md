@@ -459,8 +459,10 @@ place is prepared:
 
 **Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
 in `e2e/fakegit`. `internal/coding/docker_test.go` uses containers of the engine the
-gate runs in, `e2e/fakekube` is the API of a cluster. No test covers gVisor or a real
-cluster.
+gate runs in, `e2e/fakekube` is the API of a cluster. `go run ./e2e/sandbox <image>
+<runtime>` tries an image with the rights of the template for Kubernetes under any
+runtime Docker has, such as `runsc`; the workflow that publishes the images does it
+under gVisor. No test covers a real cluster.
 
 ## Code Mode
 
