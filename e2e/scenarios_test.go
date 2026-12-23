@@ -21,6 +21,7 @@ import (
 var ready = []string{
 	"answer-continuity",
 	"ask-resume",
+	"budget",
 	"cancel",
 	"channel-settings",
 	"files",

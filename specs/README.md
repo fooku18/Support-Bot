@@ -59,8 +59,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
 | OPT | [optimizely](optimizely.md) | Optimizely reads | done |
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | done |
-| WEB | [web](web.md) | page reads, web search, the private data latch | todo |
-| MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
+| WEB | [web](web.md) | page reads, web search, the private data latch | done |
+| MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | done |
 | JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
@@ -70,8 +70,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SCH | [schedules](schedules.md) | posts at fixed times | done |
 | XPO | [cross-post](cross-post.md) | a summary in another channel | done |
 | SKL | [skills](skills.md) | reusable instructions | done |
-| ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
-| BUD | [budgets](budgets.md) | monthly limits | todo |
+| ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger | done |
+| BUD | [budgets](budgets.md) | monthly limits of workspaces and channels | done |
 | PLN | [plans](plans.md) | proposing and confirming a code change | done |
 | SBX | [sandbox](sandbox.md) | where code is changed and run | done |
 | PUB | [publish](publish.md) | merge requests of a task | done |

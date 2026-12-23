@@ -44,6 +44,9 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 			earlier = append(earlier, m)
 		}
 	}
+	if err := c.seen(ctx, r, read.bot, earlier); err != nil {
+		return "", nil, false, err
+	}
 	t.choose(earlier, read.bot)
 	for _, f := range read.filesOf(earlier, root) {
 		files = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})

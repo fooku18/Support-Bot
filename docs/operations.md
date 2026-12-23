@@ -325,6 +325,30 @@ offer: at most two families of keys of `MODEL_CATALOG`, each from the weakest to
 the strongest, such as `{"claude":["sonnet","opus"],"gemini":["flash","pro"]}`.
 Without it the buttons offer the same model again and more effort.
 
+## Cost and budgets
+
+- **Where the figures come from.** Each request to a model is a row in the database
+  with its tokens and the list price of that moment ([spec](../specs/analytics.md)).
+  They are estimates: discounts of a contract and taxes are not in them, so compare
+  them with the invoice before you set tight budgets. A model without a known price
+  costs nothing here, and the pages say how many requests are priced. The first page
+  and **Analytics** need the right `TEMP` for the database user, which PostgreSQL gives
+  to everybody unless somebody revoked it.
+- **Reports.** `GET /api/costs?from=2026-11-01&to=2026-11-30&group=channel` and
+  `/costs.csv` with the same parameters take an API token. `group` is `day`,
+  `channel`, `purpose`, `model` or `route`. Rows older than 400 days are deleted, so
+  export what you need longer.
+- **A budget** ([spec](../specs/budgets.md)) stops new work, not work that runs, so a
+  month can end above it. The log line `request refused` with the reason
+  `channel_budget_used_up` or `workspace_budget_used_up` says that one was;
+  `automatic reply skipped` with the same reason is a new message in a busy channel
+  that nobody was told about. Follow-ups, schedules and webhook deliveries that are
+  due meanwhile are skipped, and only the log says so. An administrator raises the
+  budget on the page the overview links to, and the next message is answered; a
+  refused one has to be sent again. A plan that waited can then be confirmed.
+- **Coming from the TypeScript version.** The month starts with nothing spent,
+  because the old ledger is not taken over.
+
 ## Connections
 
 An administrator adds a connection in the settings and assigns it to the
@@ -464,6 +488,52 @@ Optimizely are what the model chooses by.
 
 The server needs HTTPS to `api.optimizely.com`.
 
+### Web pages and web search
+
+Both are connections without a credential. An administrator adds **Web fetch** and
+**Web search** once and gives them to the channels that may use them.
+
+Web fetch needs a model at Google that opens the page:
+
+| Setting | Meaning |
+| --- | --- |
+| `PAGE_READER_MODEL` | A Gemini model that can read a URL, such as `gemini-flash-latest`. It also describes videos. What it costs is in no figure and no budget of the bot |
+| `PAGE_READER_API_KEY` | A key of the Gemini API |
+| `PAGE_READER_BASE_URL` | Only for a gateway. It must pass on the tool `urlContext` |
+
+Google opens the page, not the server, so a page inside your network cannot be read. The
+address and the question go to Google, without the company's data around them: the bot
+reads only a link that a person sent, and after a tool has brought private data into a
+thread the model can no longer search there. Use a paid key, because Google may use what
+is sent with a free one.
+
+Web search belongs to the model. Set `"webSearch": true` in `MODEL_CATALOG` on each
+model whose provider has it and whose gateway passes it on. In a channel whose model has
+no search, the connection does nothing. Where the bot can change code, a request may
+search without the connection too, as long as no tool has read private data; leave
+`webSearch` out of the models that must not search at all.
+
+### Remote MCP servers
+
+The bot can use the read tools of any server that speaks MCP over HTTPS on port 443
+([spec](../specs/mcp.md)). Add it under **Connections**, then choose its tools on its
+page: a new server offers none.
+
+- Give it an account that can only read. The bot trusts what a server says about its
+  tools, and only the account makes sure.
+- **Bearer token**: 16 or more characters. For access tokens that expire, give the token
+  URL, a client ID and a client secret. The token URL has the host of the server, takes
+  the secret by HTTP Basic (`client_secret_basic`) and answers `token_type` `Bearer` and
+  `expires_in`. A token that lives less than half a minute leaves gaps.
+- A tool such as `execute_query` is blocked by its name. Select it in **Custom** only if
+  the server itself refuses writes.
+- A server that asks before an expensive call answers
+  `{"error": "confirmation_required"}` and runs the call when it comes again with
+  `confirmed: true`. The requester then decides with a button. Look for `mcp approval` in
+  the log to see what became of a call; it names no arguments.
+- Limits for each day count calls, not cost.
+- The server must be reachable as [described below](#connections-of-the-server).
+
 ## Webhooks
 
 A webhook lets another system wake the bot in a channel. It needs the same
@@ -503,7 +573,7 @@ that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server 
 list of hosts, as `egress-agent` and `egress-tools` did, run a second `lumi egress`
 with those hosts and point the server at it.
 
-Where somebody else chooses the address, such as a web page or a remote MCP server,
+Where somebody else chooses the address, such as that of a remote MCP server,
 the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
 way out. It reaches public addresses only. If your
 network uses public addresses inside, or a service mesh sends certain names to inside
@@ -514,6 +584,7 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 
 | Before | Now |
 | --- | --- |
+| `COST_RETENTION_DAYS` | Gone; the ledger keeps 400 days |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
 | `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
 | `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
@@ -527,6 +598,9 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 | `EGRESS_PROXY_PORT` | `LISTEN` |
 | A Deployment `registry-proxy` with `REGISTRY_PROXY_*` | The same settings on `lumi egress`, without `REGISTRY_PROXY_TOKEN_SERVICE` and `REGISTRY_PROXY_PORT` |
 | `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
+| The switch for remote MCP servers in **Application settings** | Gone. A server is used where an administrator gives it to a channel; **Turn off** on its page stops it |
+| `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY`, `NATIVE_WEB_FETCH_BASE_URL` | `PAGE_READER_MODEL`, `PAGE_READER_API_KEY`, `PAGE_READER_BASE_URL` |
+| `WEB_LOOKUP_TAINT_MODE` | Gone. Web lookups always end where private data begins |
 | The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
 | `WEBHOOKS`, `FOLLOWUPS` | Gone. [Webhooks](#webhooks) are there once `ADMIN_PUBLIC_URL` is set, follow-ups always |
 | `ADMIN_UI_LOGIN_REQUIRED` | Gone. Everybody signs in; a colleague without single sign-on gets a password account |

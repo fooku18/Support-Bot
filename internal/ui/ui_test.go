@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"lumi/e2e/fakemcp"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/settings"
@@ -36,6 +38,13 @@ func (s *site) furnish() {
 		s.Must(s.UI.Toolbox.Check(ctx, c))
 	}
 	s.connect(board, "unused", nil, nil)
+	server := s.remote("docs", fakemcp.Tool{Name: "read_page", InputSchema: json.RawMessage(`{"type":"object"}`), Annotations: map[string]any{"readOnlyHint": true}}, fakemcp.Tool{Name: hostile, InputSchema: json.RawMessage(`{"type":"object"}`)})
+	label := "Docs " + hostile
+	_, err := s.Settings.SaveConnection(ctx, "test", team, server.ID, s.kindOf(server), settings.Edit{Label: &label})
+	s.Must(err)
+	s.Must(s.Settings.SavePermissions(ctx, "test", team, server.ID, settings.Permissions{Auto: true}))
+	s.Must(s.Settings.SaveHints(ctx, "test", team, server.ID, map[string]string{"read_page": hostile}))
+	s.Must(rig.GiveServers(ctx, s.Settings, rig.Channel, server.ID))
 	s.connect(settings.Kind{Name: "gone", Title: "Gone"}, "gone", nil, nil)
 	for _, c := range []fakeslack.Channel{{ID: "C0E2EC0002", Name: "partners " + hostile, Shared: true}, {ID: "C0E2EC0003", Name: "quiet"}, {ID: "C0E2EC0004", Name: "left " + hostile}} {
 		c.Members = []string{fakeslack.BotUser, rig.Requester}
@@ -48,7 +57,7 @@ func (s *site) furnish() {
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0005", Name: "new " + hostile, Members: []string{fakeslack.BotUser}})
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0006", Name: "new and shared", Shared: true, Members: []string{fakeslack.BotUser}})
 	s.Must(rig.Choose(ctx, s.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = hostile }))
-	_, err := s.Settings.SaveDefaults(ctx, "somebody "+hostile, team, func(d *settings.Defaults) { d.Instructions = "</textarea>" + hostile })
+	_, err = s.Settings.SaveDefaults(ctx, "somebody "+hostile, team, func(d *settings.Defaults) { d.Instructions = "</textarea>" + hostile })
 	s.Must(err)
 	_, err = s.Settings.SaveTrustedBots(ctx, "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{rig.Channel, "C0E2EC0009"}}, {BotID: "B0123456780", Everywhere: true}})
 	s.Must(err)
@@ -60,16 +69,19 @@ func (s *site) furnish() {
 	s.skill(rig.Channel, "own", foreign)
 	_, err = s.Accounts.NewToken(ctx, "somebody "+hostile, "script")
 	s.Must(err)
+	s.spent(asked{s.Clock.Now(), 1, "C0E2EC0002", hostile, 0.5}, asked{s.Clock.Now(), 2, rig.Channel, "one", 0.25})
+	s.voted("1700000009.000009", [2]string{"down", "wrong"})
+	s.wrote("1700000009.000009", hostile)
+	s.limit("C0E2EC0004", "0")
 	s.Must(s.Settings.Pair(ctx, "test", settings.Workspace{TeamID: "T0E2E00002", Name: "Other " + hostile, BotUserID: "U0E2EB0002", BotID: "B0E2EB0002"}, "xoxb-synthetic-2"))
 }
 
 var (
-	linkTag   = regexp.MustCompile(`<a([^>]*)>`)
-	loads     = regexp.MustCompile(`(?i)<(script|link|img|iframe|object|embed|style|base|meta)\b[^>]*>`)
-	allowed   = regexp.MustCompile(`^<(meta charset="utf-8"|meta name="viewport" content="[^"]*"|link rel="stylesheet" href="/style\.css\?v=[0-9a-f]+")>$`)
-	inTag     = regexp.MustCompile(`(?i)<[a-z][^>]*\s(style|on[a-z]+)=`)
-	quoted    = regexp.MustCompile(`"[^"]*"`)
-	formStart = regexp.MustCompile(`<form([^>]*)>`)
+	linkTag = regexp.MustCompile(`<a([^>]*)>`)
+	loads   = regexp.MustCompile(`(?i)<(script|link|img|iframe|object|embed|style|base|meta)\b[^>]*>`)
+	allowed = regexp.MustCompile(`^<(meta charset="utf-8"|meta name="viewport" content="[^"]*"|link rel="stylesheet" href="/style\.css\?v=[0-9a-f]+")>$`)
+	inTag   = regexp.MustCompile(`(?i)<[a-z][^>]*\s(style|on[a-z]+)=`)
+	quoted  = regexp.MustCompile(`"[^"]*"`)
 )
 
 func (b *browser) crawl(each func(p page_)) {
@@ -89,7 +101,7 @@ func (b *browser) crawl(each func(p page_)) {
 			}
 		}
 	}
-	for _, path := range []string{"/audit", "/account", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools", library} {
+	for _, path := range []string{"/audit", "/account", "/analytics", alerts + "/tools", base + "/defaults", base + "/channels", base + "/tools", library} {
 		if !seen[path] {
 			b.T.Errorf("no page links to %s", path)
 		}
@@ -143,15 +155,15 @@ func TestWhatAMemberMayDo(t *testing.T) {
 	}
 	offered := map[string]bool{}
 	b.crawl(func(p page_) {
-		for _, m := range formStart.FindAllStringSubmatch(p.Body, -1) {
+		for _, m := range formTag.FindAllStringSubmatch(p.Body, -1) {
 			a := attributes(m[1])
 			who, pattern := s.roleOf("POST", a["action"])
-			if offered[pattern] = true; who == admin && !strings.Contains(p.Body, "<fieldset disabled>") {
+			if offered[pattern] = true; who == admin && !strings.Contains(m[2], "<fieldset disabled>") {
 				t.Errorf("%s offers a member %s", p.Path, pattern)
 			}
-		}
-		if strings.Contains(p.Body, "<fieldset disabled>") {
-			lacks(t, p.Path, p.Body, "<button>Save", "class=\"danger\"")
+			if strings.Contains(m[2], "<fieldset disabled>") {
+				lacks(t, p.Path, m[2], "<button")
+			}
 		}
 	})
 	if !offered["POST /workspaces/{team}/channels/{channel}/tools"] {
@@ -159,7 +171,7 @@ func TestWhatAMemberMayDo(t *testing.T) {
 	}
 	b = s.signedIn(boss)
 	b.crawl(func(p page_) {
-		for _, m := range formStart.FindAllStringSubmatch(p.Body, -1) {
+		for _, m := range formTag.FindAllStringSubmatch(p.Body, -1) {
 			_, pattern := s.roleOf("POST", attributes(m[1])["action"])
 			offered[pattern] = true
 		}
@@ -177,6 +189,9 @@ func TestPagesShowTextAndRunNothing(t *testing.T) {
 	s.furnish()
 	seen := 0
 	check := func(p page_) {
+		if p.Header.Get("Content-Type") == "text/csv; charset=utf-8" {
+			return
+		}
 		if strings.Contains(strings.ToLower(p.Body), "<hostile") || strings.Contains(p.Body, "</script>") {
 			t.Errorf("%s holds foreign markup", p.Path)
 		}

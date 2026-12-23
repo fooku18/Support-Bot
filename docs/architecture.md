@@ -42,7 +42,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
+| 1 | `db`, `settings`, `usage`, `weblink`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `weblink` tells which web addresses a person sent; `settings`, `usage` and `weblink` stand above the others |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
@@ -117,12 +117,25 @@ run that pauses for a person counts as ended until it goes on.
 model step and every call it reads the connections assigned to the channel and
 asks their integrations for tools; no setting is cached, so a change counts at
 once. What an integration remembers of its service is in `tool.Kept`, which
-forgets it when the connection changes. `run_connections` keeps the connection a run first used for each
+forgets it when the connection changes. An integration whose connections share their
+tools, such as the MCP servers of a channel, has `Together` instead of `Tools`.
+`run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may
 not have. The model then sees a list of names and loads the tools it needs with
 `search_tools`; which ones are loaded follows from the stored conversation, not
 from a state of its own.
+
+**What leaves through the web.** A read of a page and a provider's own search carry words
+of the model out of the company, so both depend on the conversation, not on the run.
+`weblink` keeps the hash of every address a person sent: `request` hands it the thread
+and a request whose kind has `Links`, `run` the corrections and typed answers.
+`web_fetch` compares the whole address with those. The dispatcher marks the conversation as private before any tool
+that is not `Public` runs, and from then on `run` offers no search and `weblink.Known`
+knows no search result. `request.seen` sets the same mark when the thread shows an
+answer that the database cannot place. A post of the bot in a new kind of place should
+therefore carry `run_id` in its metadata, or an event type that `seen` leaves out,
+like the greeting's `lumi_greeting`.
 
 **What the model reads.** `request` builds the user message once, when a run
 begins, and it is stored with its files, so later requests and a restart read
@@ -201,7 +214,9 @@ stateDiagram-v2
   conversation first, then the run: people through `run.Lock`, the engine
   through `store.locked`. In front of them come the Slack event that is handled,
   other events, and the settings of the channel (`settings.LockChannel`). Another
-  order deadlocks.
+  order deadlocks. In the settings a workspace is locked before its channel. A new row
+  that refers to `workspaces` locks the workspace too, so nothing that holds only a
+  channel may write one.
 - **People** act through `run.Lock` in the transaction that also closes the
   Slack event. It holds every control: cancel, stop, answer, correct, try again,
   withdraw. After the commit `Engine.Interrupt` cancels the context of the run,
@@ -213,15 +228,17 @@ stateDiagram-v2
   `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
   what the person read. `ask_user` is the first such tool; an approval, such as the
   one of `propose_plan`, sets `Question.Approval`, so that a reply to somebody else
-  does not answer it. A mention ends an open question, unless the question says
-  `Holds`: then a mention of the requester answers it. A run of another kind stays
-  queued behind it.
+  does not answer it. A question can hold any character, also one that PostgreSQL
+  refuses to take out of JSON, so read the column as a whole and never with `->>`. A
+  mention ends an open question, unless the question says `Holds`: then a mention of
+  the requester answers it. A run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in
   a muted thread, give way to a mention, fail without a post, be answered again after
-  a vote. An unattended run shows no progress and may end with nothing to say
-  (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer`
+  a vote. `Links` says that the request is a message as somebody sent it, so that
+  `web_fetch` may read its links; a text that the bot puts together has none. An
+  unattended run shows no progress and may end with nothing to say (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer`
   leaves the writing tools out before the model or `search_tools` sees them, and a
   call of one of them finds no tool. It does the same for the first turn after a run
   that stopped.
@@ -229,13 +246,25 @@ stateDiagram-v2
   first run as its `Subject`, but somebody else started it. So a tool that uses more
   than the requester's place in the channel, such as their search token, or that
   plans something in their name, is left out for it: `leftOut` and `offer` in `app`
-  do that. They also leave out for an app what only a person can confirm.
+  do that. They also leave out for an app what only a person can confirm. A tool that is
+  there for both and only sometimes needs a click, such as `mcp_call`, looks at
+  `Request.MayAsk`.
 - **Asked or not.** `Asked` in that table means that a person asked for this run just
   now. The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
   of alerts leaves places for mentions.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
   is closed with `Engine.close`, as one without access is today.
+- **A monthly budget** that is used up makes `run.Accept`, `Thread.Again` and
+  `Thread.Improve` return `*settings.UsedUp`, whose text is for people. So does
+  `Thread.Answer` for a question with `Holds`, because the work of a plan begins with
+  its confirmation. Whoever starts runs has to handle it: roll back, so that nothing
+  of the request is consumed, and tell the person who waits, or drop what nobody waits
+  for. In `bot`, `within` does both for messages and clicks. Work that has to go on
+  when it is
+  refused, or that posts before it starts its run, asks `settings.WithinBudget`
+  first and sets `InBudget`: `!fork`, and `trigger`, which skips the time that is
+  due or drops the delivery.
 - **Calls** are known by the message they stand in and the provider's ID
   (`job.key`), because a provider may use an ID twice. Results, questions and
   effects use that key, and a tool gets it as `Request.Call`.
@@ -325,7 +354,7 @@ tells somebody something. A follow-up is no request: what it read still gets its
 asks the settings whether it is trusted wherever it asks for the membership of a
 person, and tells it nothing. A person for whom a trusted app writes is the person.
 
-**A vote** is a row in `votes`; the pages about usage read them with
+**A vote** is a row in `votes`; the page **Analytics** reads them with
 `settings.VotedAnswers`. The buttons that answer again carry all they need in their
 value, because the details are stored nowhere. `Thread.Improve` starts the run with
 the model and effort of the button. When the button changes the model, it writes
@@ -396,6 +425,13 @@ pages only read and write the database.
   (`http.CrossOriginProtection`), and the cookie is bound to the host. Pages have no
   script and the policy in `ui.go` forbids it, so text of others that slipped
   through the escaping of `html/template` could not run either.
+- **Figures.** `usage.Store.Report` computes everything on **Analytics** in one
+  transaction from `model_requests`. It first sums the requests of each run into the
+  temporary table `parts`, which most figures read; without it a year with a million
+  requests takes longer than a page may. The page adds names, links and charts. A chart
+  (`draw` in `figures.go`) is HTML with an SVG for each column, whose sizes are
+  attributes, because the policy forbids styles in the page. A colour belongs to a
+  series and comes from the style sheet.
 - **Errors.** `explain` turns the errors of the lower packages into a status and a
   sentence. Anything it does not know is logged, and the page says only that
   something failed.
@@ -476,7 +512,8 @@ flowchart LR
   is handed from one run to another (D24). `Service.tools` pairs each tool with the
   stages it exists in. A run nobody asked for (`Run.Unprompted`) has no tools for code
   and the limits of an answer. An app has no tool that asks for a plan, because only a
-  person can confirm one.
+  person can confirm one. A run that may change code can search the web in every channel
+  (`Offered.Searches`), until the conversation is private.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
   asks. The plan in force is the last one that was asked about, if it is confirmed and
   nobody canceled since: the view `plans_in_force`. Its projects are in

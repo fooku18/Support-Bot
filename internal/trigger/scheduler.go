@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/internal/access"
 	"lumi/internal/cron"
 	"lumi/internal/db"
@@ -75,6 +77,14 @@ func (s *Scheduler) Pass(ctx context.Context) (wait time.Duration, err error) {
 		return longestWait, nil
 	}
 	return min(next.Sub(s.Now()), longestWait), nil
+}
+
+func affordable(ctx context.Context, tx pgx.Tx, team, channel string) (bool, error) {
+	err := settings.WithinBudget(ctx, tx, team, channel)
+	if _, over := errors.AsType[*settings.UsedUp](err); over {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func following(pattern, zone string, now time.Time) (time.Time, bool, error) {

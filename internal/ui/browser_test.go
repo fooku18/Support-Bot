@@ -18,14 +18,17 @@ import (
 	"testing"
 
 	"lumi/e2e/fakehost"
+	"lumi/e2e/fakemcp"
 	"lumi/e2e/fakeoidc"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/accounts"
+	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/llm"
 	"lumi/internal/oidc"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/usage"
 )
 
 const (
@@ -43,6 +46,7 @@ type site struct {
 	Accounts *accounts.Store
 	Person   *fakeoidc.Provider
 	Probe    func(context.Context, settings.Connection, settings.Credential) error
+	Server   *fakemcp.Server
 	log      safeText
 	server   *httptest.Server
 }
@@ -75,7 +79,7 @@ var board = settings.Kind{Name: "board", Title: "Board", About: "Reads the board
 
 func open(t *testing.T, change ...func(*Config)) *site {
 	t.Helper()
-	s := &site{Rig: rig.New(t), Person: fakeoidc.New()}
+	s := &site{Rig: rig.New(t), Person: fakeoidc.New(), Server: fakemcp.New("synthetic-bearer-token")}
 	s.Accounts = accounts.New(s.DB, s.Clock.Now)
 	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Claude Sonnet"},{"key":"opus","route":"anthropic","model":"n","label":"Claude Opus"}]`,
 		"sonnet", llm.Connections{Anthropic: llm.Connection{Key: "synthetic key"}}, http.DefaultClient, nil)
@@ -86,7 +90,7 @@ func open(t *testing.T, change ...func(*Config)) *site {
 	t.Cleanup(s.server.Close)
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(&s.log), nil))
 	c := Config{
-		Settings: s.Settings, Accounts: s.Accounts, Guard: s.Guard, Models: models, Slack: s.Transport, Passwords: true, PublicURL: s.server.URL, Log: log, Now: s.Clock.Now,
+		Settings: s.Settings, Accounts: s.Accounts, Guard: s.Guard, Models: models, Usage: &usage.Store{DB: s.DB, Log: log}, Slack: s.Transport, Passwords: true, PublicURL: s.server.URL, Log: log, Now: s.Clock.Now,
 		SlackApp: SlackApp{fakeslack.ClientID, fakeslack.ClientSecret},
 		SingleSignOn: &oidc.Provider{
 			Issuer: fakeoidc.Issuer, ClientID: fakeoidc.ClientID, ClientSecret: fakeoidc.ClientSecret, Domains: []string{"example.com"},
@@ -100,6 +104,7 @@ func open(t *testing.T, change ...func(*Config)) *site {
 				return s.Probe(ctx, c, credential)
 			}},
 			{Kind: board},
+			remotemcp.Integration(s.Settings, fakehost.New(t, s.Server), log),
 		}},
 	}
 	for _, edit := range change {
@@ -284,8 +289,9 @@ func fields(form string) url.Values {
 	}
 	for _, m := range inputTag.FindAllStringSubmatch(form, -1) {
 		a := attributes(m[1])
-		if _, checked := a["checked"]; a["type"] != "checkbox" || checked {
-			out.Set(a["name"], a["value"])
+		_, checked := a["checked"]
+		if _, off := a["disabled"]; !off && (checked || a["type"] != "checkbox" && a["type"] != "radio") {
+			out.Add(a["name"], a["value"])
 		}
 	}
 	for _, m := range areaTag.FindAllStringSubmatch(form, -1) {

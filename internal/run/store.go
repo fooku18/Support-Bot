@@ -16,6 +16,7 @@ import (
 	"lumi/internal/llm"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/weblink"
 )
 
 type Run struct {
@@ -78,6 +79,7 @@ type Start struct {
 	Model    string
 	Effort   string
 	Trigger  settings.Trigger
+	InBudget bool
 }
 
 func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, created bool, err error) {
@@ -94,6 +96,15 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	kind := cmp.Or(s.Kind, Mention)
 	if c.Muted && !kinds[kind].Asked {
 		return conversation, false, nil
+	}
+	var known bool
+	if err := tx.QueryRow(ctx, "select exists (select 1 from runs where event_key = $1)", s.EventKey).Scan(&known); err != nil || known {
+		return conversation, false, err
+	}
+	if !s.InBudget {
+		if err := settings.WithinBudget(ctx, tx, s.Team, s.Channel); err != nil {
+			return conversation, false, err
+		}
 	}
 	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, origin, origin_name, instructions)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) on conflict (event_key) do nothing`,
@@ -223,6 +234,12 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 				prefix = overtakenPrefix
 			}
 			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: prefix + c.Text})
+			if r.Subject().IsBot() {
+				continue
+			}
+			if err := weblink.Keep(ctx, tx, r.ConversationID, c.Text); err != nil {
+				return err
+			}
 		}
 		return appendTurn(ctx, tx, r.ConversationID, seq, t)
 	})
@@ -323,4 +340,9 @@ func Latch(d *db.DB) func(ctx context.Context, conversation string) error {
 		_, err := d.Exec(ctx, "update conversations set private = true where id = $1 and not private", conversation)
 		return err
 	}
+}
+
+func (s store) private(ctx context.Context, conversation string) (private bool, err error) {
+	err = s.db.QueryRow(ctx, "select private from conversations where id = $1", conversation).Scan(&private)
+	return private, err
 }

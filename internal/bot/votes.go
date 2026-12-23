@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -217,6 +218,9 @@ func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 		return Then{Do: func(ctx context.Context) { b.tell(ctx, c, notice) }}, nil
 	}
 	kind, err := t.Improve(ctx, r, c.User, run.Start{Text: improvePrompt(reason, i.Note), Model: i.Model, Effort: i.Effort})
+	if used, over := errors.AsType[*settings.UsedUp](err); over {
+		return Then{Do: func(ctx context.Context) { b.tell(ctx, c, used.Error()) }}, nil
+	}
 	if err != nil {
 		return Then{}, err
 	}

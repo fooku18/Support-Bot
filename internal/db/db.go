@@ -36,6 +36,11 @@ func Refuses(err error) bool {
 
 const answersWithin = 5 * time.Second
 
+func Taken(err error, index string) bool {
+	refused, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && refused.Code == "23505" && refused.ConstraintName == index
+}
+
 func Open(ctx context.Context, url string) (*DB, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {

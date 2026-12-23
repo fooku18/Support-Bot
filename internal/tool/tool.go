@@ -36,6 +36,7 @@ type Request struct {
 	Frozen       json.RawMessage
 	Left         time.Duration
 	Script       bool
+	MayAsk       bool
 	InReach      []string
 	dispatcher   *Dispatcher
 }

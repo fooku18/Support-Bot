@@ -1,0 +1,104 @@
+{
+  "BUD-1": {
+    "break": "a member changes the budget of a channel",
+    "file": "internal/ui/budget.go",
+    "old": "u.on(\"POST \"+team+channel+\"/budget\", admin,",
+    "new": "u.on(\"POST \"+team+channel+\"/budget\", member,"
+  },
+  "BUD-2": {
+    "break": "a channel is charged for its whole workspace",
+    "file": "internal/settings/budget.go",
+    "old": "team_id = b.team_id and channel_id = b.channel_id and at",
+    "new": "team_id = b.team_id and b.channel_id is not null and at"
+  },
+  "BUD-3": {
+    "break": "a save on an old amount overwrites the new one",
+    "file": "internal/settings/budget.go",
+    "old": "if seen != nil && *seen != was {",
+    "new": "if seen != nil && *seen == \"never\" {"
+  },
+  "BUD-4": {
+    "break": "a budget stays when its channel is reset",
+    "file": "internal/db/migrations/1700_budgets.sql",
+    "old": "  unique nulls not distinct (team_id, channel_id),\n  foreign key (team_id, channel_id) references channels on delete cascade\n",
+    "new": "  unique nulls not distinct (team_id, channel_id)\n"
+  },
+  "BUD-5": {
+    "break": "the API says that a budget starts again when it started",
+    "file": "internal/ui/budget.go",
+    "old": "b.Ends().Format(\"2006-01-02T15:04:05Z\")",
+    "new": "b.Month.Format(\"2006-01-02T15:04:05Z\")"
+  },
+  "BUD-6": {
+    "break": "the first page is silent about a used-up channel",
+    "file": "internal/ui/overview.go",
+    "old": "if b.UsedUp {",
+    "new": "if b.UsedUp && b.ChannelID == \"\" {"
+  },
+  "BUD-7": {
+    "break": "a budget is used up only once it is overspent",
+    "file": "internal/settings/budget.go",
+    "old": "and s.spent >= b.usd order by",
+    "new": "and s.spent > b.usd order by"
+  },
+  "BUD-8": {
+    "break": "nobody hears that the budget is used up",
+    "file": "internal/bot/requests.go",
+    "old": "return Then{Say: &Reply{Subject: m.Subject, After: m.Source, Text: notice}}, nil",
+    "new": "return Then{}, nil"
+  },
+  "BUD-9": {
+    "break": "a fork is posted before its budget is checked",
+    "file": "internal/bot/fork.go",
+    "old": "if err == nil && !begun {",
+    "new": "if err == nil && begun {"
+  },
+  "BUD-10": {
+    "break": "a run that has started is refused when its message comes again",
+    "file": "internal/run/store.go",
+    "old": "s.EventKey).Scan(&known); err != nil || known {",
+    "new": "s.EventKey).Scan(&known); err != nil {"
+  },
+  "BUD-11": {
+    "break": "a budget of 0 is none",
+    "file": "internal/settings/budget.go",
+    "old": "coalesce(nullif($3, '')::numeric(9, 2)::text, '')`",
+    "new": "coalesce(nullif(nullif($3, ''), '0')::numeric(9, 2)::text, '')`"
+  },
+  "BUD-12": {
+    "break": "a request of the API without the field removes the budget",
+    "file": "internal/ui/budget.go",
+    "old": "if err == nil && !in.MonthlyUSD.Set {",
+    "new": "if err == nil && in.MonthlyUSD.Set && in.MonthlyUSD.Value == \"never\" {"
+  },
+  "BUD-13": {
+    "break": "a budget has no limit",
+    "file": "internal/settings/budget.go",
+    "old": "|1000000(\\.0{1,2})?)$",
+    "new": "|\\d{7}(\\.0{1,2})?)$"
+  },
+  "BUD-14": {
+    "break": "a bot in a thread is told each time",
+    "file": "internal/bot/requests.go",
+    "old": "if m.IsBot() && m.Thread != m.Source {",
+    "new": "if m.IsBot() && m.Thread == \"\" {"
+  },
+  "BUD-15": {
+    "break": "nothing decides about messages once the budget is used up",
+    "file": "internal/bot/unasked.go",
+    "old": "\tyes, reason, err := b.verdict(ctx, m)\n",
+    "new": "\tif err := settings.WithinBudget(ctx, b.DB, m.Team, m.Channel); err != nil {\n\t\treturn nothing, nil\n\t}\n\tyes, reason, err := b.verdict(ctx, m)\n"
+  },
+  "BUD-16": {
+    "break": "a schedule runs although the monthly budget is used up",
+    "file": "internal/trigger/schedule.go",
+    "old": "late || !d.ChannelOn || !affords {",
+    "new": "late || !d.ChannelOn {"
+  },
+  "BUD-17": {
+    "break": "a plan is confirmed although the monthly budget is used up",
+    "file": "internal/run/thread.go",
+    "old": "if err == nil && held {",
+    "new": "if err == nil && !held {"
+  }
+}

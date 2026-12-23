@@ -17,6 +17,7 @@ func (u *UI) addOverview() {
 type overviewPage struct {
 	Workspaces []workspaceRow
 	Attention  []attention
+	Lately     lately
 	Changes    []change
 }
 
@@ -47,6 +48,22 @@ func (u *UI) overview(v *visit) error {
 		}
 		data.Attention = append(data.Attention, needs[i]...)
 	}
+	known, err := u.places(v)
+	if err != nil {
+		return err
+	}
+	budgets, err := u.budgets(v, known)
+	if err != nil {
+		return err
+	}
+	for _, b := range budgets {
+		if b.UsedUp {
+			data.Attention = append(data.Attention, attention{b.Place + " has used its monthly budget", b.Says() + " · the assistant starts nothing new there until " + day(b.Ends()), b.Path})
+		}
+	}
+	if data.Lately, err = u.lately(v); err != nil {
+		return err
+	}
 	if data.Changes, err = u.changes(v, recentChanges); err != nil {
 		return err
 	}
@@ -60,8 +77,12 @@ func (u *UI) look(v *visit, w settings.Workspace) (workspaceRow, []attention, er
 	if err != nil {
 		return row, nil, err
 	}
+	stateOf, err := u.states(v.Context(), connections)
+	if err != nil {
+		return row, nil, err
+	}
 	for _, c := range connections {
-		if s := u.stateOf(c); s.Tone == "bad" || s.Detail != "" {
+		if s := stateOf(c); s.Tone == "bad" || s.Detail != "" {
 			out = append(out, attention{c.Label + ": " + strings.ToLower(s.Word), row.Shown + " · " + s.Detail, base + "/tools/" + c.ID})
 		}
 	}

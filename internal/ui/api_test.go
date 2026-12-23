@@ -134,7 +134,7 @@ func TestTheAPIRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"PUT", api + "/channels/" + rig.Channel + "/tools/forge", `{"instanceId":"con_0"}`, 400, "has no forge connection"},
 		{"PUT", api + "/channels/" + rig.Channel + "/tools/forge", `{}`, 400, "Set instanceId"},
 		{"PUT", api + "/channels/" + rig.Channel + "/tools/forge", `{"instanceId":"con_0\u0000"}`, 400, "Set instanceId"},
-		{"POST", api + "/tools", `{"kind":"made-up","label":"x"}`, 400, "kind must be one of forge, board."},
+		{"POST", api + "/tools", `{"kind":"made-up","label":"x"}`, 400, "kind must be one of forge, board, mcp."},
 		{"POST", api + "/tools", `{"kind":"forge","label":"x","settings":{"host":"forge.example.com","port":"1"},"credential":{"token":"synthetic-token"}}`, 400, `no setting "port"`},
 		{"POST", api + "/tools", `{"kind":"forge","label":"x","settings":{"host":"forge.example.com"},"credential":{"token":"synthetic\u0000token"}}`, 400, "Token must be a token"},
 		{"POST", api + "/tools", `{"kind":"board","label":"x","status":"on"}`, 400, "status must be enabled or disabled."},

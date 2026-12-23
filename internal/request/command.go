@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	ReplyEvent = "lumi_reply"
-	ForkEvent  = "lumi_fork"
+	ReplyEvent    = "lumi_reply"
+	ForkEvent     = "lumi_fork"
+	GreetingEvent = "lumi_greeting"
 )
 
 var (
