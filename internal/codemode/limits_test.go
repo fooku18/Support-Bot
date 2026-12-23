@@ -403,7 +403,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	})
 	for program, want := range hostile {
 		all.Go(func() {
-			limit := longest
+			limit := unhurried
 			if want == timeout {
 				limit = 2 * tolerable
 			}
@@ -430,7 +430,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 func TestACrashInAReadEndsOnlyTheScript(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-14")
-	_, err := run(t.Context(), longest, `await external_read({})`, map[string]string{"external_read": "read"}, func(context.Context, string, string, json.RawMessage) (tool.Result, error) { panic("nil map") })
+	_, err := run(t.Context(), unhurried, `await external_read({})`, map[string]string{"external_read": "read"}, func(context.Context, string, string, json.RawMessage) (tool.Result, error) { panic("nil map") })
 	if err == nil || err.Error() != "a read of the script crashed: nil map" {
 		t.Errorf("the script ended with %v", err)
 	}
