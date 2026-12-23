@@ -122,8 +122,8 @@
   "TOL-21": {
     "break": "a write whose connection is gone is reported as not made",
     "file": "internal/tool/dispatch.go",
-    "old": "if i < 0 || offered[i].Writes {",
-    "new": "if i >= 0 && offered[i].Writes {"
+    "old": "if i < 0 || offered[i].Writes && !offered[i].Stepwise {",
+    "new": "if i >= 0 && offered[i].Writes && !offered[i].Stepwise {"
   },
   "TOL-22": {
     "break": "the log shows secrets in errors",

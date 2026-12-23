@@ -68,14 +68,14 @@
   "CTL-12": {
     "break": "the buttons stay after the answer",
     "file": "internal/run/step.go",
-    "old": "if err == nil && asked.Answer != nil {",
-    "new": "if err == nil && asked.Answer != nil && false {"
+    "old": "if asked.Answer != nil {\n\t\te.showAnswer",
+    "new": "if asked.Answer != nil && false {\n\t\te.showAnswer"
   },
   "CTL-13": {
     "break": "everybody can press the button",
     "file": "internal/bot/clicks.go",
-    "old": "if t.Asked().UserID != c.User {",
-    "new": "if t.Asked().UserID != c.User && false {"
+    "old": "case t.Asked().UserID != s.User:",
+    "new": "case t.Asked().UserID != s.User && false:"
   },
   "CTL-45": {
     "break": "typing the word on the button allows the change",

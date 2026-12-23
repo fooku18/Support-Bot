@@ -80,8 +80,8 @@
   "OPS-13": {
     "break": "a stop cuts off the change a tool has begun",
     "file": "internal/tool/dispatch.go",
-    "old": "t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)",
-    "new": "t.within(ctx, longestWrite, t.run, r)"
+    "old": "if !t.Stepwise {\n\t\t\t\tctx = context.WithoutCancel(ctx)",
+    "new": "if false {\n\t\t\t\tctx = context.WithoutCancel(ctx)"
   },
   "OPS-14": {
     "break": "handled events are kept for months",

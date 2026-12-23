@@ -8,14 +8,14 @@
   "SLT-2": {
     "break": "a private channel is read from everywhere when the bot and the requester are in it",
     "file": "internal/access/reads.go",
-    "old": " || there[\"is_mpim\"], !there.not(\"is_private\") && channel != s.Channel:",
-    "new": " || there[\"is_mpim\"]:"
+    "old": " || there.Flags[\"is_mpim\"], !there.Not(\"is_private\") && channel != s.Channel:",
+    "new": " || there.Flags[\"is_mpim\"]:"
   },
   "SLT-3": {
     "break": "a refusal tells a private channel from one that does not exist",
     "file": "internal/access/reads.go",
-    "old": "case !there.known() || ",
-    "new": "case !there.known():\n\t\treturn &Denied{BotNotThere}\n\tcase "
+    "old": "case len(there.Flags) == 0 || ",
+    "new": "case len(there.Flags) == 0:\n\t\treturn &Denied{BotNotThere}\n\tcase "
   },
   "SLT-4": {
     "break": "somebody who leaves the channel during the read gets the messages",

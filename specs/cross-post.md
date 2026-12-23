@@ -41,7 +41,7 @@ first. "The source" is the channel of the thread, "a destination" one of the oth
 - **XPO-15** The message has at most 2,000 characters with the line about its origin. A longer one is refused, never cut.
 - **XPO-30** One request takes at most 80 channels. More are refused with both numbers, never cut, so that the requester chooses.
 - **XPO-31** Slack allows only so many requests in a minute. So between the posts of one request the checks of the source and the requester count for 10 seconds, never those of the card. More than 20 channels, and a described set, are checked against the list of the bot's channels, which counts as long; only a channel that the bot is not in is looked at alone. For more than 20 no links are read. The switch is looked at before every post.
-- **XPO-32** No post begins when the request has less than two minutes left, because the answer needs time too. The channels that were not reached are named.
+- **XPO-32** No further post begins when the request has less than a minute left, because the answer needs time too. The channels that were not reached are named.
 - **XPO-16** The log has one line for each offer of channels, list, card, refusal, saved choice and post, with the channel and the requester and without the text. With several channels, a card and a post have a line for each. The line for an offer has no destination, because nobody has chosen one yet.
 - **XPO-20** One request looks at the first 10 channels that Slack finds. A name is cut to the 75 characters that Slack allows on a button, and of two channels with the same label the first is offered.
 - **XPO-33** A list of channels that is too long for the model loses the ends of topics and purposes first, and says so. When the names alone are too long, it is refused, because a part of it would look like all of it.
@@ -50,3 +50,4 @@ first. "The source" is the channel of the thread, "a destination" one of the oth
 - A table of all cards with a hash of each text. The card is stored with its question, and the post with its outcome.
 - A private note when Slack does not take the change of a card at once. The bot changes it as soon as Slack does, and until then its Post says that the channels are others now (XPO-24).
 - Giving up the channels that a restart interrupted. The requester confirmed them, so they get the message after it (XPO-11) instead of a new card.
+- Refusing a Save that lacks a group of ticks. Slack sends every group of the window, and the card shows the result before anything is posted.
