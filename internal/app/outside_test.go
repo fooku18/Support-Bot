@@ -10,6 +10,7 @@ import (
 )
 
 func TestTheClientForAddressesSomebodyElseChose(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "EGR-14", "EGR-15", "EGR-18")
 	env := map[string]string{"DATABASE_URL": "postgres://db.example.com/lumi", "ENCRYPTION_KEY": "x", "MODEL_CATALOG": "[]", "MODEL_DEFAULT_KEY": "x"}
 	read := func(refused string) (Config, error) {

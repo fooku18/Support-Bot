@@ -123,18 +123,17 @@ func alone(jobs ...job) error {
 	if err := startPostgres(); err != nil {
 		return err
 	}
-	var failed []error
 	for _, j := range jobs {
 		if !j.any() {
 			continue
 		}
 		note, err := j.run()
-		if note != "" {
-			fmt.Println(note)
+		if err != nil {
+			return err
 		}
-		failed = append(failed, err)
+		fmt.Println(note)
 	}
-	return errors.Join(failed...)
+	return nil
 }
 
 func steps(groups ...[]step) error {

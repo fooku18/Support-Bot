@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -361,20 +362,20 @@ func TestASandboxThatDoesNotStart(t *testing.T) {
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
 	b.boxes.Stuck = "the image cannot be pulled"
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 7 {
+	ctx, stop := context.WithTimeout(t.Context(), patience.For(20*time.Second))
+	defer stop()
+	var clock sync.WaitGroup
+	clock.Go(func() {
+		for ctx.Err() == nil {
 			time.Sleep(100 * time.Millisecond)
 			b.Clock.Advance(time.Minute)
 		}
-	}()
-	ctx, stop := context.WithTimeout(t.Context(), patience.For(20*time.Second))
-	defer stop()
+	})
 	if out, err := b.try(ctx, b.key(), "clone_repository", object{"project": "group/app"}); err != nil || !strings.Contains(out.Text, "the sandbox did not start: it is not ready in time: the image cannot be pulled") {
 		t.Errorf("the model reads %+v, %v", out, err)
 	}
-	<-done
+	stop()
+	clock.Wait()
 	if got := b.names(); len(got) > 0 {
 		t.Errorf("the sandbox stays: %q", got)
 	}
@@ -389,11 +390,21 @@ func TestASandboxThatDoesNotStart(t *testing.T) {
 	}
 }
 
+var smallDisk sync.Mutex
+
+func onASmallDisk(t *testing.T) *bench {
+	t.Helper()
+	smallDisk.Lock()
+	t.Cleanup(smallDisk.Unlock)
+	b := newBench(t)
+	b.boxes.Parent = "/dev/shm"
+	return b
+}
+
 func TestTheDiskOfASandboxIsFull(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-29")
-	b := newBench(t)
-	b.boxes.Parent = "/dev/shm"
+	b := onASmallDisk(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "junk\n"})
 	b.use("clone_repository", object{"project": "group/app"})
 	b.sh("echo two > a.txt; head -c 100000 /dev/urandom > new.bin")

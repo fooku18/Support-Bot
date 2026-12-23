@@ -77,8 +77,7 @@ func TestCloningAProject(t *testing.T) {
 func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-2")
-	b := newBench(t)
-	b.boxes.Parent = "/dev/shm"
+	b := onASmallDisk(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "junk\n"})
 	b.project("group/api", map[string]string{"b.txt": strings.Repeat("b\n", 1<<20)})
 	b.use("clone_repository", object{"project": "group/app"})

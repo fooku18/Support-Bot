@@ -98,6 +98,7 @@ func TestControlsWorkInAMutedThread(t *testing.T) {
 	}
 	b.say(rig.Requester, root, "continue staging")
 	b.posted(root, "RESULT")
+	b.until(root, "done")
 	if !muted() {
 		t.Fatal("an answer ended the silence")
 	}

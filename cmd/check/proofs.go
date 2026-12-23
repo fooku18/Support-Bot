@@ -37,16 +37,14 @@ func experiments() ([]experiment, error) {
 	}
 	var out []experiment
 	for _, id := range slices.SortedFunc(maps.Keys(proofs), byNumber) {
-		e := experiment{id, claims[id], proofs[id]}
-		if plain := slices.DeleteFunc(slices.Clone(e.claims), func(c claim) bool { return c.Docker }); len(plain) > 0 {
-			e.claims = plain
-		}
-		out = append(out, e)
+		out = append(out, experiment{id, claims[id], proofs[id]})
 	}
 	return out, nil
 }
 
-func (e experiment) docker() bool { return len(e.claims) > 0 && e.claims[0].Docker }
+func (e experiment) docker() bool {
+	return slices.ContainsFunc(e.claims, func(c claim) bool { return c.Docker })
+}
 
 func proofJobs(ids []string) (plain, docker job, err error) {
 	all, err := experiments()
@@ -105,6 +103,8 @@ func (e experiment) proven() (seconds float64, ok bool) {
 	return seconds, err == nil
 }
 
+var building, running chan struct{}
+
 func runProofs(j job) error {
 	all, err := experiments()
 	if err != nil {
@@ -116,11 +116,9 @@ func runProofs(j job) error {
 	})
 	failures := make([]error, len(all))
 	var wait sync.WaitGroup
-	places := make(chan struct{}, atOnce())
+	building, running = make(chan struct{}, atOnce()), make(chan struct{}, 2*atOnce())
 	for i, e := range all {
 		wait.Go(func() {
-			places <- struct{}{}
-			defer func() { <-places }()
 			start := time.Now()
 			text, err := e.run()
 			if failures[i] = err; err != nil {
@@ -170,7 +168,7 @@ func (e experiment) run() (string, error) {
 		tests[c.Package] = append(tests[c.Package], c.Test)
 	}
 	for _, pkg := range slices.SortedFunc(maps.Keys(tests), e.nearest) {
-		text, err := e.test(overlay, pkg, tests[pkg])
+		text, err := e.test(dir, overlay, pkg, tests[pkg])
 		if err != nil || text != "" {
 			return text, err
 		}
@@ -191,22 +189,34 @@ func (e experiment) nearest(a, b string) int {
 	return cmp.Or(cmp.Compare(distance(a), distance(b)), strings.Compare(a, b))
 }
 
-func (e experiment) test(overlay, pkg string, tests []string) (string, error) {
-	args := []string{"test", "-vet=off", "-ldflags=-w", "-count=1", "-failfast", "-timeout=3m", "-p=4", "-run=^(" + strings.Join(tests, "|") + ")$"}
+func (e experiment) test(dir, overlay, pkg string, tests []string) (string, error) {
+	flags := "GOFLAGS=" + os.Getenv("GOFLAGS") + " -overlay=" + overlay
+	binary := filepath.Join(dir, "test")
+	args := []string{"test", "-c", "-vet=off", "-ldflags=-s -w", "-p=4", "-o", binary}
 	if e.docker() {
 		args = append(args, "-tags=docker")
 	}
-	cmd := exec.Command("go", append(args, pkg)...)
-	cmd.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -overlay="+overlay, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=8s")
-	out, err := cmd.CombinedOutput()
+	build := exec.Command("go", append(args, pkg)...)
+	build.Env = append(os.Environ(), flags)
+	building <- struct{}{}
+	out, err := build.CombinedOutput()
+	<-building
+	if err != nil {
+		return "", fmt.Errorf("the broken code does not compile, which proves nothing; choose another edit\n%s", tail(string(out), 8))
+	}
+	run := exec.Command(binary, "-test.failfast", "-test.timeout=3m", "-test.run=^("+strings.Join(tests, "|")+")$")
+	run.Dir = pkg
+	run.Env = append(os.Environ(), flags, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=8s")
+	running <- struct{}{}
+	out, err = run.CombinedOutput()
+	<-running
+	os.Remove(binary)
 	text := string(out)
 	switch {
 	case strings.Contains(text, "no tests to run"):
 		return "", fmt.Errorf("the gate does not run its test in %s; look at the build constraint of the file", pkg)
 	case err == nil:
 		return "", nil
-	case strings.Contains(text, "[build failed]") || strings.Contains(text, "[setup failed]"):
-		return "", fmt.Errorf("the broken code does not compile, which proves nothing; choose another edit\n%s", tail(text, 8))
 	case strings.Contains(text, "panic: test timed out"):
 		return "", fmt.Errorf("its test in %s hangs when the behaviour is broken; let it wait with rig.Eventually or patience.For and say what it waited for\n%s", pkg, tail(text, 8))
 	case !strings.Contains(text, "--- FAIL"):
