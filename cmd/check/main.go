@@ -106,6 +106,7 @@ func test(args []string) error {
 	if err != nil {
 		return err
 	}
+	plain.Again, docker.Again = name != "", name != ""
 	return alone(plain, docker)
 }
 

@@ -145,7 +145,10 @@ func runTests(j job) error {
 		args = append(args, "-tags=docker")
 	}
 	if j.Name != "" {
-		args = append(args, "-count=1", "-run="+j.Name)
+		args = append(args, "-run="+j.Name)
+	}
+	if j.Again {
+		args = append(args, "-count=1")
 	}
 	o, err := goTest(append(args, j.Packages...)...)
 	if o == nil {

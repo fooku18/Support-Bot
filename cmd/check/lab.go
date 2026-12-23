@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,7 @@ func goFlags() string {
 
 const enter = `set -e
 head -c "$1" | tar -xf -
+find . -type d -exec touch -d @0 {} +
 go build -o /tmp/check ./cmd/check
 exec /tmp/check inside "$2"`
 
@@ -71,7 +73,9 @@ func sources() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), ModTime: info.ModTime()}); err != nil {
+		sum := sha256.Sum256(data)
+		sameForSameContent := time.Unix(int64(binary.BigEndian.Uint32(sum[:])>>2), 0)
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), ModTime: sameForSameContent}); err != nil {
 			return nil, err
 		}
 		w.Write(data)
@@ -83,10 +87,10 @@ func sources() ([]byte, error) {
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }
 
 type job struct {
-	Docker, Changed, Explain, Report bool
-	Packages                         []string
-	Name                             string
-	Proofs                           []string
+	Docker, Again, Changed, Explain, Report bool
+	Packages                                []string
+	Name                                    string
+	Proofs                                  []string
 }
 
 func (j job) any() bool { return j.Report || len(j.Packages)+len(j.Proofs) > 0 }
