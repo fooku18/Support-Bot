@@ -72,7 +72,7 @@ func (r *results) add(e event) {
 	}
 }
 
-func (r *results) problem() error {
+func (r *results) problem(chosen bool) error {
 	if len(r.failed) == 0 {
 		return nil
 	}
@@ -94,11 +94,10 @@ func (r *results) problem() error {
 			tests = append(tests, test)
 		}
 	}
-	again := "go run ./cmd/check test " + strings.Join(pkgs, " ")
-	if len(tests) > 0 {
-		again += " -run '" + strings.Join(tests, "|") + "'"
+	if !chosen && len(tests) > 0 {
+		again := "go run ./cmd/check test " + strings.Join(pkgs, " ") + " -run '" + strings.Join(tests, "|") + "'"
+		report = append(report, "Run them alone: "+again, "A test that passes alone was short of time here: let it wait longer, or for something other than time.")
 	}
-	report = append(report, "Run them alone: "+again, "A test that passes alone was short of time here: let it wait longer, or for something other than time.")
 	if len(names) > mostNamed {
 		names = append(names[:mostNamed:mostNamed], fmt.Sprintf("and %d more", len(names)-mostNamed))
 	}

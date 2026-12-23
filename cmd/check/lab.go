@@ -151,7 +151,7 @@ func runTests(pkgs []string, name string) error {
 	}
 	got := readResults(stdout)
 	ended := cmd.Wait()
-	if err := got.problem(); err != nil {
+	if err := got.problem(name != ""); err != nil {
 		return err
 	}
 	if ended != nil {

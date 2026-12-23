@@ -19,7 +19,7 @@ func TestTheGateNamesWhatFailed(t *testing.T) {
 {"Action":"build-fail","ImportPath":"lumi/internal/ui [lumi/internal/ui.test]"}
 {"Action":"fail","Package":"lumi/internal/ui"}
 {"Action":"skip","Package":"lumi/e2e","Test":"TestCoding"}
-`)).problem()
+`)).problem(false)
 	failed, ok := errors.AsType[testsFailed](err)
 	if got := strings.Join(failed.names, ", "); !ok || got != "./internal/run TestAnswer, ./internal/ui, ./e2e TestCoding" {
 		t.Errorf("names %q", got)
