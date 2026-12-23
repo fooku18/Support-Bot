@@ -110,8 +110,8 @@
   "UIX-19": {
     "break": "the page does not say that new messages are answered",
     "file": "internal/ui/channel.go",
-    "old": "if c.NewThreads {",
-    "new": "if c.NewThreads && c.AutoReplies {"
+    "old": "settings.AnswersTo(c.AutoReplies, c.NewThreads)",
+    "new": "settings.AnswersTo(c.AutoReplies, c.AutoReplies && c.NewThreads)"
   },
   "UIX-20": {
     "break": "the instructions the person had edited are lost",

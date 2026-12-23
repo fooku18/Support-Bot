@@ -80,20 +80,13 @@ func (u *UI) showChannel(v *visit, tab string, fill func(*channelPage) error) er
 }
 
 func (u *UI) readBack(c channelPage, own bool, tools int) string {
-	when := []string{"mentions"}
-	if c.AutoReplies {
-		when = append(when, "follow-ups")
-	}
-	if c.NewThreads {
-		when = append(when, "new top-level messages")
-	}
-	with := "no tools"
+	when, with := settings.AnswersTo(c.AutoReplies, c.NewThreads), "no tools"
 	if tools > 0 {
 		with = count(tools, "tool")
 	}
 	switch {
 	case !c.Enabled:
-		return "The assistant stays quiet while the channel is off. Turned on, it answers " + listed(when) + " with " + with + "."
+		return "The assistant stays quiet while the channel is off. Turned on, it answers " + when + " with " + with + "."
 	case !c.Inside:
 		return "The assistant is not in this channel and answers nothing. Invite it again with /invite."
 	case c.Waits():
@@ -105,14 +98,7 @@ func (u *UI) readBack(c channelPage, own bool, tools int) string {
 	} else if c.WorkspaceInstructions != "" {
 		instructions = ", and follows the workspace instructions"
 	}
-	return "The assistant answers " + listed(when) + " here. It uses " + with + " and " + u.Models.Model(c.Model).Name() + instructions + "."
-}
-
-func listed(words []string) string {
-	if len(words) < 2 {
-		return strings.Join(words, "")
-	}
-	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+	return "The assistant answers " + when + " here. It uses " + with + " and " + u.Models.Model(c.Model).Name() + instructions + "."
 }
 
 func (u *UI) channelSettings(v *visit) error {
