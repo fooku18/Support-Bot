@@ -2814,6 +2814,9 @@ export async function runScenario({
     const resumed = value.resume ? report.attempts[index - 1] : undefined;
     if (value.resume && (!resumed?.question || !resumed.runId))
       fail('resume_requires_suspended_question');
+    // The step whose message started that run: a handed-off run keeps its timestamp.
+    let started = index;
+    while (scenario.steps[started]?.resume) started--;
     const steered = value.steer ? report.attempts[index - 1] : undefined;
     if (value.steer && !['held', 'passed'].includes(steered?.state))
       fail('steer_requires_held_run');
@@ -2944,7 +2947,8 @@ export async function runScenario({
       (value.fork
         ? current.messageTs === entry.fork.rootTs
         : value.handoff
-          ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
+          ? current.runId !== resumed.runId &&
+            current.messageTs === report.attempts[started].messageTs
           : value.route
             ? current.messageTs === entry.messageTs && !current.routed
             : (resumed ?? steered)
