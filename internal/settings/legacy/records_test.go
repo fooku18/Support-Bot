@@ -230,6 +230,7 @@ func TestTablesNobodyKnows(t *testing.T) {
 }
 
 func TestSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-27")
 	both(t, func(b *bench) {
 		b.change("update skills set revision = 3, updated_at = 1700000000000 where slug = 'incident'")
@@ -253,6 +254,7 @@ func TestSkills(t *testing.T) {
 }
 
 func TestBudgets(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-28")
 	both(t, func(b *bench) {
 		today := time.Now().UTC().Format(time.DateOnly)
@@ -267,6 +269,7 @@ func TestBudgets(t *testing.T) {
 }
 
 func TestRecordsOfAWorkspaceThatIsGone(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-15")
 	b := newBench(t, sqlite)
 	b.change(

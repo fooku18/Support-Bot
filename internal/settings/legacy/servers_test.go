@@ -66,6 +66,7 @@ func (b *bench) offers(c settings.Connection) (offered, news string) {
 }
 
 func TestServers(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-29")
 	both(t, func(b *bench) {
 		b.change(
@@ -104,6 +105,7 @@ func TestServers(t *testing.T) {
 }
 
 func TestTheSwitchOfAllServers(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-31")
 	both(t, func(b *bench) {
 		b.change("update mcp_settings set enabled = 0")
@@ -113,6 +115,7 @@ func TestTheSwitchOfAllServers(t *testing.T) {
 }
 
 func TestDailyLimits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-30")
 	both(t, func(b *bench) {
 		b.change("update mcp_usage set calls = 9, day = '" + time.Now().UTC().Format(time.DateOnly) + "'")
