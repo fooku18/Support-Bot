@@ -77,7 +77,9 @@ func (t *Transport) send(ctx context.Context, token, method, kind string, conten
 		return &Error{Method: method, Code: "request"}
 	}
 	req.Header.Set("Content-Type", kind)
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	res, err := t.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -45,6 +45,9 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 			if !m.mentioned || access.NotMember(unsure) {
 				return Then{}, nil
 			}
+			if access.SharedUnconfirmed(unsure) {
+				return says(sharedNote)
+			}
 			return says(noticeRefused)
 		}, nil
 	}

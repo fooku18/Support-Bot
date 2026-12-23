@@ -1,7 +1,6 @@
 package fakeslack
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -349,18 +348,32 @@ func (s *Slack) shareLate() {
 }
 
 func (s *Slack) oauth(p url.Values, r *http.Request) reply {
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(ClientID+":"+ClientSecret))
-	if r.Header.Get("Authorization") != want {
+	id, secret, basic := r.BasicAuth()
+	if !basic {
+		id, secret = p.Get("client_id"), p.Get("client_secret")
+	}
+	if id != ClientID {
 		return failure("invalid_client_id")
+	}
+	if secret != ClientSecret {
+		return failure("bad_client_secret")
 	}
 	if p.Get("code") != OAuthCode {
 		return failure("invalid_code")
 	}
-	return reply{
+	out := reply{
 		"ok": true, "app_id": AppID, "authed_user": reply{"id": "U0E2EADMIN"}, "scope": "chat:write,app_mentions:read,channels:history,channels:read,files:read,files:write,groups:history,groups:read,reactions:write,users:read,users:read.email,search:read.public",
 		"token_type": "bot", "access_token": BotToken, "bot_user_id": BotUser,
 		"team": reply{"id": TeamID, "name": "E2E"}, "enterprise": nil, "is_enterprise_install": false,
 	}
+	maps.Copy(out, s.installed)
+	return out
+}
+
+func (s *Slack) Installs(differences map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.installed = differences
 }
 
 func (s *Slack) replies(c *Channel, p url.Values) reply {

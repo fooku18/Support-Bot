@@ -27,7 +27,7 @@ type Config struct {
 	ReaderURL     string
 	ReaderKey     string
 	Listen        string
-	PublicURL     string
+	Pages         Pages
 	Sandboxes     Sandboxes
 	Internal      string
 	refused       netguard.Destinations
@@ -63,7 +63,6 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
-		{name: "ADMIN_PUBLIC_URL", into: &c.PublicURL},
 		{name: "REFUSED_DESTINATIONS", into: &c.Internal},
 		{name: "SANDBOX_IMAGE", into: &c.Sandboxes.Image},
 		{name: "SANDBOX_POD_TEMPLATE", into: &c.Sandboxes.PodTemplate},
@@ -71,6 +70,14 @@ func (c *Config) variables() []variable {
 		{name: "SANDBOX_PROXY", into: &c.Sandboxes.Proxy},
 		{name: "SANDBOX_MAX", into: &c.Sandboxes.Most, fallback: strconv.Itoa(coding.DefaultMost)},
 		{name: "DOCKER_HOST", into: &c.Sandboxes.DockerHost},
+		{name: "ADMIN_PUBLIC_URL", into: &c.Pages.URL},
+		{name: "ADMIN_OIDC_ISSUER", into: &c.Pages.Issuer},
+		{name: "ADMIN_OIDC_CLIENT_ID", into: &c.Pages.ClientID},
+		{name: "ADMIN_OIDC_CLIENT_SECRET", into: &c.Pages.ClientSecret, secret: true},
+		{name: "ADMIN_OIDC_EMAIL_DOMAINS", into: &c.Pages.Domains},
+		{name: "ADMIN_PASSWORD_LOGIN", into: &c.Pages.PasswordLogin, fallback: "true"},
+		{name: "SLACK_CLIENT_ID", into: &c.Pages.SlackID},
+		{name: "SLACK_CLIENT_SECRET", into: &c.Pages.SlackSecret, secret: true},
 	}
 }
 
@@ -98,10 +105,7 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
-	c.PublicURL = strings.TrimSuffix(c.PublicURL, "/")
-	if u, err := url.Parse(c.PublicURL); c.PublicURL != "" && (err != nil || u.Host == "" || c.PublicURL != "https://"+u.Host) {
-		problems = append(problems, errors.New("ADMIN_PUBLIC_URL must be the address of this server, such as https://lumi.example.com, without a path"))
-	}
+	problems = append(problems, c.Pages.problems()...)
 	refused, err := netguard.ParseDestinations(c.Internal)
 	if err != nil {
 		problems = append(problems, fmt.Errorf("REFUSED_DESTINATIONS: %w", err))

@@ -19,31 +19,29 @@ import (
 	"lumi/internal/trigger"
 )
 
-func toolbox(slack slacktool.Slack, board *progress.Board) *tool.Toolbox {
-	log := slack.Log
-	return &tool.Toolbox{
-		Settings: slack.Settings,
-		Log:      log,
-		Kinds: []tool.Integration{
-			slacktool.Integration(slack),
-			gitlabtool.Integration(httpClient()),
-			atlassian.Integration(httpClient()),
-			datadog.Integration(httpClient()),
-			cloudflare.Integration(httpClient()),
-			opsgenie.Integration(httpClient()),
-			optimizely.Integration(httpClient()),
-			codemode.Integration(log),
-		},
-		Own: []tool.Tool{board.Tool(), chart.Tool()},
+func integrations(slack slacktool.Slack) []tool.Integration {
+	return []tool.Integration{
+		slacktool.Integration(slack),
+		gitlabtool.Integration(httpClient()),
+		atlassian.Integration(httpClient()),
+		datadog.Integration(httpClient()),
+		cloudflare.Integration(httpClient()),
+		opsgenie.Integration(httpClient()),
+		optimizely.Integration(httpClient()),
+		codemode.Integration(slack.Log),
 	}
 }
 
-func kinds(box *tool.Toolbox) []settings.Kind {
-	out := make([]settings.Kind, len(box.Kinds))
-	for i, k := range box.Kinds {
-		out[i] = k.Kind
+func described(all []tool.Integration) []settings.Kind {
+	out := make([]settings.Kind, len(all))
+	for i, one := range all {
+		out[i] = one.Kind
 	}
 	return out
+}
+
+func own(board *progress.Board) []tool.Tool {
+	return []tool.Tool{board.Tool(), chart.Tool()}
 }
 
 func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {

@@ -2,18 +2,15 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"lumi/internal/access"
+	"lumi/internal/accounts"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/db"
@@ -29,6 +26,7 @@ import (
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
 	"lumi/internal/trigger"
+	"lumi/internal/ui"
 	"lumi/internal/usage"
 )
 
@@ -51,12 +49,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	defer d.Close()
-	pending, err := d.Pending(ctx)
-	if err != nil {
-		return fmt.Errorf("the database does not answer: %w", err)
-	}
-	if len(pending) > 0 {
-		return fmt.Errorf("the database lacks %s; run `lumi migrate` first", strings.Join(pending, ", "))
+	if err := current(ctx, d); err != nil {
+		return err
 	}
 	box, err := secretbox.New(c.EncryptionKey)
 	if err != nil {
@@ -70,23 +64,25 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store := settings.New(d, box)
 	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
 	guard := access.NewGuard(store, transport, time.Now)
-	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Address: c.PublicURL, Log: log, Now: time.Now})
+	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Address: c.Pages.URL, Log: log, Now: time.Now})
 	store.Timed = timer.Poke
-	var working, connected atomic.Bool
-	listener, err := net.Listen("tcp", c.Listen)
+	people := slackapi.NewPeople(time.Now)
+	searches := slacktool.NewActions(time.Now)
+	kinds := integrations(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
+	state := &health{db: d, slack: c.SlackAppToken != ""}
+	var pages http.Handler
+	if c.Pages.URL != "" {
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		c.Pages.into(&shown)
+		pages = ui.New(shown)
+	} else {
+		log.Warn("ADMIN_PUBLIC_URL is not set; the settings pages, the API and webhooks are off")
+	}
+	hangUp, err := listen(c.Listen, state.routes(pages, timer.Hooks()), log)
 	if err != nil {
 		return err
 	}
-	routes := health(d, &working, &connected, c.SlackAppToken != "")
-	if c.PublicURL != "" {
-		routes.Handle(trigger.HooksUnder, timer.Hooks())
-	} else {
-		log.Warn("ADMIN_PUBLIC_URL is not set; webhooks are off")
-	}
-	web := &http.Server{Handler: routes, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-	go web.Serve(listener)
-	defer web.Close()
-	log.Info("listening", "address", listener.Addr().String())
+	defer hangUp()
 
 	leader, err := d.Lead(ctx, func() { log.Info("another process is working; waiting until it has gone") })
 	if err != nil {
@@ -109,9 +105,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	people := slackapi.NewPeople(time.Now)
-	searches := slacktool.NewActions(time.Now)
-	tools := toolbox(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}, board)
+	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
 	config := run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
@@ -128,7 +122,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), MaySearch: searches.Keep, Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}
@@ -147,16 +141,16 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		beside.Go(func() { work.Tend(ctx) })
 		defer work.Wait()
 	}
-	working.Store(true)
+	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {
-		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: intake.Receive, Connected: connected.Store, Log: log}
+		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: intake.Receive, Connected: state.connected.Store, Log: log}
 		socket.Run(ctx)
 	} else {
 		log.Warn("SLACK_APP_TOKEN is not set; the bot hears nothing")
 		<-ctx.Done()
 	}
-	working.Store(false)
+	state.working.Store(false)
 	log.Info("stopping after the current writes")
 	beside.Wait()
 	intake.Wait()
@@ -192,20 +186,4 @@ func catalog(c Config, d *db.DB, log *slog.Logger) (*llm.Catalog, error) {
 	}
 	models.Record = (&usage.Store{DB: d, Prices: &usage.Prices{HTTP: client, Gateway: c.Connections.Gateway, Regional: c.Connections.Regional()}, Log: log}).Record
 	return models, nil
-}
-
-func health(d *db.DB, working, connected *atomic.Bool, slack bool) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		state := map[string]bool{"database": d.Ping(ctx) == nil, "working": working.Load(), "slack": connected.Load() || !slack}
-		w.Header().Set("Content-Type", "application/json")
-		if !state["database"] {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		json.NewEncoder(w).Encode(state)
-	})
-	return mux
 }

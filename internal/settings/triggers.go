@@ -110,7 +110,7 @@ func (t *Trigger) fill(e TriggerEdit) error {
 		lines bool
 	}{
 		{t.Kind + " name", &t.Name, e.Name, LongestName, false},
-		{t.Kind + " instructions", &t.Instructions, e.Instructions, longestText, true},
+		{t.Kind + " instructions", &t.Instructions, e.Instructions, LongestText, true},
 		{"schedule", &t.Cron, e.Cron, LongestCron, false},
 		{"time zone", &t.Zone, e.Zone, LongestZone, false},
 	} {

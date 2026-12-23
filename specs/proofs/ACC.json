@@ -58,5 +58,17 @@
     "file": "internal/slackapi/client.go",
     "old": "if m.TS == thread && m.Deleted() {",
     "new": "if m.TS == thread && m.TS == ts && m.Deleted() {"
+  },
+  "ACC-11": {
+    "break": "a channel that is on stays served when it becomes shared",
+    "file": "internal/access/access.go",
+    "old": "if info.Shared() && !channel.SharedConfirmed {",
+    "new": "if info.Shared() && !channel.SharedConfirmed && !channel.Enabled {"
+  },
+  "ACC-12": {
+    "break": "a confirmation outlives the sharing it was given for",
+    "file": "internal/settings/channel.go",
+    "old": "set shared = $3, shared_confirmed = false where",
+    "new": "set shared = $3 where"
   }
 }
