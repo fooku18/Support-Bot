@@ -36,8 +36,6 @@ type storedReply struct {
 	Reply Reply  `json:"reply"`
 }
 
-func (r Reply) payload() ([]byte, error) { return json.Marshal(storedReply{typeReply, r}) }
-
 func (r Reply) lane() string {
 	lane := "replies:" + laneOf(r.Subject)
 	if r.Private {
@@ -46,21 +44,12 @@ func (r Reply) lane() string {
 	return lane
 }
 
-func (r Reply) keep(ctx context.Context, tx pgx.Tx, event string) error {
-	raw, err := r.payload()
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, "update slack_events set payload = $2, lane = $3, attempts = 0 where id = $1", event, raw, r.lane())
-	return err
-}
-
 func (r Reply) queue(ctx context.Context, tx pgx.Tx) error {
-	raw, err := r.payload()
+	raw, err := json.Marshal(storedReply{typeReply, r})
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "insert into slack_events (id, lane, payload) values ('reply:' || gen_random_uuid(), $1, $2)", r.lane(), raw)
+	_, err = tx.Exec(ctx, "insert into slack_events (id, lane, payload) values ('out:' || gen_random_uuid(), $1, $2)", r.lane(), raw)
 	return err
 }
 

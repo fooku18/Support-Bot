@@ -242,8 +242,8 @@
   "CTL-40": {
     "break": "a private note is sent once and not kept",
     "file": "internal/bot/bot.go",
-    "old": "if err := note.queue(ctx, tx); err != nil {\n\t\t\t\treturn err\n\t\t\t}",
-    "new": "go b.Guard.Tell(ctx, s, note.Text)"
+    "old": "then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Text: then.Tell})",
+    "new": "go b.Guard.Tell(ctx, s, then.Tell)"
   },
   "CTL-41": {
     "break": "whoever answers a question goes on with the Slack search of the person who asked",
@@ -267,6 +267,6 @@
     "break": "the whole thread reads that nothing was stopped",
     "file": "internal/bot/requests.go",
     "old": "case m.mentioned || t.Newest().UserID == m.User:\n\t\t\treturn Then{Tell: noticeNotToStop}, true, err",
-    "new": "default:\n\t\t\treturn Then{Say: &Reply{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}, true, err"
+    "new": "default:\n\t\t\treturn Then{Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}}, true, err"
   }
 }

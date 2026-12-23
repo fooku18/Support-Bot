@@ -38,8 +38,7 @@ func (b *Bot) phrase(m message) Work {
 	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		text, err := answer(ctx, tx, m.Subject)
-		r := reply(m.Subject.OfThread(), m.Source, text)
-		return Then{Say: &r}, err
+		return Then{Say: []Reply{reply(m.Subject.OfThread(), m.Source, text)}}, err
 	}
 }
 

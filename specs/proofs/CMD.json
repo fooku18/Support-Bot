@@ -44,8 +44,8 @@
   "CMD-8": {
     "break": "the change is stored without its confirmation",
     "file": "internal/bot/bot.go",
-    "old": "\t\t\treturn then.Say.keep(ctx, tx, id)\n",
-    "new": "\t\t\t_, err = tx.Exec(ctx, closeEvent, id)\n\t\t\treturn err\n"
+    "old": "if err := r.queue(ctx, tx); err != nil {",
+    "new": "if r.Private {"
   },
   "CMD-9": {
     "break": "the text of a note reaches Slack unescaped",

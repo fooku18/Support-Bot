@@ -236,6 +236,29 @@ func TestAFloodOfAlertsWithoutBudget(t *testing.T) {
 	b.posted(b.app(alerts, "", "STUB_REPLY four"), "four")
 }
 
+func TestAReplyBelowARefusalThatSlackHolds(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "BUD-8")
+	b := newBench(t)
+	b.answersNewMessages("")
+	b.budget(rig.Channel, "0")
+	hold := make(chan struct{})
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method != "chat.postMessage" {
+			return nil
+		}
+		return &fakeslack.Fault{Hold: hold}
+	})
+	root := b.say(rig.Requester, "", "STUB_REPLY one")
+	rig.Eventually(t, "the refusal on its way", func() bool { return len(b.Slack.Calls("chat.postMessage")) == 1 })
+	b.say(rig.Colleague, root, "me too")
+	rig.Eventually(t, "the handling of the reply", func() bool {
+		return b.Slack.Unacknowledged() == 0 && b.count("select count(*) from slack_events where handled_at is null") == 1
+	})
+	close(hold)
+	b.refusedIn(root, channelSpent, 1, 0)
+}
+
 func TestOnlyWhatWouldStartIsRefused(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "BUD-8", "BUD-10")

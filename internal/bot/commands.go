@@ -114,7 +114,7 @@ func tells(notice string) Work {
 }
 
 func answers(r Reply) Work {
-	return func(context.Context, pgx.Tx) (Then, error) { return Then{Say: &r}, nil }
+	return func(context.Context, pgx.Tx) (Then, error) { return Then{Say: []Reply{r}}, nil }
 }
 
 func (b *Bot) usage() string {
@@ -136,6 +136,6 @@ func richText(elements ...any) render.Block {
 	return render.Block{"type": "rich_text", "elements": []any{render.Block{"type": "rich_text_section", "elements": elements}}}
 }
 
-func confirmation(s access.Subject, after, change string) *Reply {
-	return &Reply{Subject: s.OfThread(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
+func confirmation(s access.Subject, after, change string) Reply {
+	return Reply{Subject: s.OfThread(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
 }

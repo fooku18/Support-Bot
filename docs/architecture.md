@@ -432,10 +432,10 @@ registered commands.
 
 - A `Command` has two parts. `Do` checks and reads, also in Slack, and returns
   `Work`, which changes the database in the transaction that handles the event.
-- A **stored reply** (`Then.Say`) takes the place of the handled event in
-  `slack_events`, so a change and its confirmation commit together. A form has no
-  event; it adds one with `Reply.queue` in the transaction of its change. Replies
-  are posted through `effect` in lanes of their own, one for each thread and one
+- A **stored reply** (`Then.Say`, and `Then.Tell` for a private note) is an event of
+  its own in `slack_events`, added in the transaction that closes the handled one, so
+  a change and its confirmation commit together. A form has no event to close; it adds
+  the reply with `Reply.queue` in the transaction of its change. Replies are posted through `effect` in lanes of their own, one for each thread and one
   for each person there who is told something privately. So they keep their order
   and hold up nothing else in the thread. A post nobody confirmed is looked for by
   the key in its metadata.

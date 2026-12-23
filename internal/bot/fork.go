@@ -84,7 +84,7 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 			return Then{}, errors.New("the thread to continue is gone")
 		}
 		conversation, err := t.Fork(ctx, c.Source, start)
-		return Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: done}}, err
+		return Then{Wake: []string{conversation}, Say: []Reply{{Subject: c.Subject.OfThread(), After: c.Source, Text: done}}}, err
 	}, nil
 }
 

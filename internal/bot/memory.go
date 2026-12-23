@@ -42,7 +42,7 @@ func remember(_ context.Context, c Call) (Work, error) {
 	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		id, err := settings.Remember(ctx, tx, c.note(c.Text))
-		return Then{Say: confirmation(c.Subject, c.Source, fmt.Sprintf("saved note #%d.\n%s", id, c.Text))}, err
+		return Then{Say: []Reply{confirmation(c.Subject, c.Source, fmt.Sprintf("saved note #%d.\n%s", id, c.Text))}}, err
 	}, nil
 }
 
@@ -54,7 +54,7 @@ func replaceNote(_ context.Context, c Call) (Work, error) {
 	id, _ := strconv.Atoi(m[1])
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		err := settings.ReplaceNote(ctx, tx, id, c.note(m[2]))
-		return Then{Say: confirmation(c.Subject, c.Source, fmt.Sprintf("replaced note #%d.\n%s", id, m[2]))}, err
+		return Then{Say: []Reply{confirmation(c.Subject, c.Source, fmt.Sprintf("replaced note #%d.\n%s", id, m[2]))}}, err
 	}, nil
 }
 
@@ -66,7 +66,7 @@ func deleteNote(_ context.Context, c Call) (Work, error) {
 	id, _ := strconv.Atoi(m[1])
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		err := settings.DeleteNote(ctx, tx, id, c.note(""))
-		return Then{Say: confirmation(c.Subject, c.Source, fmt.Sprintf("deleted note #%d. Deletion does not remove Slack history, earlier requests or backups.", id))}, err
+		return Then{Say: []Reply{confirmation(c.Subject, c.Source, fmt.Sprintf("deleted note #%d. Deletion does not remove Slack history, earlier requests or backups.", id))}}, err
 	}, nil
 }
 
