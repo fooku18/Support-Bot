@@ -1,6 +1,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -196,10 +197,21 @@ func (c *Crossing) Post(ctx context.Context, target string, m Message) (string, 
 	if err == nil {
 		_, err = c.to(ctx, from, target)
 	}
+	if err == nil {
+		err = c.stillOn(ctx)
+	}
 	if err != nil {
 		return "", notPosted{err}
 	}
-	return from.writer.Post(ctx, m.params(Subject{Channel: target}))
+	return from.writer.Post(context.WithoutCancel(ctx), m.params(Subject{Channel: target}))
+}
+
+func (c *Crossing) stillOn(ctx context.Context) error {
+	channel, err := c.guard.settings.Channel(ctx, c.Team, c.Channel)
+	if err == nil && !(channel.Enabled && channel.CrossPost) {
+		err = &Denied{CrossPostOff}
+	}
+	return cmp.Or(err, ctx.Err())
 }
 
 func (c *Crossing) Found(ctx context.Context, most int, find func() []string) (allowed []slackapi.Place, err error) {

@@ -102,6 +102,43 @@ func always(f fakeslack.Fault) func(int) *fakeslack.Fault {
 	return func(int) *fakeslack.Fault { return &f }
 }
 
+func asked(h *house.House, method, channel string) (times int) {
+	for _, call := range h.Slack.Calls(method) {
+		if call.Params.Get("channel") == channel {
+			times++
+		}
+	}
+	return times
+}
+
+func onCheck(h *house.House, channel string, f fakeslack.Fault) {
+	h.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "conversations.info" && p.Get("channel") == channel {
+			return &f
+		}
+		return nil
+	})
+}
+
+func TestTheSwitchIsLookedAtLast(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-7")
+	h := newHouse(t)
+	ids := add(h, 3, fakeslack.Channel{Name: "team"})
+	root, card := several(h, ids...)
+	h.Idle()
+	checked := make(chan struct{})
+	onCheck(h, ids[1], fakeslack.Fault{Hold: checked})
+	before := asked(h, "conversations.info", ids[1])
+	h.Press(rig.Requester, card, "Post")
+	rig.Eventually(t, "the check of the second channel", func() bool { return asked(h, "conversations.info", ids[1]) > before })
+	turn(h, false)
+	close(checked)
+	if got := reported(h, root); posts(h, ids...) != "1 0 0" || !strings.HasPrefix(got, "Posted in:\n"+linked(h, ids[0])+"\nNot posted in:\n- "+refer(ids[1:]...)+": Cross-posting is off here.") {
+		t.Errorf("%s posts, reported:\n%s", posts(h, ids...), got)
+	}
+}
+
 func TestSeveralChannelsGetOneCard(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "XPO-2", "XPO-6", "XPO-16", "XPO-21", "XPO-22", "XPO-25")
@@ -336,27 +373,34 @@ func TestOneChannelThatFailsDoesNotStopTheOthers(t *testing.T) {
 	}
 }
 
+func stopWhileIt(h *house.House, root, method, channel string, times int) {
+	h.T.Helper()
+	rig.Eventually(h.T, method+" for "+channel, func() bool { return asked(h, method, channel) >= times })
+	h.Say(rig.Requester, root, "stop")
+	rig.Eventually(h.T, "the stop", func() bool {
+		return h.Count("select count(*) from runs where outcome = 'canceled' and thread_ts = $1", root) == 1
+	})
+	rig.Eventually(h.T, "the end of the stopped event", func() bool { return h.Count("select count(*) from slack_events where handled_at is null") == 0 })
+}
+
 func TestAStopEndsThePosts(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "XPO-29")
+	spec.Covers(t, "XPO-16", "XPO-29")
 	h := newHouse(t)
 	ids := add(h, 4, fakeslack.Channel{Name: "team"})
 	going := make(chan struct{})
 	onPost(h, map[string]func(int) *fakeslack.Fault{ids[1]: always(fakeslack.Fault{Hold: going}), ids[0]: always(fakeslack.Fault{Error: "restricted_action"})})
 	root, card := several(h, ids...)
 	h.Press(rig.Requester, card, "Post")
-	underWay := func() bool {
-		return slices.ContainsFunc(h.Slack.Calls("chat.postMessage"), func(c fakeslack.Call) bool { return c.Params.Get("channel") == ids[1] })
-	}
-	rig.Eventually(t, "the second post", underWay)
-	h.Say(rig.Requester, root, "stop")
-	rig.Eventually(t, "the stop", func() bool { return h.Count("select count(*) from runs where outcome = 'canceled'") == 1 })
-	rig.Eventually(t, "the end of the stopped event", func() bool { return h.Count("select count(*) from slack_events where handled_at is null") == 0 })
+	stopWhileIt(h, root, "chat.postMessage", ids[1], 1)
 	close(going)
 	h.Posted(root, "Stopped by <@"+rig.Requester+">.", "The message may already be in "+refer(ids[1])+".")
 	h.Idle()
 	if got := posts(h, ids...); got != "0 1 0 0" {
 		t.Errorf("posts: %s", got)
+	}
+	if !strings.Contains(h.Logged(), "msg=cross-post outcome=sent ") {
+		t.Error("the log lacks the post that was under way")
 	}
 
 	h.Slack.SetFault(nil)
@@ -369,6 +413,45 @@ func TestAStopEndsThePosts(t *testing.T) {
 	root = h.Mention(rig.Requester, "", "Tell "+refer(ids[2:]...)+".")
 	h.Press(rig.Requester, h.Posted(root, "Post this as a new message in 2 channels?"), "Post")
 	h.Posted(root, "Something went wrong and I couldn’t finish this.", "The message may already be in "+refer(ids[2:]...)+".")
+}
+
+func TestAStopDuringTheChecks(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-29")
+	h := newHouse(t)
+	ids := add(h, 2, fakeslack.Channel{Name: "team"})
+	root, card := several(h, ids...)
+	h.Idle()
+	checked, before := make(chan struct{}), asked(h, "conversations.info", ids[1])
+	onCheck(h, ids[1], fakeslack.Fault{Hold: checked})
+	h.Press(rig.Requester, card, "Post")
+	stopWhileIt(h, root, "conversations.info", ids[1], before+1)
+	close(checked)
+	if text := h.Posted(root, "Stopped by <@"+rig.Requester+">.").Plain(); !strings.Contains(text, "The message may already be in "+refer(ids[0])+".") {
+		t.Errorf("the notice: %s", text)
+	}
+	h.Idle()
+	if got := posts(h, ids...); got != "1 0" {
+		t.Errorf("posts: %s", got)
+	}
+}
+
+func TestAStopDuringTheLastPost(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-29")
+	h := newHouse(t)
+	going := make(chan struct{})
+	onPost(h, map[string]func(int) *fakeslack.Fault{incidents: always(fakeslack.Fault{Hold: going})})
+	root, card := carded(h, "News.")
+	h.Press(rig.Requester, card, "Post")
+	stopWhileIt(h, root, "chat.postMessage", incidents, 1)
+	close(going)
+	h.Posted(root, "Stopped by <@"+rig.Requester+">.", "The message may already be in "+refer(incidents)+".")
+	h.Mention(rig.Requester, root, "Is it there?")
+	h.Idle()
+	if all := h.Model.Requests(); !strings.Contains(all[len(all)-1].AllText(), `"posted":true,"channel":"`+refer(incidents)+`","link":"`) {
+		t.Errorf("the next request does not know that it is there: %s", all[len(all)-1].AllText())
+	}
 }
 
 func TestARestartFinishesThePosts(t *testing.T) {

@@ -50,7 +50,7 @@ func (p Poster) post(ctx context.Context, r tool.Request, _ input) (tool.Result,
 			crossing = p.crossing(r, c)
 			posted, err = send()
 		}
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil && !access.MayStand(err) {
 			return tool.Result{}, ctx.Err()
 		}
 		all = append(all, p.outcome(ctx, r, c, channel, posted, err))
@@ -64,14 +64,11 @@ func (p Poster) post(ctx context.Context, r tool.Request, _ input) (tool.Result,
 const ledger = "cross-post:"
 
 func (p Poster) once(ctx context.Context, r tool.Request, c card, crossing *access.Crossing, channel string, inTime func() bool) (access.Posted, error) {
-	return p.Guard.Once(context.WithoutCancel(ctx), effect.Effect{Key: ledger + r.Run + ":" + r.Call + ":" + channel, Do: func(whole context.Context) (any, error) {
-		if ctx.Err() != nil {
-			return nil, effect.NotDone(ctx.Err())
-		}
+	return p.Guard.Once(context.WithoutCancel(ctx), effect.Effect{Key: ledger + r.Run + ":" + r.Call + ":" + channel, Do: func(context.Context) (any, error) {
 		if !inTime() {
 			return nil, effect.NotDone(refused{code: noTime})
 		}
-		ts, err := crossing.Post(whole, channel, access.Message{
+		ts, err := crossing.Post(ctx, channel, access.Message{
 			Text:     c.Body,
 			Blocks:   []any{render.Section(render.Mrkdwn(c.Body)), render.Context(c.Origin)},
 			Metadata: &slackapi.Metadata{EventType: "lumi_cross_post", EventPayload: json.RawMessage(`{"run_id":"` + r.Run + `"}`)},
@@ -119,7 +116,7 @@ func slackSays(code string) string {
 }
 
 func (p Poster) link(ctx context.Context, r tool.Request, posted outcome) string {
-	ctx, cancel := context.WithTimeout(ctx, linkTime)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), linkTime)
 	defer cancel()
 	slack, err := p.Guard.Slack(ctx, r.Team)
 	if err != nil {

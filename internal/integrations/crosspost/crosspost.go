@@ -247,8 +247,9 @@ func (p Poster) prepare(ctx context.Context, r tool.Request, targets []string, i
 		if err != nil {
 			return nil, err
 		}
+		inThread := channelsIn(messages)
 		if err := c.refuse(targets, func(id string) string {
-			if slices.ContainsFunc(messages, func(m slackapi.Message) bool { return names(m, id) }) {
+			if inThread[id] {
 				return ""
 			}
 			return notInThread
@@ -319,12 +320,19 @@ func (p Poster) crossing(r tool.Request, c card) *access.Crossing {
 	return crossing
 }
 
-func names(m slackapi.Message, channel string) bool {
-	if m.Deleted() {
-		return false
+var inMessage = regexp.MustCompile(`<#(C[A-Z0-9]{8,})(?:\|[^>]*)?>|"channel_id":\s*"(C[A-Z0-9]{8,})"`)
+
+func channelsIn(messages []slackapi.Message) map[string]bool {
+	all := map[string]bool{}
+	for _, m := range messages {
+		if m.Deleted() {
+			continue
+		}
+		for _, found := range inMessage.FindAllStringSubmatch(m.Text+"\n"+string(m.Blocks)+"\n"+string(m.Attachments), -1) {
+			all[found[1]+found[2]] = true
+		}
 	}
-	text := m.Text + "\n" + string(m.Blocks) + "\n" + string(m.Attachments)
-	return regexp.MustCompile(`<#` + channel + `(?:\|[^>]*)?>|"channel_id":\s*"` + channel + `"`).MatchString(text)
+	return all
 }
 
 var plainLink = regexp.MustCompile(`^https://[^<>|\s]+$`)

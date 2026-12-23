@@ -281,6 +281,18 @@ that is open from one branch into another. So there is no journal of steps: `pub
 always begins with what is on GitLab and does what is missing, after a crash as after an
 answer that never came.
 
+## D65: A tool that posts to several channels begins again
+
+A write is one entry in the ledger, and one that a restart interrupted is unknown for
+good. With up to 80 channels under one press that would leave the requester with a list of
+channels to look into, although the bot knows of most of them what happened. So a tool
+that is `Stepwise` has an entry for each change as well. It runs again after a restart
+and does what no entry has begun.
+
+The tools that comment on merge requests keep a ledger of their own too, but they are no
+`Writes`: after a stop the next request reads that such a call has no result. For a message in
+other channels it has to read that the outcome is unknown, so the call keeps its entry.
+
 ## D31: Settings pages without a script
 
 The pages are forms that the server renders with `html/template`. There is no

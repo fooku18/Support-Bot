@@ -32,8 +32,8 @@
   "XPO-6": {
     "break": "the model may choose any channel",
     "file": "internal/integrations/crosspost/crosspost.go",
-    "old": "return names(m, id) })",
-    "new": "return names(m, id) || true })"
+    "old": "if inThread[id] {",
+    "new": "if inThread[id] || true {"
   },
   "XPO-7": {
     "break": "the check of the destination for the card counts for the post",

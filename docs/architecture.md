@@ -48,10 +48,10 @@ types and package boundaries leave no way around it.
    the outcome. A write that was started and never confirmed is reported as
    uncertain and is not run again, unless `Look` read the whole target, did not
    find it and a minute has passed. A tool with `Writes: true` always runs through
-   it. One that makes several changes is `Stepwise: true` as well: it wraps each of them
-   in `Guard.Once`, runs again after a restart, where a change that has begun is not
-   repeated, and returns `ctx.Err()` after a stop. `Store.Begun` lists the changes for
-   the notice. The guard holds the ledger (`Guard.Effects`), and `Guard.PostOnce` is the way
+   it. One that makes several changes is `Stepwise: true` as well (D65): it wraps each of
+   them in `Guard.Once`, runs again after a restart, where a change that has begun is not
+   repeated, and returns `ctx.Err()` when a stop left some of them out. `Store.Begun` lists
+   the changes for the notice. The guard holds the ledger (`Guard.Effects`), and `Guard.PostOnce` is the way
    to post a message once: it checks, posts, takes the next simpler form when Slack
    refuses one, and looks for the key in the metadata of the messages. `Guard.Once`
    does the same for what cannot be found that way: a private note, a file, the
