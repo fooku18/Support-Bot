@@ -184,7 +184,7 @@ func press(h *house.House, user string, m fakeslack.Message, label string) {
 }
 
 func TestASchedulesChangesNeedApply(t *testing.T) {
-	spec.Covers(t, "SCH-5", "SCH-7")
+	spec.Covers(t, "SCH-5", "SCH-7", "TOL-11")
 	h := house.New(t)
 	add := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List the ```open``` alerts.", "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin"})
 	question := []string{`Add the schedule "Alerts" to this channel? It runs as you at ` + "`0 9 * * 1-5` (Europe/Berlin)", "List the ```open``` alerts."}
@@ -214,6 +214,9 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 
 	root = h.Mention(rig.Colleague, "", manage(map[string]any{"action": "list"}))
 	h.Posted(root, `{"schedules":[{"id":"`+one.ID+`","name":"Alerts"`, `"enabled":true,"creatorUserId":"`+rig.Requester+`","nextRun":"`)
+	if h.Count("select count(*) from conversations where thread_ts = $1 and private", root) != 1 {
+		t.Error("the thread with the instructions of a schedule may still search the web")
+	}
 	for _, c := range []struct {
 		input map[string]any
 		asks  []string
