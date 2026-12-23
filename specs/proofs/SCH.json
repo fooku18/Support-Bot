@@ -1,0 +1,110 @@
+{
+  "SCH-1": {
+    "break": "an empty answer is reported in the channel instead of staying silent",
+    "file": "internal/run/unattended.go",
+    "old": "if j.InChannel() && last.stop == llm.StopEnd",
+    "new": "if j.InChannel() && last.stop == llm.StopPause"
+  },
+  "SCH-2": {
+    "break": "the run of a schedule may ask, although nobody can answer",
+    "file": "internal/run/kinds.go",
+    "old": "Schedule: {Unattended: true},",
+    "new": "Schedule: {Unattended: true, Asks: true},"
+  },
+  "SCH-3": {
+    "break": "a schedule runs with the access of anybody in the channel",
+    "file": "internal/access/access.go",
+    "old": "in, err := slack.IsMember(ctx, s.Channel, s.User)",
+    "new": "in, err := slack.IsMember(ctx, s.Channel, s.User)\n\tin = in || s.Thread == \"\""
+  },
+  "SCH-4": {
+    "break": "a schedule runs by the clock of Greenwich whatever its zone is",
+    "file": "internal/settings/triggers.go",
+    "old": "schedule, err := cron.Parse(t.Cron, t.Zone)",
+    "new": "schedule, err := cron.Parse(t.Cron, \"UTC\")"
+  },
+  "SCH-5": {
+    "break": "a typed Apply changes a schedule",
+    "file": "internal/trigger/manage.go",
+    "old": "r.Answer == nil || !r.Answer.Pressed ||",
+    "new": "r.Answer == nil ||"
+  },
+  "SCH-6": {
+    "break": "a reply without a mention can change schedules",
+    "file": "internal/run/kinds.go",
+    "old": "Reply:    {Retry: true, Asks: true, Correct: true},",
+    "new": "Reply:    {Retry: true, Asks: true, Correct: true, Changes: true},"
+  },
+  "SCH-7": {
+    "break": "a member who rewrites the instructions leaves them running as somebody else",
+    "file": "internal/settings/triggers.go",
+    "old": "if by.Member != \"\" && t.Instructions != was.Instructions {",
+    "new": "if by.Member != \"\" && was.Instructions == \"\" {"
+  },
+  "SCH-8": {
+    "break": "a run that waits begins although its schedule was switched off",
+    "file": "internal/settings/triggers.go",
+    "old": "where origin = $1 and state = 'queued'",
+    "new": "where origin = $1 and state = 'waiting'"
+  },
+  "SCH-9": {
+    "break": "a schedule of a channel that is off can be run now",
+    "file": "internal/settings/triggers.go",
+    "old": "c.channel_id = t.channel_id and c.enabled\", id, now)",
+    "new": "c.channel_id = t.channel_id\", id, now)"
+  },
+  "SCH-10": {
+    "break": "the record of an edit lacks what was there before",
+    "file": "internal/settings/triggers.go",
+    "old": "detail[\"previous\"] = was.record()",
+    "new": "detail[\"previous\"] = nil"
+  },
+  "SCH-11": {
+    "break": "a time that was missed long ago is made up for",
+    "file": "internal/trigger/schedule.go",
+    "old": "late := now.Sub(*d.NextRun) > grace; late ||",
+    "new": "late := now.Sub(*d.NextRun) > 24*grace; late ||"
+  },
+  "SCH-12": {
+    "break": "an unconfirmed post is looked for in a thread that does not exist and is sent again",
+    "file": "internal/run/deliver.go",
+    "old": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), \"\", lookedThrough)",
+    "new": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(surelyAbsent)), \"\", lookedThrough)"
+  },
+  "SCH-13": {
+    "break": "a failed run of a schedule offers to try it again",
+    "file": "internal/run/kinds.go",
+    "old": "Schedule: {Unattended: true},",
+    "new": "Schedule: {Unattended: true, Retry: true},"
+  },
+  "SCH-14": {
+    "break": "the requester is asked to apply a change that is not possible",
+    "file": "internal/trigger/manage.go",
+    "old": "after, err := now.Edited(by, c.edit(), m.settings.Now())\n\t\tif err != nil {",
+    "new": "after, err := now.Edited(by, c.edit(), m.settings.Now())\n\t\tif err != nil && c.Action == \"\" {"
+  },
+  "SCH-15": {
+    "break": "an eleventh schedule is taken",
+    "file": "internal/settings/triggers.go",
+    "old": "schedules >= mostSchedules",
+    "new": "schedules > mostSchedules"
+  },
+  "SCH-16": {
+    "break": "the thread takes instructions that its question cannot show whole",
+    "file": "internal/trigger/manage.go",
+    "old": "mostInAsk    = 2500",
+    "new": "mostInAsk    = 4000"
+  },
+  "SCH-17": {
+    "break": "runs of schedules take the places of people's requests",
+    "file": "internal/run/engine.go",
+    "old": "mostUnasked   = 4",
+    "new": "mostUnasked   = 16"
+  },
+  "SCH-18": {
+    "break": "the end of a long answer is missing without a word",
+    "file": "internal/render/answer.go",
+    "old": "return answerCut + beginning(answer, mostMarkdown-size(answerCut))",
+    "new": "return beginning(answer, mostMarkdown-size(answerCut))"
+  }
+}

@@ -1,0 +1,30 @@
+{{define "body"}}
+{{- $base := printf "/workspaces/%s/defaults" .Workspace.TeamID}}
+<form method="post" action="{{$base}}">
+<input type="hidden" name="fingerprint" value="{{.Data.Fingerprint}}">
+<input type="hidden" name="was_instructions" value="{{.Data.Stored}}">
+<fieldset{{if not .Admin}} disabled{{end}}>
+<section class="card">
+<h2>Instructions</h2>
+<p class="help" id="about-instructions">Every channel of this workspace gets them after the assistant's fixed rules. A channel's own instructions follow them. At most 4,000 characters.</p>
+<textarea name="instructions" rows="10" maxlength="4000" aria-label="Instructions" aria-describedby="about-instructions" placeholder="Nothing yet.">
+{{.Data.Draft.Instructions}}</textarea>
+</section>
+<section class="card">
+<h2>Models</h2>
+<p class="help">For channels that have none of their own.</p>
+{{template "choose-models" .Data.Draft}}
+</section>
+</fieldset>
+{{- if .Admin}}
+<div class="save"><button>Save changes</button></div>
+{{- end}}
+</form>
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Cross-posting</h2> {{if .Workspace.CrossPost}}<span class="state good">On</span>{{else}}<span class="state idle">Off</span>{{end}}
+<p class="help">When asked in a thread of a public channel, the assistant can post a summary to another public channel of the workspace, after the person who asked presses Post. Turning it off stops that everywhere at once, also for cards already shown.</p></div>
+{{- if .Admin}}
+<form method="post" action="{{$base}}/cross-post"><button class="quiet" name="on" value="{{not .Workspace.CrossPost}}">{{if .Workspace.CrossPost}}Turn off{{else}}Turn on{{end}}</button></form>
+{{- end}}</div>
+</section>
+{{end}}

@@ -109,7 +109,7 @@ func New(t testing.TB) *World {
 	if err := rig.Pair(t.Context(), w.Settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Integration(nil).Kind, "Slack", nil, nil); err != nil {
+	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Kind, "Slack", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.finish)
@@ -236,8 +236,23 @@ func (p *Process) Address() string {
 	return address
 }
 
+func (p *Process) URL(path string) string { return "http://" + p.Address() + path }
+
+func (w *World) Command(args ...string) string {
+	w.T.Helper()
+	cmd := exec.Command(w.bin, args...)
+	for k, v := range w.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		w.T.Fatalf("lumi %s: %v", args[0], err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func (p *Process) Get(path string) (int, error) {
-	res, err := http.Get("http://" + p.Address() + path)
+	res, err := http.Get(p.URL(path))
 	if err != nil {
 		return 0, err
 	}

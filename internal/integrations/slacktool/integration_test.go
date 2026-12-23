@@ -16,7 +16,7 @@ func TestTheSlackConnectionIsCheckedWithTheBotToken(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "TOL-17")
 	r := rig.New(t)
-	slack := slacktool.Integration(r.Guard)
+	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard})
 	box := &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{slack}, Log: r.Log}
 	c, err := rig.Connect(t.Context(), r.Settings, slack.Kind, "Slack", nil, nil)
 	r.Must(err)

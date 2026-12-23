@@ -17,12 +17,13 @@ type delivery struct {
 
 type event struct {
 	slackapi.Message
-	Channel   string `json:"channel"`
-	Inviter   string `json:"inviter"`
-	EventTS   string `json:"event_ts"`
-	DeletedTS string `json:"deleted_ts"`
-	Changed   *event `json:"message"`
-	Previous  *event `json:"previous_message"`
+	Channel     string `json:"channel"`
+	Inviter     string `json:"inviter"`
+	EventTS     string `json:"event_ts"`
+	DeletedTS   string `json:"deleted_ts"`
+	ActionToken string `json:"action_token"`
+	Changed     *event `json:"message"`
+	Previous    *event `json:"previous_message"`
 }
 
 func (e event) gone() string {
