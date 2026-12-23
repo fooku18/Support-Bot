@@ -7,7 +7,7 @@
   },
   "PLN-2": {
     "break": "a plan counts before it is confirmed",
-    "file": "internal/db/migrations/1500_plans.sql",
+    "file": "internal/db/migrations/0001_schema.sql",
     "old": "newest where confirmed_at is not null and not",
     "new": "newest where not"
   },
@@ -61,7 +61,7 @@
   },
   "PLN-11": {
     "break": "the old plan holds while the new one waits",
-    "file": "internal/db/migrations/1500_plans.sql",
+    "file": "internal/db/migrations/0001_schema.sql",
     "old": "using (run_id, call_id) order by",
     "new": "using (run_id, call_id) where p.confirmed_at is not null order by"
   },

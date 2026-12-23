@@ -67,7 +67,7 @@
   },
   "SET-12": {
     "break": "a new channel does not answer follow-ups",
-    "file": "internal/db/migrations/0001_core.sql",
+    "file": "internal/db/migrations/0001_schema.sql",
     "old": "auto_replies boolean not null default true",
     "new": "auto_replies boolean not null default false"
   },
