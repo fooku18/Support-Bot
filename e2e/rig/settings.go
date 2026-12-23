@@ -29,3 +29,11 @@ func Choose(ctx context.Context, s *settings.Store, channel string, edit func(*s
 func Connect(ctx context.Context, s *settings.Store, kind settings.Kind, label string, given map[string]any, credential settings.Credential) (settings.Connection, error) {
 	return s.SaveConnection(ctx, Actor, fakeslack.TeamID, "", kind, settings.Edit{Label: &label, Settings: given, Credential: credential})
 }
+
+func GiveServers(ctx context.Context, s *settings.Store, channel string, ids ...string) error {
+	_, mark, err := s.ServersOf(ctx, fakeslack.TeamID, channel)
+	if err != nil {
+		return err
+	}
+	return s.AssignServers(ctx, Actor, fakeslack.TeamID, channel, mark, ids)
+}

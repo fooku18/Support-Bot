@@ -115,7 +115,7 @@ func (f *flow) serve() {
 	if f.halt != nil {
 		f.halt()
 	}
-	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m"},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet", map[string]llm.Provider{"fake": f}, func(llm.Model, int, *llm.Failure, time.Duration) {})
+	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m","webSearch":true},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet", map[string]llm.Provider{"fake": f}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	f.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
 	board := progress.New(ctx, f.DB, f.Guard, f.Log)

@@ -77,8 +77,12 @@ func (u *UI) look(v *visit, w settings.Workspace) (workspaceRow, []attention, er
 	if err != nil {
 		return row, nil, err
 	}
+	stateOf, err := u.states(v.Context(), connections)
+	if err != nil {
+		return row, nil, err
+	}
 	for _, c := range connections {
-		if s := u.stateOf(c); s.Tone == "bad" || s.Detail != "" {
+		if s := stateOf(c); s.Tone == "bad" || s.Detail != "" {
 			out = append(out, attention{c.Label + ": " + strings.ToLower(s.Word), row.Shown + " · " + s.Detail, base + "/tools/" + c.ID})
 		}
 	}

@@ -36,6 +36,7 @@ type House struct {
 	People   *slackapi.People
 	Searches *slacktool.Actions
 	Tools    func(r run.Run) []tool.Tool
+	Kinds    []tool.Integration
 	Limits   run.Limits
 	Stop     func()
 	mu       sync.Mutex
@@ -92,7 +93,7 @@ func (h *House) Start() {
 	h.T.Helper()
 	server := httptest.NewTLSServer(h.Model.Handler())
 	h.T.Cleanup(server.Close)
-	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"}]`, "sonnet",
+	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet","webSearch":true}]`, "sonnet",
 		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	h.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -104,12 +105,13 @@ func (h *House) Start() {
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
 		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
-		Offer: func(_ context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
-			tools := h.Tools(r)
-			for i := range tools {
-				tools[i].Always = true
+		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+			box := tool.Toolbox{Settings: h.Settings, Kinds: h.Kinds, Own: h.Tools(r), Log: h.Log}
+			offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
+			for i := range offered.Tools {
+				offered.Tools[i].Always = true
 			}
-			return tool.Offered{Tools: tools}, nil
+			return offered, err
 		},
 		Dispatcher: &tool.Dispatcher{Guard: h.Guard, Effects: effects, Latch: run.Latch(h.DB), Log: h.Log},
 	})

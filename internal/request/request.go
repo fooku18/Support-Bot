@@ -38,6 +38,9 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if r.InChannel() {
 		return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
 	}
+	if err := c.keepRequest(ctx, r); err != nil {
+		return nil, err
+	}
 	workspace, err := c.Settings.Workspace(ctx, r.TeamID)
 	if err != nil {
 		return nil, err
@@ -72,6 +75,9 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if err != nil {
 		c.Log.Warn("thread not read; the request runs without it", "run", r.ID, "error", err)
 		return []llm.Block{{Kind: llm.Text, Text: text + "\n\n" + threadMissing}}, c.remember(ctx, r, false)
+	}
+	if err := c.seen(ctx, r, read.bot, t.read); err != nil {
+		return nil, err
 	}
 	background, before, complete, err := c.forked(ctx, read, r, after)
 	if err != nil {

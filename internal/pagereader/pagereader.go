@@ -40,6 +40,7 @@ type (
 	request struct {
 		System   content   `json:"systemInstruction"`
 		Contents []content `json:"contents"`
+		Tools    []any     `json:"tools,omitempty"`
 		Config   config    `json:"generationConfig"`
 	}
 	config struct {
@@ -52,6 +53,12 @@ type (
 	candidate struct {
 		Finish  string  `json:"finishReason"`
 		Content content `json:"content"`
+		Context struct {
+			Pages []struct {
+				URL    string `json:"retrievedUrl"`
+				Status string `json:"urlRetrievalStatus"`
+			} `json:"urlMetadata"`
+		} `json:"urlContextMetadata"`
 	}
 )
 

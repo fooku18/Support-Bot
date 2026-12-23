@@ -2,12 +2,15 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"lumi/internal/access"
 	"lumi/internal/effect"
+	"lumi/internal/request"
 	"lumi/internal/settings"
+	"lumi/internal/slackapi"
 )
 
 const (
@@ -51,10 +54,12 @@ func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string)
 }
 
 func (b *Bot) announce(ctx context.Context, id string, d delivery, text string) error {
+	origin, _ := json.Marshal(map[string]string{"key": id})
+	greeting := access.Message{Text: text, Metadata: &slackapi.Metadata{EventType: request.GreetingEvent, EventPayload: origin}}
 	outcome, err := b.Effects.Once(ctx, effect.Effect{
 		Key: id,
 		Do: func(ctx context.Context) (any, error) {
-			ts, err := b.Guard.Announce(ctx, d.TeamID, d.Event.Channel, text)
+			ts, err := b.Guard.Announce(ctx, d.TeamID, d.Event.Channel, greeting)
 			if access.NothingPosted(err) {
 				return nil, effect.NotDone(err)
 			}

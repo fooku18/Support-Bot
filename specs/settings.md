@@ -14,7 +14,7 @@ is about the settings themselves; pages, API and accounts build on it.
 
 ## Channels
 - **SET-7** Inviting the bot turns the channel on, also one that was turned off before. The bot says so once, thanks the inviter and explains how to use it, with a link to the tools of the channel when the settings pages have a public address.
-- **SET-8** A channel that is turned on for the first time starts with the workspace's oldest enabled connection of each kind. It is never seen on without them.
+- **SET-8** A channel that is turned on for the first time starts with the workspace's oldest enabled connection of each kind, and with the MCP servers that new channels get (MCP-35). It is never seen on without them.
 - **SET-9** A channel with saved settings keeps exactly its tools when it is turned off and on again.
 - **SET-10** An invitation never turns on a channel that is shared beyond the workspace; the bot says that an administrator has to. Such a channel starts without tools, because outsiders are in it.
 - **SET-11** A mention that invites the bot is answered, whichever of the two events Slack delivers first.
@@ -26,7 +26,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-14** A connection belongs to one workspace and has a kind, a label, a note for the assistant, the settings of its kind and a credential. What does not fit the kind is refused with a message that says what to enter.
 - **SET-15** A credential is stored encrypted, for this one connection. Nothing that lists or describes a connection contains it.
 - **SET-16** Saving a connection without a credential keeps the stored one. Saving a part of its settings keeps the others.
-- **SET-17** A channel has at most one connection of each kind, an enabled one of its own workspace. Assigning another one replaces it.
+- **SET-17** A channel has at most one connection of each kind, an enabled one of its own workspace. Assigning another one replaces it. Only of MCP servers it can have several (MCP-34).
 - **SET-18** A connection that a channel uses cannot be deleted; the message names the channels.
 - **SET-19** A connection shows whether its service accepted it, and why not. A changed setting or credential makes that unknown again, and so does pairing the workspace again for a connection that uses its bot token. A check that began before the change does not count.
 - **SET-26** A connection whose credential is lost or no longer opens can still be turned off and renamed. It works again after its credential is entered again.

@@ -59,7 +59,7 @@ input, select, textarea {
 }
 textarea { font: 13px/1.55 var(--mono); resize: vertical; }
 ::placeholder { color: var(--quiet); }
-input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+input:is([type=checkbox], [type=radio]) { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 fieldset:disabled :is(input, select, textarea) { background: var(--soft); color: var(--quiet); }
 .field { display: block; margin-top: 14px; font-size: 14px; font-weight: 500; }
@@ -68,6 +68,9 @@ fieldset:disabled :is(input, select, textarea) { background: var(--soft); color:
 .field + button, .field + p, .choice + button, fieldset + *, .button + p { margin-top: 14px; }
 .choice { display: flex; gap: 10px; margin-top: 14px; }
 .choice .help { display: block; }
+.modes:has([value=auto]:checked) .custom, .modes:has([value=custom]:checked) .auto { display: none; }
+.inline { display: flex; align-items: center; gap: 8px; }
+.inline input { width: 120px; margin: 0; }
 .save { position: sticky; bottom: 0; padding: 12px 0; margin-bottom: 16px; background: var(--bg); border-top: 1px solid var(--line); }
 
 .card { margin: 0 0 16px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
@@ -109,6 +112,7 @@ h3 + .rows { margin-top: 6px; }
 .facts dt { color: var(--quiet); }
 .facts dd { margin: 0; white-space: pre-wrap; }
 .secret { display: block; margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--edge); border-radius: 8px; background: var(--surface); font: 13px var(--mono); user-select: all; }
+code { font: 13px var(--mono); }
 pre { margin: 8px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); font: 12px/1.6 var(--mono); white-space: pre-wrap; }
 
 summary { cursor: pointer; }
