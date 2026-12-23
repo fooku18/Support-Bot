@@ -386,7 +386,7 @@ export async function startNativeAnswerProcess(
           : {}),
         ...(settings.followups ? { followups: true as const } : {}),
         reanswerLadder: settings.reanswerLadder,
-        channelRuns: channelRunClient({ adminUrl, adminToken, adapter }),
+        channelRuns: channelRunClient({ adminUrl, adminToken, adapter, messages }),
         crossPosts: adapterCrossPosts(adapter),
         ...(coding.mode === 'sandbox' && coding.reviewComments && cli
           ? { reviewComments: cli }

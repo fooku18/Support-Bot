@@ -22,7 +22,12 @@ afterEach(async () => {
 });
 
 const client = (adminUrl: string) =>
-  channelRunClient({ adminUrl, adminToken: 'synthetic-admin-token', adapter: async () => ({}) });
+  channelRunClient({
+    adminUrl,
+    adminToken: 'synthetic-admin-token',
+    adapter: async () => ({}),
+    messages: { channelTopic: async () => ({ status: 'none' }) },
+  });
 
 it('returns a refused change as an error for the model', async () => {
   await expect(client(await admin(409, { error: 'Name taken.' })).manage({})).resolves.toEqual({

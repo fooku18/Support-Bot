@@ -331,9 +331,13 @@ sender without a Slack user ID is not named, a GitLab mention run gets only the
 time, and Studio adds no such line.
 
 A second line gives the [channel's current topic](slack-tool.md#channel-topic) as
-untrusted data, so the model can name a person the topic names. It is read when
-the run starts, also for follow-ups and scheduled runs, and is not stored with
-the accepted request. GitLab mention runs, CI repairs and Studio get none.
+untrusted data, so the model can name a person the topic names. New threads,
+thread replies and `schedule_followup` runs get it. The runs of a channel's
+[webhooks](application-settings.md#channel-webhooks) and
+[schedules](application-settings.md#channel-schedules) get the topic line too,
+without the line above. The topic is read when the run starts and is not stored
+with the accepted request. A resumed question or approval continues with the
+topic its run started with. GitLab mention runs, CI repairs and Studio get none.
 
 Direct `@bot !config`, `!help` and `!memory` channel commands use the retained
 admin command service before agent admission. Configuration buttons and modals

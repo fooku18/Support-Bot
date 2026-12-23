@@ -274,6 +274,7 @@ describe('channel topic reads', () => {
     expect((await post(route, { identity }, 'wrong')).status).toBe(401);
     for (const changes of [
       { messageTs: undefined },
+      { rootTs: '', messageTs: '' },
       { messageTs: '1792940009.100001' },
       { userId: 'U9' },
       { installationId: 'UOLD' },

@@ -116,6 +116,81 @@ it('starts no lookup until the longest rate limit ends, and keeps fresh topics',
   expect(await read('C4')).toEqual({ status: 'set', text: 'C4' });
 });
 
+const channels = (count: number) => Array.from({ length: count }, (_, i) => `C${i + 1}`);
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+it('never sends the waiting lookups once Slack limits the rate', async () => {
+  vi.useRealTimers();
+  const asked: string[] = [];
+  const server = createServer(async (req, res) => {
+    const parts: Buffer[] = [];
+    for await (const part of req) parts.push(Buffer.from(part));
+    const channel = new URLSearchParams(Buffer.concat(parts).toString()).get('channel')!;
+    asked.push(channel);
+    if (channel === 'C1') {
+      res.writeHead(429, { 'retry-after': '30' }).end();
+      return;
+    }
+    await wait(100);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(answer(channel)));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const read = createChannelTopics(
+      createSlackClient('synthetic', {
+        slackApiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+      }),
+    );
+    expect(await Promise.all(channels(12).map(read))).toEqual([
+      unavailable,
+      { status: 'set', text: 'C2' },
+      { status: 'set', text: 'C3' },
+      ...Array(9).fill(unavailable),
+    ]);
+    expect(asked.sort()).toEqual(['C1', 'C2', 'C3']);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it('answers at once during a rate limit, also while other lookups run', async () => {
+  const { calls, read } = topics(async ({ channel }) => {
+    if (channel === 'C1') throw limited(30);
+    await wait(1_000);
+    return answer(channel);
+  });
+  const running = Promise.all(channels(3).map(read));
+  await vi.advanceTimersByTimeAsync(0);
+  const started = Date.now();
+  expect(await read('C4')).toEqual(unavailable);
+  expect(await read('C5')).toEqual(unavailable);
+  expect(Date.now()).toBe(started);
+  expect(calls).toHaveBeenCalledTimes(3);
+  await vi.runAllTimersAsync();
+  await running;
+});
+
+it('drops a lookup that could not start within two seconds', async () => {
+  const { calls, read } = topics(async ({ channel }) => {
+    await wait(channel === 'C1' ? 1_999 : 2_000);
+    return answer(channel);
+  });
+  const reads = Promise.all(channels(5).map(read));
+  await vi.runAllTimersAsync();
+  // C4 took the slot that C1 left just in time; C5 waited too long.
+  expect(await reads).toEqual([
+    ...channels(4).map((text) => ({ status: 'set', text })),
+    unavailable,
+  ]);
+  expect(calls.mock.calls.map(([{ channel }]) => channel)).toEqual(channels(4));
+  // A dropped lookup is not kept: the next request asks again.
+  const again = read('C5');
+  await vi.runAllTimersAsync();
+  expect(await again).toEqual({ status: 'set', text: 'C5' });
+});
+
 it('gives up on a Slack server that does not answer, without a retry', async () => {
   vi.useRealTimers();
   let requests = 0;

@@ -183,6 +183,24 @@ describe('adapter client', () => {
     }
   });
 
+  it("reads the topic of a webhook or schedule run's channel as its creator", async () => {
+    const answer = { status: 'set', text: 'First responder: <@U0123456789>' };
+    let body = JSON.stringify(answer);
+    const { client, seen } = await adapter(() => ({ body }));
+    const creator = {
+      installationId: identity.installationId,
+      teamId: identity.teamId,
+      channelId: identity.channelId,
+      userId: identity.userId,
+    };
+    const run = { ...creator, rootTs: '', messageTs: '', text: 'secret' };
+    expect(await client.channelTopic(run, signal())).toEqual(answer);
+    expect(seen).toMatchObject([{ path: '/native-messages/channel-topic' }]);
+    expect(seen[0]!.body).toEqual({ identity: creator });
+    body = JSON.stringify({ status: 'set' });
+    await expect(client.channelTopic(run, signal())).rejects.toThrow();
+  });
+
   it('waits five seconds at most for the topic', async () => {
     const timeout = vi
       .spyOn(AbortSignal, 'timeout')
@@ -190,7 +208,8 @@ describe('adapter client', () => {
     try {
       const { client } = await adapter(() => ({ body: '{"status":"none"}' }));
       await expect(client.topic(identity, signal())).rejects.toThrow('elapsed');
-      expect(timeout.mock.calls).toEqual([[5_000]]);
+      await expect(client.channelTopic(identity, signal())).rejects.toThrow('elapsed');
+      expect(timeout.mock.calls).toEqual([[5_000], [5_000]]);
     } finally {
       timeout.mockRestore();
     }

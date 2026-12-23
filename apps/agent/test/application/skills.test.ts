@@ -335,6 +335,7 @@ describe('load_skill tool & webhook parity', () => {
       manage: vi.fn(async () => ({})),
       manageSchedules: vi.fn(async () => ({})),
       authority: vi.fn(async () => {}),
+      topic: vi.fn(async () => ({ status: 'none' as const })),
       post: vi.fn(async (msg: { text: string }) => {
         posted.push(msg.text);
         return { ts: '1792940000.100001' };

@@ -309,16 +309,16 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Ask for the person the channel topic names
 
 - **Ask.** Ping this week's first responder, who is named in the channel topic. The bot says it can't see the topic.
-- **Variants.** A new top-level request, a thread reply, a follow-up or scheduled run; a topic, no topic, and a topic that could not be read.
-- **Entry point.** Mention the assistant in a channel whose topic mentions a person.
+- **Variants.** A new top-level request, a thread reply, a follow-up, a run of a channel webhook or a channel schedule; a topic, no topic, and a topic that could not be read.
+- **Entry point.** Mention the assistant in a channel whose topic mentions a person, or let a webhook or schedule of that channel run.
 - **Source of truth.** [Channel topic](slack-tool.md#channel-topic).
-- **Prerequisites.** An authorized channel request. No tool assignment.
-- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/channel-topics.test.ts test/native-message-reads.test.ts` covers the three cases, cleaning and bounds, the one-minute cache, rate limits, a server that does not answer, and the route's authority. T1 `npm test --workspace @support-agent/agent -- test/integrations/slack-message-reads.test.ts test/application/coding-off-snapshot.test.ts` covers the request line, a topic with instructions, and a mention run without a topic. T3 `application` checks the topic in the model's request for a top-level request, a reply and a follow-up, a changed topic, and a failed lookup that still answers; T3 `sandbox` checks that a GitLab mention run reads none.
+- **Prerequisites.** An authorized channel request, or a webhook or schedule whose creator is in the channel. No tool assignment.
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/channel-topics.test.ts test/native-message-reads.test.ts test/native-webhooks.test.ts` covers the three cases, cleaning and bounds, the one-minute cache, rate limits, waiting lookups that are dropped, a server that does not answer, and the authority of the thread's and the channel run's route. T1 `npm test --workspace @support-agent/agent -- test/integrations/slack-message-reads.test.ts test/application/coding-off-snapshot.test.ts test/application/channel-runs.test.ts` covers the request line, a topic with instructions, a mention run without a topic, and webhook and schedule runs with a topic, with none, with a failed lookup and with a creator who left. T3 `application` checks the topic in the model's request for a top-level request, a reply and a follow-up, a changed topic, and a failed lookup that still answers; T3 `sandbox` checks that a GitLab mention run reads none.
 
   **Live acceptance.** No live scenario covers the topic yet.
 
 - **Observable success.** The answer mentions the person from the topic. When the topic could not be read, the answer says so.
-- **Boundaries.** Only the request's own channel, and only its topic. A change can take a minute to arrive.
+- **Boundaries.** Only the run's own channel, and only its topic. A change can take a minute to arrive. GitLab mention runs, CI repairs and Studio get no topic. No T3 phase covers webhook or schedule runs.
 
 ### Have the bot read a link or search the web
 

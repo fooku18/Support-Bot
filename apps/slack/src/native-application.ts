@@ -121,7 +121,7 @@ import {
   sourceAuthor,
   type MessageAuthor,
 } from '../../agent/src/contracts/message-author.js';
-import { SLACK_READ_TS } from '../../agent/src/contracts/slack-messages.js';
+import { SLACK_READ_TS, type SlackChannelTopic } from '../../agent/src/contracts/slack-messages.js';
 import {
   ANSWERED_ELSEWHERE,
   INPUT_RECORD_UNCONFIRMED,
@@ -661,7 +661,17 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     if (channel.is_archived) throw new AuthorityDenied();
     if (!(await isChannelMember(installation, channelId, userId))) throw new AuthorityDenied();
     if (!sameInstallation(current(), installation)) throw new Error('installation replaced');
-    return { installation, channelId, userId };
+    return { installation, channelId, userId, current };
+  }
+  /** The channel's topic, once its reader's authority is confirmed. */
+  async function channelTopic(
+    installation: Installation,
+    channelId: string,
+    current: () => Installation,
+  ): Promise<SlackChannelTopic> {
+    const topic = await installation.slack.channelTopic?.(channelId);
+    if (!sameInstallation(current(), installation)) throw new Error('installation replaced');
+    return topic ?? { status: 'unavailable' };
   }
   type CrossPostIdentity = TaskIdentity & {
     userId: string;
@@ -1336,12 +1346,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         const identity = body.identity;
         if (typeof identity?.messageTs !== 'string') throw new Error('topic read origin refused');
         await stepAuthority(identity);
-        const installation = resolve(identity);
-        result = (await installation.slack.channelTopic?.(identity.channelId)) ?? {
-          status: 'unavailable',
-        };
-        if (!sameInstallation(resolve(identity), installation))
-          throw new Error('installation replaced');
+        result = await channelTopic(resolve(identity), identity.channelId, () => resolve(identity));
+      } else if (req.url === '/native-messages/channel-topic') {
+        // A webhook or schedule run's: it has no request message, so its
+        // creator's membership is the authority, as for its other checks.
+        const { installation, channelId, current } = await channelAuthority(body.identity ?? {});
+        result = await channelTopic(installation, channelId, current);
       } else if (req.url === '/native-status') {
         const identity = parseTaskKey(body.taskKey);
         if (

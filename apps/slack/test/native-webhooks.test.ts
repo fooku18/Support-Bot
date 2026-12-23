@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SlackChannelTopic } from '../../agent/src/contracts/slack-messages.js';
 import { testInstallation } from './helpers/installations.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
@@ -29,7 +30,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function setup() {
+async function setup(channelTopic?: (channelId: string) => Promise<SlackChannelTopic>) {
   const members = new Set(['U0123456789']);
   const posts: Array<Record<string, unknown>> = [];
   const channel: Record<string, boolean | undefined> = {
@@ -39,7 +40,7 @@ async function setup() {
     is_archived: false,
     is_member: true,
   };
-  fixtures.installation = testInstallation(
+  const installation = testInstallation(
     {
       teamId: 'T0123456789',
       installationId: 'U0BOT',
@@ -61,6 +62,8 @@ async function setup() {
       },
     },
   );
+  if (channelTopic) installation.slack.channelTopic = channelTopic;
+  fixtures.installation = installation;
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({ ok: true })),
@@ -147,6 +150,48 @@ it('refuses webhook and schedule runs and their posts once the bot was removed f
   expect(posts).toHaveLength(0);
   channel.is_member = true;
   expect((await post('/native-authority/channel', identity)).status).toBe(200);
+});
+
+it("gives a channel run its own channel's topic, only while its creator is a member", async () => {
+  const route = '/native-messages/channel-topic';
+  const answers: SlackChannelTopic[] = [
+    { status: 'set', text: 'First responder: <@U0123456789>' },
+    { status: 'none' },
+    { status: 'unavailable' },
+  ];
+  let answer = answers[0]!;
+  const channelTopic = vi.fn(async () => answer);
+  const { members, channel, identity, post } = await setup(channelTopic);
+  for (answer of answers) {
+    // A channel beside the identity is ignored, as for a request's topic.
+    const read = await post(route, { identity, channelId: 'C0OTHER' });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(answer);
+  }
+  expect(channelTopic.mock.calls).toEqual([['C0123456789'], ['C0123456789'], ['C0123456789']]);
+
+  channelTopic.mockClear();
+  expect((await post(route, { identity }, 'wrong')).status).toBe(401);
+  expect((await post(route, {})).status).toBe(503);
+  expect((await post(route, { identity: { ...identity, userId: 'B0BOT' } })).status).toBe(503);
+  // The thread's route keeps refusing an identity without a request message.
+  const threadless = { ...identity, rootTs: '', messageTs: '', authorBotId: null };
+  for (const refused of [identity, threadless])
+    expect((await post('/native-messages/topic', { identity: refused })).status).toBe(503);
+  members.delete('U0123456789');
+  expect((await post(route, { identity })).status).toBe(503);
+  members.add('U0123456789');
+  channel.is_member = false;
+  expect((await post(route, { identity })).status).toBe(503);
+  channel.is_member = true;
+  expect(channelTopic).not.toHaveBeenCalled();
+
+  channelTopic.mockImplementationOnce(async () => {
+    const { identity: bot } = fixtures.installation as ReturnType<typeof testInstallation>;
+    fixtures.installation = testInstallation(bot);
+    return answer;
+  });
+  expect((await post(route, { identity })).status).toBe(503);
 });
 
 it('posts a webhook answer as a new root message with its footer and no channel-wide mentions', async () => {
