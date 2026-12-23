@@ -153,6 +153,7 @@ func (j job) run() (string, error) {
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
 		"-e", "GOFLAGS=" + goFlags(),
 		"-e", "GOEXPERIMENT=" + allocatorTheRaceDetectorSees,
+		"-e", "LUMI_CHAOS",
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
 	if j.Docker {
