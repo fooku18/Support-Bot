@@ -178,5 +178,11 @@
     "file": "internal/coding/secrets.go",
     "old": "if reason == \"\" {",
     "new": "if reason == file {"
+  },
+  "PUB-31": {
+    "break": "GitLab carries out a command somebody else wrote with the rights of the bot",
+    "file": "internal/coding/publish/publish.go",
+    "old": "line := command(theirs); line != \"\"",
+    "new": "line := command(theirs); line == \"/\""
   }
 }

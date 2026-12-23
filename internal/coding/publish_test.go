@@ -351,6 +351,28 @@ func TestTheTextOfAPersonStays(t *testing.T) {
 	}
 }
 
+func TestNobodyBorrowsTheRightsOfTheBot(t *testing.T) {
+	spec.Covers(t, "PUB-31")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.publish(object{"description": "First."})
+	text := s.described()
+	s.write("a.txt", "changed again\n")
+	for _, theirs := range []string{"```\n" + text + "\n/merge\n```", text + "\r\n  /approve now\r\n", "/clo\rse\n\n" + text, text + "\n/merge\f"} {
+		s.hub.Edit(s.app, 1, object{"description": theirs})
+		s.stopped(nil, "GitLab would carry out")
+		if s.described() != theirs || len(s.hub.Commands()) > 0 {
+			t.Errorf("GitLab carried out %q from %q", s.hub.Commands(), theirs)
+		}
+	}
+	s.hub.Edit(s.app, 1, object{"description": "Run /merge or\n/usr/bin/env\n\n" + text})
+	s.publish(object{"description": "Second.\n/merge\f"})
+	s.contains(s.described(), "/usr/bin/env\n\n<!--", "Second.\n\\/merge")
+	if got := s.hub.Commands(); len(got) > 0 {
+		t.Errorf("GitLab carried out %q", got)
+	}
+}
+
 func TestTheModelHidesNothingBelowItsText(t *testing.T) {
 	spec.Covers(t, "PUB-7")
 	s := newShop(t)
