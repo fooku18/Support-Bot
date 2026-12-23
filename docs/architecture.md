@@ -181,7 +181,8 @@ one place, `Guard.Readable`, before and after a read. `integrations/slacktool` c
 for every link; its list of threads takes no channel, and its search asks Slack for
 public channels only, with the rights of the requester. The token for that comes with
 a mention: `bot` takes it out of the event before the event is stored and gives it to
-`slacktool.Actions`, which lives in memory. `leftOut` in `app` says which of these
+`slacktool.Actions`, which lives in memory. A cross-post finds its destination with the
+same token (`slacktool.Slack.Channels`), wherever the run may search. `leftOut` in `app` says which of these
 tools a run does not get; `Request.InReach` tells a tool which others the model can
 find.
 
@@ -272,7 +273,8 @@ stateDiagram-v2
   of alerts leaves places for mentions.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
-  is closed with `Engine.close`, as one without access is today.
+  is closed with `Engine.close`, and one without access with `Engine.withhold`, which
+  tells who mentioned the bot.
 - **A monthly budget** that is used up makes `run.Accept`, `Thread.Again` and
   `Thread.Improve` return `*settings.UsedUp`, whose text is for people. So does
   `Thread.Answer` for a question with `Holds`, because the work of a plan begins with
@@ -301,7 +303,8 @@ adds to a notice what a run did before it ended without an answer. A post
 outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.Announce` and `effect`. A post in another channel goes through
 `Guard.PostAcross`, which checks both channels, the switch and the person again;
-`Guard.Across` makes the same checks for the card. A writing tool with text for the
+`Guard.Across` makes the same checks for the card and `Guard.Destinations` for the
+channels that are offered when the request names one in words. A writing tool with text for the
 model about an outcome nobody knows sets `Spec.Unsure`.
 
 ## Crashes, starts and copies

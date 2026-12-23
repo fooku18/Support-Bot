@@ -25,3 +25,4 @@ which workspaces and channels it serves; Slack decides who is a member.
 ## Dropped
 - The compiled policy document with roles and permissions. Every member of an enabled channel had the same rights, so the channel's own settings say everything.
 - Telling somebody whose request was deleted that its result cannot be shown. Who deletes a request does not wait for its answer.
+- Telling a colleague who answered a question of the bot that the result cannot be shown. Who asked for the work is told.

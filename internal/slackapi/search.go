@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,9 +26,11 @@ type Hit struct {
 
 const hitsPerPage = 20
 
+var publicOnly = []string{"public_channel"}
+
 func (c *Client) Search(ctx context.Context, action, query, cursor string) (hits []Hit, next string, err error) {
 	params := slacktransport.Params{
-		"query": inclusive(query), "action_token": action, "channel_types": []string{"public_channel"}, "content_types": []string{"messages"},
+		"query": inclusive(query), "action_token": action, "channel_types": publicOnly, "content_types": []string{"messages"},
 		"include_bots": true, "include_message_blocks": true, "limit": hitsPerPage,
 	}
 	if cursor != "" {
@@ -57,6 +60,39 @@ func (c *Client) Search(ctx context.Context, action, query, cursor string) (hits
 		}
 	}
 	return hits, out.Next.Cursor, nil
+}
+
+const mostChannels = 10
+
+var channelPath = regexp.MustCompile(`^/archives/(C[A-Z0-9]{2,31})/?$`)
+
+func (c *Client) SearchChannels(ctx context.Context, action, words, host string) (ids []string, err error) {
+	var out struct {
+		Results struct{ Channels *[]json.RawMessage }
+	}
+	if err := c.transport.CallJSON(ctx, c.token, "assistant.search.context", slacktransport.Params{
+		"query": words, "action_token": action, "channel_types": publicOnly, "content_types": []string{"channels"}, "limit": mostChannels,
+	}, &out); err != nil {
+		return nil, err
+	}
+	if out.Results.Channels == nil {
+		return nil, &slacktransport.Error{Method: "assistant.search.context", Code: "body", Unknown: true}
+	}
+	found := *out.Results.Channels
+	for _, raw := range found[:min(len(found), mostChannels)] {
+		var one struct{ Permalink string }
+		if json.Unmarshal(raw, &one) != nil {
+			continue
+		}
+		u, ok := onSlack(one.Permalink)
+		if !ok || u.Host != host {
+			continue
+		}
+		if m := channelPath.FindStringSubmatch(u.Path); m != nil && !slices.Contains(ids, m[1]) {
+			ids = append(ids, m[1])
+		}
+	}
+	return ids, nil
 }
 
 func (h Hit) Content() string {

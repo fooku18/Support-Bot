@@ -45,6 +45,14 @@ func (s *Slack) search(p url.Values) reply {
 	var kinds, content []string
 	json.Unmarshal([]byte(p.Get("channel_types")), &kinds)
 	json.Unmarshal([]byte(p.Get("content_types")), &content)
+	limit, _ := strconv.Atoi(p.Get("limit"))
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	if slices.Equal(content, []string{"channels"}) {
+		rows := s.foundChannels(user, p.Get("query"))
+		return reply{"ok": true, "results": reply{"messages": []reply{}, "files": []reply{}, "channels": rows[:min(limit, len(rows))], "users": []reply{}}, "response_metadata": reply{"next_cursor": ""}}
+	}
 	rows := []reply{}
 	for _, id := range slices.Sorted(maps.Keys(s.channels)) {
 		c := s.channels[id]
@@ -58,10 +66,6 @@ func (s *Slack) search(p url.Values) reply {
 			}
 		}
 	}
-	limit, _ := strconv.Atoi(p.Get("limit"))
-	if limit <= 0 || limit > 20 {
-		limit = 20
-	}
 	start, _ := strconv.Atoi(p.Get("cursor"))
 	start = min(start, len(rows))
 	end, next := min(start+limit, len(rows)), ""
@@ -69,6 +73,26 @@ func (s *Slack) search(p url.Values) reply {
 		next = strconv.Itoa(end)
 	}
 	return reply{"ok": true, "results": reply{"messages": rows[start:end]}, "response_metadata": reply{"next_cursor": next}}
+}
+
+func (s *Slack) foundChannels(user *User, query string) []reply {
+	rows := []reply{}
+	for _, id := range slices.Sorted(maps.Keys(s.channels)) {
+		c := s.channels[id]
+		text := strings.ToLower(c.Name + " " + c.Topic)
+		if c.Private || user.Guest && !slices.Contains(c.Members, user.ID) || slices.ContainsFunc(strings.Fields(strings.ToLower(query)), func(word string) bool { return !strings.Contains(text, word) }) {
+			continue
+		}
+		link := "https://e2e.slack.com/archives/" + c.ID
+		if c.FoundAt != "" {
+			link = c.FoundAt
+		}
+		rows = append(rows, reply{
+			"team_id": TeamID, "creator_user_id": "U0E2EADMIN", "creator_name": "admin", "name": c.Name, "topic": c.Topic, "purpose": "", "permalink": link,
+			"channel_type": "public_channel", "date_created": 1735689600, "date_updated": 1735689700, "is_archived": c.Archived,
+		})
+	}
+	return rows
 }
 
 func (s *Slack) hit(c *Channel, m *Message, blocks bool) reply {

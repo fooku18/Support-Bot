@@ -626,18 +626,17 @@ func TestTheNoteAboutAWithheldResultComesOnce(t *testing.T) {
 		disable(b)
 		return text("the secret result")
 	})
-	sent, never := make(chan struct{}), make(chan struct{})
+	never := make(chan struct{})
 	defer close(never)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method != "chat.postEphemeral" {
 			return nil
 		}
-		close(sent)
 		return &fakeslack.Fault{AfterEffect: true, Hold: never}
 	})
 	e, stop := b.engine()
 	s := b.ask(e, "go")
-	<-sent
+	rig.Eventually(t, "the note", func() bool { return len(b.Slack.Calls("chat.postEphemeral")) > 0 })
 	stop()
 	e, _ = b.engine()
 	_, err := e.Recover(context.Background())
