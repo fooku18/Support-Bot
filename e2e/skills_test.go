@@ -29,7 +29,7 @@ func TestASkillThatChangesWhileARunUsesIt(t *testing.T) {
 			return fakemodel.Tool("load_skill", map[string]string{"slug": "triage"})
 		case 2:
 			<-edited
-			return fakemodel.Tool("update_steps", map[string]any{"steps": []map[string]string{{"title": "look", "status": "in_progress"}}})
+			return fakemodel.Tool("update_steps", map[string]any{"steps": []map[string]string{{"title": "look", "status": "in_progress"}, {"title": "tell", "status": "pending"}}})
 		case 3:
 			<-killed
 		}
