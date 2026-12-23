@@ -395,6 +395,13 @@ CREATE TABLE mcp_usage (
     up: (db) =>
       db.exec("ALTER TABLE mcp_servers ADD COLUMN when_to_use_json TEXT NOT NULL DEFAULT '{}'"),
   },
+  {
+    // "Channel members can add this server" of a remote MCP server: off for every server.
+    name: '0032-mcp-members-can-assign',
+    up: (db) =>
+      db.exec(`ALTER TABLE mcp_servers ADD COLUMN members_can_assign INTEGER NOT NULL DEFAULT 0
+  CHECK (members_can_assign IN (0,1))`),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

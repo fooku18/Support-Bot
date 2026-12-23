@@ -33,8 +33,10 @@ With single sign-on configured, the sign-in page also offers **Sign in with
 single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
+In their own Slack channels they also add and remove the MCP servers an administrator
+opened with **Channel members can add this server**, unless they are Slack guests.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
-tool connections, MCP servers, the assignment of MCP servers to channels, the
+tool connections, MCP servers, the assignment of all other MCP servers to channels, the
 daily call limits of MCP tools, the workspace skill library, the workspace defaults, trusted bot senders,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
@@ -114,8 +116,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Only administrators
-     add or remove MCP servers; a member sees them read-only, and a member's
-     Save leaves them as they are. Below the form, administrators set
+     add or remove MCP servers, except those with [**Channel members can add
+     this server**](mcp.md#let-channel-members-add-a-server) on. A member sees
+     the others read-only, and a member's Save leaves them as they are. Below the form, administrators set
      [daily call limits](mcp.md#daily-call-limits) for the tools of the
      channel's MCP servers. Connections are
      created on the workspace's **Connections** page. A new channel has
@@ -131,7 +134,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    instructions you edited are kept. Check it and save again. A change on
    the other tab does not block a Save. Only the tools you changed are
    written, so a tool someone assigned meanwhile stays.
-5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection. A remote MCP server is assigned by an administrator.
+5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection. A remote MCP server is assigned by an administrator, or by a member of the channel if an administrator opened it for them.
 
 ### Default tools
 
@@ -154,8 +157,8 @@ after `channel.enable`.
 - The first enabled connection of a kind is part of the defaults from the
   moment it is enabled, and an MCP server from the moment **Give to new
   channels** is on: channels turned on after that get it. Existing channels
-  get a connection when someone, and an MCP server when an administrator,
-  ticks it on their **Tools** tab.
+  get a connection when someone, and an MCP server when an administrator
+  (or a channel member, for a server opened to them), ticks it on their **Tools** tab.
 - A channel shared beyond the workspace gets no default tools.
 - If the defaults cannot be assigned (for example the workspace has more MCP
   servers with the switch on than a channel can use), nothing of them is kept, the channel is turned on without tools and

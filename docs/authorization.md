@@ -19,7 +19,8 @@ permissions.
    [default tools](application-settings.md#default-tools): every kind with an
    enabled connection and the remote MCP servers with **Give to new channels**
    on. Remove the ones a channel should not use on its **Tools** tab; only
-   administrators remove or add MCP servers there. A channel shared beyond the
+   administrators remove or add MCP servers there, except those opened with
+   **Channel members can add this server**. A channel shared beyond the
    workspace gets no default tools; an administrator assigns its MCP servers by
    hand.
 
@@ -115,7 +116,7 @@ use retained evidence to distinguish a verified effect from an attempted one.
 
 Each saved channel assignment grants a per-server role `mcp-<server ID>`. The permission is `mcp.use`, the resource type is `mcp`, and the resource ID is the bare server ID. The agent and Studio check this grant for both description and invocation, including the equivalent Code Mode functions. Runs pin the server binding and catalog hash and recheck them at execution and on resume. Revocation or schema drift can refuse a read during an active run.
 
-Configure permissions in the workspace. Only administrators assign servers to channels, on the **Tools** tab of the channel page or with an API token. The settings service ignores the MCP servers in a Save from a member or guest and saves the rest. A channel turned on for the first time, by anyone, gets the servers of its workspace that have **Give to new channels** on ([default tools](application-settings.md#default-tools)); the switch is off for a new server until an administrator turns it on. A channel shared beyond the workspace gets no default tools, so an administrator assigns its servers by hand. Only administrators set the [daily call limits](mcp.md#daily-call-limits) of a tool, for the workspace and for a channel; members and guests see them. A limit grants nothing: the assignment and the permissions are checked first. See [Remote MCP servers](mcp.md).
+Configure permissions in the workspace. Administrators assign servers to channels, on the **Tools** tab of the channel page or with an API token. A member can add or remove only a server with **Channel members can add this server** on, which an administrator sets per server and which is off by default. The settings service reads that switch and the current assignment in the transaction of the Save; other servers in a member's or guest's Save are ignored and the rest is saved. If the Save changes an open server, it first asks Slack: the member must be signed in with single sign-on, be a full member of the Slack workspace (not a single-channel or multi-channel guest) and be in that Slack channel, and the channel must not be shared beyond the workspace. Otherwise, or if Slack cannot confirm it, nothing of the Save is kept and the page shows the reason. Guests of the settings service, who are not signed in, cannot change servers. A channel turned on for the first time, by anyone, gets the servers of its workspace that have **Give to new channels** on ([default tools](application-settings.md#default-tools)); the switch is off for a new server until an administrator turns it on. A channel shared beyond the workspace gets no default tools, so an administrator assigns its servers by hand. Only administrators set the [daily call limits](mcp.md#daily-call-limits) of a tool, for the workspace and for a channel; members and guests see them. A limit grants nothing: the assignment and the permissions are checked first. See [Remote MCP servers](mcp.md).
 
 ## Agent skills
 

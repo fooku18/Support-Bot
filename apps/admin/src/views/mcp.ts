@@ -231,7 +231,7 @@ export function mcpCreateFields() {
     <div class="mcp-client stack">
       ${clientFields()} ${secretField('Client secret', 'clientSecret')}
     </div>
-    ${newChannelsField(false)}`;
+    ${newChannelsField(false)} ${channelMembersField(false)}`;
 }
 function newChannelsField(on: boolean) {
   return html`<label
@@ -241,6 +241,17 @@ function newChannelsField(on: boolean) {
     <p class="muted small">
       A channel turned on for the first time gets this server without an administrator. Channels
       that already exist stay as they are.
+    </p>`;
+}
+function channelMembersField(on: boolean) {
+  return html`<label
+      ><input type="checkbox" name="membersCanAssign" ${on ? 'checked' : ''} /> Channel members can
+      add this server</label
+    >
+    <p class="muted small">
+      Members of a Slack channel who signed in with single sign-on add or remove this server on
+      their channel's Tools tab, but Slack guests cannot. In a channel shared beyond the workspace
+      only admins do.
     </p>`;
 }
 // The kind that is not chosen hides its fields, and a browser does not send a form with an
@@ -462,11 +473,16 @@ export function mcpDetailPage(
               context.visitor
                 ? html`<p>
                     ${s.giveToNewChannels ? 'New channels get this server.' : 'New channels do not get this server.'}
+                    ${s.membersCanAssign ? 'Channel members can add this server.' : 'Only admins can add this server to a channel.'}
                   </p>`
                 : html`<form method="post" class="stack" action="${url}/new-channels">
-                    ${revision} ${newChannelsField(s.giveToNewChannels)}
-                    <button>${icon('save')}Save</button>
-                  </form>`
+                      ${revision} ${newChannelsField(s.giveToNewChannels)}
+                      <button>${icon('save')}Save</button>
+                    </form>
+                    <form method="post" class="stack" action="${url}/channel-members">
+                      ${revision} ${channelMembersField(s.membersCanAssign)}
+                      <button>${icon('save')}Save</button>
+                    </form>`
             }
           </div>
         </section>
