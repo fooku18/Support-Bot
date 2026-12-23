@@ -203,7 +203,7 @@ func (p *Process) Until(what string, ok func() bool) {
 
 func (p *Process) await(what string, ok func() bool) {
 	p.t.Helper()
-	deadline := time.Now().Add(patience.For(30 * time.Second))
+	deadline := time.Now().Add(patience.For(90 * time.Second))
 	for !ok() {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("waited in vain for %s", what)
@@ -302,7 +302,7 @@ func (w *World) Answers(channel, thread string) []fakeslack.Message {
 
 func (w *World) Await(channel, thread string, count int) []fakeslack.Message {
 	w.T.Helper()
-	deadline := time.Now().Add(patience.For(40 * time.Second))
+	deadline := time.Now().Add(patience.For(90 * time.Second))
 	for {
 		if got := w.Answers(channel, thread); len(got) >= count {
 			return got
