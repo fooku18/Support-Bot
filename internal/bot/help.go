@@ -11,7 +11,7 @@ import (
 
 const (
 	whatICanDo = "*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share."
-	crossPosts = "Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview."
+	crossPosts = "Ask me to share a summary in another public channel: name the channel, and I post it after you press Post on the preview."
 )
 
 func (b *Bot) addHelp() {

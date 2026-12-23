@@ -136,7 +136,7 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	}
 	var out tool.Offered
 	if now.asked {
-		out.System = []string{prompt(now.Stage, now.lets(r), r.Apart())}
+		out.System = []string{prompt(r, now.Stage, now.lets(r))}
 	}
 	if now.lets(r) && !r.Narrow() {
 		out.Searches = 1

@@ -126,7 +126,7 @@ func TestACommentAsksForAChange(t *testing.T) {
 			t.Errorf("the request can use %s", name)
 		}
 	}
-	if !q.has("publish") || !strings.Contains(q.system(), "This run answers a GitLab comment") || strings.Contains(q.system(), "## Plan first") {
+	if !q.has("publish") || !strings.Contains(q.system(), "This run answers a GitLab comment") || strings.Contains(q.system(), "## Plan first") || strings.Contains(q.system(), "clone_repository") {
 		t.Errorf("the request has the tools%sand the instructions %s", q.names(), q.system())
 	}
 	if w.hub.PendingTodos() != 0 || w.runs("comment") != 1 {

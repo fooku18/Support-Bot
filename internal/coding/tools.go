@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
 )
@@ -14,6 +15,8 @@ import (
 var (
 	//go:embed prompts/repositories.md
 	repositories string
+	//go:embed prompts/checkouts.md
+	checkouts string
 	//go:embed prompts/plan.md
 	planFirst string
 	//go:embed prompts/sandbox.md
@@ -26,15 +29,19 @@ var (
 
 const longestOpen = 20 * time.Minute
 
-func prompt(stage Stage, mayChange, apart bool) string {
-	parts := []string{repositories}
-	if mayChange && !apart {
+func prompt(r run.Run, stage Stage, mayChange bool) string {
+	var parts []string
+	if !r.Narrow() {
+		parts = append(parts, repositories)
+	}
+	parts = append(parts, checkouts)
+	if mayChange && !r.Apart() {
 		parts = append(parts, planFirst)
 	}
 	if mayChange && stage == Changing {
 		parts = append(parts, work, thenPublish)
 	}
-	if apart {
+	if r.Apart() {
 		parts = append(parts, forComment)
 	}
 	for i := range parts {
