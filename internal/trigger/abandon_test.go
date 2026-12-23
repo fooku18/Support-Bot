@@ -7,7 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/house"
-	"lumi/e2e/rig"
 	"lumi/internal/spec"
 	"lumi/internal/trigger"
 )
