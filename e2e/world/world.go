@@ -296,12 +296,7 @@ func (w *World) Say(channel, user, thread, text string) string {
 }
 
 func (w *World) Asked(prompt string) bool {
-	for _, r := range w.Model.Requests() {
-		if strings.Contains(r.AllText(), prompt) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(w.Model.Requests(), func(r fakemodel.Request) bool { return strings.Contains(r.AllText(), prompt) })
 }
 
 func (w *World) Answers(channel, thread string) []fakeslack.Message {

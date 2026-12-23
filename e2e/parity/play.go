@@ -12,7 +12,6 @@ import (
 
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
-	"lumi/e2e/scenario"
 )
 
 const (
@@ -28,7 +27,11 @@ const (
 )
 
 type Admin interface {
-	scenario.Admin
+	Enable(channel string, on bool) error
+	Model(channel, key string) error
+	Prompt(channel, text string) error
+	Budget(channel, usd string) error
+	AlternateModel() string
 	Replies(channel string, inThreads, toNewMessages bool) error
 }
 

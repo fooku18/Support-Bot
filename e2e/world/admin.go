@@ -42,10 +42,4 @@ func (a Admin) Replies(channel string, inThreads, toNewMessages bool) error {
 	return a.choose(channel, func(c *settings.Choices) { c.AutoReplies, c.NewThreads = inThreads, toNewMessages })
 }
 
-func (a Admin) ModelID(key string) string { return models[key] }
-
-func (a Admin) DefaultModel() string { return "sonnet" }
-
 func (a Admin) AlternateModel() string { return "opus" }
-
-var models = map[string]string{"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}

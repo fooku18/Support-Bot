@@ -212,10 +212,6 @@ func (s *Stack) settled(err error) error {
 	return err
 }
 
-func (s *Stack) ModelID(key string) string {
-	return map[string]string{"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}[key]
-}
-func (s *Stack) DefaultModel() string   { return "sonnet" }
 func (s *Stack) AlternateModel() string { return "opus" }
 
 func (s *Stack) run(name string, options []string, image string, command ...string) {
