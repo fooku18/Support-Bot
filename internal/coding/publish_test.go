@@ -52,7 +52,7 @@ func newShop(t *testing.T) *shop {
 
 func openShop(t *testing.T) *shop {
 	t.Helper()
-	s :=&shop{bench: newBench(t), log: &said{}}
+	s := &shop{bench: newBench(t), log: &said{}}
 	s.Log = slog.New(slog.NewTextHandler(s.log, nil))
 	s.join()
 	s.project("group/app", map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
