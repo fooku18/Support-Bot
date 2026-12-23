@@ -85,8 +85,10 @@ func newBench(t *testing.T, read reading) *bench {
 			return tools, nil
 		}
 	}
+	patient := Integration(b.Log)
+	patient.Combine = func(reads tool.Reads) tool.Tool { return script(b.Log, unhurried, reads) }
 	b.box = &tool.Toolbox{Settings: b.Settings, Log: b.Log, Own: []tool.Tool{reads("update_steps", tool.Spec{Always: true})}, Kinds: []tool.Integration{
-		Integration(b.Log),
+		patient,
 		{Kind: settings.Kind{Name: "forge", Title: "Forge"}, Tools: of(reads("forge_read", tool.Spec{Description: "Read projects."}), reads("forge-list", tool.Spec{Description: "List pipelines /* all */."}), reads("forge_comment", tool.Spec{Description: "Write a comment.", Writes: true}), asking)},
 		{Kind: settings.Kind{Name: "web", Title: "Web"}, Tools: of(reads("web_fetch", tool.Spec{Description: "Read a page.", Public: true}))},
 	}}

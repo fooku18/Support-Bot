@@ -258,6 +258,7 @@ func TestTimeLimit(t *testing.T) {
 		left = time.Until(deadline)
 		return tool.Result{Text: "1"}, nil
 	})
+	b.box.Kinds[0] = Integration(b.Log)
 	b.is(`await external_forge_read({})`, `{"success":true}`)
 	if longest != 15*time.Second || left > longest || left <= 0 {
 		t.Errorf("a read right at the start may take %s", left)

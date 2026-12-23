@@ -121,6 +121,7 @@ func TestSessionsEnd(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "UIX-6", "UIX-39")
 	b := newBench(t)
+	began := time.Now()
 	admin := b.add("admin", true)
 	one, two := b.add("member", false), b.signIn("member", good)
 
@@ -145,10 +146,10 @@ func TestSessionsEnd(t *testing.T) {
 		t.Fatalf("%d sessions after disabling the account", n)
 	}
 
-	var lasts time.Duration
-	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from sessions").Scan(&lasts))
-	if lasts > 12*time.Hour || lasts < 12*time.Hour-time.Minute {
-		t.Errorf("a session lasts %v", lasts)
+	var left time.Duration
+	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from sessions").Scan(&left))
+	if left > 12*time.Hour || left+time.Since(began) < 12*time.Hour {
+		t.Errorf("%v are left of a session that began within the last %v", left, time.Since(began))
 	}
 	token, err := b.SignIn(t.Context(), "admin", good)
 	b.must(err)
@@ -398,12 +399,13 @@ func TestAnInstallationLinkWorksOnce(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "UIX-13", "UIX-39")
 	b := newBench(t)
+	began := time.Now()
 	link, err := b.NewInstallLink(t.Context())
 	b.must(err)
-	var lasts time.Duration
-	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from install_links").Scan(&lasts))
-	if lasts > 10*time.Minute || lasts < 9*time.Minute {
-		t.Errorf("a link lasts %v", lasts)
+	var left time.Duration
+	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from install_links").Scan(&left))
+	if left > 10*time.Minute || left+time.Since(began) < 10*time.Minute {
+		t.Errorf("%v are left of a link that is at most %v old", left, time.Since(began))
 	}
 	for i, want := range []bool{true, false} {
 		if ok, err := b.UseInstallLink(t.Context(), link); err != nil || ok != want {
