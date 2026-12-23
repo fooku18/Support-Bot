@@ -17,6 +17,7 @@ import (
 	"lumi/e2e/patience"
 	"lumi/internal/crash"
 	"lumi/internal/db/dbtest"
+	"lumi/internal/redact"
 	"lumi/internal/spec"
 )
 
@@ -113,7 +114,7 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 	}
 	c, err := ReadConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
 	text := fmt.Sprint(errors.Join(err, c.check()))
-	for _, want := range []string{"DATABASE_URL is not valid; expected", "ENCRYPTION_KEY: the encryption key must be 32 bytes", `MODEL_CATALOG entry "opus": there is no route "nowhere"`,
+	for _, want := range []string{"DATABASE_URL is not valid: ", "ENCRYPTION_KEY: the encryption key must be 32 bytes", `MODEL_CATALOG entry "opus": there is no route "nowhere"`,
 		"SLACK_APP_TOKEN must be the app-level token", "PAGE_READER_MODEL and PAGE_READER_API_KEY belong together", "LISTEN must be an address", "SANDBOX_IMAGE is not set", "REFUSED_DESTINATIONS: "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the message lacks %q:\n%s", want, text)
@@ -125,6 +126,46 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 	c, err = ReadConfig(func(name string) string { return map[string]string{"ENCRYPTION_KEY_FILE": "/missing"}[name] }, func(string) ([]byte, error) { return nil, io.EOF })
 	if text = fmt.Sprint(errors.Join(err, c.check())); !strings.Contains(text, "ENCRYPTION_KEY_FILE: the file cannot be read") || strings.Count(text, "is not set (or ") != 3 {
 		t.Errorf("without any setting:\n%s", text)
+	}
+}
+
+func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
+	spec.Covers(t, "OPS-1", "OPS-2")
+	const encode = "write @ as %40"
+	for _, one := range []struct{ name, value, want string }{
+		{"DATABASE_URL", " postgres://lumi:synthetic@db.example.com:5432/lumi\n", ""},
+		{"DATABASE_URL", "postgres://lumi:syn@thetic/x@db.example.com/lumi", encode},
+		{"DATABASE_URL", "postgres://lumi:synthetic@db.example.com:5432", "it names no database"},
+		{"DATABASE_URL", "postgres://lumi:synthetic%@db.example.com/lumi", encode},
+		{"DATABASE_URL", "postgres://lumi:synthetic@db.example.com:99999/lumi", "check its port"},
+		{"DATABASE_URL", "postgres://lumi:synthetic@db.example.com/lumi?sslmode=verify", "sslmode"},
+		{"DATABASE_URL", "postgres://lumi:synthetic@db.example.com/lumi?sslmode=verify-full&sslrootcert=/missing/ca.crt", "the file /missing/ca.crt that it names cannot be read"},
+		{"DATABASE_URL", "mysql://lumi:synthetic@db.example.com/lumi", "it has to begin with postgres://. It has the form postgres://<user>:<password>@<host>:5432/<name>"},
+		{"ENCRYPTION_KEY", strings.Repeat("0a", 32) + "\n", ""},
+		{"SLACK_APP_TOKEN", "xapp-synthetic\n", ""},
+		{"LISTEN", ":http80", "LISTEN must be an address"},
+		{"LISTEN", ":99999", "LISTEN must be an address"},
+		{"PAGE_READER_BASE_URL", "gateway.example.com", "PAGE_READER_BASE_URL must be an https address"},
+		{"DOCKER_HOST", "synthetic", "DOCKER_HOST: "},
+		{"HTTPS_PROXY", "http://synthetic:synthetic@", "HTTPS_PROXY must be an address"},
+		{"HTTPS_PROXY", "proxy.example.com:3128", ""},
+		{"SSL_CERT_FILE", "/missing/ca.pem", "SSL_CERT_FILE must be the path"},
+	} {
+		env := map[string]string{
+			"DATABASE_URL": "postgres://lumi:x@db.example.com/lumi", "ENCRYPTION_KEY": strings.Repeat("0a", 32), "MODEL_CATALOG": `[{"key":"opus","route":"anthropic","model":"m"}]`, "MODEL_DEFAULT_KEY": "opus",
+			"NATIVE_ANTHROPIC_API_KEY": "x", "SANDBOX_IMAGE": "x", "SANDBOX_NETWORK": "n", one.name: one.value,
+		}
+		c, err := ReadConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
+		text := ""
+		if err = errors.Join(err, c.check()); err != nil {
+			text = redact.Text(err.Error())
+		}
+		if (text == "") != (one.want == "") || !strings.Contains(text, one.want) || one.name != "DOCKER_HOST" && strings.Contains(text, "thetic") {
+			t.Errorf("%s=%q: %q, want %q", one.name, one.value, text, one.want)
+		}
+		if c.SlackAppToken != strings.TrimSpace(env["SLACK_APP_TOKEN"]) {
+			t.Errorf("the token is %q", c.SlackAppToken)
+		}
 	}
 }
 

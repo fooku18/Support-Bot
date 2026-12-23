@@ -43,7 +43,7 @@ func TestSettingsAreCheckedWithoutDatabaseAndNetwork(t *testing.T) {
 
 func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-3", "OPS-4")
+	spec.Covers(t, "OPS-3", "OPS-4", "OPS-25")
 	w := world.New(t)
 	refused := func(why string) {
 		t.Helper()
@@ -52,11 +52,15 @@ func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
 		}
 	}
 	good := maps.Clone(w.Env)
+	before := w.Start()
 	w.Env["DATABASE_URL"] = "postgres://lumi:synthetic-password@127.0.0.1:1/lumi?connect_timeout=2"
 	refused("check DATABASE_URL and that PostgreSQL runs")
 	w.Env = maps.Clone(good)
 	w.Env["ENCRYPTION_KEY"] = strings.Repeat("ab", 32)
 	refused("ENCRYPTION_KEY opens none of the stored credentials")
+	w.Env = maps.Clone(good)
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_POD_TEMPLATE"] = "x", "{apiVersion: v1, kind: Pod, spec: {runtimeClassName: gvisor, containers: [{name: sandbox}], volumes: [{name: workspace}]}}"
+	refused("SANDBOX_POD_TEMPLATE needs the server to run in a pod")
 	w.Env = good
 	name := ""
 	if err := w.DB.QueryRow(t.Context(), "delete from schema_migrations where name = (select max(name) from schema_migrations) returning name").Scan(&name); err != nil {
@@ -66,6 +70,10 @@ func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
 	if _, err := w.DB.Exec(t.Context(), "insert into schema_migrations (name) values ($1), ('9999_later')", name); err != nil {
 		t.Fatal(err)
 	}
+	if status, err := before.Get("/healthz"); err != nil || status != 200 {
+		t.Errorf("the server that works beside those that cannot: %d %v", status, err)
+	}
+	before.Stop()
 	if p := w.Start(); !strings.Contains(p.Log(), "9999_later") {
 		t.Error("the log does not name the migration of a newer version")
 	}
@@ -313,6 +321,10 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 	}
 	if n := strings.Count(p.Log(), "request finished"); n != 1 {
 		t.Errorf("the server saw %d requests", n)
+	}
+	link := fakeslack.Permalink(channel, w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Text: "disk full on db-3"}), "")
+	if got := w.Run("", "ask", "-channel", channel, `STUB_TOOL slack_read_message {"permalink":"`+link+`"}`); !strings.Contains(got.Out, "disk full on db-3") {
+		t.Errorf("a link to a message is not read: %s\n%.3000s", got.Err, got.Out)
 	}
 }
 

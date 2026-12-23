@@ -5,11 +5,13 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 [docs/operations.md](../docs/operations.md).
 
 ## Start
-- **OPS-1** A server whose settings are missing or wrong does not start. One message names every wrong setting and what it has to be, and never shows the value of a secret.
+- **OPS-1** A server whose settings are missing or wrong does not start. One message names every wrong setting and what it has to be, and never shows the value of a secret. Spaces and line ends around a value do not count.
 - **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the old version is stopped.
 - **OPS-3** The server does not start on a database that does not answer or lacks a migration, and says what to do. On a database that a newer version has migrated it starts and names in the log what it does not know, so the version before can be rolled back to.
 - **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, it starts, and the settings say which connections need their credential again (SET-26).
 - **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it.
+- **OPS-25** A new server beside the one that works says that it is ready only after it has found nothing that keeps it from working: settings, database, migrations, the key, the way to its sandboxes. So a rolling deploy of one that cannot work leaves the one before at work.
+- **OPS-26** When a server is gone without a word, because its machine or its network failed, the database gives up its connections within about a minute. Then a second server takes over.
 
 ## State
 - **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer. `GET /healthz` has the same status and no details (UIX-37).
@@ -17,7 +19,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
 ## While it runs
-- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. Every other request goes on, and the log has the place in the code.
+- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. Of a webhook's nothing is posted (HOK-13). Every other request goes on, and the log has the place in the code.
 - **OPS-10** A bug that crashes the handling of a message, a click or a form is treated like any other failure of it: the bot tries again, then gives up and tells the person.
 - **OPS-11** Work in the background that crashes, such as the check of connections, starts again a minute later.
 - **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
@@ -35,7 +37,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 
 ## `lumi ask`
 - **OPS-18** `lumi ask` runs one question as the bot would run it and prints the answer with its trace as Markdown: the instructions, the tools, every step, each tool call with its input, result and time, and tokens, price and seconds. `-json` prints the same as JSON.
-- **OPS-19** With `-channel` it runs with the settings, notes and connections of that channel, without it with the standard instructions, the default model and no connection. `-model` and `-effort` take the place of what is set.
+- **OPS-19** With `-channel` it runs with the settings, notes and connections of that channel, without it with the standard instructions, the default model and no connection. A link to a message is read when the bot is in that channel. `-model` and `-effort` take the place of what is set.
 - **OPS-20** It posts nothing to Slack and offers the model no tool that changes something, and none that needs the thread of a request: the search of Slack and the list of the channel's threads. A question of the model ends it and is printed.
 - **OPS-21** It works beside a running server, which never sees its request. Afterwards nothing of it is left in the database but its rows in the ledger, where its purpose is `ask`.
 - **OPS-22** When there is no answer, it prints the reason and ends with status 1.

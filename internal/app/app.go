@@ -83,6 +83,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	} else {
 		log.Warn("ADMIN_PUBLIC_URL is not set; the settings pages, the API and webhooks are off")
 	}
+	if err := errors.Join(store.HoldCredentials(ctx), c.Sandboxes.possible()); err != nil {
+		return err
+	}
 	hangUp, err := listen(c.Listen, state.routes(pages, timer.Hooks()), log)
 	if err != nil {
 		return err

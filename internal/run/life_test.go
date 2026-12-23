@@ -15,7 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/access"
 	"lumi/internal/crash"
 	"lumi/internal/llm"
 	"lumi/internal/run"
@@ -103,6 +105,30 @@ func TestACrashEndsOneRequest(t *testing.T) {
 	}
 	if n := len(log.lines("run crashed")); n != 5 {
 		t.Fatalf("%d crashes in the log, want 5", n)
+	}
+}
+
+func TestACrashPostsNothingForAWebhook(t *testing.T) {
+	spec.Covers(t, "OPS-9", "HOK-13")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { panic("a bug in the model") })
+	log := b.journal()
+	e, _ := b.engine()
+	var conversation string
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, run.Start{
+			Subject: access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}, EventKey: "delivery", Kind: run.Webhook, Text: "x", Trigger: settings.Trigger{ID: "one"},
+		})
+		return err
+	}))
+	e.Wake(conversation)
+	if got := b.ended(access.Subject{}); got != "failed" {
+		t.Errorf("outcome %s", got)
+	}
+	if n := len(b.Slack.Channel(rig.Channel)); n != 0 {
+		t.Errorf("%d posts", n)
+	}
+	if told := log.lines("run ended without an answer; nothing is posted"); len(told) != 1 || told[0]["trigger"] != "one" {
+		t.Errorf("logged %v", told)
 	}
 }
 

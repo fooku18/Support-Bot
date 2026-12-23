@@ -49,16 +49,17 @@ func (s *Sandboxes) read() error {
 		return errors.New("SANDBOX_IMAGE needs either SANDBOX_POD_TEMPLATE_FILE, to run sandboxes in Kubernetes, or SANDBOX_NETWORK, to run them with Docker")
 	}
 	var problems []error
+	var err error
 	if s.PodTemplate != "" {
-		var err error
 		if s.template, err = kubernetes.Parse([]byte(s.PodTemplate)); err != nil {
 			problems = append(problems, fmt.Errorf("SANDBOX_POD_TEMPLATE: %w", err))
 		}
+	} else if _, err = docker.New(s.DockerHost, "", s.Image, s.Network, s.Proxy); err != nil {
+		problems = append(problems, err)
 	}
 	if at, err := url.Parse(s.Proxy); s.Proxy != "" && (err != nil || at.Scheme != "http" || at.Host == "") {
 		problems = append(problems, errors.New("SANDBOX_PROXY must be an address such as http://egress:3128"))
 	}
-	var err error
 	if s.most, err = strconv.Atoi(s.Most); err != nil || s.most < 1 {
 		problems = append(problems, errors.New("SANDBOX_MAX must be a number of at least 1"))
 	}
@@ -70,6 +71,14 @@ func (s *Sandboxes) runtime(installation string) (box.Runtime, error) {
 		return kubernetes.New(os.Getenv, serviceAccount, installation, s.Image, s.Proxy, s.template)
 	}
 	return docker.New(s.DockerHost, installation, s.Image, s.Network, s.Proxy)
+}
+
+func (s *Sandboxes) possible() error {
+	if s.Image == "" {
+		return nil
+	}
+	_, err := s.runtime("")
+	return err
 }
 
 func codingIn(ctx context.Context, s Sandboxes, d *db.DB, keys *secretbox.Box, log *slog.Logger) (*coding.Service, error) {

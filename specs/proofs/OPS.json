@@ -142,5 +142,17 @@
     "file": "internal/app/life.go",
     "old": "from pg_control_system())",
     "new": "from pg_control_system() where pg_read_file('PG_VERSION') <> '')"
+  },
+  "OPS-25": {
+    "break": "a server with another key says that it is ready, and finds out when the one before has gone",
+    "file": "internal/app/app.go",
+    "old": "errors.Join(store.HoldCredentials(ctx), c.Sandboxes.possible())",
+    "new": "errors.Join(ctx.Err(), c.Sandboxes.possible())"
+  },
+  "OPS-26": {
+    "break": "the database waits for hours for a server that is gone",
+    "file": "internal/db/db.go",
+    "old": "set tcp_keepalives_idle = 30;",
+    "new": "set tcp_keepalives_idle = 7200;"
   }
 }

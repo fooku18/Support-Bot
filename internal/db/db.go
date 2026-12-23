@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -26,13 +30,30 @@ func CheckURL(url string) error {
 	return err
 }
 
-func parseURL(url string) (*pgxpool.Config, error) {
-	config, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		return nil, errors.New("DATABASE_URL is not valid; expected postgres://user:password@host:5432/name")
+const encoded = "its user or password has a character that means something else in an address: write @ as %40, : as %3A, / as %2F and % as %25"
+
+func parseURL(raw string) (*pgxpool.Config, error) {
+	config, err := pgxpool.ParseConfig(raw)
+	if err == nil && config.ConnConfig.Database != "" && !strings.ContainsAny(config.ConnConfig.Database, "@/") {
+		return config, nil
 	}
-	return config, nil
+	problem := "check its port and the settings behind the question mark, such as sslmode"
+	_, wrong := url.Parse(raw)
+	file, unread := errors.AsType[*fs.PathError](err)
+	switch {
+	case unread:
+		problem = "the file " + file.Path + " that it names cannot be read"
+	case !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://"):
+		problem = "it has to begin with postgres://"
+	case err == nil && config.ConnConfig.Database == "":
+		problem = "it names no database"
+	case err == nil, wrong != nil:
+		problem = encoded
+	}
+	return nil, errors.New("DATABASE_URL is not valid: " + problem + ". It has the form postgres://<user>:<password>@<host>:5432/<name>")
 }
+
+const noticeLostClients = "set tcp_keepalives_idle = 30; set tcp_keepalives_interval = 10; set tcp_keepalives_count = 3"
 
 func Open(ctx context.Context, url string) (*DB, error) {
 	config, err := parseURL(url)
@@ -42,6 +63,9 @@ func Open(ctx context.Context, url string) (*DB, error) {
 	config.MaxConns = 32
 	config.ConnConfig.RuntimeParams["application_name"] = "lumi"
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	config.ConnConfig.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
+		return conn.Exec(ctx, noticeLostClients).Close()
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err

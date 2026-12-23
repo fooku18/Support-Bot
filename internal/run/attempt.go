@@ -29,6 +29,9 @@ func (e *Engine) attempt(ctx context.Context, r Run) error {
 }
 
 func (e *Engine) crashed(ctx context.Context, r Run) error {
+	if r.kind().Quiet {
+		return e.quietly(ctx, r, outcomeFailed, noticeFailed)
+	}
 	if r.State == stateAnswered && r.Outcome == outcomeFailed {
 		r.Outcome = outcomeWithheld
 		return e.close(ctx, r)
