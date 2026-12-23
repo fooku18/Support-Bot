@@ -90,6 +90,10 @@ func (s *Store) Channels(ctx context.Context, team string) ([]Channel, error) {
 	return db.All[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 order by c.name, c.channel_id", team)
 }
 
+func (s *Store) ChannelsWithID(ctx context.Context, channel string) ([]Channel, error) {
+	return db.All[Channel](ctx, s.db, selectChannels+" where c.channel_id = $1 order by c.team_id", channel)
+}
+
 func (s *Store) ChannelOverviews(ctx context.Context, team string) ([]Overview, error) {
 	return db.All[Overview](ctx, s.db, selectOverview+" where c.team_id = $1 order by c.name, c.channel_id", team)
 }

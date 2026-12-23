@@ -17,6 +17,7 @@ flowchart LR
 | Command | Runs | Holds credentials |
 | --- | --- | --- |
 | `lumi serve` | Slack intake, agent, tools, settings UI | yes |
+| `lumi check` | reads the settings of `serve` and says what is wrong with them | yes |
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
 | `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
@@ -25,12 +26,12 @@ flowchart LR
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-there are neither `lumi import` nor `lumi ask`.
+there is no `lumi import`.
 
 ## Packages
 
 `internal/` in layers. A package may import only lower layers; `cmd/check`
-enforces it from [boundaries.json](boundaries.json).
+enforces it from [boundaries.json](../boundaries.json).
 
 | Layer | Packages | Owns |
 | --- | --- | --- |
@@ -43,7 +44,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
 | 1 | `db`, `settings`, `usage`, `weblink`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `weblink` tells which web addresses a person sent; `settings`, `usage` and `weblink` stand above the others |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 0 | `crash`, `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -278,6 +279,43 @@ outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.PostAcross`, which checks both channels, the switch and the person again;
 `Guard.Across` makes the same checks for the card. A writing tool with text for the
 model about an outcome nobody knows sets `Spec.Unsure`.
+
+## Crashes, starts and copies
+
+**A panic ends one piece of work, never the process.** `internal/crash` turns it
+into an error with the stack: `Guard` and `Safely` around each piece of work (a run, an
+event, a click, a tool, a page), `Group` instead of `sync.WaitGroup`, because a panic in
+a goroutine cannot be caught outside of it. Work that lasts as long as the process
+starts with `keep` in `internal/app/app.go`, which starts it again after a minute. Never
+write a bare `go` around code that can fail.
+
+**`arrive` in `internal/app/life.go`** runs once before the first work and compares two
+things with the row `installation`:
+
+- Was there a stop? If not, `run.CountCrash` counts one for each request that was at
+  work. `Engine.attempt` gives up a request with three. A stored step sets the count to
+  zero, and so does a stop.
+- Is this the same database? `home` holds the ID that PostgreSQL gave its cluster and
+  the OID of the database, and neither goes into a dump. On another one the open rows of
+  `run`, `bot` and `trigger` are closed, each by the function `Abandon` of its package. A
+  package with open work of its own adds one: whatever could write, post or start by itself.
+
+**What is old** goes once an hour through `forget`: handled events, rows of the ledger
+and, with `run.Forget`, the messages, files, results and links of a conversation 90 days
+after its last request. The rows that say who asked what stay. A table with content of a
+conversation belongs into `run.Forget`.
+
+**`lumi ask`** is a run like others: `internal/app/ask.go` stores one of the kind `Ask`,
+works on it with an engine of its own (`Engine.Try`) and deletes its conversation. The
+server passes over the kind `Ask`, and `run.Forget` deletes after a day what a killed
+`lumi ask` left. `trace.go` collects the requests to the model and the calls through
+`Observer` and `Trace` of `run.Config` and prints them.
+
+**The files for the operator** in `deploy/` are read by `internal/app/deploy_test.go`: a
+setting they name must exist, and every setting of the program must stand in
+`docs/operations.md`. `go run ./e2e/stack <image>` starts `deploy/compose.yaml` with
+that image and the fakes, asks questions, restarts it, saves and restores the database,
+and removes everything.
 
 ## Runs without a message
 
@@ -544,8 +582,10 @@ in `e2e/fakegit` that also takes pushes. `e2e/fakegitlab` reads its branches and
 lose an answer before or after it did what was asked. `e2e/coding_test.go` goes from
 the message in Slack to the merge request and kills the server on the way.
 `internal/coding/docker_test.go` uses containers of the engine the gate runs in,
-`e2e/fakekube` is the API of a cluster. No test covers gVisor, a real cluster or a
-real GitLab.
+`e2e/fakekube` is the API of a cluster. `go run ./e2e/sandbox <image> <runtime>` tries
+an image with the rights of the template for Kubernetes under any runtime Docker has,
+such as `runsc`; the workflow that publishes the images does it under gVisor. No test
+covers a real cluster or a real GitLab.
 
 ## Code Mode
 

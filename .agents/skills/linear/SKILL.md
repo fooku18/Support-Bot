@@ -94,7 +94,7 @@ section at the end of the description.
   revision and outcome of each verification
   ([testing.md](../../../docs/testing.md)). Record deployment revision, time,
   rollback reference and evidence before moving to Done
-  ([production-recovery.md](../../../docs/production-recovery.md)).
+  ([operations.md](../../../docs/operations.md#deploying-and-going-back)).
 - Done and Canceled issues are deleted, because the workspace is on Linear's
   free plan (250 issues). Before closing one, make sure nothing is lost: the
   change is described in the PR body, lasting behaviour in `docs/`, and

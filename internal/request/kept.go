@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 
+	"lumi/internal/crash"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/slackapi"
@@ -43,7 +44,7 @@ func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conver
 }
 
 func (c *Composer) gone(ctx context.Context, slack *slackapi.Client, kept map[string]int) []string {
-	var wait sync.WaitGroup
+	var wait crash.Group
 	var mu sync.Mutex
 	var out []string
 	for id := range kept {

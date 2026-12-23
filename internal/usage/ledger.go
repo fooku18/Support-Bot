@@ -98,16 +98,3 @@ func (s *Store) Prune(ctx context.Context) error {
 	}
 	return err
 }
-
-func (s *Store) KeepShort(ctx context.Context) {
-	for {
-		if err := s.Prune(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Error("old model requests stay in the ledger", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(24 * time.Hour):
-		}
-	}
-}

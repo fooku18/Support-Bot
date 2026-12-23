@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lumi
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: lumi, namespace: lumi }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: lumi, namespace: lumi }
+data:
+  ADMIN_PUBLIC_URL: https://lumi.example.com
+  MODEL_CATALOG: |-
+    [{"key":"claude","route":"anthropic","model":"claude-sonnet-5-5","label":"Claude Sonnet 5.5"}]
+  MODEL_DEFAULT_KEY: claude
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: lumi, namespace: lumi }
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector: { matchLabels: { app: lumi } }
+  template:
+    metadata: { labels: { app: lumi } }
+    spec:
+      serviceAccountName: lumi
+      terminationGracePeriodSeconds: 150
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: migrate
+          image: ghcr.io/fooku18/support-bot:sha-REPLACE
+          args: [migrate]
+          envFrom: &settings
+            - configMapRef: { name: lumi }
+            - secretRef: { name: lumi }
+            - configMapRef: { name: lumi-sandboxes, optional: true }
+          securityContext: &locked
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: lumi
+          image: ghcr.io/fooku18/support-bot:sha-REPLACE
+          envFrom: *settings
+          env:
+            - { name: GOMEMLIMIT, value: 900MiB }
+          securityContext: *locked
+          ports: [{ name: http, containerPort: 8080 }]
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 12Gi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: lumi, namespace: lumi }
+spec:
+  selector: { app: lumi }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: lumi, namespace: lumi }
+spec:
+  podSelector: { matchLabels: { app: lumi } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ port: 8080 }]
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53 }, { port: 80 }, { port: 443 }, { port: 5432 }, { port: 6443 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sandboxes } } }]
+      ports: [{ port: 17080 }]

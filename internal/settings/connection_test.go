@@ -240,3 +240,20 @@ func TestTheLastUseOfAConnection(t *testing.T) {
 	now = now.Add(time.Second)
 	b.equal("a use in the next minute", use(other), "10:01:00 "+other)
 }
+
+func TestAnotherKeyIsNoticed(t *testing.T) {
+	spec.Covers(t, "OPS-4")
+	b := newBench(t)
+	b.connect(forge, "Forge")
+	b.must(b.HoldCredentials(t.Context()))
+	if err := settings.New(b.db, box(t, "0b")).HoldCredentials(t.Context()); err == nil || !strings.Contains(err.Error(), "ENCRYPTION_KEY opens none of the stored credentials") {
+		t.Errorf("another key: %v", err)
+	}
+	other := b.connect(forge, "Other")
+	_, err := b.db.Exec(t.Context(), "update connections set credential = 'damaged' where id = $1", other.ID)
+	b.must(err)
+	b.must(b.HoldCredentials(t.Context()))
+	_, err = b.db.Exec(t.Context(), "update connections set credential = null; update workspaces set bot_token = ''")
+	b.must(err)
+	b.must(settings.New(b.db, box(t, "0b")).HoldCredentials(t.Context()))
+}

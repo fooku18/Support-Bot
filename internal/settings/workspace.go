@@ -81,6 +81,9 @@ func (s *Store) BotToken(ctx context.Context, team string) (string, error) {
 	if err := s.db.QueryRow(ctx, "select bot_token from workspaces where team_id = $1", team).Scan(&sealed); err != nil {
 		return "", err
 	}
+	if len(sealed) == 0 {
+		return "", db.ErrNotFound
+	}
 	token, err := s.box.Open(sealed, team)
 	redact.Hold(token)
 	return token, err

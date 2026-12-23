@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"lumi/internal/crash"
 	"lumi/internal/settings"
 )
 
@@ -71,7 +72,7 @@ func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, witho
 		kind, credential, err := b.ready(one)
 		var its []Tool
 		if err == nil && kind.Tools != nil {
-			its, err = safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
+			its, err = crash.Safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
 		}
 		switch {
 		case err != nil:
@@ -92,7 +93,7 @@ func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, witho
 		if len(all) == 0 {
 			continue
 		}
-		shared, err := safely(func() (Shared, error) { return kind.Together(ctx, all) })
+		shared, err := crash.Safely(func() (Shared, error) { return kind.Together(ctx, all) })
 		if err != nil {
 			for _, one := range all {
 				now.missing = append(now.missing, missing{one.Connection, kind, err})

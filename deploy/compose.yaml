@@ -1,434 +1,60 @@
-# Unified native agent deployment: agent, Slack adapter, CLI runtime, Code Mode
-# worker, PostgreSQL, settings (admin) service and the egress proxy. Fresh
-# provisioning is separate.
-# `test:stack:up --model-mode stub` also starts the model-stub service.
-# The proxy joins the outbound bridge. Admin joins the ingress bridge and publishes its UI on
-# a host port for the operator's HTTPS reverse proxy.
+name: lumi
+
+x-lumi: &lumi
+  image: ${LUMI_IMAGE:?set it in .env}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  env_file: [.env]
+  environment: &environment
+    DATABASE_URL: postgres://lumi:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/lumi
+    SANDBOX_IMAGE: ''
+
 services:
-  native-postgres:
-    image: postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
-    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
-    command: [postgres, -c, hba_file=/etc/postgresql/native-answer-pg-hba.conf]
-    networks: [nativedb]
-    volumes:
-      - native-pg-data:/var/lib/postgresql/data
-      - native-pg-socket:/var/run/postgresql
-      - ./docker/native-answer-pg-hba.conf:/etc/postgresql/native-answer-pg-hba.conf:ro
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lumi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    networks: [database]
+    volumes: [database:/var/lib/postgresql/data]
+    shm_size: 256m
     healthcheck:
-      test: [CMD, pg_isready, -U, postgres]
-      interval: 2s
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, lumi]
+      interval: 5s
       timeout: 3s
-      retries: 30
-    mem_limit: 256m
-    pids_limit: 64
-    security_opt: [no-new-privileges:true]
+      retries: 24
 
-  native-answer:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: native-answer }
-    image: support-agent/native-answer:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks:
-      nativedb: {}
-      frontend: {}
-      tools: { gw_priority: 1 }
-      code-mode: {}
+  migrate:
+    <<: *lumi
+    command: [migrate]
+    networks: [database]
     depends_on:
-      native-postgres: { condition: service_healthy }
-      adapter: { condition: service_started }
-      admin: { condition: service_healthy }
-      native-cli-runtime: { condition: service_healthy }
-      # Optional: without a healthy worker the agent starts with Code Mode
-      # unavailable and the read tools still work directly (KAU-321 D4).
-      code-mode: { condition: service_healthy, required: false }
-    environment:
-      NATIVE_OUTPUT_TOKENS_ANSWER: ${NATIVE_OUTPUT_TOKENS_ANSWER:-32000}
-      NATIVE_OUTPUT_TOKENS_PLAN: ${NATIVE_OUTPUT_TOKENS_PLAN:-32000}
-      NATIVE_OUTPUT_TOKENS_SANDBOX: ${NATIVE_OUTPUT_TOKENS_SANDBOX:-32000}
-      NATIVE_OUTPUT_TOKENS_REVIEW: ${NATIVE_OUTPUT_TOKENS_REVIEW:-32000}
-      NATIVE_DEFAULT_CODING_EFFORT: ${NATIVE_DEFAULT_CODING_EFFORT:-}
-      NATIVE_LENGTH_RETRIES: ${NATIVE_LENGTH_RETRIES:-2}
-      FOLLOWUPS: ${FOLLOWUPS:-off}
-      WEBHOOKS: ${WEBHOOKS:-off}
-      WEB_LOOKUP_TAINT_MODE: ${WEB_LOOKUP_TAINT_MODE:-enforce}
-      REANSWER_LADDER: ${REANSWER_LADDER:-}
-      NATIVE_APPLICATION_PORT: '9879'
-      NATIVE_ADAPTER_URL: http://adapter:9881
-      NATIVE_PG_HOST: native-postgres
-      NATIVE_PG_PASSWORD_FILE: /run/secrets/native_runtime_password
-      SERVICE_TOKEN: ${SUPPORT_AGENT_SERVICE_TOKEN:?service token required}
-      ADMIN_URL: http://admin:9883
-      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
-      CLI_RUNTIME_URL: http://native-cli-runtime:9877
-      CLI_RUNTIME_TOKEN: ${CLI_RUNTIME_TOKEN:?tool runtime transport token required}
-      CODE_MODE_URL: http://code-mode:9885
-      EGRESS_PROXY_URL: http://egress-tools:3128
-      MODEL_CATALOG: ${MODEL_CATALOG:?trusted models required}
-      MODEL_DEFAULT_KEY: ${MODEL_DEFAULT_KEY:?trusted default model required}
-      NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
-      NATIVE_ANTHROPIC_BASE_URL: ${NATIVE_ANTHROPIC_BASE_URL:-}
-      THREAD_REPLY_MODEL: ${THREAD_REPLY_MODEL:-}
-      SUPPORT_AGENT_INSTANCE: ${SUPPORT_AGENT_INSTANCE:?instance required}
-      # Off unless test:stack:up --coding-mode asks for it; the store is ignored while off.
-      CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
-      # On only with test:stack:up --coding-mode publish, then also on the CLI runtime.
-      CODING_PUBLISH: ${NATIVE_TEST_CODING_PUBLISH:-off}
-      # The pipeline watch's repair budget: publication always watches and reports;
-      # above 0 (fix runs) only with test:stack:up --coding-mode babysit.
-      CI_FIX_MAX_ATTEMPTS: ${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}
-      # On only with test:stack:up --coding-mode babysit: draft task MRs, marked ready on green.
-      CODING_MR_DRAFT: ${NATIVE_TEST_CODING_MR_DRAFT:-off}
-      CODING_REVIEW: ${NATIVE_TEST_CODING_REVIEW:-off}
-      # Comments of a confirmed review; needs CODING_PUBLISH=on.
-      GITLAB_REVIEW_COMMENTS: ${GITLAB_REVIEW_COMMENTS:-off}
-      # On only with test:stack:up --coding-mode babysit: one status message per task MR.
-      CODING_MR_STATUS: ${NATIVE_TEST_CODING_MR_STATUS:-off}
-      NATIVE_CODING_STORE: /var/lib/native-coding
-    secrets: [native_runtime_password]
-    volumes:
-      - native-coding:/var/lib/native-coding
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,size=128m
-    mem_limit: 768m
-    pids_limit: 256
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:9879/readyz',{headers:{authorization:'Bearer '+process.env.SERVICE_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 10s
-      retries: 12
-    stop_grace_period: 660s
+      postgres: { condition: service_healthy }
 
-  adapter:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: adapter }
-    image: support-agent/adapter:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks: [frontend]
-    depends_on:
-      admin: { condition: service_healthy }
-      egress: { condition: service_healthy }
+  lumi:
+    <<: *lumi
+    restart: unless-stopped
     environment:
-      NATIVE_APPLICATION_URL: http://native-answer:9879
-      NATIVE_ADAPTER_PORT: '9881'
-      SERVICE_TOKEN: ${SUPPORT_AGENT_SERVICE_TOKEN:?service token required}
-      SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
-      SLACK_SOCKET_MODE: ${SLACK_SOCKET_MODE:-}
-      ADMIN_URL: http://admin:9883
-      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
-      ADMIN_ADAPTER_TOKEN: ${ADMIN_ADAPTER_TOKEN:?adapter token required}
-      EGRESS_PROXY_URL: http://egress:3128
-      THREAD_REPLY_DECIDER_URL: ${THREAD_REPLY_DECIDER_URL:-}
-      THREAD_REPLY_DECIDER_MODEL: ${THREAD_REPLY_DECIDER_MODEL:-}
-      THREAD_REPLY_DECIDER_CLIENT_ID: ${THREAD_REPLY_DECIDER_CLIENT_ID:-}
-      THREAD_REPLY_MODEL: ${THREAD_REPLY_MODEL:-}
-    mem_limit: 128m
-    pids_limit: 64
-    stop_grace_period: 660s
-
-  native-provision:
-    profiles: [maintenance]
-    image: support-agent/native-answer:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    command: [provision]
-    network_mode: none
-    read_only: true
-    environment:
-      NATIVE_PG_SOCKET: /run/native-postgres
-      NATIVE_PG_PASSWORD_FILE: /run/secrets/native_runtime_password
-    volumes:
-      - native-pg-socket:/run/native-postgres
-    secrets: [native_runtime_password]
-    mem_limit: 384m
-    pids_limit: 64
-
-  native-upgrade:
-    profiles: [maintenance]
-    image: support-agent/native-answer:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    command: [upgrade]
-    network_mode: none
-    read_only: true
-    depends_on:
-      native-postgres: { condition: service_healthy }
-    environment:
-      NATIVE_PG_SOCKET: /run/native-postgres
-    volumes:
-      - native-pg-socket:/run/native-postgres
-    mem_limit: 384m
-    pids_limit: 64
-
-  # Runs model-written Code Mode scripts, one fresh isolate each. No
-  # credentials, no environment beyond its own settings, and its only network
-  # is the internal code-mode bridge it shares with the agent: no route out.
-  code-mode:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: code-mode }
-    image: support-agent/code-mode:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    user: node
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks: [code-mode]
-    environment:
-      CODE_MODE_PORT: '9885'
-      CODE_MODE_MAX_CONCURRENT: '8'
+      <<: *environment
+      GOMEMLIMIT: 900MiB
+    ports: ['127.0.0.1:${LUMI_PORT:-8080}:8080']
+    networks: [database, default]
+    volumes: [work:/tmp]
     mem_limit: 1g
-    pids_limit: 64
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:9885/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-    stop_grace_period: 30s
-
-  native-cli-runtime:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: cli-runtime }
-    image: support-agent/cli-runtime:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks: [frontend, tools, mcp]
+    stop_grace_period: 150s
     depends_on:
-      admin: { condition: service_healthy }
-      egress: { condition: service_healthy }
-      mcp-egress: { condition: service_started }
-    environment:
-      MCP_EGRESS_PROXY_URL: http://mcp-egress:3128
-      MCP_DENY_CIDRS: ${MCP_DENY_CIDRS:-}
-      MCP_MESH_ROUTED_HOSTS: ${MCP_MESH_ROUTED_HOSTS:-}
-      CLI_RUNTIME_PORT: '9877'
-      CLI_RUNTIME_TOKEN: ${CLI_RUNTIME_TOKEN:?tool runtime transport token required}
-      ADMIN_URL: http://admin:9883
-      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
-      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
-      EGRESS_PROXY_URL: http://egress-tools:3128
-      GITLAB_HOSTS: ${GITLAB_HOSTS:?approved GitLab hosts required}
-      ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
-      DATADOG_SITES: ${DATADOG_SITES:-}
-      CLOUDFLARE_HOSTS: ${CLOUDFLARE_HOSTS:-}
-      # The GitLab writes of publication; the same value as the agent's.
-      CODING_PUBLISH: ${NATIVE_TEST_CODING_PUBLISH:-off}
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,size=64m
-    mem_limit: 256m
-    pids_limit: 128
+      migrate: { condition: service_completed_successfully }
     healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:9877/readyz',{headers:{authorization:'Bearer '+process.env.CLI_RUNTIME_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 10s
-      retries: 12
-
-  admin:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: admin }
-    image: support-agent/admin:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    user: node
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs: ['/tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000']
-    # frontend: agent, adapter and CLI runtime reach the settings API.
-    # ingress: the only route for the published UI port.
-    networks:
-      frontend: {}
-      ingress: {}
-      mcp-admin: {}
-    ports:
-      - 127.0.0.1:${ADMIN_HOST_PORT:?loopback port for the settings reverse proxy required}:9883
-    depends_on:
-      egress: { condition: service_healthy }
-    environment:
-      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:?public HTTPS origin of the settings service required}
-      ADMIN_UI_LOGIN_REQUIRED: ${ADMIN_UI_LOGIN_REQUIRED:-true}
-      ADMIN_PASSWORD_LOGIN: ${ADMIN_PASSWORD_LOGIN:-true}
-      ADMIN_OIDC_ISSUER: ${ADMIN_OIDC_ISSUER:-}
-      ADMIN_OIDC_CLIENT_ID: ${ADMIN_OIDC_CLIENT_ID:-}
-      ADMIN_OIDC_CLIENT_SECRET: ${ADMIN_OIDC_CLIENT_SECRET:-}
-      ADMIN_OIDC_EMAIL_DOMAINS: ${ADMIN_OIDC_EMAIL_DOMAINS:-}
-      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
-      ADMIN_ADAPTER_TOKEN: ${ADMIN_ADAPTER_TOKEN:?adapter token required}
-      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
-      ADMIN_STORE_KEY: ${ADMIN_STORE_KEY:?settings credential encryption key required}
-      ADMIN_SESSION_KEY: ${ADMIN_SESSION_KEY:?settings session key required}
-      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:?Slack OAuth client ID required}
-      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:?Slack OAuth client secret required}
-      EGRESS_PROXY_URL: http://egress:3128
-      MODEL_CATALOG: ${MODEL_CATALOG:?trusted models required}
-      MODEL_DEFAULT_KEY: ${MODEL_DEFAULT_KEY:?trusted default model required}
-      NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
-    volumes:
-      - type: bind
-        source: ${ADMIN_STORE_DIR:?settings store directory required}
-        target: /var/lib/support-agent-admin
-        bind:
-          create_host_path: false
-    mem_limit: 256m
-    pids_limit: 64
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:9883/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
       timeout: 5s
-      retries: 12
-    stop_grace_period: 30s
-
-  egress:
-    build: { context: .., dockerfile: deploy/Dockerfile, target: egress }
-    image: support-agent/egress:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    # The proxy decides by source subnet. The agent and CLI runtime use the
-    # tools-only alias so their tunnels leave from the tools subnet.
-    networks:
-      frontend: { aliases: [egress] }
-      tools: { aliases: [egress-tools] }
-      outbound: {}
-    environment:
-      SUPPORT_AGENT_FRONTEND_SUBNET: ${NATIVE_FRONTEND_SUBNET:?private frontend subnet required}
-      SUPPORT_AGENT_TOOLS_SUBNET: ${NATIVE_TOOLS_SUBNET:?private tools subnet required}
-      MODEL_CATALOG: ${MODEL_CATALOG:?trusted models required}
-      MODEL_DEFAULT_KEY: ${MODEL_DEFAULT_KEY:?trusted default model required}
-      NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
-      NATIVE_ANTHROPIC_BASE_URL: ${NATIVE_ANTHROPIC_BASE_URL:-}
-      NATIVE_VERTEX_PROJECT: ${NATIVE_VERTEX_PROJECT:-}
-      NATIVE_VERTEX_LOCATION: ${NATIVE_VERTEX_LOCATION:-}
-      GITLAB_HOSTS: ${GITLAB_HOSTS:?approved GitLab hosts required}
-      ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
-      DATADOG_SITES: ${DATADOG_SITES:-}
-      CLOUDFLARE_HOSTS: ${CLOUDFLARE_HOSTS:-}
-      THREAD_REPLY_DECIDER_URL: ${THREAD_REPLY_DECIDER_URL:-}
-      SUPPORT_AGENT_EGRESS_EXTRA_HOSTS: ${SUPPORT_AGENT_EGRESS_EXTRA_HOSTS:-}
-    mem_limit: 128m
-    pids_limit: 128
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:3129/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-
-  mcp-egress:
-    image: support-agent/egress:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    entrypoint: [node, apps/egress/dist/mcp-egress.js]
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks:
-      mcp: {}
-      mcp-admin: {}
-      outbound: { gw_priority: 1 }
-    depends_on:
-      admin: { condition: service_healthy }
-    environment:
-      ADMIN_URL: http://admin:9883
-      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
-      SUPPORT_AGENT_MCP_SUBNET: ${NATIVE_MCP_SUBNET:?private MCP client subnet required}
-      MCP_DENY_CIDRS: ${MCP_DENY_CIDRS:-}
-      MCP_MESH_ROUTED_HOSTS: ${MCP_MESH_ROUTED_HOSTS:-}
-    mem_limit: 128m
-    pids_limit: 64
-
-  # Scripted Messages API selected by `test:stack:up --model-mode stub`.
-  # The agent reaches it on the tools network. The stub has no external
-  # route, published ports or mounted credentials.
-  model-stub:
-    profiles: [stub]
-    build: { context: .., dockerfile: deploy/Dockerfile, target: model-stub }
-    image: support-agent/model-stub:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    init: true
-    read_only: true
-    user: node
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    networks: [tools]
-    environment:
-      MODEL_STUB_PORT: '9877'
-    mem_limit: 64m
-    pids_limit: 32
-    healthcheck:
-      test:
-        [
-          CMD,
-          node,
-          -e,
-          "fetch('http://127.0.0.1:9877/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 12
+      start_period: 30s
 
 networks:
-  nativedb:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${NATIVE_DB_SUBNET:?explicit private database subnet required}
-  frontend:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${NATIVE_FRONTEND_SUBNET:?private frontend subnet required}
-  tools:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${NATIVE_TOOLS_SUBNET:?private tools subnet required}
-  mcp:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${NATIVE_MCP_SUBNET:?private MCP client subnet required}
-  mcp-admin:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${NATIVE_MCP_ADMIN_SUBNET:?private MCP admin subnet required}
-  # The agent and the Code Mode worker only; no route out.
-  code-mode:
-    internal: true
-  # Both egress services use this bridge to reach the internet.
-  outbound: {}
-  # Admin only: the published settings UI port.
-  ingress: {}
+  database: { internal: true }
+
 volumes:
-  native-pg-data: {}
-  native-pg-socket: {}
-  # The coding store of the test stack (test:stack:up --coding-mode other than off).
-  native-coding: {}
-secrets:
-  native_runtime_password:
-    file: ${NATIVE_RUNTIME_PASSWORD_FILE:?fresh native runtime secret path required}
+  database:
+  work:

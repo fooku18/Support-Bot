@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -34,6 +35,17 @@ func New(t testing.TB) *db.DB {
 
 func URL(t testing.TB) string {
 	t.Helper()
+	return create(t, "")
+}
+
+func Copy(t testing.TB, of *db.DB) string {
+	t.Helper()
+	of.Reset()
+	return create(t, of.Config().ConnConfig.Database)
+}
+
+func create(t testing.TB, from string) string {
+	t.Helper()
 	server := os.Getenv("LUMI_TEST_DATABASE_URL")
 	if server == "" {
 		server = local
@@ -49,7 +61,7 @@ func URL(t testing.TB) string {
 		t.Fatal(failed)
 	}
 	name := "test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, template)); err != nil {
+	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, cmp.Or(from, template))); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

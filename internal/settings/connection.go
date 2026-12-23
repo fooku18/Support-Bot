@@ -143,14 +143,33 @@ func (s *Store) HoldCredentials(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	opened, closed := 0, 0
+	count := func(found bool, err error) {
+		if errors.Is(err, db.ErrNotFound) {
+			return
+		}
+		if err != nil {
+			closed++
+		} else if found {
+			opened++
+		}
+	}
 	for _, w := range workspaces {
-		s.BotToken(ctx, w.TeamID)
+		token, err := s.BotToken(ctx, w.TeamID)
+		count(token != "", err)
 	}
 	all, err := connections(ctx, s.db, "select "+connectionColumns+" from connections c")
-	for _, c := range all {
-		s.Open(c)
+	if err != nil {
+		return err
 	}
-	return err
+	for _, c := range all {
+		held, err := s.Open(c)
+		count(len(held) > 0, err)
+	}
+	if closed > 0 && opened == 0 {
+		return errors.New("ENCRYPTION_KEY opens none of the stored credentials, so it is not the key they were stored with; set that one again")
+	}
+	return nil
 }
 
 type Edit struct {

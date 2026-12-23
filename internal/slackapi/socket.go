@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"lumi/internal/crash"
 	"lumi/internal/slacktransport"
 )
 
@@ -115,7 +116,7 @@ func (s *Socket) session(outer context.Context, events chan<- arrival, handling 
 }
 
 func (s *Socket) answer(ctx context.Context, conn *websocket.Conn, e Envelope) {
-	reply, err := s.Handle(ctx, e)
+	reply, err := crash.Safely(func() (any, error) { return s.Handle(ctx, e) })
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Error("slack event not accepted; slack delivers it again", "type", e.Type, "error", err)

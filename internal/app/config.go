@@ -3,17 +3,21 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
+	"lumi/internal/bot"
 	"lumi/internal/coding"
+	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/netguard"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
+	"lumi/internal/secretbox"
 )
 
 type Config struct {
@@ -89,7 +93,7 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	var c Config
 	var problems []error
 	for _, v := range c.variables() {
-		value := env(v.name)
+		value := strings.TrimSpace(env(v.name))
 		if path := env(v.name + "_FILE"); path != "" {
 			raw, err := readFile(path)
 			if err != nil {
@@ -109,6 +113,12 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
+	if !strings.HasPrefix(c.ReaderURL, "https://") || !names(c.ReaderURL) {
+		problems = append(problems, errors.New("PAGE_READER_BASE_URL must be an https address"))
+	}
+	if proxy := env("HTTPS_PROXY"); proxy != "" && !names(proxy) && (strings.Contains(proxy, "://") || !names("http://"+proxy)) {
+		problems = append(problems, errors.New("HTTPS_PROXY must be an address such as http://proxy.example.com:3128"))
+	}
 	problems = append(problems, c.Pages.problems()...)
 	refused, err := netguard.ParseDestinations(c.Internal)
 	if err != nil {
@@ -121,6 +131,11 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	return c, errors.Join(problems...)
 }
 
+func names(address string) bool {
+	at, err := url.Parse(address)
+	return err == nil && at.Hostname() != ""
+}
+
 func (c Config) Outside() *http.Client {
 	return &http.Client{Transport: netguard.Outside(c.refused).Transport()}
 }
@@ -128,7 +143,36 @@ func (c Config) Outside() *http.Client {
 func FromEnvironment() (Config, error) {
 	c, err := ReadConfig(os.Getenv, os.ReadFile)
 	c.holdSecrets()
-	return c, err
+	return c, errors.Join(err, c.check())
+}
+
+func (c Config) check() error {
+	var problems []error
+	if c.DatabaseURL != "" {
+		problems = append(problems, db.CheckURL(c.DatabaseURL))
+	}
+	if c.EncryptionKey != "" {
+		if _, err := secretbox.New(c.EncryptionKey); err != nil {
+			problems = append(problems, fmt.Errorf("ENCRYPTION_KEY: %w", err))
+		}
+	}
+	if c.Models != "" && c.DefaultModel != "" {
+		models, err := llm.Open(c.Models, c.DefaultModel, c.Connections, http.DefaultClient, nil)
+		problems = append(problems, err)
+		if err == nil {
+			_, reply := decider(c.ReplyModel, models)
+			_, ladder := bot.ParseLadder(c.Ladder, models)
+			problems = append(problems, reply, ladder)
+		}
+	}
+	_, port, err := net.SplitHostPort(c.Listen)
+	if _, invalid := strconv.ParseUint(port, 10, 16); err != nil || invalid != nil {
+		problems = append(problems, errors.New("LISTEN must be an address such as :8080 or 127.0.0.1:8080"))
+	}
+	if c.SlackAppToken != "" && !strings.HasPrefix(c.SlackAppToken, "xapp-") {
+		problems = append(problems, errors.New("SLACK_APP_TOKEN must be the app-level token, which begins with xapp-"))
+	}
+	return errors.Join(problems...)
 }
 
 func (c *Config) holdSecrets() {

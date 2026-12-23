@@ -103,8 +103,8 @@
   },
   "MDL-18": {
     "break": "a row does not name its run",
-    "file": "internal/run/step.go",
-    "old": "Purpose: \"run\", Run: j.ID,",
+    "file": "internal/run/kinds.go",
+    "old": "Purpose: \"run\", Run: r.ID,",
     "new": "Purpose: \"run\", Run: \"\","
   },
   "MDL-19": {
