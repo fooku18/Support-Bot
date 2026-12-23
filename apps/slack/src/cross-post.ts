@@ -227,12 +227,10 @@ export async function memberChannels(
         topic?: { value?: string };
         purpose?: { value?: string };
       };
-      if (
-        !channel.id ||
-        !channel.name ||
-        LISTED_FLAGS.some((flag) => typeof channel[flag] !== 'boolean')
-      )
-        throw unavailable('field_missing');
+      if (!channel.id) throw unavailable('field_missing:id');
+      if (!channel.name) throw unavailable('field_missing:name');
+      const missing = LISTED_FLAGS.find((flag) => typeof channel[flag] !== 'boolean');
+      if (missing) throw unavailable(`field_missing:${missing}`);
       if (channel.is_private || channel.is_archived || !CHANNEL_ID.test(channel.id)) continue;
       channels.set(channel.id, {
         id: channel.id,

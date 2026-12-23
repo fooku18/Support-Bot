@@ -765,9 +765,14 @@ describe('a cross-post to the bot’s own channels', () => {
     );
   });
 
-  it.each<[string, Array<{ channels?: Flags[]; next?: string } | Error>, number]>([
-    ['a failed page', [{ channels: [listed('C0ONE')], next: 'p2' }, new Error('timeout')], 2],
-    ['a repeated cursor', [{ channels: [listed('C0ONE')], next: 'same' }], 2],
+  it.each<[string, Array<{ channels?: Flags[]; next?: string } | Error>, number, string]>([
+    [
+      'a failed page',
+      [{ channels: [listed('C0ONE')], next: 'p2' }, new Error('timeout')],
+      2,
+      'page_failed:unknown',
+    ],
+    ['a repeated cursor', [{ channels: [listed('C0ONE')], next: 'same' }], 2, 'cursor_repeated'],
     [
       'more than twenty pages',
       Array.from({ length: 21 }, (_, i) => ({
@@ -775,8 +780,11 @@ describe('a cross-post to the bot’s own channels', () => {
         next: i < 20 ? `p${i}` : '',
       })),
       20,
+      'too_many_pages',
     ],
     ...[
+      'id',
+      'name',
       'is_private',
       'is_archived',
       'is_general',
@@ -784,25 +792,32 @@ describe('a cross-post to the bot’s own channels', () => {
       'is_ext_shared',
       'is_org_shared',
       'is_pending_ext_shared',
-    ].map((flag): [string, Array<{ channels: Flags[] }>, number] => [
-      `a channel without ${flag}`,
-      [{ channels: [listed('C0ONE'), listed('C0TWO', { [flag]: undefined })] }],
+    ].map((field): [string, Array<{ channels: Flags[] }>, number, string] => [
+      `a channel without ${field}`,
+      [{ channels: [listed('C0ONE'), listed('C0TWO', { [field]: undefined })] }],
       1,
+      `field_missing:${field}`,
     ]),
-  ])('refuses the whole list after %s, and names no channel in the log', async (_, pages, read) => {
-    const output: string[] = [];
-    for (const stream of [process.stdout, process.stderr])
-      vi.spyOn(stream, 'write').mockImplementation((line) => output.push(String(line)) > 0);
-    const f = await own(...pages);
-    expect(await f.list()).toEqual(refusedList);
-    expect(f.state.lists).toHaveLength(read);
-    f.state.lists.length = 0;
-    expect(await f.prepare({ targets: ['C0ONE'], described: true })).toEqual(refusedList);
-    f.state.lists.length = 0;
-    expect(await f.sendListed({ target: 'C0ONE' })).toEqual(refusedList);
-    expect(f.state.posts).toHaveLength(0);
-    expect(output.join('')).not.toMatch(/C0ONE|C0TWO|name-/);
-  });
+  ])(
+    'refuses the whole list after %s, and logs the reason without a channel',
+    async (_, pages, read, reason) => {
+      const output: string[] = [];
+      for (const method of ['log', 'warn', 'error'] as const)
+        vi.spyOn(console, method).mockImplementation((line) => void output.push(String(line)));
+      const f = await own(...pages);
+      expect(await f.list()).toEqual(refusedList);
+      expect(f.state.lists).toHaveLength(read);
+      f.state.lists.length = 0;
+      expect(await f.prepare({ targets: ['C0ONE'], described: true })).toEqual(refusedList);
+      f.state.lists.length = 0;
+      expect(await f.sendListed({ target: 'C0ONE' })).toEqual(refusedList);
+      expect(f.state.posts).toHaveLength(0);
+      // One line for each of the three refusals, ending with the reason.
+      const line = `native cross-post refused code=list_unavailable reason=${reason}`;
+      expect(output.join('').split(line)).toHaveLength(4);
+      expect(output.join('')).not.toMatch(/C0ONE|C0TWO|name-/);
+    },
+  );
 
   it('reads exactly twenty pages', async () => {
     const { list } = await own(
