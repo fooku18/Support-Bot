@@ -125,12 +125,14 @@ func (s *Store) Rescue(ctx context.Context, actor, name string) (string, error) 
 
 func (s *Store) SetAdmin(ctx context.Context, by Account, id int64, admin bool) error {
 	action := map[bool]string{true: "admin.grant", false: "admin.revoke"}[admin]
-	return s.change(ctx, by, id, action, "You cannot change your own role.", "admin = $2 where id = $1", admin, false)
+	_, err := s.change(ctx, by, id, action, "You cannot change your own role.", "admin = $2 where id = $1", admin, false)
+	return err
 }
 
 func (s *Store) SetDisabled(ctx context.Context, by Account, id int64, disabled bool) error {
 	action := map[bool]string{true: "admin.disable", false: "admin.enable"}[disabled]
-	return s.change(ctx, by, id, action, "You cannot disable yourself.", "disabled = $2 where id = $1", disabled, disabled)
+	_, err := s.change(ctx, by, id, action, "You cannot disable yourself.", "disabled = $2 where id = $1", disabled, disabled)
+	return err
 }
 
 func (s *Store) SetPassword(ctx context.Context, by Account, id int64, password string) error {
@@ -138,15 +140,21 @@ func (s *Store) SetPassword(ctx context.Context, by Account, id int64, password 
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, by, id, "admin.password", "Change your own password under your name.", "password = $2 where id = $1 and password <> ''", hash, true)
+	name, err := s.change(ctx, by, id, "admin.password", "Change your own password under your name.", "password = $2 where id = $1 and password <> ''", hash, true)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.failed, name)
+	return nil
 }
 
-func (s *Store) change(ctx context.Context, by Account, id int64, action, own, set string, value any, endSessions bool) error {
+func (s *Store) change(ctx context.Context, by Account, id int64, action, own, set string, value any, endSessions bool) (name string, err error) {
 	if id == by.ID {
-		return invalid("%s", own)
+		return "", invalid("%s", own)
 	}
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		var name string
+	err = s.db.Tx(ctx, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, "update accounts set "+set+" returning name", id, value).Scan(&name)
 		if errors.Is(err, db.ErrNotFound) {
 			return fmt.Errorf("unknown account: %w", err)
@@ -161,4 +169,5 @@ func (s *Store) change(ctx context.Context, by Account, id int64, action, own, s
 		}
 		return settings.Record(ctx, tx, by.Actor(), action, name, nil)
 	})
+	return name, err
 }

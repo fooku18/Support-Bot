@@ -247,6 +247,9 @@ func TestAForgottenPasswordIsReplaced(t *testing.T) {
 	admin, member, off := b.add("admin", true), b.add("member", false), b.add("off", false)
 	b.must(b.SetDisabled(t.Context(), admin.Account, off.ID, true))
 	guest := b.signInWithProvider(person)
+	for range 5 {
+		b.SignIn(t.Context(), "member", "not the password")
+	}
 	b.must(b.SetPassword(t.Context(), admin.Account, member.ID, next))
 	b.must(b.SetPassword(t.Context(), admin.Account, off.ID, next))
 	if n := b.sessions(); n != 2 {

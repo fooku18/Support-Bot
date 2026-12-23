@@ -18,7 +18,7 @@ show.
 ## Accounts
 - **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12) and change schedules and webhooks (UIX-44). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
-- **UIX-54** An administrator sets a new password for a password account of somebody else, who has forgotten theirs. That ends the sessions of the account and changes neither its role nor whether it is disabled. An account that uses single sign-on has no password to set.
+- **UIX-54** An administrator sets a new password for a password account of somebody else, who has forgotten theirs. The new one works at once, also after failed sign-ins (UIX-38). It ends the sessions of the account and changes neither its role nor whether it is disabled. An account that uses single sign-on has no password to set.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
 
@@ -72,7 +72,7 @@ show.
 - **UIX-37** `/healthz` answers 200 while the process can use its database, without an account and without HTTPS.
 
 ## Limits
-- **UIX-38** After 5 failed sign-ins for one name within 15 minutes that name is refused, also with the right password, until 15 minutes after the first of them. At most 4 passwords are checked at a time, because each check is made expensive.
+- **UIX-38** After 5 failed sign-ins for one name within 15 minutes that name is refused, also with the right password, until 15 minutes after the first of them or a new password by an administrator (UIX-54). At most 4 passwords are checked at a time, because each check is made expensive.
 - **UIX-39** A session lasts 12 hours, a sign-in with single sign-on and an installation link 10 minutes. A password has at least 12 characters, the name of an account or token at most 64.
 - **UIX-40** A request has at most 256 KiB, which holds the longest text of every form.
 - **UIX-41** The list of channels is asked from Slack at most every 10 minutes, or every minute while Slack failed to give it or a channel that is on is missing from it. The name of a bot is asked every hour. Somebody who refreshes the list gets a new one at once.
