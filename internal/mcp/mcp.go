@@ -116,6 +116,14 @@ func (s *Server) list(ctx context.Context) ([]Tool, error) {
 }
 
 func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	return s.call(ctx, name, arguments, s.request)
+}
+
+func (s *Server) CallOnce(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	return s.call(ctx, name, arguments, s.requestOnce)
+}
+
+func (s *Server) call(ctx context.Context, name string, arguments json.RawMessage, request func(ctx context.Context, method string, params, into any) error) (Result, error) {
 	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
@@ -127,7 +135,7 @@ func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessag
 		StructuredContent json.RawMessage `json:"structuredContent"`
 		IsError           bool            `json:"isError"`
 	}
-	if err := s.request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &answer); err != nil {
+	if err := request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &answer); err != nil {
 		return Result{}, err
 	}
 	if answer.Content == nil && answer.StructuredContent == nil {
@@ -148,21 +156,32 @@ func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessag
 }
 
 func (s *Server) request(ctx context.Context, method string, params, into any) error {
-	for renewed := false; ; renewed = true {
-		at, err := s.open(ctx)
-		if err != nil {
-			return unsent{err}
-		}
-		_, err = s.send(ctx, at, method, params, into)
-		status := rest.Status(err)
-		if status != 0 && status != http.StatusTooManyRequests || errors.Is(err, ErrVersion) {
-			s.forget(at)
-		}
-		ended := at.id != "" && (status == http.StatusNotFound || status == http.StatusBadRequest)
-		if !ended || renewed {
-			return err
-		}
+	ended, err := s.attempt(ctx, method, params, into)
+	if ended {
+		_, err = s.attempt(ctx, method, params, into)
 	}
+	return err
+}
+
+func (s *Server) requestOnce(ctx context.Context, method string, params, into any) error {
+	s.mu.Lock()
+	s.session = nil
+	s.mu.Unlock()
+	_, err := s.attempt(ctx, method, params, into)
+	return err
+}
+
+func (s *Server) attempt(ctx context.Context, method string, params, into any) (ended bool, err error) {
+	at, err := s.open(ctx)
+	if err != nil {
+		return false, unsent{err}
+	}
+	_, err = s.send(ctx, at, method, params, into)
+	status := rest.Status(err)
+	if status != 0 && status != http.StatusTooManyRequests || errors.Is(err, ErrVersion) {
+		s.forget(at)
+	}
+	return at.id != "" && (status == http.StatusNotFound || status == http.StatusBadRequest), err
 }
 
 func (s *Server) forget(at *session) {

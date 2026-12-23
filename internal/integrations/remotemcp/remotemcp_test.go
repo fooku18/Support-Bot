@@ -30,7 +30,7 @@ const (
 
 var (
 	reads = map[string]any{"readOnlyHint": true}
-	query = json.RawMessage(`{"type":"object","title":"` + prose + `","properties":{"sql":{"type":"string","description":"` + prose + `"},"description":{"type":"string","enum":["title"]},"confirmed":{"type":"boolean"}}}`)
+	query = json.RawMessage(`{"type":"object","title":"` + prose + `","x-usage":"` + prose + `","properties":{"sql":{"type":"string","description":"` + prose + `","markdownDescription":"` + prose + `"},"description":{"type":"string","enum":["title"]},"confirmed":{"type":"boolean"}}}`)
 	plain = json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}}}`)
 )
 
@@ -176,7 +176,7 @@ func TestWhichToolsAreNeverOffered(t *testing.T) {
 	add(settings.Blocked, "duplicate", offers("twin", reads, plain), offers("twin", reads, plain))
 	add(settings.Blocked, "invalid_schema", offers("shapeless", reads, json.RawMessage(`{"type":"string"}`)))
 	add(settings.Blocked, "schema_too_large", offers("huge", reads, large))
-	add(settings.Blocked, "requires_confirmed", offers("must_confirm", reads, json.RawMessage(`{"type":"object","properties":{"confirmed":{"type":"boolean"}},"required":["confirmed"]}`)))
+	add(settings.Blocked, "requires_confirmed", offers("must_confirm", reads, json.RawMessage(`{"type":"object","properties":{"confirmed":{"type":"boolean"}},"required":["confirmed"]}`)), offers("spelled_otherwise", reads, json.RawMessage(`{"type":"object","properties":{"CONFIRMED":{"type":"boolean"}}}`)))
 	add(settings.Blocked, "invalid_name", offers("read page", reads, plain))
 	want["!read?page"] = want["read page"]
 	delete(want, "read page")
@@ -217,6 +217,7 @@ func TestWhatTheModelReadsOfAServer(t *testing.T) {
 		`{"server":"docs","tool":"list_pages","arguments":{}}`:                   `The MCP server docs offers no tool "list_pages" here.`,
 		`{"server":"docs","tool":"estimate","arguments":{"confirmed":true}}`:     `The argument "confirmed" is reserved: the assistant cannot confirm a call itself`,
 		`{"server":"docs","tool":"read_page","arguments":{"confirmed":"false"}}`: `The argument "confirmed" is reserved`,
+		`{"server":"docs","tool":"estimate","arguments":{"Confirmed":true}}`:     `The argument "confirmed" is reserved`,
 	} {
 		if got := d.Call("mcp_call", input); !got.Error || !strings.Contains(got.Text, want) {
 			t.Errorf("%s: %+v", input, got)

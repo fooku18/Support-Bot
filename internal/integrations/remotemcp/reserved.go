@@ -10,6 +10,8 @@ import (
 
 var plainRef = regexp.MustCompile(`^#/(\$defs|definitions)/([^/~%]+)$`)
 
+func isReserved(name string) bool { return strings.EqualFold(name, reserved) }
+
 type search struct {
 	root    map[string]any
 	visited map[uintptr]bool
@@ -26,17 +28,17 @@ func (s *search) in(value any) bool {
 	}
 	top := len(s.visited) == 0
 	s.visited[reflect.ValueOf(schema).Pointer()] = true
-	if slices.Contains(namesIn(schema), reserved) {
+	if slices.ContainsFunc(namesIn(schema), isReserved) {
 		return true
 	}
 	for pattern := range fields(schema["patternProperties"]) {
-		if strings.Contains(pattern, reserved) {
+		if strings.Contains(strings.ToLower(pattern), reserved) {
 			return true
 		}
 	}
 	target := s.target(schema["$ref"])
 	unclear := has(schema, "$ref") && target == nil || has(schema, "$dynamicRef") || has(schema, "propertyNames") || has(schema, "$id") && !top
-	if unclear && bytes.Contains(compact(s.root), []byte(`"`+reserved+`"`)) {
+	if unclear && bytes.Contains(bytes.ToLower(compact(s.root)), []byte(`"`+reserved+`"`)) {
 		return true
 	}
 	parts := []any{target}

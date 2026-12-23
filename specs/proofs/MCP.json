@@ -110,8 +110,8 @@
   "MCP-19": {
     "break": "the model reads the descriptions inside the inputs",
     "file": "internal/integrations/remotemcp/classify.go",
-    "old": "case data[key]:",
-    "new": "case data[key] && false:"
+    "old": "case !rules[key]:",
+    "new": "case !rules[key] && false:"
   },
   "MCP-20": {
     "break": "the model does not read when to use a tool",
@@ -140,8 +140,8 @@
   "MCP-24": {
     "break": "the model confirms a call itself",
     "file": "internal/integrations/remotemcp/call.go",
-    "old": "if _, claims := arguments[reserved]; claims {",
-    "new": "if _, claims := arguments[reserved]; claims && false {"
+    "old": "if slices.ContainsFunc(slices.Collect(maps.Keys(arguments)), isReserved) {",
+    "new": "if slices.ContainsFunc(slices.Collect(maps.Keys(arguments)), isReserved) && false {"
   },
   "MCP-25": {
     "break": "the card does not write out characters nobody sees",
@@ -170,8 +170,8 @@
   "MCP-29": {
     "break": "an approved call whose answer got lost is reported as not run",
     "file": "internal/integrations/remotemcp/approval.go",
-    "old": "status >= 400 && status < 500 && status != http.StatusRequestTimeout",
-    "new": "status >= 400 && status != http.StatusRequestTimeout"
+    "old": "slices.Contains(beforeTheTool, rest.Status(err))",
+    "new": "rest.Status(err) >= 400"
   },
   "MCP-30": {
     "break": "the limit of the channel does not count",

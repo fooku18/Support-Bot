@@ -23,7 +23,7 @@ func (c Connection) Revision(s Server) int64 {
 	for _, t := range s.Tools {
 		tools = append(tools, []any{t.Name, t.Shown(), t.Allowed, t.Denied})
 	}
-	n, _ := strconv.ParseInt(fingerprint([]any{c.ID, c.Version, c.Label, s.Auto, tools})[:12], 16, 64)
+	n, _ := strconv.ParseInt(fingerprint([]any{c.ID, c.Version, c.Label, c.Note, c.Enabled, s.Auto, tools})[:12], 16, 64)
 	return n
 }
 

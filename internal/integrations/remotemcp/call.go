@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"lumi/internal/mcp"
@@ -56,13 +58,13 @@ func (all servers) call(m *remote) tool.Tool {
 		if err != nil {
 			return tool.Result{}, err
 		}
-		if _, claims := arguments[reserved]; claims {
+		if slices.ContainsFunc(slices.Collect(maps.Keys(arguments)), isReserved) {
 			return tool.Result{Text: notByTheBot, Error: true}, nil
 		}
 		if r.Script && (t.Reserved || t.Class == settings.NameBlocked) {
 			return tool.Result{Text: notInScripts, Error: true}, nil
 		}
-		got, err := m.send(ctx, s, t, r.Channel, arguments, usual)
+		got, err := m.send(ctx, s, t, r.Channel, arguments, usual, s.mcp.Call)
 		if err != nil {
 			return tool.Result{}, err
 		}
@@ -86,7 +88,9 @@ func given(raw json.RawMessage) (map[string]any, error) {
 	return out, decoder.Decode(&out)
 }
 
-func (m *remote) send(ctx context.Context, s server, t settings.ServerTool, channel string, arguments map[string]any, limit time.Duration) (mcp.Result, error) {
+type sending func(ctx context.Context, tool string, arguments json.RawMessage) (mcp.Result, error)
+
+func (m *remote) send(ctx context.Context, s server, t settings.ServerTool, channel string, arguments map[string]any, limit time.Duration, call sending) (mcp.Result, error) {
 	undo, err := m.store.CountCall(ctx, s.ID, channel, t.Name)
 	if _, reached := errors.AsType[*settings.LimitReached](err); err != nil && !reached {
 		m.log.Error("the daily limits of a tool cannot be checked", "server", s.slug, "tool", t.Name, "error", err)
@@ -97,7 +101,7 @@ func (m *remote) send(ctx context.Context, s server, t settings.ServerTool, chan
 	}
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	got, err := s.mcp.Call(limited, t.Name, compact(arguments))
+	got, err := call(limited, t.Name, compact(arguments))
 	if mcp.Unsent(err) || err == nil && wanted(got, t) != nil {
 		if err := undo(context.WithoutCancel(ctx)); err != nil {
 			m.log.Error("a call that did not run stays counted", "server", s.slug, "tool", t.Name, "error", err)

@@ -30,19 +30,19 @@ data from outside.
 - **MCP-18** Permissions apply to every channel of the server and count from the next call, also in a running request.
 
 ## Using them
-- **MCP-19** The model has two tools for all servers of a channel together. `mcp_describe_tools` lists servers and tool names and gives the inputs of one tool. `mcp_call` runs one. Neither shows a description of the server, also not inside the inputs, because the server could steer the model with it.
+- **MCP-19** The model has two tools for all servers of a channel together. `mcp_describe_tools` lists servers and tool names and gives the inputs of one tool. `mcp_call` runs one. Neither shows a description of the server, also not inside the inputs, because the server could steer the model with it. Of the inputs only the known words of JSON Schema stay.
 - **MCP-20** Under **When to use** an administrator writes one sentence per tool. The model reads with every request which servers the channel has, by slug and label, with the administrator's note on each and these sentences. A tool without one is only found with `mcp_describe_tools`. A server without a tool it may offer is named as such.
 - **MCP-21** A sentence stays when its tool is not offered any more, marked as such on the page, but the model does not get it.
 - **MCP-22** What the bot shows of a server comes from its last list, which is read when somebody saves or checks the connection and every 5 minutes. Listing and describing tools, a script or a restart does not ask the server.
 - **MCP-23** A script can call the tools too, except those that can run a query: one selected in spite of its name and one with an argument `confirmed`.
 
 ## Expensive calls
-- **MCP-24** The argument `confirmed` is a person's word. The model does not see it, and a call of the model that has it is refused, whatever the tool's inputs say. A tool that needs it, or whose schema can name it in another way, is never offered.
+- **MCP-24** The argument `confirmed` is a person's word. The model does not see it, and a call of the model that has it, in capitals or not, is refused, whatever the tool's inputs say. A tool that needs it, or whose schema can name it in another way or spelling, is never offered.
 - **MCP-25** When a tool selected in **Custom** with a boolean `confirmed` answers `{"error": "confirmation_required"}`, the requester gets a card with server, tool, the server's figures as an estimate and every argument, and the buttons **Run** and **Cancel**. The texts stand there exactly as they would be sent; characters nobody sees are written out.
 - **MCP-26** Only the requester's click on **Run** runs the call, once and exactly as shown. A typed answer, also `Run`, declines it like **Cancel**.
 - **MCP-27** Before the call is sent, access, the assignment, the connection, the permissions and the tool are checked again. When something changed since the card, nothing is sent and the requester learns why.
 - **MCP-28** Nobody is asked in a script, in **Auto**, in a request of another bot and in a run nobody asked for. The model reads the server's answer, and the call does not run.
-- **MCP-29** When the bot stops or the connection breaks after an approved call was sent, its end is unknown. The requester learns that, and the call is never repeated by itself.
+- **MCP-29** When the bot stops, the connection breaks or the server answers with an HTTP error after an approved call was sent, its end is unknown. The requester learns that, and the call is never repeated by itself. Only 401, 403, 404, 413 and 429 say that it was not run.
 
 ## Daily limits
 - **MCP-30** An administrator limits how often a tool is called per day (UTC): for the workspace on the page of the server, for one channel on its Tools page. A call has to be under both. `0` blocks the tool, no number means no limit. It counts from the next call on, with the calls made earlier that day.
@@ -77,3 +77,4 @@ data from outside.
 - A table of approvals with their outcomes. The question, its answer and the outcome of the call are stored like those of every other question; the log has a line for each step.
 - A limit for tools that Auto must not offer. The page also lists unchecked tools that are gone, and they can be checked again.
 - Signing in as a person in the browser. The TypeScript version had no such servers either.
+- The fields `grantGeneration`, `reviewedNames` and `checks` in the answers for a script. The first two were bookkeeping of the settings page, `configRevision` alone guards a change, and `status.detail` names the check that failed.

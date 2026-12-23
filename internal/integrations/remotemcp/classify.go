@@ -126,7 +126,13 @@ func digest(input, output map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var data = map[string]bool{"description": true, "title": true, "$comment": true, "examples": true}
+var rules = map[string]bool{
+	"type": true, "enum": true, "const": true, "default": true, "required": true, "dependentRequired": true, "format": true, "pattern": true,
+	"minimum": true, "maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true, "multipleOf": true, "minLength": true, "maxLength": true,
+	"minItems": true, "maxItems": true, "uniqueItems": true, "minContains": true, "maxContains": true, "minProperties": true, "maxProperties": true,
+	"contentEncoding": true, "contentMediaType": true, "nullable": true, "deprecated": true,
+	"$ref": true, "$dynamicRef": true, "$id": true, "$schema": true, "$anchor": true, "$dynamicAnchor": true,
+}
 
 var named = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true, "dependentSchemas": true, "dependencies": true}
 
@@ -145,8 +151,6 @@ func withoutProse(schema any) any {
 		children, isObject := value.(map[string]any)
 		all, isList := value.([]any)
 		switch {
-		case data[key]:
-			continue
 		case named[key] && isObject:
 			clean := map[string]any{}
 			for name, child := range children {
@@ -161,6 +165,8 @@ func withoutProse(schema any) any {
 			value = clean
 		case nested[key]:
 			value = withoutProse(value)
+		case !rules[key]:
+			continue
 		}
 		out[key] = value
 	}

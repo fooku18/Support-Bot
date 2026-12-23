@@ -109,11 +109,11 @@ func (m *remote) approved(ctx context.Context, all servers, r tool.Request, f fr
 		return tool.Result{}, stopped{"server_changed", "the server's connection, permissions or tools changed after the card was shown. The requester can ask again."}
 	}
 	f.Arguments[reserved] = true
-	got, err := m.send(ctx, s, t, r.Channel, f.Arguments, approval)
+	got, err := m.send(ctx, s, t, r.Channel, f.Arguments, approval, s.mcp.CallOnce)
 	if limit, reached := errors.AsType[*settings.LimitReached](err); reached {
 		return tool.Result{}, stopped{"limit", limit.Error() + "."}
 	}
-	if status := rest.Status(err); mcp.Unsent(err) || status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+	if mcp.Unsent(err) || slices.Contains(beforeTheTool, rest.Status(err)) {
 		return tool.Result{}, stopped{"refused", err.Error()}
 	}
 	if refused, ok := errors.AsType[*mcp.Error](err); ok {
@@ -124,6 +124,8 @@ func (m *remote) approved(ctx context.Context, all servers, r tool.Request, f fr
 	}
 	return tool.Result{Text: got.Text, Error: got.Error}, err
 }
+
+var beforeTheTool = []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestEntityTooLarge, http.StatusTooManyRequests}
 
 func notRun(why string) tool.Result {
 	return tool.Result{Text: "The call was not run: " + why, Error: true}

@@ -141,6 +141,24 @@ func TestTheRequesterRunsAnExpensiveCall(t *testing.T) {
 	}
 }
 
+func TestACharacterTheDatabaseRefusesReachesTheCard(t *testing.T) {
+	spec.Covers(t, "MCP-25", "MCP-26")
+	h := newHome(t)
+	root, card := h.carded(map[string]any{"sql": "SELECT 1", "note": "a\x00b"})
+	if !strings.Contains(card.Plain(), `"note": "a\u0000b"`) {
+		t.Errorf("the card: %s", card.Plain())
+	}
+	h.press(rig.Requester, card, "Run")
+	h.Posted(root, "STUB_TOOL_RESULT run_query answered 42")
+	h.Idle()
+	if sent := h.confirmed(); len(sent) != 1 || sent[0].Arguments["note"] != "a\x00b" {
+		t.Errorf("sent: %v", sent)
+	}
+	if n := len(h.server.Calls()); n != 2 {
+		t.Errorf("%d calls for one question and one click", n)
+	}
+}
+
 func TestNothingRunsWithoutTheClick(t *testing.T) {
 	spec.Covers(t, "MCP-26")
 	h := newHome(t)
@@ -239,22 +257,34 @@ func TestWhoeverCannotBeAskedReadsTheAnswer(t *testing.T) {
 func TestACallWithAnUnknownEndIsNotRepeated(t *testing.T) {
 	spec.Covers(t, "MCP-29")
 	h := newHome(t)
+	status := 0
 	h.server.Answer = func(c fakemcp.Call) fakemcp.Answer {
 		if c.Arguments["confirmed"] != true {
 			return fakemcp.Text(wants)
 		}
-		return fakemcp.Answer{Status: 502, Message: "broken"}
+		return fakemcp.Answer{Status: status, Message: "broken"}
 	}
-	root, card := h.carded(map[string]any{"sql": "SELECT 1"})
-	h.press(rig.Requester, card, "Run")
-	h.Posted(root, "The outcome of the approved call is unknown")
-	h.Idle()
-	if got := h.confirmed(); len(got) != 1 {
-		t.Errorf("sent %d times", len(got))
+	for _, one := range []struct {
+		status int
+		want   string
+	}{
+		{502, "The outcome of the approved call is unknown"},
+		{400, "The outcome of the approved call is unknown"},
+		{403, "The call was not run: "},
+	} {
+		before := len(h.confirmed())
+		status = one.status
+		root, card := h.carded(map[string]any{"sql": "SELECT 1"})
+		h.press(rig.Requester, card, "Run")
+		h.Posted(root, one.want)
+		h.Idle()
+		if got := h.confirmed(); len(got) != before+1 {
+			t.Errorf("%d: sent %d times", one.status, len(got)-before)
+		}
 	}
 
 	sent := len(h.confirmed())
-	root, card = h.carded(map[string]any{"sql": "SELECT 2"})
+	root, card := h.carded(map[string]any{"sql": "SELECT 2"})
 	h.Idle()
 	h.Must(h.DB.QueryRow(t.Context(), "insert into effects (key, state) select 'tool:' || run_id || ':' || call_id, 'started' from questions where message_ts = $1 returning state", card.TS).Scan(new(string)))
 	h.press(rig.Requester, card, "Run")

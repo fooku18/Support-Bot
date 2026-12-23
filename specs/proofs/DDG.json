@@ -80,8 +80,8 @@
   "DDG-14": {
     "break": "an ended session fails the call",
     "file": "internal/mcp/mcp.go",
-    "old": "if !ended || renewed {",
-    "new": "if !ended || renewed || true {"
+    "old": "if ended {",
+    "new": "if ended && false {"
   },
   "DDG-15": {
     "break": "a call above the limit fails at once",
