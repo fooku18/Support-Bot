@@ -23,6 +23,7 @@ const (
 
 type Kind struct {
 	Asked      bool
+	Links      bool
 	Retry      bool
 	Asks       bool
 	Correct    bool
@@ -37,11 +38,11 @@ type Kind struct {
 }
 
 var kinds = map[string]Kind{
-	Mention:    {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
-	BotMention: {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
-	Reply:      {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	NewMessage: {Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	Alert:      {Yields: true, Quiet: true, Again: true},
+	Mention:    {Asked: true, Links: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
+	BotMention: {Links: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
+	Reply:      {Links: true, Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
+	NewMessage: {Links: true, Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
+	Alert:      {Links: true, Yields: true, Quiet: true, Again: true},
 	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true, Repeats: true},
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true},
 	AgainOther: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true, Borrowed: true},
@@ -53,6 +54,10 @@ var kinds = map[string]Kind{
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
+
+func (r Run) SendsLinks() bool { return r.kind().Links }
+
+func (r Run) mayAsk() bool { return r.kind().Asks && !r.Borrowed() && !r.Subject().IsBot() }
 
 func (r Run) Unattended() bool { return r.kind().Unattended }
 

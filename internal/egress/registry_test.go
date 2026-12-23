@@ -666,7 +666,7 @@ func TestADownloadEndsWithTheConnectionOfTheSandbox(t *testing.T) {
 		<-r.Context().Done()
 		close(left)
 	})
-	b := start(g.internet, env, func(l *Limits) { l.Idle = 500 * time.Millisecond })
+	b := start(g.internet, env, func(l *Limits) { l.Idle = 3 * time.Second })
 	s, _, _ := b.connectTo(images + ":443")
 	secure := tls.Client(s.TCPConn, &tls.Config{ServerName: images, InsecureSkipVerify: true})
 	fmt.Fprintf(secure, "GET /v2/base/blobs/%s HTTP/1.1\r\nHost: %s\r\nContent-Length: 10\r\n\r\n", g.digest(), images)

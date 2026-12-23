@@ -3,11 +3,32 @@
 package coding_test
 
 import (
+	"slices"
 	"testing"
 
 	"lumi/e2e/rig"
 	"lumi/internal/spec"
 )
+
+func TestAChangeMayLookThingsUp(t *testing.T) {
+	spec.Covers(t, "WEB-17", "WEB-11")
+	f := newFlow(t, func(asked) move { return says("hello") })
+	root := f.mention(rig.Requester, "", "Hello.")
+	f.posted(root, "hello")
+	f.quiet(root)
+	f.reply(rig.Requester, root, "what can you do?")
+	rig.Eventually(t, "the second request", func() bool { return len(f.requests()) == 2 })
+	f.quiet(root)
+	f.says(planner(written))
+	f.waits(f.mention(rig.Requester, "", "Please round the prices."))
+	var may []int
+	for _, q := range f.requests() {
+		may = append(may, q.Searches)
+	}
+	if want := []int{1, 0, 1, 0}; !slices.Equal(may, want) {
+		t.Errorf("a mention, a reply, a change before and after the clone may search %v times, want %v", may, want)
+	}
+}
 
 func TestARunChangesCode(t *testing.T) {
 	spec.Covers(t, "SBX-1", "SBX-16")

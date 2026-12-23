@@ -34,10 +34,11 @@ var ErrVersion = errors.New("a version of MCP the bot does not know")
 var spoken = []string{"2025-11-25", preferred, "2025-03-26", "2024-11-05"}
 
 type Server struct {
-	HTTP  *http.Client
-	Name  string
-	URL   string
-	Token func(ctx context.Context) (string, error)
+	HTTP    *http.Client
+	Name    string
+	URL     string
+	Token   func(ctx context.Context) (string, error)
+	Refused func(token string)
 
 	calls   atomic.Int64
 	mu      sync.Mutex
@@ -56,12 +57,17 @@ type Error struct {
 func (e *Error) Error() string { return e.Service + " refused the call: " + e.Message }
 
 type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Annotations struct {
-		ReadOnlyHint *bool `json:"readOnlyHint"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema"`
+	Annotations  struct {
+		ReadOnlyHint    *bool `json:"readOnlyHint"`
+		DestructiveHint bool  `json:"destructiveHint"`
 	} `json:"annotations"`
+	Execution struct {
+		TaskSupport string `json:"taskSupport"`
+	} `json:"execution"`
 }
 
 type Result struct {
@@ -70,6 +76,14 @@ type Result struct {
 }
 
 func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
+	all, err := s.list(ctx)
+	if s.Refused != nil && rest.Status(err) == http.StatusUnauthorized {
+		return s.list(ctx)
+	}
+	return all, err
+}
+
+func (s *Server) list(ctx context.Context) ([]Tool, error) {
 	var all []Tool
 	cursor, size := "", 0
 	for range mostPages {
@@ -102,6 +116,14 @@ func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
 }
 
 func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	return s.call(ctx, name, arguments, s.request)
+}
+
+func (s *Server) CallOnce(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	return s.call(ctx, name, arguments, s.requestOnce)
+}
+
+func (s *Server) call(ctx context.Context, name string, arguments json.RawMessage, request func(ctx context.Context, method string, params, into any) error) (Result, error) {
 	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
@@ -113,7 +135,7 @@ func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessag
 		StructuredContent json.RawMessage `json:"structuredContent"`
 		IsError           bool            `json:"isError"`
 	}
-	if err := s.request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &answer); err != nil {
+	if err := request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &answer); err != nil {
 		return Result{}, err
 	}
 	if answer.Content == nil && answer.StructuredContent == nil {
@@ -134,21 +156,32 @@ func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessag
 }
 
 func (s *Server) request(ctx context.Context, method string, params, into any) error {
-	for renewed := false; ; renewed = true {
-		at, err := s.open(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = s.send(ctx, at, method, params, into)
-		status := rest.Status(err)
-		if status != 0 && status != http.StatusTooManyRequests || errors.Is(err, ErrVersion) {
-			s.forget(at)
-		}
-		ended := at.id != "" && (status == http.StatusNotFound || status == http.StatusBadRequest)
-		if !ended || renewed {
-			return err
-		}
+	ended, err := s.attempt(ctx, method, params, into)
+	if ended {
+		_, err = s.attempt(ctx, method, params, into)
 	}
+	return err
+}
+
+func (s *Server) requestOnce(ctx context.Context, method string, params, into any) error {
+	s.mu.Lock()
+	s.session = nil
+	s.mu.Unlock()
+	_, err := s.attempt(ctx, method, params, into)
+	return err
+}
+
+func (s *Server) attempt(ctx context.Context, method string, params, into any) (ended bool, err error) {
+	at, err := s.open(ctx)
+	if err != nil {
+		return false, unsent{err}
+	}
+	_, err = s.send(ctx, at, method, params, into)
+	status := rest.Status(err)
+	if status != 0 && status != http.StatusTooManyRequests || errors.Is(err, ErrVersion) {
+		s.forget(at)
+	}
+	return at.id != "" && (status == http.StatusNotFound || status == http.StatusBadRequest), err
 }
 
 func (s *Server) forget(at *session) {
@@ -220,13 +253,14 @@ func (s *Server) send(ctx context.Context, at *session, method string, params, i
 }
 
 func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (http.Header, json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(body))
+	traced, connected := watched(ctx)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, s.URL, bytes.NewReader(body))
 	if err != nil || req.URL.Scheme != "https" {
 		return nil, nil, fmt.Errorf("the address of %s must begin with https://", s.Name)
 	}
 	token, err := s.Token(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, unsent{err}
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
@@ -241,10 +275,16 @@ func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (
 	web.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := web.Do(req)
 	if err != nil {
-		return nil, nil, rest.Lost(ctx, s.Name, err)
+		if err = rest.Lost(ctx, s.Name, err); !connected.Load() {
+			err = unsent{err}
+		}
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		if res.StatusCode == http.StatusUnauthorized && s.Refused != nil {
+			s.Refused(token)
+		}
 		return nil, nil, s.refusal(res, at)
 	}
 	if id == 0 {

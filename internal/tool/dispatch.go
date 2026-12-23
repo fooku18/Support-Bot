@@ -143,6 +143,10 @@ func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, erro
 	return told(outcome, t.Unsure)
 }
 
+func (r Request) Once(ctx context.Context, s Spec, do func(ctx context.Context) (Result, error)) (Result, error) {
+	return r.dispatcher.write(ctx, Tool{Spec: s, run: func(ctx context.Context, _ Request) (Result, error) { return do(ctx) }}, r)
+}
+
 const cutOff = "It is unknown whether this took effect: the call was cut off. Do not repeat it. Check the current state, or tell the requester that it is unknown."
 
 func told(outcome effect.Outcome, unsure string) (Result, error) {

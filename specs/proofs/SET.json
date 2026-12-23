@@ -98,8 +98,8 @@
   "SET-17": {
     "break": "a channel can use a connection that is off",
     "file": "internal/settings/channel.go",
-    "old": "if !enabled {",
-    "new": "if !enabled && false {"
+    "old": "if !c.Enabled {",
+    "new": "if !c.Enabled && false {"
   },
   "SET-18": {
     "break": "deleting a connection in use does not name the channels",

@@ -138,6 +138,9 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	if now.asked {
 		out.System = []string{prompt(now.Stage, now.lets(r))}
 	}
+	if now.lets(r) {
+		out.Searches = 1
+	}
 	for _, t := range s.tools {
 		if t.in(now) {
 			out.Tools = append(out.Tools, t.Tool)

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -155,20 +156,21 @@ func (s *Store) SeeShared(ctx context.Context, team, channel string, shared bool
 func target(team, channel string) string { return team + "/" + channel }
 
 type assignment struct {
-	Kind         string `db:"kind"`
+	Slot         string `db:"slot"`
 	ConnectionID string `db:"connection_id"`
 }
 
 func giveDefaultTools(ctx context.Context, tx pgx.Tx, actor string, p Place) error {
 	given, err := db.All[assignment](ctx, tx, `insert into channel_connections (team_id, channel_id, kind, connection_id)
-		select distinct on (kind) team_id, $2, kind, id from connections where team_id = $1 and enabled order by kind, created_at, id
-		returning kind, connection_id`, p.TeamID, p.ChannelID)
+		select team_id, $2, kind, id from (select distinct on (kind) * from connections where team_id = $1 and enabled and kind <> $3 order by kind, created_at, id) oldest
+		union all select team_id, $2, kind, id from connections join mcp_servers on connection_id = id where team_id = $1 and enabled and new_channels
+		returning slot, connection_id`, p.TeamID, p.ChannelID, Remote)
 	if err != nil || len(given) == 0 {
 		return err
 	}
 	tools := map[string]any{}
 	for _, a := range given {
-		tools[a.Kind] = a.ConnectionID
+		tools[a.Slot] = a.ConnectionID
 	}
 	return Record(ctx, tx, actor, "tool.assignments", target(p.TeamID, p.ChannelID), tools)
 }
@@ -301,49 +303,58 @@ func (s *Store) Assign(ctx context.Context, actor, team, channel string, tools m
 		if _, err := lockChoices(ctx, tx, team, channel); err != nil {
 			return err
 		}
-		rows, err := db.All[assignment](ctx, tx, "select kind, connection_id from channel_connections where team_id = $1 and channel_id = $2", team, channel)
-		if err != nil {
-			return err
-		}
-		was := map[string]string{}
-		for _, a := range rows {
-			was[a.Kind] = a.ConnectionID
-		}
-		detail := map[string]any{}
-		for _, kind := range slices.Sorted(maps.Keys(tools)) {
-			id := tools[kind]
-			if id == was[kind] {
-				continue
-			}
-			if err := assign(ctx, tx, team, channel, kind, id); err != nil {
-				return err
-			}
-			detail[kind] = map[string]any{"from": was[kind], "to": id}
-		}
-		if len(detail) == 0 {
-			return errUnchanged
-		}
-		return Record(ctx, tx, actor, "tool.assignments", target(team, channel), detail)
+		return assignAll(ctx, tx, actor, team, channel, false, tools)
 	})
 }
 
-func assign(ctx context.Context, tx pgx.Tx, team, channel, kind, id string) error {
-	if id == "" {
-		_, err := tx.Exec(ctx, "delete from channel_connections where team_id = $1 and channel_id = $2 and kind = $3", team, channel, kind)
+func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, servers bool, tools map[string]string) error {
+	rows, err := db.All[assignment](ctx, tx, "select slot, connection_id from channel_connections where team_id = $1 and channel_id = $2", team, channel)
+	if err != nil {
 		return err
 	}
-	var enabled bool
-	err := tx.QueryRow(ctx, "select enabled from connections where team_id = $1 and id = $2 and kind = $3 for share", team, id, kind).Scan(&enabled)
-	if errors.Is(err, db.ErrNotFound) {
-		return invalid("This workspace has no %s connection %q.", kind, id)
+	was := map[string]string{}
+	for _, a := range rows {
+		was[a.Slot] = a.ConnectionID
+	}
+	detail := map[string]any{}
+	for _, slot := range slices.Sorted(maps.Keys(tools)) {
+		id := tools[slot]
+		if id == was[slot] {
+			continue
+		}
+		if remote := slot == cmp.Or(id, was[slot]); remote != servers {
+			return invalid("An administrator gives MCP servers to a channel, in a list of their own.")
+		}
+		if err := assign(ctx, tx, team, channel, slot, id); err != nil {
+			return err
+		}
+		detail[slot] = map[string]any{"from": was[slot], "to": id}
+	}
+	if len(detail) == 0 {
+		return errUnchanged
+	}
+	if err := atMostServers(ctx, tx, team, channel); err != nil {
+		return err
+	}
+	return Record(ctx, tx, actor, "tool.assignments", target(team, channel), detail)
+}
+
+func assign(ctx context.Context, tx pgx.Tx, team, channel, slot, id string) error {
+	if id == "" {
+		_, err := tx.Exec(ctx, "delete from channel_connections where team_id = $1 and channel_id = $2 and slot = $3", team, channel, slot)
+		return err
+	}
+	c, err := connection(ctx, tx, " for share of c", team, id)
+	if errors.Is(err, db.ErrNotFound) || err == nil && c.Slot() != slot {
+		return invalid("This workspace has no %s connection %q.", slot, id)
 	}
 	if err != nil {
 		return err
 	}
-	if !enabled {
+	if !c.Enabled {
 		return conflict("Turn the connection on before a channel uses it.")
 	}
 	_, err = tx.Exec(ctx, `insert into channel_connections (team_id, channel_id, kind, connection_id) values ($1, $2, $3, $4)
-		on conflict (team_id, channel_id, kind) do update set connection_id = excluded.connection_id`, team, channel, kind, id)
+		on conflict (team_id, channel_id, slot) do update set connection_id = excluded.connection_id`, team, channel, c.Kind, id)
 	return err
 }
