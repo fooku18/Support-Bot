@@ -1074,6 +1074,9 @@ describe('propose_plan', () => {
       );
       const faulty = { ...PLAN, goal: undefined, changes: [{ ...PLAN.changes[0], file: 7 }] };
       expect(await error(faulty)).toMatch(/plan: goal: Invalid input[\s\S]*changes\.0\.file: /);
+      // As JSON text, null counts as left out for an optional field only, not in a list.
+      const text = JSON.stringify({ ...PLAN, notes: null, assumptions: ['Ten.', null] });
+      expect(await error(text)).toMatch(/plan: assumptions\.1: Invalid input: expected string/);
     });
   });
 

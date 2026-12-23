@@ -74,7 +74,7 @@ it.each([
     (async () =>
       runNativeSegment(await runtime.agent.stream('Plan it.', { closeOnSuspend: true })))(),
   ).rejects.toThrow();
-  const tool = requests[0].tools
+  const tool = requests[0]!.tools
     .flatMap((entry) => entry.functionDeclarations ?? [entry])
     .find((entry) => entry.name === 'propose_plan')!;
   const schema = (tool.input_schema ?? tool.parameters ?? tool.parametersJsonSchema)!;
