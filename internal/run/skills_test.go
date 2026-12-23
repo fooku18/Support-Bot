@@ -95,11 +95,12 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 	}
 
 	next := b.Ask(rig.Colleague, s.Thread, "without a mention")
-	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
-		conversation, _, err := run.Accept(t.Context(), tx, run.Start{Subject: next, EventKey: next.Source, Kind: run.Reply, Text: "more"})
-		e.Wake(conversation)
+	var conversation string
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, run.Start{Subject: next, EventKey: next.Source, Kind: run.Reply, Text: "more"})
 		return err
 	}))
+	e.Wake(conversation)
 	b.answers(s, 2)
 	last := b.model.seen()[3]
 	contains(t, strings.Join(last.System, "\n\n"), "- triage: ")
