@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/lumi-check
+            ~/lumi-check-state
+          key: check-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: check-
+      - name: Keep what the gate has proven from run to run
+        run: |
+          mkdir -p ~/lumi-check-state
+          docker volume create --opt type=none --opt o=bind --opt "device=$HOME/lumi-check-state" lumi-check-state
+      - run: go run ./cmd/check
+      - name: Let the cache read what the containers wrote
+        if: always()
+        run: sudo chown -R "$USER" ~/lumi-check-state

@@ -84,6 +84,7 @@ type Config struct {
 	Observer   Observer
 	Buttons    Buttons
 	Aside      func(ctx context.Context, r Run) string
+	Trace      func(request llm.Request, reply llm.Reply)
 	Limits     Limits
 	Stage      Staging
 	Log        *slog.Logger
@@ -147,6 +148,7 @@ func (e *Engine) hold(ctx context.Context, conversation string) (inner context.C
 }
 
 func (e *Engine) Recover(ctx context.Context) (int, error) {
+	e.report(ctx, everywhere)
 	open, err := e.store.open(ctx)
 	for _, id := range open {
 		e.Wake(id)
@@ -155,6 +157,7 @@ func (e *Engine) Recover(ctx context.Context) (int, error) {
 }
 
 func (e *Engine) serve(ctx context.Context, conversation string) bool {
+	e.report(ctx, conversation)
 	inner, name, release := e.hold(ctx, conversation)
 	defer release()
 	r, found, err := e.store.next(inner, conversation)
@@ -163,7 +166,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	}
 	name(r.ID)
 	if err == nil {
-		err = e.advance(inner, r)
+		err = e.attempt(inner, r)
 	}
 	if ctx.Err() != nil || err == nil && inner.Err() == nil {
 		return true
@@ -172,7 +175,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 		e.Log.Error("run interrupted; it continues from its last step", "run", r.ID, "conversation", conversation, "error", err)
 		e.Sleep(ctx, 2*time.Second)
 	}
-	if ended, _ := e.store.ended(ctx, r.ID); ended {
+	if over, _ := e.store.over(ctx, r.ID); over {
 		e.Log.Info("run withdrawn", "run", r.ID)
 		e.observer(r).Ended(ctx, r)
 	}

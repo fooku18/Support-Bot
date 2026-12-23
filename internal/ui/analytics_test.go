@@ -40,6 +40,8 @@ func (s *site) spent(all ...asked) {
 		purpose, thread := "decide", ""
 		if a.run > 0 {
 			run, purpose, thread = fmt.Sprintf("00000000-0000-4000-8000-%012d", a.run), "run", fmt.Sprintf("%d.000001", a.run)
+		} else if a.run < 0 {
+			run, purpose = fmt.Sprintf("00000000-0000-4000-8000-%012d", -a.run), "ask"
 		}
 		_, err := s.DB.Exec(s.T.Context(), `insert into model_requests (at, purpose, run_id, team_id, channel_id, thread_ts, user_id, model_key, route, model, effort, outcome, status, duration_ms,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, searches, usd)
@@ -152,6 +154,12 @@ func TestTheCostTab(t *testing.T) {
 	has(t, "a day with one model", first(12), "Day one 2026-12-01 $78.00")
 	if p := b.open("/analytics?tab=models&from=2026-12-01&to=2026-12-01"); strings.Count(p.Body, "Open in Slack") != 10 || strings.Contains(p.Body, `class="legend"`) || strings.Contains(p.text(), "2026-12-01 01:00 UTC 1 1 $2.00") {
 		t.Errorf("the most expensive threads: %s", p.text())
+	}
+	s.spent(asked{december(2, 1), -200, rig.Channel, "one", 2.0})
+	p = b.open("/analytics?tab=models&from=2026-12-02&to=2026-12-02")
+	has(t, "a question on the terminal", p.text(), "Questions of an operator (lumi ask) 1 $2.00")
+	if strings.Contains(p.Body, "Open in Slack") {
+		t.Errorf("a question on the terminal is listed as a thread: %s", p.text())
 	}
 }
 

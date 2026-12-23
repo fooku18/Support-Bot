@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"lumi/internal/access"
+	"lumi/internal/crash"
 	"lumi/internal/effect"
 	"lumi/internal/redact"
 )
@@ -49,7 +50,12 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	if i < 0 {
 		return refusal("There is no tool named %q here now. Use another one, or go on without it.", name), nil
 	}
-	return d.call(ctx, offered[i], r)
+	start := time.Now()
+	result, err := d.call(ctx, offered[i], r)
+	if err == nil {
+		d.Log.Info("tool call", "run", r.Run, "tool", name, "failed", result.Error, "bytes", len(result.Text), "ms", time.Since(start).Milliseconds())
+	}
+	return result, err
 }
 
 func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result, begun bool, err error) {
@@ -98,11 +104,11 @@ func (d *Dispatcher) ended(ctx context.Context, t Tool, r Request, result Result
 
 func (d *Dispatcher) failed(t Tool, r Request, err error) Result {
 	log := d.Log.With("tool", t.Name, "run", r.Run)
-	if c, ok := errors.AsType[*crash](err); ok {
-		log.Error("tool crashed", "cause", fmt.Sprint(c.cause), "stack", string(c.stack))
-	} else {
-		log.Warn("tool failed", "error", err)
+	if crash.Of(err) != nil {
+		log.Error("tool crashed", "error", err)
+		return failure("the tool crashed; this is a bug of the bot, so the same call will fail again")
 	}
+	log.Warn("tool failed", "error", err)
 	return r.clean(failure("%v", err))
 }
 
@@ -112,7 +118,7 @@ func (t Tool) within(ctx context.Context, limit time.Duration, do function, r Re
 	}
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	result, err := safely(func() (Result, error) { return do(limited, r) })
+	result, err := crash.Safely(func() (Result, error) { return do(limited, r) })
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("the call was stopped because it took longer than %s; ask for less, or try again later: %w", limit, err)
 	}

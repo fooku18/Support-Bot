@@ -38,6 +38,7 @@ type Run struct {
 	Retry          bool          `db:"retry"`
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
+	Crashes        int           `db:"crashes"`
 	CreatedAt      time.Time     `db:"created_at"`
 	Origin         string        `db:"origin"`
 	OriginName     string        `db:"origin_name"`
@@ -65,7 +66,7 @@ const (
 	outcomeReplaced = "replaced"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, created_at, origin, origin_name, instructions`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, crashes, created_at, origin, origin_name, instructions`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -151,7 +152,7 @@ func (s store) next(ctx context.Context, conversation string) (Run, bool, error)
 }
 
 func (s store) open(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, "select distinct conversation_id from runs where state not in ('waiting', 'done')")
+	rows, err := s.db.Query(ctx, "select distinct conversation_id from runs where kind <> $1 and state not in ('waiting', 'done')", Ask)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +203,7 @@ func (s store) step(ctx context.Context, r Run, seq int, t turn) error {
 		if err := appendTurn(ctx, tx, r.ConversationID, seq, t); err != nil {
 			return err
 		}
-		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3, model = $4 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds(), r.Model))
+		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3, model = $4, crashes = 0 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds(), r.Model))
 	})
 }
 
@@ -330,9 +331,9 @@ func (s store) done(ctx context.Context, r Run) error {
 	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 not in ('withheld', 'replaced'), ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
 }
 
-func (s store) ended(ctx context.Context, run string) (ended bool, err error) {
-	err = s.db.QueryRow(ctx, "select state = 'done' from runs where id = $1", run).Scan(&ended)
-	return ended, err
+func (s store) over(ctx context.Context, run string) (over bool, err error) {
+	err = s.db.QueryRow(ctx, "select state = 'done' from runs where id = $1", run).Scan(&over)
+	return over, err
 }
 
 func Latch(d *db.DB) func(ctx context.Context, conversation string) error {

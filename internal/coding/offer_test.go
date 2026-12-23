@@ -45,7 +45,7 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	if q := f.requests()[1]; !strings.Contains(q.last, "The answer gets a Create MR button.") {
 		t.Errorf("the model reads %q", q.last)
 	}
-	f.reply(rig.Colleague, root, "Mind the tax, too.")
+	f.reply(rig.Colleague, root, amongPeople+"Mind the tax, too.")
 	f.says(planner(written))
 	before := len(f.requests())
 	f.press(rig.Colleague, answer, "Create MR")
