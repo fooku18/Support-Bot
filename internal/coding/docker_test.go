@@ -8,19 +8,27 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/program"
+	"lumi/e2e/world"
+	"lumi/internal/coding"
 	"lumi/internal/coding/box/docker"
+	"lumi/internal/db/dbtest"
 	"lumi/internal/spec"
 )
 
@@ -233,6 +241,46 @@ func compiled(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func TestASandboxIsShutIn(t *testing.T) {
+	spec.Covers(t, "SBX-40")
+	b, _, r := onDocker(t)
+	b.project("group/app", map[string]string{"a.txt": "one\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	own, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := net.LookupHost(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", addresses[0]+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.NotFoundHandler()}}
+	site.Start()
+	defer site.Close()
+	inside := fmt.Sprintf("%s:%d", own, listener.Addr().(*net.TCPAddr).Port)
+	proxy := world.Egress(t, map[string]string{"EGRESS_INTERNAL_HOSTS": inside, "LISTEN": ":0"})
+	proxy.Until("the proxy", func() bool { return proxy.Address() != "" })
+	_, port, _ := net.SplitHostPort(proxy.Address())
+	r.Proxy = "http://" + own + ":" + port
+	database, err := pgx.ParseConfig(dbtest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	config := coding.Config{Runtime: r, HTTP: http.DefaultClient, Key: func(string) string { return "the key" }, Now: time.Now, Sleep: soon}
+	err = config.Isolated(t.Context(), coding.Isolation{Allowed: inside, Closed: []string{fmt.Sprintf("%s:%d", database.Host, database.Port)}}, func(line string) { lines = append(lines, line) })
+	if err != nil || len(lines) != 6 {
+		t.Errorf("%v after\n%s", err, strings.Join(lines, "\n"))
+	}
+	if left, err := r.List(t.Context()); err != nil || len(left) > 0 {
+		t.Errorf("the check leaves %v, %v", left, err)
+	}
 }
 
 func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {

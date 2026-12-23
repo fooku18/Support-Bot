@@ -52,7 +52,8 @@ published.
 | `admin-cli create-admin`, `set-password` | `admin <name>` |
 | `admin-cli create-api-token` | `token <name>` |
 | `/metrics` of `egress` on port 3129 | Gone. Its log names each refused host |
-| `admin-cli sandbox-check`, `gitlab-probe`, `code-mode-probe` | Gone. The first sandbox and the check of a connection say what is wrong |
+| `admin-cli sandbox-check` | [`sandbox-check`](operations.md#prove-that-they-are-shut-in), run in the server. The hosts are arguments instead of `SANDBOX_CHECK_…` |
+| `admin-cli gitlab-probe`, `code-mode-probe` | Gone. The check of a connection, a refused clone and a refused plan say what is wrong |
 | The daemon in a sandbox, 17080 | The same port |
 
 - **Probes.** `/livez` and `/healthz` need no token. The bearer token of the agent's
@@ -121,7 +122,8 @@ Gone, with nothing to do for it:
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |
 | `NATIVE_LENGTH_RETRIES`, `NATIVE_DEFAULT_CODING_EFFORT`, `TOOL_INSTANCE_PROBE_MS`, `COST_RETENTION_DAYS` | Fixed values |
 | `SLACK_SOCKET_MODE` | Without `SLACK_APP_TOKEN` the bot does not connect |
-| `NATIVE_CODING_STORE`, `CODING_WORKSPACE_TTL_DAYS`, `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_RUNC_COMPAT`, `SANDBOX_CHECK_…` | The work is in the database; the limits are in the spec |
+| `NATIVE_CODING_STORE`, `CODING_WORKSPACE_TTL_DAYS`, `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_RUNC_COMPAT` | The work is in the database; the limits are in the spec |
+| `SANDBOX_CHECK_…` | Arguments of [`sandbox-check`](operations.md#prove-that-they-are-shut-in) |
 | `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `NATIVE_SANDBOX_TOKEN`, `NATIVE_TEST_…`, `NATIVE_MODEL_STUB`, `MODEL_STUB_PORT`, `SLACK_API_URL` | Belonged to test stacks |
 | `SUPPORT_AGENT_REVISION` | The label `org.opencontainers.image.revision` of the image |
 

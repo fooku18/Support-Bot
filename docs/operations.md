@@ -216,6 +216,7 @@ up it is refused.
 2. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
 3. See `working` in the log.
+4. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
 
 A stop loses nothing. What a tool has begun to change is finished; everything else
 continues with the new version from its last step, and people read their answers a
@@ -394,6 +395,9 @@ and key, and adds `SANDBOX_PROXY`. Its service account needs, in that namespace,
 `create`, `get`, `list` and `delete` on `pods` and `create` and `delete` on
 `persistentvolumeclaims`.
 
+An environment variable of the container `sandbox` reaches every command. `GOPRIVATE`,
+which private Go modules need, also reaches the services and builds of Docker in there.
+
 Nothing in a pod keeps its code away from the cluster network, the metadata service of
 the cloud or the other sandboxes. The [network policies](#the-proxy-in-kubernetes) do.
 
@@ -405,10 +409,30 @@ Docker socket, which makes it root there too. The sandboxes share the
 [network](#the-proxy-with-docker) and reach each other's ports; the daemon in each
 accepts only the server.
 
+### Prove that they are shut in
+
+A network policy that nobody enforces shows nowhere. Run this after the first deploy and
+after each change to the cluster, its network, the template or the proxy:
+
+```sh
+kubectl -n lumi exec deploy/lumi -c lumi -- lumi sandbox-check \
+  -allowed registry.npmjs.org -image registry.example.com/group/image:1 10.0.0.10:443
+```
+
+It makes a sandbox with the settings of the server, prints a line for each check, removes
+the sandbox and ends with a status other than 0 when one failed. `-allowed` is a host from
+`EGRESS_HOSTS`; it must answer through the proxy, while a host on no list is refused.
+`-image`, which can be left out, must be possible to pull. None of these may answer
+directly: the allowed host, the metadata service, the database, the API of the cluster and
+each `host:port` after the options, such as an internal service. Run one check at a time;
+it removes what one that was interrupted left. With Docker it is
+`docker compose exec lumi lumi sandbox-check …`.
+
 ### When a sandbox fails
 
 The model tells the user the reason that Docker or Kubernetes gives, and the log has
-it in `sandbox ended`. Sandboxes carry the label `lumi.sandbox` in Docker and
+it in `sandbox ended`. When it names two versions, the images of the server and the
+sandbox have different tags. Sandboxes carry the label `lumi.sandbox` in Docker and
 `support-agent/sandbox-owner` in Kubernetes, each with an ID that belongs to the
 database. After a crash the server removes those it does not know, so never let two
 databases with the same content use one cluster.
@@ -466,7 +490,8 @@ hundred. In a service mesh keep the name `tcp-proxy` of the port, so that the me
 it alone.
 
 NetworkPolicies make the proxy the only way out, if the network plugin of the cluster
-enforces them. Without them it is an offer. If a listed host has another port than 443 or
+enforces them. Without them it is an offer, which
+[`lumi sandbox-check`](#prove-that-they-are-shut-in) finds. If a listed host has another port than 443 or
 80, add it to the last rule of the policy `lumi-egress`. DNS is only there to find the
 proxy, but a query can carry data out. To close that, leave the rule for DNS out and put
 the cluster IP of the Service into `SANDBOX_PROXY`.
@@ -580,12 +605,14 @@ that at a restart: a new mention brings the search back.
 
 ### GitLab
 
-Enter the host and an access token with the scope `read_api`. The bot reads every
-project the token reaches. A personal token dies with the account of its owner; the
+Enter the host and an access token with the scopes `read_api` and `read_repository`. The
+second is for cloning: without it the bot reads through the API but cannot look into a
+project in a [sandbox](#sandboxes), and says so. The bot reads every project the token
+reaches. A personal token dies with the account of its owner; the
 token of a group or a project does not.
 
 To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
-which includes pushing, and the role Developer in each project that may be changed. The
+which includes the two and pushing, and the role Developer in each project that may be changed. The
 bot pushes only branches that begin with `support-agent/` and never merges, but only the
 token and the protection of your branches make sure of that. Commits carry the name and
 the commit address of its user. Without these rights the bot still answers from GitLab,

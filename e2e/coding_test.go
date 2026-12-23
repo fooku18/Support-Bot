@@ -3,6 +3,13 @@
 package e2e
 
 import (
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -83,6 +90,72 @@ func TestASandboxNobodyStartedIsReplaced(t *testing.T) {
 	w.Start().Until("the plan, which needs a sandbox", func() bool {
 		return slices.ContainsFunc(w.Slack.Thread(channel, root), func(m fakeslack.Message) bool { return m.FromApp() && len(m.Buttons()) == 2 })
 	})
+}
+
+func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-40")
+	w := world.New(t)
+	own, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.NotFoundHandler()}}
+	site.Start()
+	defer site.Close()
+	inside := fmt.Sprintf("%s:%d", own, listener.Addr().(*net.TCPAddr).Port)
+	proxy := world.Egress(t, map[string]string{"EGRESS_INTERNAL_HOSTS": inside})
+	proxy.Until("the proxy", func() bool { return proxy.Address() != "" })
+	tools := t.TempDir()
+	if err := os.Chmod(filepath.Dir(tools), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tools, "docker"), []byte("#!/bin/sh\necho \"$@\"\n[ \"$*\" = 'pull -q registry.example.com/group/image:1' ]\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sandboxes := boxes.New(t)
+	way := "http://" + proxy.Address()
+	sandboxes.Env = []string{"HTTPS_PROXY=" + way, "HTTP_PROXY=" + way, "PATH=" + tools + ":" + os.Getenv("PATH")}
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, sandboxes.Docker()
+	at, err := url.Parse(w.Env["DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args   []string
+		want   string
+		failed int
+	}{
+		{[]string{"-allowed", inside, "-image", "registry.example.com/group/image:1", "127.0.0.1:1"}, `ok    a sandbox starts
+ok    ` + inside + ` answers through the proxy
+ok    the proxy refuses a host on no list
+ok    the image registry.example.com/group/image:1 can be pulled
+FAIL  no direct way to ` + inside + `: exit 0, it answers
+ok    no direct way to 169.254.169.254:80
+FAIL  no direct way to ` + at.Host + `: exit 0, it answers
+ok    no direct way to 127.0.0.1:1
+`, 2},
+		{[]string{"-allowed", "other.example.com:80", "-image", "registry.example.com/group/other:1", "nowhere.invalid:1"}, `ok    a sandbox starts
+FAIL  other.example.com:80 answers through the proxy: exit 56, curl: (56) CONNECT tunnel failed, response 403 the proxy says 403
+ok    the proxy refuses a host on no list
+FAIL  the image registry.example.com/group/other:1 can be pulled: exit 1, pull -q registry.example.com/group/other:1
+`, 5},
+	} {
+		got := w.Run("", append([]string{"sandbox-check"}, c.args...)...)
+		if got.Code != 1 || !strings.HasPrefix(got.Out, c.want) || !strings.Contains(got.Err, fmt.Sprintf("the sandboxes are not as they must be; checks that failed: %d", c.failed)) {
+			t.Errorf("sandbox-check %v ends with %d, %s and says\n%s\nwant\n%s", c.args, got.Code, got.Err, got.Out, c.want)
+		}
+	}
+	if left, _ := sandboxes.List(t.Context()); len(left) > 0 {
+		t.Errorf("the check leaves %v", left)
+	}
+	if got := w.Run("", "sandbox-check"); got.Code != 1 || !strings.Contains(got.Err, "-allowed names no host") {
+		t.Errorf("without a host the check says %+v", got)
+	}
 }
 
 func TestAChangeSurvivesTheServer(t *testing.T) {
