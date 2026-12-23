@@ -312,6 +312,7 @@ func TestForkIsRetriedWithTheWholePrompt(t *testing.T) {
 	prompt := "a long story " + strings.Repeat("and more ", 200) + "the end"
 	_, root := b.forkOf(rig.Requester, old, prompt)
 	b.posted(root, "Press Try again")
+	b.until(root, "done")
 	again.Store(true)
 	b.say(rig.Requester, root, "continue")
 	b.posted(root, "second try")

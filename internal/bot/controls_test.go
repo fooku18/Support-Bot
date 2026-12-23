@@ -218,6 +218,7 @@ func TestTryAgain(t *testing.T) {
 			})
 			root := b.mention(rig.Requester, "", "count the orders")
 			notice := b.posted(root, "Press Try again or reply `continue`")
+			b.until(root, "done")
 			b.Slack.Edit(rig.Channel, root, "<@"+fakeslack.BotUser+"> something else")
 			press(b, root, notice)
 			b.posted(root, "second try")

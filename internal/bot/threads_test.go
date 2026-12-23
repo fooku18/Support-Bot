@@ -62,8 +62,9 @@ func TestAMutedThreadIsSilent(t *testing.T) {
 	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
 		return &fakemodel.Reply{Content: []fakemodel.Block{{Type: "text", Text: "CUT"}}, StopReason: "max_tokens"}
 	})
-	b.mention(rig.Requester, root, "too long")
+	cut := b.mention(rig.Requester, root, "too long")
 	b.posted(root, "Press Try again")
+	b.until(cut, "done")
 	b.model.SetScript(nil)
 	mute()
 	b.mention(rig.Requester, root, "retry")
