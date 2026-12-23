@@ -182,7 +182,11 @@ func TestLogsOfAStoppedScript(t *testing.T) {
 		`const held = []; for (;;) held.push(new Uint8Array(1 << 20))`: "RangeError",
 		`await new Promise(() => {})`:                                  "Error",
 	} {
-		got := alone(t, 3*time.Second, `console.log('page', 1); console.log('page 2'); `+program, nil)
+		limit := unhurried
+		if want == "TimeoutError" {
+			limit = 5 * time.Second
+		}
+		got := alone(t, limit, `console.log('page', 1); console.log('page 2'); `+program, nil)
 		if logs := strings.Join(got.Logs, "|"); got.wrong().Name != want || logs != "page 1|page 2" {
 			t.Errorf("%s ended with %+v and the logs %q", program, got.wrong(), logs)
 		}
