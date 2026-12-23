@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const lookEvery = 15 * time.Second
+const lookEvery = 5 * time.Second
 
 func counted(look func(ctx context.Context) (int, error)) func(ctx context.Context) error {
 	return func(ctx context.Context) error {

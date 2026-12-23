@@ -105,6 +105,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	go func() {
 		if err := leader.Lost(ctx); err != nil {
 			stop(err)
+			endIfSilent(d, log)
 		}
 	}()
 

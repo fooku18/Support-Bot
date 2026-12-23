@@ -34,12 +34,16 @@ func Refuses(err error) bool {
 	return ok && (e.Code == brokenCheck || strings.HasPrefix(e.Code, badData) || strings.HasPrefix(e.Code, beyondLimit))
 }
 
+const answersWithin = 5 * time.Second
+
 func Open(ctx context.Context, url string) (*DB, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("the database URL is not valid; expected postgres://user:password@host:5432/name")
 	}
 	config.MaxConns = 32
+	config.PingTimeout = answersWithin
+	config.ConnConfig.ConnectTimeout = answersWithin
 	config.ConnConfig.RuntimeParams["application_name"] = "lumi"
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	pool, err := pgxpool.NewWithConfig(ctx, config)
@@ -51,6 +55,12 @@ func Open(ctx context.Context, url string) (*DB, error) {
 
 func (d *DB) Tx(ctx context.Context, f func(tx pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, d.Pool, f)
+}
+
+func (d *DB) Silent(ctx context.Context) bool {
+	limited, cancel := context.WithTimeout(ctx, answersWithin)
+	defer cancel()
+	return d.Ping(limited) != nil && limited.Err() != nil && ctx.Err() == nil
 }
 
 func One[T any](ctx context.Context, q Querier, sql string, args ...any) (T, error) {

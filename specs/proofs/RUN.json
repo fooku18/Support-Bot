@@ -104,7 +104,7 @@
   "RUN-19": {
     "break": "open work is looked for only at the start",
     "file": "internal/app/again.go",
-    "old": "const lookEvery = 15 * time.Second",
+    "old": "const lookEvery = 5 * time.Second",
     "new": "const lookEvery = 15 * time.Hour"
   },
   "RUN-20": {
@@ -112,5 +112,11 @@
     "file": "internal/run/engine.go",
     "old": "unstorable := db.Refuses(err)",
     "new": "unstorable := false && db.Refuses(err)"
+  },
+  "RUN-21": {
+    "break": "the process waits for its writes for ever",
+    "file": "internal/app/silent.go",
+    "old": "if d.Silent(context.Background()) {",
+    "new": "if d.Silent(context.Background()) && false {"
   }
 }
