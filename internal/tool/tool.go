@@ -32,8 +32,8 @@ type Request struct {
 	Conversation string
 	Call         string
 	Input        json.RawMessage
+	Asked        Question
 	Answer       *Answer
-	Frozen       json.RawMessage
 	Left         time.Duration
 	Script       bool
 	MayAsk       bool
@@ -43,7 +43,7 @@ type Request struct {
 }
 
 func (r Request) Use(ctx context.Context, tools []Tool, call, name string, input json.RawMessage) (Result, error) {
-	r.Call, r.Input, r.Answer, r.Frozen, r.MayAsk, r.Nested = r.Call+"/"+call, input, nil, nil, false, true
+	r.Call, r.Input, r.Asked, r.Answer, r.MayAsk, r.Nested = r.Call+"/"+call, input, Question{}, nil, false, true
 	return r.dispatcher.Call(ctx, tools, name, r)
 }
 

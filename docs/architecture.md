@@ -218,11 +218,13 @@ stateDiagram-v2
 - **Waiting for a person.** A tool built with `tool.Asking` returns a question
   instead of a result. The engine stores it, posts it once and gives up its slot
   and goroutine. The answer makes the run `working` again, and the tool's second
-  function gets it. What the question showed and the second function needs stands in
-  `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
-  what the person read. `ask_user` is the first such tool; an approval, such as the
-  one of `propose_plan`, sets `Question.Approval`, so that a reply to somebody else
-  does not answer it. A question can hold any character, also one that PostgreSQL
+  function gets it. The stored question comes back as `Request.Asked`: what it showed
+  and the second function needs stands in its `Frozen`, so that a click confirms what
+  the person read. With `Question.Press` the dispatcher calls the second function only
+  after the requester pressed that button, and answers with `Question.Otherwise` else: a
+  typed answer has the same text, but the model could have been told to expect it.
+  `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
+  keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
   mention ends an open question, unless the question says `Holds`: then a mention of
   the requester answers it. A run of another kind stays queued behind it.
@@ -369,9 +371,6 @@ delivery as a queued run and answers; `Pass` wakes what is queued, so a delivery
 may also reach a process that waits for its turn to work. Only `AddTrigger` returns
 the secret of a webhook (`Trigger.Path`), the database has its hash, and `redact`
 knows the shape of the address.
-
-A tool that changes something only after a click compares `Answer.Pressed`: a
-typed answer has the same text, but the model could have been told to expect it.
 
 `cron` has the times. It turns each time on the wall into the moments at which
 the clock of the zone shows it: none, one or two around a change of the clock.

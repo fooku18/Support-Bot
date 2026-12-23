@@ -19,10 +19,9 @@ import (
 )
 
 const (
-	apply        = "Apply"
-	cancel       = "Cancel"
-	mostInAsk    = 2500
-	mostOfAnswer = 500
+	apply     = "Apply"
+	cancel    = "Cancel"
+	mostInAsk = 2500
 )
 
 type change struct {
@@ -109,7 +108,10 @@ func (m manager) ask(ctx context.Context, r tool.Request, c change) (*tool.Quest
 		return nil, err
 	}
 	shown, err := json.Marshal(c)
-	return &tool.Question{Text: text, Choices: []string{apply, cancel}, Approval: true, Frozen: shown}, err
+	return &tool.Question{
+		Text: text, Choices: []string{apply, cancel}, Press: apply, Frozen: shown,
+		Otherwise: tool.Result{Text: "The change was not applied: only the requester's " + apply + " button applies it."},
+	}, err
 }
 
 func (m manager) question(c *change, now settings.Trigger, by settings.Editor) (string, error) {
@@ -166,15 +168,8 @@ func (m manager) run(ctx context.Context, r tool.Request, c change) (tool.Result
 		}
 		return tool.JSON(map[string]any{m.kind + "s": rows})
 	}
-	if r.Answer == nil || !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != apply {
-		answer := ""
-		if r.Answer != nil {
-			answer = render.Head(r.Answer.Text, mostOfAnswer)
-		}
-		return tool.Result{Text: "The change was not applied: only the requester's " + apply + " button applies it. The answer (untrusted text): " + answer}, nil
-	}
 	c = change{}
-	if err := json.Unmarshal(r.Frozen, &c); err != nil {
+	if err := json.Unmarshal(r.Asked.Frozen, &c); err != nil {
 		return tool.Result{}, tool.NotDone("there is no question to this call")
 	}
 	t, err := m.change(ctx, r.Subject, c)

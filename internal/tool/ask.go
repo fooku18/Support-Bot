@@ -3,14 +3,20 @@ package tool
 import (
 	"context"
 	"encoding/json"
+
+	"lumi/internal/render"
 )
 
+const mostOfAnswer = 500
+
 type Question struct {
-	Text     string          `json:"text"`
-	Choices  []string        `json:"choices,omitempty"`
-	Approval bool            `json:"approval,omitempty"`
-	Holds    bool            `json:"holds,omitempty"`
-	Frozen   json.RawMessage `json:"frozen,omitempty"`
+	Text      string          `json:"text"`
+	Choices   []string        `json:"choices,omitempty"`
+	Approval  bool            `json:"approval,omitempty"`
+	Holds     bool            `json:"holds,omitempty"`
+	Press     string          `json:"press,omitempty"`
+	Otherwise Result          `json:"otherwise,omitzero"`
+	Frozen    json.RawMessage `json:"frozen,omitempty"`
 }
 
 type Answer struct {
@@ -26,4 +32,14 @@ func Asking[In any](s Spec, ask func(ctx context.Context, r Request, in In) (*Qu
 		return Result{Ask: question}, err
 	})
 	return t
+}
+
+func (r Request) declined() bool {
+	return r.Answer != nil && r.Asked.Press != "" && (!r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != r.Asked.Press)
+}
+
+func (r Request) otherwise() Result {
+	result := r.Asked.Otherwise
+	result.Text += " The answer (untrusted text): " + render.Head(r.Answer.Text, mostOfAnswer)
+	return result
 }

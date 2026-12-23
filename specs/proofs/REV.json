@@ -8,8 +8,8 @@
   "REV-2": {
     "break": "a typed Start review starts the review",
     "file": "internal/coding/review/review.go",
-    "old": "r.Answer == nil || !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != start",
-    "new": "r.Answer == nil || r.Answer.By != r.User || r.Answer.Text != start"
+    "old": "Press: start,",
+    "new": "Approval: true,"
   },
   "REV-3": {
     "break": "the answer of the model has no links to its comments",

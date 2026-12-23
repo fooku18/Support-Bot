@@ -146,12 +146,16 @@ func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Questi
 	if target == "" {
 		return c.which(frozen), nil
 	}
-	return &tool.Question{Approval: true, Frozen: frozen, Choices: []string{post, cancel}, Text: strings.Join([]string{
-		"**Post this as a new message in <#" + target + ">?** Everyone who can see that public channel can read it.",
-		render.Verbatim(c.Body + "\n\n" + c.Origin),
-		"Requested by <@" + r.User + ">. Source thread: " + c.Link,
-		"Press **" + post + "** to post it once, or **" + cancel + "**.",
-	}, "\n")}, nil
+	return &tool.Question{
+		Choices: []string{post, cancel}, Press: post, Frozen: frozen,
+		Otherwise: tool.Result{Text: "Nothing was posted: only the requester's " + post + " button posts it."},
+		Text: strings.Join([]string{
+			"**Post this as a new message in <#" + target + ">?** Everyone who can see that public channel can read it.",
+			render.Verbatim(c.Body + "\n\n" + c.Origin),
+			"Requested by <@" + r.User + ">. Source thread: " + c.Link,
+			"Press **" + post + "** to post it once, or **" + cancel + "**.",
+		}, "\n"),
+	}, nil
 }
 
 func (p poster) suggest(ctx context.Context, r tool.Request, words string) (c card, err error) {
@@ -260,15 +264,11 @@ func label(text string) string { return strings.TrimPrefix(strings.TrimSpace(tex
 
 func (p poster) post(ctx context.Context, r tool.Request, _ input) (tool.Result, error) {
 	var c card
-	if err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {
+	if err := json.Unmarshal(r.Asked.Frozen, &c); err != nil || r.Answer == nil {
 		return tool.Result{}, tool.NotDone("there is no card to this call")
 	}
 	if len(c.Offered) > 0 {
 		return c.chosen(r)
-	}
-	if !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != post {
-		p.note(r, "declined", c.Target)
-		return tool.Result{Text: "Nothing was posted: only the requester's " + post + " button posts it. The answer (untrusted text): " + render.Head(r.Answer.Text, mostOfAnswer)}, nil
 	}
 	ts, err := p.guard.PostAcross(ctx, r.Subject, c.Target, access.Message{
 		Text:     c.Body,

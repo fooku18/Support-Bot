@@ -152,8 +152,8 @@
   "MCP-26": {
     "break": "a typed Run runs the call",
     "file": "internal/integrations/remotemcp/approval.go",
-    "old": "if !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != run {",
-    "new": "if r.Answer.By != r.User || r.Answer.Text != run {"
+    "old": "Press: run, ",
+    "new": "Approval: true, "
   },
   "MCP-27": {
     "break": "the call runs although the permission was taken away after the card",
@@ -242,8 +242,8 @@
   "MCP-41": {
     "break": "a card has no limit",
     "file": "internal/integrations/remotemcp/approval.go",
-    "old": "mostOnCard   = 8_000",
-    "new": "mostOnCard   = 80_000"
+    "old": "= 8_000",
+    "new": "= 80_000"
   },
   "MCP-42": {
     "break": "the numbers of calls are kept for 300 days",

@@ -231,7 +231,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	}
 	e.observer(j.Run).Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)

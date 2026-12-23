@@ -26,8 +26,8 @@
   "SCH-5": {
     "break": "a typed Apply changes a schedule",
     "file": "internal/trigger/manage.go",
-    "old": "r.Answer == nil || !r.Answer.Pressed ||",
-    "new": "r.Answer == nil ||"
+    "old": "Press: apply, ",
+    "new": "Approval: true, "
   },
   "SCH-6": {
     "break": "a reply without a mention cannot ask for a schedule",
@@ -98,8 +98,8 @@
   "SCH-16": {
     "break": "the thread takes instructions that its question cannot show whole",
     "file": "internal/trigger/manage.go",
-    "old": "mostInAsk    = 2500",
-    "new": "mostInAsk    = 4000"
+    "old": "mostInAsk = 2500",
+    "new": "mostInAsk = 4000"
   },
   "SCH-17": {
     "break": "runs of schedules take the places of people's requests",

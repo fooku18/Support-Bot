@@ -77,6 +77,12 @@
     "old": "if t.Asked().UserID != c.User {",
     "new": "if t.Asked().UserID != c.User && false {"
   },
+  "CTL-45": {
+    "break": "typing the word on the button allows the change",
+    "file": "internal/tool/ask.go",
+    "old": "(!r.Answer.Pressed || ",
+    "new": "("
+  },
   "CTL-14": {
     "break": "the old question stays open",
     "file": "internal/run/store.go",

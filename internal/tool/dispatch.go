@@ -88,6 +88,10 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 			return d.ended(ctx, t, r, result, err)
 		}
 	}
+	if r.declined() {
+		d.Log.Info("the requester did not press", "button", r.Asked.Press, "run", r.Run, "call", r.Call, "tool", t.Name, "requester", r.User)
+		return r.clean(r.otherwise()), nil
+	}
 	if t.Writes {
 		return d.write(ctx, t, r)
 	}
@@ -199,7 +203,8 @@ func (r Request) clean(result Result) Result {
 func clean(r Result) Result {
 	r.Text = bound(harmless(r.Text))
 	if r.Ask != nil {
-		q := Question{Text: harmless(r.Ask.Text), Approval: r.Ask.Approval, Holds: r.Ask.Holds, Frozen: r.Ask.Frozen}
+		q := *r.Ask
+		q.Text, q.Choices, q.Approval = harmless(q.Text), nil, q.Approval || q.Press != ""
 		for _, choice := range r.Ask.Choices {
 			q.Choices = append(q.Choices, harmless(choice))
 		}
