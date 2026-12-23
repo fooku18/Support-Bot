@@ -1224,7 +1224,9 @@ async function client() {
       configuration,
       bindModel: (selection) =>
         testModel(`http://127.0.0.1:${modelPort}`, randomBytes(12).toString('hex'), selection),
-      instructions: nativeInstructions(limits, { coding: 'sandbox', publish: binding.publish }),
+      get instructions() {
+        return `${nativeInstructions(limits, { coding: 'sandbox', publish: binding.publish })}${releaseText}`;
+      },
       coding: binding,
       channelInstructions: async () => 'TRUSTED_CHANNEL_T3.',
       services: async () => ({
@@ -1245,6 +1247,8 @@ async function client() {
       }),
       limits,
     });
+  /** Built-in instructions only a later release has. */
+  let releaseText = '';
   const heldRequest = 'SANDBOX_T3_HOLD wait here';
   let service = agentService(coding, { requestText: async () => heldRequest });
 
@@ -2866,6 +2870,20 @@ async function client() {
       const planned = await service.start(input4('SANDBOX_T3_MPLAN one project', '750001'));
       const plan: any = await service.result(planned.runId, 'UOWNER', planned.owner);
       assert(plan.suspended?.toolCallId, JSON.stringify(plan));
+      // The release that asked stored no plan; the one that answers has other instructions.
+      const { rows: tasks } = await pool.query(
+        'SELECT task_key FROM native_agents.requests WHERE run_id=$1',
+        [planned.runId],
+      );
+      const planRun = path.join(
+        workspacePaths(storageDir, digest(tasks[0].task_key)).root,
+        'plan-run.json',
+      );
+      const record = JSON.parse(fs.readFileSync(planRun, 'utf8'));
+      assert(record.checked.plan);
+      delete record.checked.plan;
+      fs.writeFileSync(planRun, JSON.stringify(record));
+      releaseText = '\n\nRELEASE_T3.';
       await service.resume(
         planned.runId,
         'UOWNER',
@@ -2920,6 +2938,8 @@ async function client() {
         ts: `${baseTs}.750002`,
       }));
       assert.match(planDone.text, /^SANDBOX_T3_MPLAN_DONE/, JSON.stringify(planDone));
+      const planBodies = recorded.filter((b) => markerOf(b.messages) === 'MPLAN');
+      assert(!JSON.stringify(planBodies).includes('RELEASE_T3'), 'the run keeps its instructions');
       const opened = await pool.query(
         'SELECT run_id, task_key FROM native_agents.requests WHERE run_id=$1',
         [planned.runId],
@@ -3108,6 +3128,8 @@ async function client() {
       const mentionRequest = [...recorded]
         .reverse()
         .find((b) => markerOf(b.messages) === 'MENTION');
+      assert(JSON.stringify(mentionRequest).includes('RELEASE_T3'), 'a new run gets the new ones');
+      releaseText = '';
       // The user turns that carry text (the others carry tool results).
       const asked = mentionRequest.messages
         .filter(

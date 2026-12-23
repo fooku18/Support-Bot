@@ -1027,19 +1027,44 @@ describe('propose_plan', () => {
       expect(readPlanConfirmation(t.paths)).toBeNull();
     });
 
-    it("takes over the plan of an older version's record when its question is answered", async () => {
-      const t = await toolsFixture();
-      await t.call('clone_repository', { project: PROJECT });
-      await propose(t, HIDDEN);
-      edit(t, 'plan-run.json', (run) => delete run.checked.plan);
-      await remark(t, HIDDEN);
-      expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
-      // The question of an older version can also be confirmed right away.
-      await propose(t, HIDDEN, 'No.');
-      edit(t, 'plan-run.json', (run) => delete run.checked.plan);
-      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
-      expect(String(await answer(t, CONFIRM_PLAN, HIDDEN))).toMatch(/confirmed the plan/);
-      expect(readPlanConfirmation(t.paths)?.plan).toEqual(HIDDEN);
+    describe("with an older version's record", () => {
+      // No plan, and a message hash without the planned files.
+      async function older() {
+        const t = await toolsFixture();
+        await t.call('clone_repository', { project: PROJECT });
+        await propose(t, HIDDEN);
+        edit(t, 'plan-run.json', ({ checked }) => {
+          delete checked.plan;
+          checked.cardSha256 = 'a'.repeat(64);
+        });
+        return t;
+      }
+      async function confirmed(t: Fixture, plan: object | string) {
+        await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+        expect(String(await answer(t, CONFIRM_PLAN, plan))).toMatch(/confirmed the plan/);
+        return readPlanConfirmation(t.paths)?.plan;
+      }
+
+      it('confirms its plan', async () => {
+        expect(await confirmed(await older(), HIDDEN)).toEqual(HIDDEN);
+      });
+
+      it('answers a question with the plan in full once, then without it', async () => {
+        const t = await older();
+        await remark(t, HIDDEN);
+        expect(questionOf(await propose(t, 'unchanged', 'No.'))).toMatch(IN_FULL);
+        await remark(t, 'unchanged');
+        expect(questionOf(await propose(t, 'unchanged', 'No.'))).toBe(SHORT);
+        expect(await confirmed(t, 'unchanged')).toEqual(HIDDEN);
+      });
+
+      it('takes a change', async () => {
+        const t = await older();
+        await remark(t, HIDDEN);
+        const changed = { ...HIDDEN, assumptions: ['The limit is 20.'] };
+        expect(questionOf(await propose(t, changed, 'Now 20.'))).toContain('The limit is 20.');
+        expect(await confirmed(t, changed)).toEqual(changed);
+      });
     });
 
     it.each([

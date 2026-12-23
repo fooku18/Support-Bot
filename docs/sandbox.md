@@ -608,9 +608,10 @@ whole, never as a cut preview.
 
 A confirmation of an `"unchanged"` question takes the stored plan. If that plan
 is missing, fails its hash or no longer fits the schema, nothing is confirmed
-and the model has to propose the full plan again. A record of an older version
-has no plan: its question carries the full plan, which is stored once the user
-answers.
+and the model has to propose the full plan again. A plan opened by an older version
+stays open if [its question may still be answered](native-answer.md#settings-and-authorization-changes):
+its record has no plan, but its question carries the full one, which is stored
+once the user answers. The first answer then posts the plan in full again.
 
 When a repository solves the same problem in several established ways, the
 model is told to ask with `ask_user` which one to follow before it proposes.
