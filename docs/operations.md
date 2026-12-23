@@ -613,9 +613,10 @@ that at a restart: a new mention brings the search back.
 
 Enter the host and an access token with the scopes `read_api` and `read_repository`. The
 second is for cloning: without it the bot reads through the API but cannot look into a
-project in a [sandbox](#sandboxes), and says so. The bot reads every project the token
-reaches. A personal token dies with the account of its owner; the token of a group or a
-project does not. Another host needs the token again: the stored one is never sent to it.
+project in a [sandbox](#sandboxes), and says so. The role Reporter is enough while the bot
+only reads. The bot reads every project the token reaches. A personal token dies with the
+account of its owner; the token of a group or a project does not. Another host needs the
+token again: the stored one is never sent to it.
 
 To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
 which includes the two and pushing, and the role Developer in each project that may be changed. The
@@ -843,6 +844,18 @@ port 17080. When your database, gateway, proxy or a service has another port, ad
 With `HTTPS_PROXY` set, the requests to Slack, the models and the services go through
 that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
 list of hosts, run a second `lumi egress` with those hosts and point the server at it.
+Its `EGRESS_HOSTS` needs:
+
+| For | Hosts |
+| --- | --- |
+| Slack | `slack.com`, `wss-primary.slack.com`, `wss-backup.slack.com` and `files.slack.com`. Without the second and third the bot hears nothing |
+| Each entry of `MODEL_CATALOG` | the host of its gateway, or `api.anthropic.com`, `api.openai.com` and, for Vertex, `oauth2.googleapis.com` with `<location>-aiplatform.googleapis.com`. The location `global` has `aiplatform.googleapis.com`; `us` and `eu` have `aiplatform.<location>.rep.googleapis.com` |
+| The page reader | the host of `PAGE_READER_BASE_URL`, or `generativelanguage.googleapis.com` |
+| [Single sign-on](#settings-pages) and each [connection](#connections) | the hosts their sections name |
+
+A host with a private address, such as a gateway in your network, belongs to
+`EGRESS_INTERNAL_HOSTS` instead. For each host it refuses, the proxy logs `egress denied`
+and what to add.
 
 If one of them has a certificate of a CA of your own, mount one file with the CAs of the
 system and yours, and set `SSL_CERT_FILE` to its path. It then counts for everything the

@@ -73,4 +73,4 @@ requester" is the person whose request published last.
 - "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
 - "The CI watch ends." in every message, and "and its CI watch" in the private note that a run is active (CTL-35). Nobody has to know that there is a watch. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
 - Restricting `watch !7` to the person who asked for the merge request. The thread belongs to everybody in it.
-- Merge requests that the TypeScript version opened. Its records are not taken over.
+- Following merge requests that the TypeScript version opened. They are finished or closed [before the cutover](../docs/cutover.md#before-the-day). For one that stays open, people look at the pipeline in GitLab, or have a new thread open a new one.

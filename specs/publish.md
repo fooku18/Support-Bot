@@ -63,4 +63,4 @@ below. The bot works on that one only and never merges it.
 - Labels **Before** and **After** set by the server. The caption is the model's.
 - The invisible publication ID in the description. It connected the description with the journal.
 - `CODING_PUBLISH`, the switch between a bot that publishes and one that only works in its sandbox. The access token of the channel's GitLab connection decides that now, for each channel. With one that can only read, no answer offers **Create MR** (PLN-22), a plan with a merge request is refused before any work (PLN-15), and a plan for the sandbox alone still works.
-- Continuing merge requests that the TypeScript version opened. Its record of them is not taken over; a new thread opens a new one.
+- Continuing merge requests that the TypeScript version opened. They are finished or closed [before the cutover](../docs/cutover.md#before-the-day); for one that stays open, a request in a new thread opens a new one.
