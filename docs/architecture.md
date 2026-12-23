@@ -124,6 +124,28 @@ connection gets, such as the note of the administrator, is added there (`noted`)
 tools were called stands only in the conversation; `usage` holds the requests to the
 model.
 
+**To add an integration,** write a package under `internal/integrations` that returns
+one `tool.Integration`, and list it in `integrations` in `internal/app/tools.go`:
+
+- `Kind` describes the fields an administrator fills in, which is all that checking,
+  storing and showing them needs. `About` says in one line what a channel gets from it,
+  and `Ask` is a question to try for `!help`.
+- `Tools` gets a connection with its credential and returns its tools. `Probe` asks the
+  service whether it accepts the credential, and returns `tool.Refused` only when it does
+  not, or `tool.PartlyRefused` when the rest of the connection still works.
+- Talk to the service with `rest.Client`: it keeps the credential in the API of the
+  service, waits when it is asked to and explains errors; its `Open` reads an answer of
+  any size as a stream. Return its `Lacks` when an answer has no place for what was asked
+  for, so that it does not look like "nothing found". A service that speaks MCP is reached
+  with `mcp.Server`.
+- What an integration remembers between calls, such as a list it reads now and then,
+  belongs into `tool.Kept`.
+- Test with `rig.Use`, which gives the connection to a channel and calls its tools as a run
+  does, against a fake server with answers in the shape of the real service:
+  `fakehost.New` gives a client that reaches it under the real host name, and
+  `e2e/fakemcp` stands in for a server that speaks MCP.
+- What an operator has to prepare goes into [operations.md](operations.md).
+
 **What leaves through the web.** A read of a page and a provider's own search carry words
 of the model out of the company, so both depend on the conversation, not on the run.
 `weblink` keeps the hash of every address a person sent: `request` hands it the thread
@@ -221,14 +243,16 @@ stateDiagram-v2
   Slack event. It holds every control: cancel, stop, answer, correct, try again,
   withdraw. After the commit `Engine.Interrupt` cancels the context of the run,
   which ends the model request and lookups; a write is finished first.
-- **Waiting for a person.** A tool built with `tool.Asking` returns a question
-  instead of a result. The engine stores it, posts it once and gives up its slot
-  and goroutine. The answer makes the run `working` again, and the tool's second
-  function gets it. The stored question comes back as `Request.Asked`: what it showed
-  and the second function needs stands in its `Frozen`, so that a click confirms what
-  the person read. With `Question.Press` the dispatcher calls the second function only
-  after the requester pressed that button, and answers with `Question.Otherwise` else: a
-  typed answer has the same text, but the model could have been told to expect it.
+- **Waiting for a person.** The first function of a tool built with `tool.Asking`
+  returns a question, or nil when none is needed. The engine stores it, posts it once and
+  gives up its slot and goroutine. The answer makes the run `working` again, hours or a
+  restart later, and the tool's second function gets it as `Request.Answer`. The stored
+  question comes back as `Request.Asked`: what it showed and the second function needs
+  stands in its `Frozen`, so that a click confirms what the person read. When a yes lets something happen, set `Question.Press` to the button
+  that says so: the dispatcher then calls the second function only after the requester
+  pressed it, and answers with `Question.Otherwise` else. A typed answer has the same
+  text, but the model could have been told to expect it.
+  A script cannot wait for a person, so there a call with a question is refused.
   `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
   keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
@@ -327,8 +351,16 @@ things with the row `installation`:
 
 **What is old** goes once an hour through `forget`: handled events, rows of the ledger
 and, with `run.Forget`, the messages, files, results and links of a conversation 90 days
-after its last request. The rows that say who asked what stay. A table with content of a
-conversation belongs into `run.Forget`.
+after its last request. The rows that say who asked what stay.
+
+**To add a migration,** write a file in `internal/db/migrations`, its number the highest
+plus one. All new ones run in one transaction before the new version starts, while the
+version before still works and may come back later. So a migration adds: a table, a column
+that may be null or has a default. It drops or renames only what the version before no
+longer uses. No statement that refuses a transaction, such as `create index
+concurrently`, and nothing that holds a busy table for long. There is no way back but a
+later migration. A table with content of conversations belongs into `run.Forget`; a test
+asks about every new one.
 
 **`lumi ask`** is a run like others: `internal/app/ask.go` stores one of the kind `Ask`,
 works on it with an engine of its own (`Engine.Try`) and deletes its conversation. The
@@ -336,11 +368,26 @@ server passes over the kind `Ask`, and `run.Forget` deletes after a day what a k
 `lumi ask` left. `trace.go` is a `run.Part` of that engine and its `Trace`; it collects
 the requests to the model and the calls, and prints them.
 
-**The files for the operator** in `deploy/` are read by `internal/app/deploy_test.go`: a
-setting they name must exist, and every setting of the program must stand in
-`docs/operations.md`. `go run ./e2e/stack <image>` starts `deploy/compose.yaml` with
-that image and the fakes, asks questions, restarts it, saves and restores the database,
-and removes everything.
+**A setting of the server** is one line in `variables` in `internal/app/config.go` or, for
+the proxy, `egress.go`, with its check, so that `lumi check` finds a wrong one. Name it in
+`docs/operations.md`, in `docs/cutover.md` when it takes the place of an old one, and in
+`deploy/.env.example`; `internal/app/deploy_test.go` insists on the first and the last, and
+that every setting the files in `deploy/` name exists. `go run ./e2e/stack <image>` starts
+`deploy/compose.yaml` with that image and the fakes, asks questions, restarts it, saves
+and restores the database, and removes everything.
+
+**To break the running program,** `e2e/chaos` runs many threads at once while the
+process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose
+answers. Then it checks that every request has one answer or one notice, that no write
+happened twice and that nothing is left open. The gate runs one short storm. Run
+another, or a longer one, after a change to recovery, delivery, locks or `effect`:
+
+    LUMI_CHAOS="seed=7 lives=20 storm=40s" go run ./cmd/check test ./e2e/chaos -run TestManyThreads
+
+The same seed brings the same requests and faults; when they meet depends on the
+machine, so repeat a seed that failed a few times. `kills=off` keeps one process alive
+and notes its live heap, `coding=off` leaves out the coding run. A new kind of request
+belongs in `lives.go`, what must hold for it in `verdict.go`.
 
 ## Runs without a message
 
@@ -462,6 +509,14 @@ registered commands.
 - **A fork** is a conversation with `forked_thread` and `forked_ts`; `request`
   reads that thread for the first request of every epoch.
 
+**To add a command,** write one file in `internal/bot` with a function that calls
+`Bot.OnCommand`, and call it in `addCommands` in `commands.go`; `threads.go` is the
+smallest example. `Name` may have two words, `Args` is what the list of commands shows
+behind it, and without `Args` the command takes no text. `Members: true` when only full
+members may use it, which every change of settings needs. `errUsage` answers with the
+syntax. Confirm a change with `confirmation`, tell the sender alone with `tells`. Text
+of a person or a service goes into `literal`, `render.Plain` or through `render.Escape`.
+
 ## Settings pages and API
 
 `ui` is one `http.Handler` and holds no state of its own except what Slack told
@@ -498,6 +553,41 @@ pages only read and write the database.
   sentence. Anything it does not know is logged, and the page says only that
   something failed.
 
+**To add a setting,** take a column in a new migration, a field in `settings.Defaults`,
+`Choices` or `Channel`, and its check in `internal/settings`. For all connections it is a
+field in `settings.Connection` and its column in `connectionColumns`. A change goes
+through a function there that records it with `settings.Record` in the same transaction.
+
+**To add a page or a section,** write one file in `internal/ui` and a template of the same
+name, like `trustedbots.go` and `trustedbots.html`. An `add…` function, called in
+`New`, names the addresses, each with who may use it: `u.on("POST /…", member, f)`.
+`u.addCard(page, template, load)` puts a section below an existing page (`defaults`,
+`channel-settings`, …) and `u.link` a page into a menu. `f` gets a `visit` with the
+session, the workspace of the address and the parsed form. It ends with `v.show`
+for a page, `v.done` after a change, or `v.again(err, page)`, which shows the page
+with the reason; there the template fills its fields with `.Typed`. Use the parts in
+`parts.html`, `confirm` for whatever loses something, and no script or inline style.
+The same change for scripts is a route in `api.go`.
+
+- A tab of a channel is `u.link(ofChannel, …)`, a handler that ends with
+  `u.showChannel(v, "schedules", fill)`, and the template `channel-schedules.html`; see
+  `triggers.go`. `showChannel` takes its data from a field of `channelPage`.
+- A new name in a path, like `{id}`, also goes into `pathNames` in `visit.go`, so that
+  text that cannot be an ID answers 404 before the handler sees it.
+- The fingerprint of a form is as in `saveDefaults`; `retype` when a refused save keeps
+  the text.
+- People are shown with `u.people`, which asks Slack for all names at once.
+- A secret that is shown once is part of the answer to the form, without a redirect
+  and never in `v.done`, whose text goes into a cookie. What it belongs to is removed
+  again when that answer cannot be sent (`addTrigger`).
+
+Test it with `signedIn(t, …)`, `open` and `submit` in `internal/ui/browser_test.go`.
+`TestWhatAMemberMayDo` lists every address that changes something. Add an entry with
+`hostile` text to `furnish`: the tests that follow every link then check the page.
+Look at each page once, on a phone's width and in dark mode too. With
+`LUMI_TEST_PAGES=<an empty folder> go test ./internal/ui -run TestName`, every page
+the test opens is a file there, and `….after.html` the answer to a form.
+
 ## The import
 
 `internal/settings/legacy` reads the store of the TypeScript version, SQLite and
@@ -507,9 +597,13 @@ same work with a rollback at the end.
 
 - `records` lists one function for each kind of record. It reads with `each`, writes
   with `put` and says with `comes`, `stays` and `then` what the report shows. Large
-  tables go through `copy`.
+  tables go through `copy`. It joins `installations` and `channels`, because old rows can
+  outlive both.
 - `rest.go` names what does not come over, table by table, with the reason. A table
-  that is in none of its lists is reported as unknown, so nothing is lost in silence.
+  that is in none of its lists is reported as unknown, so nothing is lost in silence. To
+  take over more, move its tables from `staying` to `taken`, change `testdata/report.txt`
+  and test with `both`, which runs on both old stores. A new kind of connection comes over
+  by itself.
 - The old store has the names and hashes of the tools of an MCP server, not their inputs.
   Both versions hash a tool the same way, so a selection stays valid. The rows wait
   without inputs until `ListTools` has the first list (`Server.Listed`).
