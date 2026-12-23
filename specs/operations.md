@@ -55,8 +55,6 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - Mastra Studio: the chat in the browser, its traces, logs and metrics, its store and its maintenance. `lumi ask` shows more of one request than its traces did, and the log and the ledger have the numbers of all. Nobody but developers used it.
 - Traces and metrics in a database of their own (`NATIVE_OBSERVABILITY_*`). They were read in Studio only.
 - `config-check` for eight roles. There is one server (OPS-2), and the proxy checks itself (EGR-18).
-- `sandbox-check`, a test of the cluster with a report. The first sandbox does the same, and its failure names the reason (SBX-33); the operator's document says what to try.
-- `gitlab-probe`. The check of a connection says whether GitLab takes its token (SVC), and the first clone says it of the project.
 - The switches of the rollout: `CODING_MODE`, `FOLLOWUPS`, `WEBHOOKS` and the rest (D6).
 - Images for each role and the promotion record `main-pair`. There are two images, built from one commit and published together with the same tag, after both were tried: the server as a Compose stack, the sandbox under gVisor.
 - A scan of the images that wrote a table into the log of the workflow and never stopped one. The gate checks the program and its libraries for known vulnerabilities, and that does stop.
