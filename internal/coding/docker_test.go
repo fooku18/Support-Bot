@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"lumi/e2e/program"
+	"lumi/e2e/boxes"
 	"lumi/internal/coding/box/docker"
 	"lumi/internal/spec"
 )
@@ -74,7 +74,7 @@ func (e engine) image(name string) {
 		e.t.Fatal("the Dockerfile has no target sandbox")
 	}
 	last = "FROM " + os.Getenv("LUMI_TEST_SANDBOX_IMAGE") + "\nLABEL " + checkLabel + "=1\n" + strings.Replace(last, "--from=build ", "", 1)
-	binary, err := os.ReadFile(program.Build(e.t))
+	binary, err := os.ReadFile(boxes.Program(e.t))
 	if err != nil {
 		e.t.Fatal(err)
 	}

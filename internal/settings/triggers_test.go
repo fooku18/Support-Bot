@@ -130,6 +130,7 @@ func TestTheNextRunOfASchedule(t *testing.T) {
 }
 
 func TestRunNowWithoutBudget(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-8", "SCH-9")
 	b, _, _ := timed(t)
 	one, err := b.AddTrigger(t.Context(), page, team, channel, settings.Schedule, schedule("Alerts", "List the alerts.", "0 9 * * *", "UTC"))

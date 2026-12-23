@@ -31,6 +31,7 @@ func TestInAChannelSharedLaterPeopleReadWhoCanTurnItOn(t *testing.T) {
 }
 
 func TestATrustedBotIsNotServedInAnUnconfirmedChannelEither(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-11")
 	b := newBench(t)
 	b.trust(alerts)

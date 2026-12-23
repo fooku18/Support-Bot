@@ -14,6 +14,7 @@ import (
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/patience"
+	"lumi/e2e/program"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/integrations/gitlabtool"
@@ -59,7 +60,7 @@ func TestAChangeSurvivesTheServer(t *testing.T) {
 	if _, err := rig.Connect(t.Context(), w.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password}); err != nil {
 		t.Fatal(err)
 	}
-	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, boxes.New(t).Docker()
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, boxes.Of(t, program.Build(t)).Docker()
 	channel, user := w.Channel("alerts")
 	w.Model.SetScript(codes)
 	var server atomic.Pointer[world.Process]

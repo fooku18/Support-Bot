@@ -30,6 +30,7 @@ func (s *site) limit(channel, usd string) {
 }
 
 func TestTheBudgetOnThePages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-1", "BUD-2", "BUD-3", "BUD-13")
 	s := open(t)
 	s.spentNow(rig.Channel, 12.5)
@@ -68,6 +69,7 @@ func TestTheBudgetOnThePages(t *testing.T) {
 }
 
 func TestABudgetThatIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-3", "BUD-12", "UIX-34")
 	s := open(t)
 	s.limit(rig.Channel, "50")
@@ -101,6 +103,7 @@ func TestABudgetThatIsRefused(t *testing.T) {
 }
 
 func TestWhereBudgetsAreListed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-6")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -125,6 +128,7 @@ func TestWhereBudgetsAreListed(t *testing.T) {
 }
 
 func TestBudgetsForScripts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-5", "BUD-12")
 	s := open(t)
 	s.spentNow(rig.Channel, 12.5)

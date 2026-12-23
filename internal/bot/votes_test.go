@@ -546,6 +546,7 @@ func TestAReasonThatIsNotSaved(t *testing.T) {
 }
 
 func TestAVoteDoesNotWaitForTheRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-2")
 	b := newBench(t)
 	root := b.finished("one")

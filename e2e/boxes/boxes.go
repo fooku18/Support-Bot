@@ -16,10 +16,13 @@ import (
 	"syscall"
 	"testing"
 
-	"lumi/e2e/program"
+	_ "lumi/cmd/lumi/inside"
+	"lumi/e2e/compiled"
 	"lumi/internal/coding/box"
 	"lumi/internal/sandbox"
 )
+
+var Program = compiled.Once("e2e/boxes/sandbox")
 
 type Processes struct {
 	T      testing.TB
@@ -43,7 +46,12 @@ type Process struct {
 
 func New(t testing.TB) *Processes {
 	t.Helper()
-	p := &Processes{T: t, binary: program.Build(t), Parent: "/tmp", all: map[string]*Process{}, Caches: map[string]bool{}}
+	return Of(t, Program(t))
+}
+
+func Of(t testing.TB, binary string) *Processes {
+	t.Helper()
+	p := &Processes{T: t, binary: binary, Parent: "/tmp", all: map[string]*Process{}, Caches: map[string]bool{}}
 	t.Cleanup(func() {
 		for _, name := range p.names() {
 			p.Delete(context.Background(), name)

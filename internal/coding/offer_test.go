@@ -134,6 +134,7 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 }
 
 func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-8", "BUD-9", "BUD-17")
 	const spent = "This channel has used its monthly budget."
 	f, root, answer := suggested(t)
