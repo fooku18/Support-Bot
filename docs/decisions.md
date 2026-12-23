@@ -239,3 +239,18 @@ exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
 A delivery is stored as a run that waits, not in a queue of its own. So the
 limits count runs, a restart loses none, and a process that waits for its turn can
 take deliveries too: the one that works finds them in the database.
+
+## D60: The import runs once, into an empty database
+
+`lumi import` reads the old store itself. An export by the old version would have to
+write every credential to a file, and that version would need a release for it.
+
+It fills an empty database in one transaction. Adding to a database in use would need a
+rule for each setting that both sides changed, and nobody could check the result. An
+operator can repeat a dry run as often as needed instead.
+
+`ADMIN_DATABASE_URL`, `ADMIN_DB` and `ADMIN_STORE_KEY` keep their names, so an
+operator copies them. Only the import reads them.
+
+SQLite adds 4.4 MB to a program of 29 MB (D7). A command of its own would keep the
+server smaller, but it would be a second image to build, scan and find.

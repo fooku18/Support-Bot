@@ -1,0 +1,146 @@
+{
+  "IMP-1": {
+    "break": "the import sees what the old version changes while it reads",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "Isolation: sql.LevelRepeatableRead",
+    "new": "Isolation: sql.LevelReadCommitted"
+  },
+  "IMP-2": {
+    "break": "a dry run keeps what it wrote",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "without --dry-run imports.\"\n\t\treturn errUndo",
+    "new": "without --dry-run imports.\"\n\t\treturn nil"
+  },
+  "IMP-3": {
+    "break": "a credential that somebody typed into a label is printed",
+    "file": "internal/settings/legacy/report.go",
+    "old": "strings.TrimSpace(redact.Text(out.String()))",
+    "new": "strings.TrimSpace(out.String() + redact.Text(\"\"))"
+  },
+  "IMP-4": {
+    "break": "an import that fails keeps what it wrote before",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "\t\treturn m.read(ctx)",
+    "new": "\t\terr := m.read(ctx)\n\t\tif err != nil && !m.DryRun {\n\t\t\ttx.Commit(context.WithoutCancel(ctx))\n\t\t}\n\t\treturn err"
+  },
+  "IMP-5": {
+    "break": "a second run fails because the database is not empty",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "\tif before != nil {",
+    "new": "\tif before != nil && before.IsZero() {"
+  },
+  "IMP-6": {
+    "break": "the switch for cross-posting is lost",
+    "file": "internal/settings/legacy/channels.go",
+    "old": "moment(installed), w.CrossPost,",
+    "new": "moment(installed), false,"
+  },
+  "IMP-7": {
+    "break": "a channel that had turned follow-ups off answers them again",
+    "file": "internal/settings/legacy/channels.go",
+    "old": "coalesce((select r.auto_replies from channel_reply_settings r where r.team_id = a.team_id and r.channel_id = a.channel_id), 1)",
+    "new": "1"
+  },
+  "IMP-8": {
+    "break": "every connection is as old as the import",
+    "file": "internal/settings/legacy/connections.go",
+    "old": "c.enabled, moment(c.created))",
+    "new": "c.enabled, m.Now())"
+  },
+  "IMP-9": {
+    "break": "the number of a note that was deleted is given again",
+    "file": "internal/settings/legacy/channels.go",
+    "old": "set next_note = $3 where",
+    "new": "set next_note = $3 - 1 where"
+  },
+  "IMP-10": {
+    "break": "a schedule skips the next time it had",
+    "file": "internal/settings/legacy/triggers.go",
+    "old": "due := moment(at)",
+    "new": "due := moment(at).Add(24 * time.Hour)"
+  },
+  "IMP-11": {
+    "break": "passwords do not come along",
+    "file": "internal/settings/legacy/people.go",
+    "old": "name, password, admin, disabled, moment(created), signedIn)",
+    "new": "name, \"\", admin, disabled, moment(created), signedIn)"
+  },
+  "IMP-12": {
+    "break": "the feedback of a channel that was reset is lost",
+    "file": "internal/settings/legacy/people.go",
+    "old": "from feedback_reports a join installations i",
+    "new": "from feedback_reports a join channels c on c.team_id = a.team_id and c.channel_id = a.channel_id join installations i"
+  },
+  "IMP-13": {
+    "break": "entries that only the old services needed come along",
+    "file": "internal/settings/legacy/history.go",
+    "old": "if slices.Contains(internal, what) {",
+    "new": "if slices.Contains(internal, who) {"
+  },
+  "IMP-14": {
+    "break": "a cost whose request is not in the old store is dropped",
+    "file": "internal/settings/legacy/history.go",
+    "old": "if len(prices[s]) == 0 {",
+    "new": "if len(prices[s]) < 100 {"
+  },
+  "IMP-15": {
+    "break": "a table that nobody knows is passed over in silence",
+    "file": "internal/settings/legacy/rest.go",
+    "old": "\t\tif slices.Contains(known, table) {",
+    "new": "\t\tif slices.Contains(known, table) || table != \"\" {"
+  },
+  "IMP-16": {
+    "break": "the report does not name the channels that lose a connection",
+    "file": "internal/settings/legacy/connections.go",
+    "old": "if channels := users[c.id]; len(channels) > 0 {",
+    "new": "if channels := users[c.id]; len(channels) > 100 {"
+  },
+  "IMP-17": {
+    "break": "nobody learns that a connection lost its credential",
+    "file": "internal/settings/legacy/connections.go",
+    "old": "\t\tcase !opens:",
+    "new": "\t\tcase !opens && c.sealed == \"\":"
+  },
+  "IMP-18": {
+    "break": "a schedule that cannot be read looks switched on",
+    "file": "internal/settings/legacy/triggers.go",
+    "old": "\t\t\tt.Enabled = false\n",
+    "new": ""
+  },
+  "IMP-19": {
+    "break": "the report is silent about shared channels",
+    "file": "internal/settings/legacy/channels.go",
+    "old": "\tif on > 0 {",
+    "new": "\tif on < 0 {"
+  },
+  "IMP-20": {
+    "break": "rows in the new database do not matter",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "if len(filled) > 0 {",
+    "new": "if len(filled) > 100 {"
+  },
+  "IMP-21": {
+    "break": "a store of an older version is read as if it were current",
+    "file": "internal/settings/legacy/source.go",
+    "old": "if !slices.Contains(applied, id) {",
+    "new": "if !slices.Contains(applied, id) && len(applied) == 0 {"
+  },
+  "IMP-22": {
+    "break": "with a wrong key everything comes over without credentials",
+    "file": "internal/settings/legacy/legacy.go",
+    "old": "stored > 0 && opened == 0",
+    "new": "stored < 0 && opened == 0"
+  },
+  "IMP-23": {
+    "break": "of two old stores one is taken without a word",
+    "file": "internal/settings/legacy/source.go",
+    "old": "case s.DatabaseURL != \"\" && s.File != \"\":",
+    "new": "case s.DatabaseURL != \"\" && s.File == \"both\":"
+  },
+  "IMP-24": {
+    "break": "each entry of the record takes eight milliseconds",
+    "file": "internal/settings/legacy/history.go",
+    "old": "\t\tvar who, what, target, detail string\n",
+    "new": "\t\tvar who, what, target, detail string\n\t\ttime.Sleep(8 * time.Millisecond)\n"
+  }
+}

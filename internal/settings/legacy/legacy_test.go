@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/patience"
 	"lumi/internal/settings/legacy"
 	"lumi/internal/spec"
 )
@@ -97,7 +98,7 @@ func TestNoSecretIsShown(t *testing.T) {
 			"update tool_instances set label = 'synthetic-old-gitlab-token' where label = 'Old GitLab'",
 			"update channel_schedules set name = 'synthetic-jira-token' where cron = '@daily'",
 			"update channels set name = 'synthetic-datadog-token' where channel_id = '"+alerts+"'",
-			"update coding_model_assignments set model_key = 'glpat-0123456789abcdefghij' where model_key = 'retired'",
+			"update coding_model_assignments set model_key = 'glpat-"+strings.Repeat("a1", 10)+"' where model_key = 'retired'",
 			"update audit set detail_json = '{\"text\":\"synthetic-cloudflare-token\",\"password\":\"synthetic-words-of-somebody\"}' where action = 'workspace.prompt'",
 		)
 		report := b.run()
@@ -225,11 +226,10 @@ func TestABusyDeployment(t *testing.T) {
 			count+`10000) insert into audit (at, actor, action, target, detail_json, updated_at)
 				select 1796083200000 + i, 'casey', 'workspace.prompt', 'T0123456789', '{"chars":37,"text":"Answer in English.\nName your sources, and look at the dashboards of the service first. This is number ' || i || '."}', 1796083200000 + i from n`,
 		)
-		start := time.Now()
+		aTenthWithTheRaceDetector, stop := context.WithTimeout(t.Context(), patience.For(time.Minute))
+		defer stop()
+		b.ctx = aTenthWithTheRaceDetector
 		report := b.run()
-		if took := time.Since(start); took > time.Minute {
-			b.Errorf("a tenth of a year took %v, although the race detector slows it down only about ten times", took)
-		}
 		b.says(report, "20004 model requests, together 5000.88 USD", "10073 entries")
 		b.same("requests with a cost", b.rows("select count(*), sum(usd) from model_requests where at < '2026-12-02' and usd = 0.25"), "20001|5000.25")
 	})

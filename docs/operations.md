@@ -477,6 +477,40 @@ network uses public addresses inside, or a service mesh sends certain names to i
 services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 `*.example.com`, separated by commas.
 
+## Import from the TypeScript version
+
+`lumi import` takes the settings over: workspaces, channels, connections with their
+credentials, notes, webhooks, schedules, accounts, feedback, usage and the record of
+changes. The [spec](../specs/import.md) says what comes over and what does not.
+
+1. Run the last TypeScript version once (0.3.0, commit `baecc6dc` or later), so that
+   its settings service brings the old store up to date. For PostgreSQL that is
+   `node apps/admin/dist/cli.js provision-postgres`.
+2. Create an empty PostgreSQL database and run `lumi migrate`.
+3. Give the command the environment of the server and the old store:
+
+   | Variable | Value |
+   | --- | --- |
+   | `ADMIN_DATABASE_URL` | the old PostgreSQL database; a role that may only read is enough |
+   | `ADMIN_DB` | or the path of the old SQLite file |
+   | `ADMIN_STORE_KEY` | the key of the old credentials, also as `ADMIN_STORE_KEY_FILE` |
+
+4. Run `lumi import --dry-run` and read the report. It changes nothing, and the old
+   version can go on working. Correct what you want to keep, there or in
+   `MODEL_CATALOG`, and run it again.
+5. Stop the old version, then run `lumi import`.
+6. Start `lumi serve` and work off the last part of the report. An administrator has to
+   confirm each channel that is shared with another organization once.
+
+The report names workspaces, channels, connections and people's texts, but no
+credential. The import happens whole or not at all, and a second run changes nothing,
+so a job may repeat it. The old store stays as it is: to go back, stop this version and
+start the old one. What was changed here in the meantime does not go back with you.
+
+A SQLite file that the old version has open consists of three files. Give the command
+the folder, not only the file, or a copy made with `VACUUM INTO`. Remove the three
+variables after the import; the server does not use them.
+
 ## Coming from the TypeScript version
 
 | Before | Now |
