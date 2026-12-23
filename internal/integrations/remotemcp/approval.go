@@ -65,7 +65,7 @@ func (m *remote) ask(r tool.Request, s server, t settings.ServerTool, arguments,
 	}
 	m.note(r, f, "prepared")
 	return tool.Result{Ask: &tool.Question{
-		Text: text, Choices: []string{run, cancel}, Press: run, Frozen: compact(f),
+		Text: text, Choices: []string{run, cancel}, Press: run, About: f.Slug + " " + f.Tool, Frozen: compact(f),
 		Otherwise: notRun("the requester did not press " + run + ". Only their own click on the button runs it."),
 	}}, nil
 }

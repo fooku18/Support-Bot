@@ -140,7 +140,7 @@ func TestOnlyTheRequestersPostPosts(t *testing.T) {
 	if all := there(h, incidents); len(all) != 0 {
 		t.Fatalf("posted: %s", all[0].Plain())
 	}
-	if n := strings.Count(h.Logged(), `msg="the requester did not press" button=Post`); n != 2 {
+	if n := strings.Count(h.Logged(), `msg="the requester did not press" button=Post about=`+incidents+" channel="+rig.Channel+" "); n != 2 {
 		t.Errorf("%d lines for 2 cards that were declined", n)
 	}
 }

@@ -148,7 +148,7 @@ func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Questi
 		return c.which(frozen), nil
 	}
 	return &tool.Question{
-		Choices: []string{post, cancel}, Press: post, Frozen: frozen,
+		Choices: []string{post, cancel}, Press: post, About: target, Frozen: frozen,
 		Otherwise: tool.Result{Text: "Nothing was posted: only the requester's " + post + " button posts it."},
 		Text: strings.Join([]string{
 			"**Post this as a new message in <#" + target + ">?** Everyone who can see that public channel can read it.",

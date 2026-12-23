@@ -233,7 +233,7 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 			return failure(code)
 		}
 		m.Text = p.Get("text")
-		if p.Has("blocks") {
+		if p.Has("blocks") || p.Has("text") {
 			m.Blocks = raw(p, "blocks")
 		}
 		if p.Has("metadata") {

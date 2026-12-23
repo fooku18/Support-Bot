@@ -783,7 +783,8 @@ page: a new server offers none.
 - A server that asks before an expensive call answers
   `{"error": "confirmation_required"}` and runs the call when it comes again with
   `confirmed: true`. The requester then decides with a button. Look for `mcp approval` in
-  the log to see what became of a call; it names no arguments.
+  the log to see what became of a call, and for `the requester did not press` when nobody
+  allowed it; neither names arguments.
 - Limits for each day count calls, not cost.
 - **Channel members can add this server**, on its page, lets people give it to the channels
   they are in. It is off at first. They need single sign-on, and the Slack app the scope

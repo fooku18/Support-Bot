@@ -248,10 +248,11 @@ stateDiagram-v2
   gives up its slot and goroutine. The answer makes the run `working` again, hours or a
   restart later, and the tool's second function gets it as `Request.Answer`. The stored
   question comes back as `Request.Asked`: what it showed and the second function needs
-  stands in its `Frozen`, so that a click confirms what the person read. When a yes lets something happen, set `Question.Press` to the button
-  that says so: the dispatcher then calls the second function only after the requester
-  pressed it, and answers with `Question.Otherwise` else. A typed answer has the same
-  text, but the model could have been told to expect it.
+  stands in its `Frozen`, so that a click confirms what the person read. When a yes
+  lets something happen, set `Question.Press` to the button that says so: the dispatcher
+  then calls the second function only after the requester pressed it. Else it answers
+  with `Question.Otherwise` and logs what was declined, which `Question.About` names. A
+  typed answer has the same text, but the model could have been told to expect it.
   A script cannot wait for a person, so there a call with a question is refused.
   `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
   keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL

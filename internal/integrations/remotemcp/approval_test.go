@@ -152,7 +152,7 @@ func TestACharacterTheDatabaseRefusesReachesTheCard(t *testing.T) {
 
 func TestNothingRunsWithoutTheClick(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MCP-26", "REP-6")
+	spec.Covers(t, "MCP-26", "MCP-42", "REP-6")
 	h := newHome(t)
 	const declined = "The call was not run: the requester did not press Run."
 	root, card := h.carded(map[string]any{"sql": "SELECT 1"})
@@ -170,6 +170,10 @@ func TestNothingRunsWithoutTheClick(t *testing.T) {
 	h.Idle()
 	if got := h.confirmed(); len(got) != 0 {
 		t.Errorf("sent: %v", got)
+	}
+	log := h.Logged()
+	if n := strings.Count(log, `msg="the requester did not press" button=Run about="docs run_query" `); n != 2 || strings.Contains(log, "SELECT 1") {
+		t.Errorf("%d lines for 2 calls that were declined: %s", n, log)
 	}
 }
 

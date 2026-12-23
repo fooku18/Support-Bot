@@ -88,7 +88,7 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 		}
 	}
 	if r.declined() {
-		d.Log.Info("the requester did not press", "button", r.Asked.Press, "run", r.Run, "call", r.Call, "tool", t.Name, "requester", r.User)
+		d.Log.Info("the requester did not press", "button", r.Asked.Press, "about", r.Asked.About, "channel", r.Channel, "requester", r.User, "run", r.Run, "call", r.Call, "tool", t.Name)
 		return r.clean(r.otherwise()), nil
 	}
 	if t.Writes {
