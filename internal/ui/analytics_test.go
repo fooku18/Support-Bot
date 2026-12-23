@@ -261,6 +261,9 @@ func TestCostsForScripts(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if p := session.send(http.MethodGet, "/costs.csv", nil, "Authorization", "Basic cHJveHk6eA=="); p.Status != http.StatusOK {
+		t.Errorf("behind a proxy with a password of its own a member gets %d", p.Status)
+	}
 	for path, status := range map[string]int{"/costs.csv": http.StatusSeeOther, "/api/costs": http.StatusUnauthorized} {
 		if p := stranger.send(http.MethodGet, path, nil); p.Status != status {
 			t.Errorf("a stranger gets %d of %s", p.Status, path)

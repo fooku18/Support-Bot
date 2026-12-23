@@ -18,7 +18,7 @@ func (u *UI) addCosts() {
 	u.api("GET /api/costs", u.apiCosts)
 	u.routes = append(u.routes, route{costsFile, member})
 	u.mux.HandleFunc(costsFile, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			u.called(w, r, func(c *call) error { return u.costs(c.visit) })
 			return
 		}
