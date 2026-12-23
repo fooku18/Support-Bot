@@ -28,15 +28,17 @@ SQLite file into an empty database of this version, credentials included.
 ## What does not
 - **IMP-15** Whatever the old store holds comes over or is named in the report with its number and the reason: every table, and every record of a workspace or channel that was removed.
 - **IMP-16** A connection of a kind this version does not have, or with a setting it refuses, does not come over. The report names it, the reason and the channels that used it.
-- **IMP-17** A credential that does not open although others do was stored with an earlier key. Its workspace or connection comes over without it, and the report says to install the app again or to enter the credential.
+- **IMP-17** A credential that does not open although others do was stored with an earlier key, for another owner, or is damaged. Its workspace or connection comes over without it, and the report says to install the app again or to enter the credential.
 - **IMP-18** A model the deployment does not offer comes over and is named, see UIX-22. A schedule whose pattern means nothing here comes over switched off and is named with the pattern.
-- **IMP-19** The report says that a channel shared with another organization waits for one confirmation by an administrator (ACC-11), because the old store does not know which ones are.
+- **IMP-19** The report says that a channel shared with another organization waits for one confirmation by an administrator (ACC-11), and how to give it, because the old store does not know which ones are.
+- **IMP-25** A note, a list of trusted bots, a connection, a webhook or an API token that is damaged does not come over. The report names each one, and everything else comes.
 
 ## Failures
 - **IMP-20** A database that is not empty is refused, and the message names what is in it. So is one that a server works on, and one whose schema is not current.
 - **IMP-21** An old store that lacks a migration of the last TypeScript version is refused, and the message says which version to start first. One with later migrations comes over, and the report names them.
 - **IMP-22** When no credential opens, the key is wrong, and nothing is imported.
 - **IMP-23** A source that is missing, named twice or no old store is refused with what to set.
+- **IMP-26** For PostgreSQL a role that may only read is enough. A table it may not read stops the import and is named, whatever the table holds.
 
 ## Limits
 - **IMP-24** A year of a busy deployment, 200,000 model requests and 100,000 changes, takes less than two minutes.
@@ -59,5 +61,6 @@ says so for each (IMP-15); the function that takes them over belongs into
 - Sessions. Everybody signs in once more.
 - The compiled configurations. Nothing reads them here.
 - Tokens that a request read from the provider's cache. The old store never had them.
+- Columns that no page showed or that this version finds out itself: when a row was written last, the version of a credential, of the notes and of the configuration behind a change, whether the bot is a member of a channel, the account that set up a webhook or a schedule (the record of changes says it), the connection, instance and attempt of a model request, and the amount that a gateway billed for it.
 - What was requested through Mastra Studio. It did not count for the figures or a budget.
 - An import into a database that is in use, or a second one that adds what changed since. Settings would need rules for who wins; an empty database needs none.

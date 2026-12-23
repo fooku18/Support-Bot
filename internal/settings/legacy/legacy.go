@@ -131,7 +131,7 @@ func (m *mover) read(ctx context.Context) (err error) {
 		return err
 	}
 	defer store.Close()
-	m.report.From = store.name
+	m.report.From = line("%s", store.name)
 	if m.old, err = store.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}); err != nil {
 		return fmt.Errorf("the old store (%s) cannot be opened: %w", store.name, err)
 	}
@@ -220,8 +220,10 @@ func (m *mover) number(ctx context.Context, from string) (n int, err error) {
 }
 
 func (m *mover) put(ctx context.Context, query string, args ...any) error {
-	_, err := m.tx.Exec(ctx, query, storable(args)...)
-	return err
+	if _, err := m.tx.Exec(ctx, query, storable(args)...); err != nil {
+		return fmt.Errorf("the record of %v: %w", args[0], err)
+	}
+	return nil
 }
 
 func (m *mover) copy(ctx context.Context, table string, columns []string, query string, row func(scan scanner) ([]any, error)) (int64, error) {

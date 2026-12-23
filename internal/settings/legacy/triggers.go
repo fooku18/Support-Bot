@@ -26,7 +26,8 @@ func (m *mover) takeWebhooks(ctx context.Context) error {
 		}
 		secret, err := hex.DecodeString(hash)
 		if err != nil {
-			return err
+			m.stays("The webhook %q of %s %s Create it again, its sender needs the new address.", t.Name, m.channel(t.TeamID, t.ChannelID), damaged)
+			return nil
 		}
 		n++
 		return m.put(ctx, putTrigger, t.ID, t.TeamID, t.ChannelID, settings.Webhook, t.Name, t.Instructions, t.Creator, t.Enabled, moment(created), "", "", nil, secret)

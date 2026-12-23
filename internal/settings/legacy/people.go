@@ -52,10 +52,13 @@ func (m *mover) takeTokens(ctx context.Context) error {
 			return err
 		}
 		var err error
-		t.hash, err = hex.DecodeString(hash)
+		if t.hash, err = hex.DecodeString(hash); err != nil {
+			m.stays("The API token %q %s Create it again.", t.name, damaged)
+			return nil
+		}
 		tokens = append(tokens, t)
 		names[t.name] = true
-		return err
+		return nil
 	}); err != nil {
 		return err
 	}

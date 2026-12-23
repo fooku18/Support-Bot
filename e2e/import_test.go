@@ -82,6 +82,11 @@ func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 	if res, body := r.ask(http.MethodPost, "/login", url.Values{"name": {"casey"}, "password": {"correct horse battery"}}); res.StatusCode != http.StatusSeeOther {
 		t.Errorf("the old password: %s %s", res.Status, body)
 	}
+	for path, want := range map[string]string{"/": "Third", "/audit": "lumi import", "/workspaces/T0000000003/channels": "Third"} {
+		if res, body := r.ask(http.MethodGet, path, nil); res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("%s with a workspace that came over without its token: %s %s", path, res.Status, body)
+		}
+	}
 	res, body := r.ask(http.MethodPost, "/hooks/channel/"+hook+".synthetic-secret-of-build-0123456789-abcdef", nil, "Content-Type", "application/json")
 	if res.StatusCode != http.StatusAccepted {
 		t.Errorf("the old address of a webhook: %s %s", res.Status, body)

@@ -1,6 +1,7 @@
 package legacy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -30,16 +31,17 @@ func (m *mover) takeWorkspaces(ctx context.Context) error {
 			&w.Instructions, &w.Model, &w.PlanningModel, &w.CodingModel, &w.Effort); err != nil {
 			return err
 		}
+		shown := cmp.Or(w.Name, w.TeamID)
 		token, ok := unseal(m.key, sealed, w.TeamID)
 		if !ok {
-			m.stays("The bot token of %s: %s. Install the app there again.", w.Name, unopened(sealed))
+			m.stays("The bot token of %s: %s. Install the app there again.", shown, unopened(sealed))
 		}
 		if w.CrossPost {
 			crossPosts++
 		}
-		m.workspaces[w.TeamID] = w.Name
-		names = append(names, w.Name)
-		m.look(w.Name, w.Defaults)
+		m.workspaces[w.TeamID] = shown
+		names = append(names, shown)
+		m.look(shown, w.Defaults)
 		return m.put(ctx, `insert into workspaces (team_id, name, bot_user_id, bot_id, bot_token, scopes, installed_by, installed_at, cross_post, instructions, model, planning_model, coding_model, effort)
 			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 			w.TeamID, w.Name, w.BotUserID, w.BotID, m.Box.Seal(token, w.TeamID), w.Scopes, w.InstalledBy, moment(installed), w.CrossPost,
@@ -55,7 +57,7 @@ func unopened(sealed string) string {
 	if sealed == "" {
 		return "the old store has none"
 	}
-	return "it was stored with an earlier key and does not open"
+	return "it does not open, so it was stored with an earlier key or is damaged"
 }
 
 func (m *mover) takeTrustedBots(ctx context.Context) error {
@@ -70,8 +72,9 @@ func (m *mover) takeTrustedBots(ctx context.Context) error {
 			ChannelIDs  []string `json:"channelIds"`
 			AllChannels bool     `json:"allChannels"`
 		}
-		if err := json.Unmarshal([]byte(raw), &senders); err != nil {
-			return err
+		if json.Unmarshal([]byte(raw), &senders) != nil {
+			m.stays("The list of trusted bots in %s %s", m.workspaces[team], damaged)
+			return nil
 		}
 		for _, s := range senders {
 			bot, err := settings.TrustedBot{BotID: s.BotID, Everywhere: s.AllChannels, Channels: s.ChannelIDs}.Clean(self)
@@ -119,7 +122,7 @@ func (m *mover) takeChannels(ctx context.Context) error {
 		m.comes("%s, %d of them on.", count(on+off, "channel", "channels"), on)
 	}
 	if on > 0 {
-		m.then("A channel shared with another organization stays silent until an administrator confirms it once in the settings. The old store does not say which channels are shared: look at the %s that are on.", count(on, "channel", "channels"))
+		m.then("A channel shared with another organization stays silent until an administrator confirms it once. Turn it off and on again in the settings, or wait until somebody mentions the bot there: then the first page of the settings names it. The old store does not say which channels are shared: look at the %s that are on.", count(on, "channel", "channels"))
 	}
 	for _, model := range slices.Sorted(maps.Keys(m.missing)) {
 		m.then("Choose another model than %q, or add it to MODEL_CATALOG: this deployment does not offer it, so the default model works instead. It is set for %s.", model, strings.Join(m.missing[model], ", "))
@@ -147,8 +150,9 @@ func (m *mover) takeNotes(ctx context.Context) error {
 			Text, Creator, Editor, ThreadTS, MessageTS string
 			LastConfirmedAt                            int64
 		}
-		if err := json.Unmarshal([]byte(raw), &note); err != nil {
-			return err
+		if json.Unmarshal([]byte(raw), &note) != nil || note.Text == "" {
+			m.stays("The note #%d of %s %s", id, m.channel(team, channel), damaged)
+			return nil
 		}
 		n++
 		return m.put(ctx, "insert into channel_notes (team_id, channel_id, id, text, created_by, confirmed_by, confirmed_at, thread_ts, source_ts) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",

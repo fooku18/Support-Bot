@@ -8,6 +8,8 @@ import (
 	"lumi/internal/redact"
 )
 
+const damaged = "cannot be read; the old store is damaged there."
+
 type Report struct {
 	From  string
 	Comes []string
@@ -19,7 +21,7 @@ type Report struct {
 func (r Report) String() string {
 	var out strings.Builder
 	if r.From != "" {
-		fmt.Fprintf(&out, "Settings of the TypeScript version (%s)\n", line(r.From))
+		fmt.Fprintf(&out, "Settings of the TypeScript version (%s)\n", r.From)
 	}
 	for _, part := range []struct {
 		title string
@@ -30,32 +32,32 @@ func (r Report) String() string {
 		}
 		fmt.Fprintf(&out, "\n%s\n", part.title)
 		for _, text := range part.lines {
-			fmt.Fprintf(&out, "- %s\n", line(text))
+			fmt.Fprintf(&out, "- %s\n", text)
 		}
 	}
 	fmt.Fprintf(&out, "\n%s", r.Ended)
 	return strings.TrimSpace(redact.Text(out.String()))
 }
 
-func line(text string) string {
+func line(format string, args ...any) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
 			return r
 		}
 		return ' '
-	}, text)
+	}, fmt.Sprintf(format, args...))
 }
 
 func (m *mover) comes(format string, args ...any) {
-	m.report.Comes = append(m.report.Comes, fmt.Sprintf(format, args...))
+	m.report.Comes = append(m.report.Comes, line(format, args...))
 }
 
 func (m *mover) stays(format string, args ...any) {
-	m.report.Stays = append(m.report.Stays, fmt.Sprintf(format, args...))
+	m.report.Stays = append(m.report.Stays, line(format, args...))
 }
 
 func (m *mover) then(format string, args ...any) {
-	m.report.Then = append(m.report.Then, fmt.Sprintf(format, args...))
+	m.report.Then = append(m.report.Then, line(format, args...))
 }
 
 func count(n int, one, many string) string {

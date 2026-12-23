@@ -15,11 +15,11 @@ Comes over
 - 73 entries in the record of changes.
 
 Does not come over
-- The bot token of Third: it was stored with an earlier key and does not open. Install the app there again.
+- The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.
 - The connection "Search" of the kind webSearch: this version has no such kind. Used in #alerts (Example).
 - The connection "Pages" of the kind webFetch: this version has no such kind. Used in #alerts (Example).
 - The connection "Old GitLab" (GitLab): Host must be a bare hostname served on port 443, such as gitlab.example.com (no scheme, port or path). Used in #general (Second <Team>).
-- The credential of the connection "Lost" (Optimizely): it was stored with an earlier key and does not open. Enter it again.
+- The credential of the connection "Lost" (Optimizely): it does not open, so it was stored with an earlier key or is damaged. Enter it again.
 - 2 records of Mastra Studio: they did not count for the figures.
 - 7 entries in the record of changes that only the old services needed, such as which one read a credential.
 - 1 choice of a model of a workspace or channel that is not in the old settings any more.
@@ -35,7 +35,7 @@ Does not come over
 - 1 compiled configuration: this version reads the settings themselves.
 
 To do afterwards
-- A channel shared with another organization stays silent until an administrator confirms it once in the settings. The old store does not say which channels are shared: look at the 3 channels that are on.
+- A channel shared with another organization stays silent until an administrator confirms it once. Turn it off and on again in the settings, or wait until somebody mentions the bot there: then the first page of the settings names it. The old store does not say which channels are shared: look at the 3 channels that are on.
 - Choose another model than "retired", or add it to MODEL_CATALOG: this deployment does not offer it, so the default model works instead. It is set for #alerts (Example).
 - Keep ADMIN_PUBLIC_URL as it was, or give every sender of a webhook its new address.
 - Give the schedule "the day" in #alerts (Example) another pattern and switch it on: this version cannot read "@daily" in the zone Europe/Berlin, so it comes over switched off.

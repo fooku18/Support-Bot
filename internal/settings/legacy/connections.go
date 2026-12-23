@@ -3,6 +3,7 @@ package legacy
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -39,12 +40,13 @@ func (m *mover) takeConnections(ctx context.Context) error {
 			return nil
 		}
 		kind := m.Kinds[at]
-		given, err := c.given(kind)
-		if err != nil {
-			return err
-		}
 		held, opens := m.credential(kind, c)
-		fitting, credential, err := kind.Fit(given, held)
+		var fitting map[string]any
+		var credential settings.Credential
+		given, err := c.given(kind)
+		if err == nil {
+			fitting, credential, err = kind.Fit(given, held)
+		}
 		if err != nil {
 			m.stays("The connection %q (%s): %s %s", c.label, kind.Title, err, used)
 			return nil
@@ -88,10 +90,12 @@ func (m *mover) users(ctx context.Context) (map[string][]string, error) {
 }
 
 func (c instance) given(kind settings.Kind) (map[string]any, error) {
-	given := map[string]any{}
-	if err := json.Unmarshal([]byte(c.settings), &given); err != nil {
-		return nil, err
+	var stored map[string]any
+	if json.Unmarshal([]byte(c.settings), &stored) != nil {
+		return nil, &settings.Invalid{Text: "Its settings " + damaged}
 	}
+	given := map[string]any{}
+	maps.Copy(given, stored)
 	for _, f := range kind.Fields {
 		if f.Name == "host" || f.Name == "site" {
 			given[f.Name] = c.host

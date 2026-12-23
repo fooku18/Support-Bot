@@ -43,7 +43,7 @@ func (s Source) open() (*store, error) {
 			return nil, errors.New("ADMIN_DATABASE_URL is not valid; expected postgres://user:password@host:5432/name")
 		}
 		return &store{stdlib.OpenDB(*config), "PostgreSQL, " + config.Host + "/" + config.Database,
-			"select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE' order by table_name",
+			"select c.relname::text from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = current_schema() and c.relkind in ('r', 'p') order by 1",
 			func() error { return nil }}, nil
 	case s.File != "":
 		return openFile(s.File)
@@ -52,15 +52,15 @@ func (s Source) open() (*store, error) {
 }
 
 func openFile(file string) (*store, error) {
-	path, err := filepath.Abs(file)
-	if err != nil {
-		return nil, err
+	path, err := filepath.EvalSymlinks(file)
+	if err == nil {
+		path, err = filepath.Abs(path)
 	}
-	about, err := os.Stat(path)
-	if err != nil || !about.Mode().IsRegular() {
+	about, unseen := os.Stat(path)
+	if err != nil || unseen != nil || !about.Mode().IsRegular() {
 		return nil, fmt.Errorf("ADMIN_DB: %s is no file this process can see", file)
 	}
-	address := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
+	address := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
 	still := func() error { return nil }
 	if !inUse(path) {
 		address.RawQuery += "&immutable=1"

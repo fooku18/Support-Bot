@@ -212,6 +212,33 @@ func TestTablesNobodyKnows(t *testing.T) {
 	})
 }
 
+func TestDamagedRecords(t *testing.T) {
+	spec.Covers(t, "IMP-25")
+	both(t, func(b *bench) {
+		b.change(
+			"update channel_memory set entry_json = '{\"text\":5}' where id = 1",
+			"update channel_memory set entry_json = 'null' where id = 2",
+			"update installations set trusted_bot_senders_json = 'damaged' where team_id = '"+team+"'",
+			"update tool_instances set settings_json = '[]' where kind = 'datadog'",
+			"update tool_instances set settings_json = 'null' where kind = 'optimizely'",
+			"update channel_webhooks set secret_hash = 'damaged' where name = 'Build'",
+			"update api_tokens set hash = 'damaged' where id = 1",
+		)
+		b.says(b.run(), "The note #1 of #alerts (Example) cannot be read", "The note #2 of #alerts (Example) cannot be read", "The list of trusted bots in Example cannot be read",
+			`The connection "Datadog EU" (Datadog): Its settings cannot be read; the old store is damaged there. Used in #alerts (Example).`, "8 connections", "2 Optimizely",
+			`The webhook "Build" of #alerts (Example) cannot be read; the old store is damaged there. Create it again, its sender needs the new address.`, "- 1 webhook.",
+			`The API token "deploy" cannot be read; the old store is damaged there. Create it again.`, "- 1 API token.", "The import is complete.")
+	})
+}
+
+func TestNamesWithoutText(t *testing.T) {
+	spec.Covers(t, "IMP-3", "IMP-17")
+	b := newBench(t, sqlite)
+	b.change("update installations set team_name = 'Se' || char(0) || 'cond' where team_id = 'T0000000002'", "update installations set team_name = '' where team_id = 'T0000000003'")
+	b.says(b.run(), "defaults: Se cond, T0000000003, Example.", "The bot token of T0000000003: it does not open")
+	b.same("the name", b.rows("select name from workspaces where team_id = 'T0000000002'"), "Second")
+}
+
 func TestConnectionsThatStay(t *testing.T) {
 	spec.Covers(t, "IMP-16")
 	both(t, func(b *bench) {
@@ -229,9 +256,9 @@ func TestCredentialsOfAnEarlierKey(t *testing.T) {
 	spec.Covers(t, "IMP-17")
 	both(t, func(b *bench) {
 		b.change("update tool_instances set credential_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where kind = 'datadog'")
-		b.says(b.run(), "The bot token of Third: it was stored with an earlier key and does not open. Install the app there again.",
-			`The credential of the connection "Lost" (Optimizely): it was stored with an earlier key and does not open. Enter it again.`,
-			`The credential of the connection "Datadog EU" (Datadog): it was`)
+		b.says(b.run(), "The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.",
+			`The credential of the connection "Lost" (Optimizely): it does not open, so it was stored with an earlier key or is damaged. Enter it again.`,
+			`The credential of the connection "Datadog EU" (Datadog): it does not open`)
 		b.same("without credentials", b.rows("select label from connections where credential is null order by label"), "Code Mode\nDatadog EU\nLost\nOn call\nSlack")
 		token, err := b.store().BotToken(b.Context(), "T0000000003")
 		b.must(err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
@@ -102,7 +103,7 @@ func (m *mover) putPrices(ctx context.Context, prices map[step][]float64) error 
 		}
 		at, err := time.Parse(time.DateOnly, s.day)
 		if err != nil {
-			return err
+			return fmt.Errorf("the cost of the run %s: %w", s.run, err)
 		}
 		var usd float64
 		for _, one := range prices[s] {

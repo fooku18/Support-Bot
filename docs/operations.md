@@ -525,16 +525,18 @@ changes. The [spec](../specs/import.md) says what comes over and what does not.
    `MODEL_CATALOG`, and run it again.
 5. Stop the old version, then run `lumi import`.
 6. Start `lumi serve` and work off the last part of the report. An administrator has to
-   confirm each channel that is shared with another organization once.
+   confirm each channel that is shared with another organization once: turn it off and
+   on again, or confirm it on its page after somebody mentioned the bot there.
 
 The report names workspaces, channels, connections and schedules, but no
 credential. The import happens whole or not at all, and a second run changes nothing,
 so a job may repeat it. The old store stays as it is: to go back, stop this version and
 start the old one. What was changed here in the meantime does not go back with you.
 
-A SQLite file that the old version has open consists of three files. Give the command
-the folder, not only the file, or a copy made with `VACUUM INTO`. Remove the three
-variables after the import; the server does not use them.
+A SQLite file that the old version has open, or had open when it was killed, consists of
+three files. Give the command their folder: with the file alone, the latest changes are
+missing and nothing says so. A copy made with `VACUUM INTO` is one whole file. Remove the
+three variables after the import; the server does not use them.
 
 ## Coming from the TypeScript version
 

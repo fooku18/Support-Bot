@@ -1,8 +1,11 @@
 package legacy_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +56,49 @@ func TestAFileThatChangesUnderTheImport(t *testing.T) {
 	b := newBench(t, sqlite)
 	b.says(b.refused(meanwhile(func() { b.change("delete from admin_users") })), "was changed during the import; run it again")
 	b.says(b.run(), "9 connections")
+}
+
+func TestAFileWithChangesNextToIt(t *testing.T) {
+	spec.Covers(t, "IMP-1")
+	b := newBench(t, sqlite)
+	b.change("pragma journal_mode = wal", "pragma wal_autocheckpoint = 0", "update tool_instances set label = 'Fresh' where label = 'Main GitLab'")
+	stopped, link := filepath.Join(t.TempDir(), "admin.db"), filepath.Join(t.TempDir(), "link.db")
+	before := map[string][]byte{}
+	for _, end := range []string{"", "-wal"} {
+		raw, err := os.ReadFile(b.from.File + end)
+		b.must(err)
+		b.must(os.WriteFile(stopped+end, raw, 0o600))
+		before[stopped+end] = raw
+	}
+	b.must(os.Symlink(stopped, link))
+	report, err := b.try(func(i *legacy.Import) { i.From.File = link })
+	b.must(err)
+	b.says(report, "9 connections")
+	b.same("the label", b.rows("select label from connections where kind = 'gitlab'"), "Fresh")
+	for file, was := range before {
+		now, err := os.ReadFile(file)
+		b.must(err)
+		if !bytes.Equal(now, was) {
+			b.Errorf("the import changed %s", file)
+		}
+	}
+}
+
+func TestARoleThatOnlyReads(t *testing.T) {
+	spec.Covers(t, "IMP-26")
+	b := newBench(t, postgres)
+	role := "reader_" + strings.ToLower(rand.Text())
+	b.change("create role "+role+" login password 'synthetic'", "grant usage on schema public to "+role, "grant select on all tables in schema public to "+role)
+	defer b.change("drop owned by "+role, "drop role "+role)
+	address, err := url.Parse(b.from.DatabaseURL)
+	b.must(err)
+	address.User = url.UserPassword(role, "synthetic")
+	b.from.DatabaseURL = address.String()
+
+	b.change("revoke select on skills from " + role)
+	b.says(b.refused(), "the rest of the old store cannot be counted", "permission denied for table skills")
+	b.change("grant select on skills to " + role)
+	b.says(b.run(), "9 connections", "4 skills")
 }
 
 func TestADryRun(t *testing.T) {
@@ -111,10 +157,9 @@ func TestNoSecretIsShown(t *testing.T) {
 func TestWholeOrNotAtAll(t *testing.T) {
 	spec.Covers(t, "IMP-4")
 	both(t, func(b *bench) {
-		hash := b.value("select hash from api_tokens where created_by = 'cli' order by id desc limit 1")
-		b.change("update api_tokens set hash = 'damaged' where hash = '" + hash + "'")
-		b.says(b.refused(), "nothing was imported, the API tokens cannot be taken over")
-		b.change("update api_tokens set hash = '" + hash + "' where hash = 'damaged'")
+		b.change("update agent_step_estimates set day = 'damaged' where day = '2026-12-02'")
+		b.says(b.refused(), "nothing was imported, the model requests cannot be taken over: the cost of the run 00000000-0000-4000-8000-000000000002: ")
+		b.change("update agent_step_estimates set day = '2026-12-02' where day = 'damaged'")
 
 		ctx, cut := context.WithCancel(t.Context())
 		b.ctx = ctx

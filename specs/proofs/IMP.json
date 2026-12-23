@@ -142,5 +142,17 @@
     "file": "internal/settings/legacy/history.go",
     "old": "\t\tvar who, what, target, detail string\n",
     "new": "\t\tvar who, what, target, detail string\n\t\ttime.Sleep(8 * time.Millisecond)\n"
+  },
+  "IMP-25": {
+    "break": "one damaged webhook stops the whole import",
+    "file": "internal/settings/legacy/triggers.go",
+    "old": "damaged)\n\t\t\treturn nil",
+    "new": "damaged)\n\t\t\treturn err"
+  },
+  "IMP-26": {
+    "break": "a table the role may not read is passed over in silence",
+    "file": "internal/settings/legacy/source.go",
+    "old": "c.relkind in ('r', 'p') order by 1",
+    "new": "c.relkind in ('r', 'p') and has_table_privilege(c.oid, 'select') order by 1"
   }
 }
