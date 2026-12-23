@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,15 +124,20 @@ func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
 	}
 	s := b.Ask(rig.Requester, "", "too much")
 	conversation := b.accept(s, "too much")
+	b.accept(b.Ask(rig.Requester, s.Thread, "behind it"), "behind it")
 	died(s.Source, 2)
 	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.ForgiveCrashes(t.Context(), tx) }))
 	if n := died(s.Source, 3); n != 3 {
 		t.Fatalf("%d deaths counted after a stop that went well, want 3", n)
 	}
 	e.Wake(conversation)
-	contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Press Try again")
-	if n := len(b.model.seen()); n != 0 {
-		t.Fatal("the request that kills the process was tried again")
+	answers := b.answers(s, 2)
+	contains(t, answers[0], "Something went wrong and I couldn’t finish this.", "Press Try again")
+	contains(t, answers[1], "fine")
+	for _, r := range b.model.seen() {
+		if asks(r, "too much") {
+			t.Fatal("the request that kills the process was tried again")
+		}
 	}
 	s = b.Ask(rig.Requester, "", "enough")
 	conversation = b.accept(s, "enough")
@@ -357,4 +363,37 @@ func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
 	if n := changes.Load(); n != 1 {
 		t.Fatalf("the change was made %d times", n)
 	}
+}
+
+func TestAskChangesNothing(t *testing.T) {
+	spec.Covers(t, "OPS-20")
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if len(r.Messages) == 1 {
+			return call("c1", "change", "{}")
+		}
+		return call("q", "ask_user", `{"question":"Which one?"}`)
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{}, nil }), change(func(context.Context) (tool.Result, error) {
+		t.Error("lumi ask changed something")
+		return tool.Result{}, nil
+	}))
+	e, _ := b.engine()
+	var conversation string
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, run.Start{Subject: b.Ask(rig.Requester, "", "go"), EventKey: "ask", Kind: run.Ask, Text: "go"})
+		return err
+	}))
+	tried, err := e.Try(t.Context(), conversation)
+	b.Must(err)
+	if tried.Question == nil || tried.Question.Text != "Which one?" {
+		t.Errorf("the question of the model: %+v", tried.Question)
+	}
+	requests := b.model.seen()
+	if len(requests) != 2 || !offers(requests[0], "lookup") || !offers(requests[0], "ask_user") || offers(requests[0], "change") {
+		t.Errorf("%d requests with %+v", len(requests), requests[0].Tools)
+	}
+	contains(t, requests[1].Messages[2].Blocks[0].Text, `There is no tool named "change" here now`)
+}
+
+func offers(r llm.Request, name string) bool {
+	return slices.ContainsFunc(r.Tools, func(one llm.ToolDef) bool { return one.Name == name })
 }

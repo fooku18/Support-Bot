@@ -10,7 +10,8 @@ import (
 )
 
 func CountCrash(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, "update runs set crashes = crashes + 1 where state in ('queued', 'working')")
+	_, err := tx.Exec(ctx, `update runs r set crashes = crashes + 1 where state in ('queued', 'working')
+		and not exists (select 1 from runs e where e.conversation_id = r.conversation_id and e.state <> 'done' and (e.created_at, e.id) < (r.created_at, r.id))`)
 	return err
 }
 

@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +28,14 @@ func TestAMigrationDoesNotWaitForABusyTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { reader.Rollback(context.Background()) })
 	if _, err := reader.Exec(t.Context(), "select count(*) from installation"); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	_, err = d.Migrate(t.Context())
+	limited, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+	defer cancel()
+	_, err = d.Migrate(limited)
 	if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "nothing was changed, so run it again") || took < 9*time.Second {
 		t.Fatalf("after %s: %v", took, err)
 	}

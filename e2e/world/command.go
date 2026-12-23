@@ -2,9 +2,13 @@ package world
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
+	"time"
+
+	"lumi/e2e/patience"
 )
 
 type Outcome struct {
@@ -14,7 +18,9 @@ type Outcome struct {
 
 func (w *World) Run(input string, args ...string) Outcome {
 	w.T.Helper()
-	cmd := exec.CommandContext(w.T.Context(), w.bin, args...)
+	ctx, cancel := context.WithTimeout(w.T.Context(), patience.For(time.Minute))
+	defer cancel()
+	cmd := exec.CommandContext(ctx, w.bin, args...)
 	for k, v := range w.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

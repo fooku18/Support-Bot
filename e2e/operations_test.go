@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -201,8 +202,10 @@ func TestABackupIsCompleteAndRepeatsNothing(t *testing.T) {
 		if err := w.DB.QueryRow(t.Context(), "select coalesce(string_agg(t::text, ''), '') from "+table+" t").Scan(&content); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(content, fakeslack.BotToken) || strings.Contains(content, w.Env["ENCRYPTION_KEY"]) {
-			t.Errorf("everybody who has the backup can read a credential in %s", table)
+		for _, secret := range []string{fakeslack.BotToken, w.Env["ENCRYPTION_KEY"]} {
+			if strings.Contains(content, secret) || strings.Contains(content, hex.EncodeToString([]byte(secret))) {
+				t.Errorf("everybody who has the backup can read a credential in %s", table)
+			}
 		}
 	}
 	backup := dbtest.Copy(t, w.DB)

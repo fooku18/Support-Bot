@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"lumi/e2e/patience"
 	"lumi/internal/crash"
 	"lumi/internal/db/dbtest"
 	"lumi/internal/spec"
@@ -128,12 +129,12 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 }
 
 func TestOldDataIsDeletedEveryHour(t *testing.T) {
-	spec.Covers(t, "OPS-14", "OPS-15")
+	spec.Covers(t, "OPS-14")
 	d := dbtest.New(t)
 	if _, err := d.Exec(t.Context(), "insert into slack_events (id, lane, payload, handled_at) values ('old', 'x', '{}', now() - interval '8 days')"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), patience.For(30*time.Second))
 	defer stop()
 	go forget(ctx, d, slog.New(slog.DiscardHandler))
 	for left := 1; left > 0; time.Sleep(10 * time.Millisecond) {

@@ -1,0 +1,134 @@
+{
+  "OPS-1": {
+    "break": "the start checks only whether the settings are there",
+    "file": "internal/app/config.go",
+    "old": "return c, errors.Join(err, c.check())",
+    "new": "return c, err"
+  },
+  "OPS-2": {
+    "break": "lumi check needs the database",
+    "file": "internal/app/app.go",
+    "old": "func Check(_ context.Context, _ Config, log *slog.Logger) error {\n",
+    "new": "func Check(ctx context.Context, c Config, log *slog.Logger) error {\n\tif err := Migrate(ctx, c, log); err != nil {\n\t\treturn err\n\t}\n"
+  },
+  "OPS-3": {
+    "break": "the server starts on a database without its migrations",
+    "file": "internal/app/database.go",
+    "old": "if len(pending) > 0 {",
+    "new": "if len(pending) > 99 {"
+  },
+  "OPS-4": {
+    "break": "the server starts with another key",
+    "file": "internal/settings/connection.go",
+    "old": "if closed > 0 && opened == 0 {",
+    "new": "if closed > 0 && opened < 0 {"
+  },
+  "OPS-5": {
+    "break": "a migration waits as long as it takes",
+    "file": "internal/db/migrate.go",
+    "old": "\"set local lock_timeout = %d\", longestLock.Milliseconds())",
+    "new": "\"set local lock_timeout = %d\", 0)"
+  },
+  "OPS-6": {
+    "break": "the server calls itself ready without its database",
+    "file": "internal/app/app.go",
+    "old": "if !state[\"database\"] {",
+    "new": "if len(state) == 0 {"
+  },
+  "OPS-7": {
+    "break": "only answered requests are in the log",
+    "file": "internal/run/report.go",
+    "old": "where state = 'done' and not reported",
+    "new": "where state = 'done' and outcome = 'answer' and not reported"
+  },
+  "OPS-8": {
+    "break": "the log holds what a tool returned",
+    "file": "internal/tool/dispatch.go",
+    "old": "\"bytes\", len(result.Text)",
+    "new": "\"text\", result.Text"
+  },
+  "OPS-9": {
+    "break": "a crash is tried again like a lost connection",
+    "file": "internal/run/attempt.go",
+    "old": "if crash.Of(err) == nil || ctx.Err() != nil {",
+    "new": "if crash.Of(err) == nil || err != nil {"
+  },
+  "OPS-10": {
+    "break": "a message whose handling crashes is tried for ever",
+    "file": "internal/bot/bot.go",
+    "old": "if attempts >= most {",
+    "new": "if attempts >= most && crash.Of(err) == nil {"
+  },
+  "OPS-11": {
+    "break": "work in the background that crashed stays away",
+    "file": "internal/app/life.go",
+    "old": "if err == nil {\n\t\t\treturn\n\t\t}\n\t\tlog.Error(\"work in the background crashed",
+    "new": "if err == nil || ctx.Err() == nil {\n\t\t\treturn\n\t\t}\n\t\tlog.Error(\"work in the background crashed"
+  },
+  "OPS-12": {
+    "break": "a request that kills the process is tried at every start",
+    "file": "internal/run/attempt.go",
+    "old": "if r.Crashes >= mostCrashes &&",
+    "new": "if r.Crashes >= 99*mostCrashes &&"
+  },
+  "OPS-13": {
+    "break": "a stop cuts off the change a tool has begun",
+    "file": "internal/tool/dispatch.go",
+    "old": "t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)",
+    "new": "t.within(ctx, longestWrite, t.run, r)"
+  },
+  "OPS-14": {
+    "break": "handled events are kept for months",
+    "file": "internal/bot/forget.go",
+    "old": "const keptEvents = 7 * 24",
+    "new": "const keptEvents = 700 * 24"
+  },
+  "OPS-15": {
+    "break": "conversations are kept for years",
+    "file": "internal/run/forget.go",
+    "old": "keptMemory = 90 * 24",
+    "new": "keptMemory = 9000 * 24"
+  },
+  "OPS-16": {
+    "break": "the token of a workspace is stored a second time, as it is",
+    "file": "internal/settings/workspace.go",
+    "old": "s.box.Seal(token, w.TeamID), w.Scopes, actor)",
+    "new": "s.box.Seal(token, w.TeamID), w.Scopes+token, actor)"
+  },
+  "OPS-17": {
+    "break": "a restored copy goes on with what was open",
+    "file": "internal/app/life.go",
+    "old": "case home != \"\" && home != here:",
+    "new": "case home == \"nowhere\":"
+  },
+  "OPS-18": {
+    "break": "the trace lacks what a tool returned",
+    "file": "internal/app/trace.go",
+    "old": "call.Result, call.Error, results = results[0].Text,",
+    "new": "call.Result, call.Error, results = \"\","
+  },
+  "OPS-19": {
+    "break": "-model is ignored",
+    "file": "internal/app/ask.go",
+    "old": "cmp.Or(a.model, out.Model)",
+    "new": "out.Model"
+  },
+  "OPS-20": {
+    "break": "lumi ask offers the model tools that change something",
+    "file": "internal/run/kinds.go",
+    "old": "Ask:     {Asks: true}",
+    "new": "Ask:     {Asks: true, Changes: true}"
+  },
+  "OPS-21": {
+    "break": "the request of lumi ask stays in the database",
+    "file": "internal/app/ask.go",
+    "old": "\"delete from conversations where id = $1\"",
+    "new": "\"select $1::uuid\""
+  },
+  "OPS-22": {
+    "break": "lumi ask ends well without an answer",
+    "file": "internal/app/ask.go",
+    "old": "t.Outcome != answered && t.Outcome != questioned {",
+    "new": "t.Outcome == \"\" {"
+  }
+}
