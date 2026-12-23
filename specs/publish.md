@@ -27,7 +27,7 @@ below. The bot works on that one only and never merges it.
 - **PUB-15** A run that published and then ends without an answer says so in its notice, with a link to the merge request. If it is not known whether the change arrived, the notice says that.
 
 ## When others changed something
-- **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there. If the bot's commit had arrived first and theirs is on top of it, the model reads that too.
+- **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there. If the bot's commit had arrived first and theirs is on top of it, the model reads that too. A comment on the merge request that asks the bot for a change is the exception: the bot takes on the commit that is there and adds its own (MEN-8).
 - **PUB-17** If the merge request was merged, closed, deleted or given another target, or its branch was deleted, nothing is published, and the model reads what a person has to decide. One that was closed from the thread is reopened there first (PUB-23).
 - **PUB-18** A project that was renamed or moved is found again, and published where it is now.
 - **PUB-19** If the target branch is gone, nothing is pushed.

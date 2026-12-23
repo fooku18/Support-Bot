@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
 )
@@ -20,17 +21,22 @@ var (
 	work string
 	//go:embed prompts/publish.md
 	thenPublish string
+	//go:embed prompts/comment.md
+	forComment string
 )
 
 const longestOpen = 20 * time.Minute
 
-func prompt(stage Stage, mayChange bool) string {
+func prompt(stage Stage, r run.Run) string {
 	parts := []string{repositories}
-	if mayChange {
+	if r.MayChange() && !r.Apart() {
 		parts = append(parts, planFirst)
 	}
-	if mayChange && stage == Changing {
+	if r.MayChange() && stage == Changing {
 		parts = append(parts, work, thenPublish)
+	}
+	if r.Apart() {
+		parts = append(parts, forComment)
 	}
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])

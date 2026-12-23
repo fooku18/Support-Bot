@@ -1,0 +1,104 @@
+{
+  "MEN-1": {
+    "break": "a comment written while the bot worked on another one is overlooked",
+    "file": "internal/coding/follow/answer.go",
+    "old": "if n.ID <= w.Note || !asks(n, self) {",
+    "new": "if n.ID != w.Note || !asks(n, self) {"
+  },
+  "MEN-2": {
+    "break": "a name in code asks too",
+    "file": "internal/coding/follow/asks.go",
+    "old": "m := name.FindStringSubmatchIndex(prose(body))",
+    "new": "m := name.FindStringSubmatchIndex(body)"
+  },
+  "MEN-3": {
+    "break": "a request from a comment gets the tools of a request in Slack",
+    "file": "internal/run/kinds.go",
+    "old": "Comment:  {Asked: true, Changes: true, Narrow: true, Apart: true},",
+    "new": "Comment:  {Asked: true, Changes: true, Asks: true, Apart: true},"
+  },
+  "MEN-4": {
+    "break": "the model reads what was said in the thread",
+    "file": "internal/run/stage.go",
+    "old": "if !j.Apart() || t.Run == j.ID {",
+    "new": "if true {"
+  },
+  "MEN-5": {
+    "break": "the reply does not say what was pushed",
+    "file": "internal/coding/follow/answer.go",
+    "old": "case r.Run != by:",
+    "new": "case r.Run == by:"
+  },
+  "MEN-6": {
+    "break": "the answer is posted in the thread too",
+    "file": "internal/run/deliver.go",
+    "old": "if r.Apart() {",
+    "new": "if false {"
+  },
+  "MEN-7": {
+    "break": "a comment is taken on while a question waits in the thread",
+    "file": "internal/coding/follow/wish.go",
+    "old": "if t == nil || t.Busy() {",
+    "new": "if t == nil {"
+  },
+  "MEN-8": {
+    "break": "the bot does not take on what a person pushed",
+    "file": "internal/coding/follow/answer.go",
+    "old": "if err == nil && x.r.place(x.m.SHA) < 0 && x.m.SHA != x.r.Adopted {",
+    "new": "if err == nil && x.r.place(x.m.SHA) > 0 && x.m.SHA != x.r.Adopted {"
+  },
+  "MEN-9": {
+    "break": "the pipeline of a change for a comment is not looked at",
+    "file": "internal/coding/follow/follow.go",
+    "old": "due, err := db.All[request](ctx, f.DB, requests+` and not `+busy+`",
+    "new": "due, err := db.All[request](ctx, f.DB, requests+` and r.kind <> 'comment' and not `+busy+`"
+  },
+  "MEN-10": {
+    "break": "everybody who can comment may ask",
+    "file": "internal/coding/follow/wish.go",
+    "old": "} else if level < gitlabapi.Developer {\n\t\treturn &refusal{noAccess}",
+    "new": "} else if level < 0 {\n\t\treturn &refusal{noAccess}"
+  },
+  "MEN-11": {
+    "break": "the other repositories of the thread are not looked at",
+    "file": "internal/coding/follow/wish.go",
+    "old": "for _, project := range others {",
+    "new": "for _, project := range others[:0] {"
+  },
+  "MEN-12": {
+    "break": "nobody asks whether the requester still has access",
+    "file": "internal/coding/follow/wish.go",
+    "old": "x.r.subject()); access.IsDenied(err) {\n\t\treturn nil, &refusal{noAuthority}\n\t} else if err != nil {",
+    "new": "x.r.subject()); err != nil && !access.IsDenied(err) {"
+  },
+  "MEN-13": {
+    "break": "a merged merge request is worked on",
+    "file": "internal/coding/follow/wish.go",
+    "old": "err == nil && (x.m == nil || x.m.State != \"opened\")",
+    "new": "err == nil && x.m == nil"
+  },
+  "MEN-14": {
+    "break": "a comment is worked on without a confirmed plan and beside changes nobody published",
+    "file": "internal/coding/follow/wish.go",
+    "old": "case !planned || !clean:",
+    "new": "case !planned && !clean:"
+  },
+  "MEN-15": {
+    "break": "a check without an answer counts as passed",
+    "file": "internal/coding/follow/wish.go",
+    "old": "if level, err := x.desk.Level(ctx, who); err != nil {\n\t\treturn err\n\t} else if",
+    "new": "if level, err := x.desk.Level(ctx, who); err == nil &&"
+  },
+  "MEN-16": {
+    "break": "nobody looks whether the reply arrived",
+    "file": "internal/coding/follow/answer.go",
+    "old": "return n.ID > w.Note && n.By().ID == self.ID && same(n.Body, w.Reply)",
+    "new": "return n.ID < w.Note && n.By().ID == self.ID && same(n.Body, w.Reply)"
+  },
+  "MEN-17": {
+    "break": "a request that is stopped replies nothing",
+    "file": "internal/coding/follow/answer.go",
+    "old": "\tif state != \"done\" {\n\t\treturn errLater",
+    "new": "\tif state != \"done\" || outcome == \"canceled\" {\n\t\treturn errLater"
+  }
+}

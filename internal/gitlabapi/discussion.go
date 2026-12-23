@@ -58,10 +58,11 @@ func (d Discussion) Resolved() bool {
 }
 
 type Todo struct {
-	ID      int64  `json:"id"`
-	Action  string `json:"action_name"`
-	URL     string `json:"target_url"`
-	Project *struct {
+	ID        int64  `json:"id"`
+	Action    string `json:"action_name"`
+	URL       string `json:"target_url"`
+	CreatedAt string `json:"created_at"`
+	Project   *struct {
 		ID int64 `json:"id"`
 	} `json:"project"`
 	Target *struct {

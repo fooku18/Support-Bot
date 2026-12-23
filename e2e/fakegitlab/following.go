@@ -37,7 +37,8 @@ func (g *GitLab) refresh(p *Project, m Object) {
 	}
 	if head := g.git.Head(p.path(), text(m, "source_branch")); head != "" {
 		m["sha"] = head
-		m["diff_refs"] = Object{"base_sha": g.git.Head(p.path(), text(m, "target_branch")), "start_sha": g.git.Head(p.path(), text(m, "target_branch")), "head_sha": head}
+		target := g.git.Head(p.path(), text(m, "target_branch"))
+		m["diff_refs"] = Object{"base_sha": g.git.In(p.path(), "git merge-base "+target+" "+head+" || true"), "start_sha": target, "head_sha": head}
 	}
 }
 
@@ -197,6 +198,7 @@ func (g *GitLab) todo(p *Project, number, note int, action string) {
 	g.todos = append(g.todos, Object{
 		"id": 900 + len(g.todos), "project": Object{"id": p.id(), "path_with_namespace": p.path()}, "author": Person(2, "reviewer"), "action_name": action,
 		"target_type": "MergeRequest", "target": public(m), "target_url": fmt.Sprintf("%s#note_%d", m["web_url"], note), "body": "…", "state": "pending", "created_at": now(),
+		"_of": p, "_number": number,
 	})
 }
 
@@ -233,6 +235,11 @@ func (g *GitLab) own(r *request) (in Object, change Object, ok bool) {
 		return nil, nil, false
 	}
 	g.described(in, "body")
+	for _, t := range g.todos {
+		if t["_of"] == r.project && t["_number"] == r.number("iid") {
+			t["state"] = "done"
+		}
+	}
 	return in, Object{"author": Person(Bot, "lumi-bot")}, true
 }
 

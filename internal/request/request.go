@@ -111,7 +111,7 @@ func (c *Composer) known(ctx context.Context, r run.Run, thread string) ([]strin
 			select r.id, r.source_ts, r.kind, r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id) as declined,
 				r.thread_ts = $4 and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id) as held
 			from runs r where r.team_id = $1 and r.channel_id = $2 and r.thread_ts = $3)
-		select source_ts from asked where declined and kind <> 'followup'
+		select source_ts from asked where declined and kind not in ('followup', 'repair', 'comment')
 		union select c.source_ts from corrections c join asked a on a.id = c.run_id where c.read and (a.declined or a.held)`, r.TeamID, r.ChannelID, thread, r.ThreadTS)
 	if err != nil {
 		return nil, err

@@ -26,7 +26,7 @@ var phases = map[string]phase{
 
 func (s *Service) Calling(ctx context.Context, r run.Run, call llm.Block) {
 	at := phases[call.Name]
-	if at == 0 || !r.MayChange() {
+	if at == 0 || !r.MayChange() || r.Apart() {
 		return
 	}
 	p, err := s.inForce(ctx, r.ConversationID)

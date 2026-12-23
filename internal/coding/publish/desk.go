@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"lumi/internal/effect"
 	"lumi/internal/gitlabapi"
@@ -15,7 +16,10 @@ import (
 	"lumi/internal/redact"
 )
 
-const mostPages = 10
+const (
+	mostPages      = 10
+	LongestComment = 15 * time.Second
+)
 
 type MergeRequest = mergeRequest
 
@@ -43,6 +47,16 @@ func (g *GitLab) Desk(ctx context.Context, by Caller, project string) (*Desk, er
 	return &Desk{at, in, g.Web}, nil
 }
 
+func (g *GitLab) Inbox(ctx context.Context, by Caller) (*Desk, error) {
+	at, err := g.open(ctx, by)
+	if err != nil {
+		return nil, err
+	}
+	return &Desk{access: at, web: g.Web}, nil
+}
+
+func (d *Desk) Same(other *Desk) bool { return d.host == other.host && d.token == other.token }
+
 func (d *Desk) number() string { return strconv.FormatInt(d.Project.ID, 10) }
 
 func (d *Desk) Host() string { return d.host }
@@ -55,13 +69,13 @@ func (d *Desk) Self(ctx context.Context) (gitlabapi.User, error) { return d.user
 
 func (d *Desk) Read(ctx context.Context, number int64) (*MergeRequest, error) {
 	found, err := gitlabapi.One[mergeRequest](ctx, d.api, nil, "projects", d.number(), "merge_requests", strconv.FormatInt(number, 10))
-	if missing(err) {
+	if Missing(err) {
 		return nil, nil
 	}
 	return &found, err
 }
 
-func missing(err error) bool {
+func Missing(err error) bool {
 	no, ok := errors.AsType[*gitlabapi.Error](err)
 	return ok && no.Status == http.StatusNotFound
 }
@@ -78,7 +92,7 @@ func (d *Desk) Job(ctx context.Context, id int64) (gitlabapi.Job, error) {
 
 func (d *Desk) LogEnd(ctx context.Context, job int64, size int) (string, error) {
 	log, err := d.api.LogEnd(ctx, d.number(), job, size)
-	if missing(err) {
+	if Missing(err) {
 		return "", nil
 	}
 	return strings.TrimSpace(redact.Text(gitlabapi.Readable(log.Text))), err
@@ -148,8 +162,37 @@ func (d *Desk) Level(ctx context.Context, user int64) (int, error) {
 }
 
 func (d *Desk) Reply(ctx context.Context, number int64, discussion, body string) error {
-	_, err := d.writer().Reply(context.WithoutCancel(ctx), d.Project.ID, number, discussion, body)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), LongestComment)
+	defer cancel()
+	_, err := d.writer().Reply(ctx, d.Project.ID, number, discussion, body)
 	return proven(err)
+}
+
+func (d *Desk) MayWrite(ctx context.Context) (bool, error) {
+	token, err := gitlabapi.One[gitlabapi.Token](ctx, d.api, nil, "personal_access_tokens", "self")
+	return slices.Contains(token.Scopes, "api"), err
+}
+
+func (d *Desk) Diffs(ctx context.Context, number int64, page int) (files []gitlabapi.Diff, next int, err error) {
+	files, at, err := gitlabapi.List[gitlabapi.Diff](ctx, d.api, url.Values{"per_page": {"50"}, "page": {strconv.Itoa(page)}}, "projects", d.number(), "merge_requests", strconv.FormatInt(number, 10), "diffs")
+	return files, at.Next, err
+}
+
+func (d *Desk) Comment(ctx context.Context, number int64, body string, at *gitlabapi.Position) (note int64, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), LongestComment)
+	defer cancel()
+	if at == nil {
+		made, err := d.writer().Comment(ctx, d.Project.ID, number, body)
+		return made.ID, proven(err)
+	}
+	made, err := d.writer().Discuss(ctx, d.Project.ID, number, body, at)
+	if err == nil && len(made.Notes) == 0 {
+		err = errors.New("GitLab gave an answer without the comment")
+	}
+	if err != nil {
+		return 0, proven(err)
+	}
+	return made.Notes[0].ID, nil
 }
 
 func proven(err error) error {

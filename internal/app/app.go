@@ -121,21 +121,28 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Observer:   board,
 	}
 	var work *coding.Service
+	var follower *follow.Follower
 	if c.Sandboxes.Image != "" {
 		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
 		config.Offer, config.Stage, config.Observer, config.Buttons = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}, work.Buttons
 		config.Aside = work.Aside
+		fromSlack := config.Compose
+		config.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
+			if r.Apart() {
+				return follower.Compose(ctx, r)
+			}
+			return fromSlack(ctx, r, channel)
+		}
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), MaySearch: searches.Keep, Log: log, Now: time.Now})
-	var follower *follow.Follower
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
 		follower = follow.New(follow.Config{
-			DB: d, Guard: guard, GitLab: work.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Log: log, Now: time.Now, Sleep: pause,
+			DB: d, Guard: guard, GitLab: work.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: work.Adopt, Log: log, Now: time.Now, Sleep: pause,
 		})
 		intake.Follow(follower)
 	}

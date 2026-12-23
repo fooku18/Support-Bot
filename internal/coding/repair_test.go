@@ -284,9 +284,9 @@ func TestWithoutAccessNothingIsReadOrRepaired(t *testing.T) {
 			c.off(w)
 			w.Clock.Advance(2 * time.Minute)
 			w.has("failed", failing(21, "test"))
-			before := len(w.hub.Calls())
+			before := w.reads()
 			w.look(0)
-			if len(w.hub.Calls()) != before || len(w.statuses()) != 0 || w.runs("repair") != 0 {
+			if w.reads() != before || len(w.statuses()) != 0 || w.runs("repair") != 0 {
 				t.Error("something was read, posted or repaired")
 			}
 			c.on(w)

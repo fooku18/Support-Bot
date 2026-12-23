@@ -301,13 +301,21 @@ func (one *session) keep(ctx context.Context, c checkout, work *depot.Work, bund
 	return err
 }
 
+func (one *session) newest(ctx context.Context) (who Caller, err error) {
+	err = one.DB.QueryRow(ctx, "select team_id, channel_id, id::text from runs where conversation_id = $1 order by created_at desc limit 1", one.row.Conversation).Scan(&who.Team, &who.Channel, &who.Run)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return who, err
+}
+
 func (one *session) take(ctx context.Context, c checkout, have string) (*depot.Work, sandbox.Packed, []byte, error) {
 	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: have}, depot.MostBytes)
 	if err != nil || packed.Same || !packed.Changed {
 		return nil, packed, nil, one.lost(err)
 	}
-	var who Caller
-	if err := one.DB.QueryRow(ctx, "select team_id, channel_id, id::text from runs where conversation_id = $1 order by created_at desc limit 1", one.row.Conversation).Scan(&who.Team, &who.Channel, &who.Run); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	who, err := one.newest(ctx)
+	if err != nil {
 		return nil, packed, nil, err
 	}
 	base, err := one.Depot.Again(ctx, one.remote(who, c.ProjectID, c.URL), c.Branch, c.Base)

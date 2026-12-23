@@ -44,6 +44,7 @@ type Config struct {
 	Effects *effect.Store
 	Say     func(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error)
 	Wake    func(conversation string)
+	Adopt   func(ctx context.Context, conversation, project, base, head string) error
 	Log     *slog.Logger
 	Now     func() time.Time
 	Sleep   func(ctx context.Context, d time.Duration)
@@ -74,6 +75,8 @@ type request struct {
 	Branch       string    `db:"branch"`
 	Target       string    `db:"target"`
 	Draft        string    `db:"draft"`
+	Adopted      string    `db:"adopted"`
+	Run          string    `db:"run_id"`
 	PushedAt     time.Time `db:"pushed_at"`
 	Kind         string    `db:"kind"`
 	Team         string    `db:"team_id"`
@@ -93,16 +96,23 @@ type request struct {
 	Repair   string          `db:"repair"`
 	Halted   bool            `db:"halted"`
 	Comments json.RawMessage `db:"comments"`
+
+	Asking   string `db:"asking"`
+	Answered bool   `db:"answered"`
 }
 
-const requests = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.pushed_at,
-	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted,
+const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
+	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
 	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.halted, false) as halted, f.comments
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
-	where p.iid <> 0 and p.commit <> '' and coalesce(f.ended, '') = ''`
+	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
+		and (g.ended_at is null or g.ended_at > p.pushed_at or r.kind = 'comment') order by g.ended_at is not null, g.note_id desc limit 1) g on true
+	where p.iid <> 0 and p.commit <> ''`
 
-const busy = "exists (select 1 from runs o where o.conversation_id = p.conversation_id and o.state not in ('waiting', 'done'))"
+const requests = published + " and coalesce(f.ended, '') = ''"
+
+const busy = "exists (select 1 from runs o where o.conversation_id = p.conversation_id and o.kind <> 'comment' and o.state not in ('waiting', 'done'))"
 
 func (r *request) subject() access.Subject {
 	return access.Subject{Team: r.Team, Channel: r.Channel, Thread: r.Thread, User: r.User, Source: r.Source}
@@ -113,6 +123,10 @@ func (r *request) name() string { return link(fmt.Sprintf("%s!%d", r.Project, r.
 func (r *request) place(commit string) int { return slices.Index(r.Commits, commit) }
 
 func (f *Follower) Pass(ctx context.Context) error {
+	return errors.Join(f.asked(ctx), f.follow(ctx))
+}
+
+func (f *Follower) follow(ctx context.Context) error {
 	now := f.Now()
 	due, err := db.All[request](ctx, f.DB, requests+` and not `+busy+` and p.pushed_at > $1 and (f.look_at is null or f.look_at <= $2 or f.commit <> p.commit)
 		order by f.look_at nulls first limit $3`, now.Add(-forgotten), now, mostAtOnce)

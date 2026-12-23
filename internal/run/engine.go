@@ -26,7 +26,7 @@ type Limits struct {
 var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16}
 
 const (
-	lastStepNeeds = 45 * time.Second
+	LastStepNeeds = 45 * time.Second
 	mostUnasked   = 4
 )
 
@@ -249,8 +249,10 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
 		return err
 	}
-	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
-		return err
+	if !j.Apart() {
+		if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
+			return err
+		}
 	}
 	if j.State == stateQueued {
 		if err := e.begin(ctx, j, request); err != nil {

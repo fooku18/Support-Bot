@@ -94,7 +94,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
 		Messages: j.messages(),
-		NoTools:  j.Steps == limits.Steps-1 || left < min(lastStepNeeds, limits.Work/2),
+		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2),
 		Effort:   j.Effort,
 		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
 	}

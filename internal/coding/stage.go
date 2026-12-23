@@ -99,6 +99,9 @@ func (s *Service) Stage(standard run.Limits) run.Staging {
 		if now.plan == nil {
 			return out, nil
 		}
+		if r.Apart() {
+			return out, nil
+		}
 		if now.plan.RunID == r.ID {
 			out.Limits.Steps += now.plan.Steps
 			out.Limits.Work += time.Duration(now.plan.WorkedMS) * time.Millisecond
@@ -128,7 +131,7 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	if err != nil || !now.reach {
 		return tool.Offered{}, err
 	}
-	out := tool.Offered{System: []string{prompt(now.Stage, r.MayChange())}}
+	out := tool.Offered{System: []string{prompt(now.Stage, r)}}
 	for _, t := range s.tools {
 		if t.in(now) && !(r.Narrow() && slices.Contains(beyondProject, t.Name)) {
 			out.Tools = append(out.Tools, t.Tool)

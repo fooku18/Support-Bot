@@ -341,6 +341,10 @@ func (w *followed) as(user string) access.Subject {
 	return access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: w.root, User: user, Source: w.root}
 }
 
+func (w *followed) reads() int {
+	return len(slices.DeleteFunc(w.hub.Calls(), func(c fakegitlab.Call) bool { return strings.HasSuffix(c.Path, "/todos") }))
+}
+
 func (w *followed) puts() int {
 	return len(slices.DeleteFunc(w.hub.Calls(), func(c fakegitlab.Call) bool { return c.Method != "PUT" }))
 }
@@ -439,10 +443,10 @@ func TestTheEndOfAMergeRequestIsToldOnce(t *testing.T) {
 			w.look(5 * time.Minute)
 			w.once(words)
 			w.shows(state + ", pipeline passed")
-			before := len(w.hub.Calls())
+			before := w.reads()
 			w.look(24 * time.Hour)
 			w.once(words)
-			if after := len(w.hub.Calls()); after != before {
+			if after := w.reads(); after != before {
 				t.Error("it is followed on")
 			}
 		})
@@ -484,9 +488,9 @@ func TestNothingHappensWhileARequestWorks(t *testing.T) {
 	w.mention(rig.Requester, w.root, "what is this?")
 	rig.Eventually(t, "the request", func() bool { return w.count("runs where state = 'working'") == 1 })
 	w.has("manual")
-	before := len(w.hub.Calls())
+	before := w.reads()
 	w.Must(w.pass())
-	if len(w.hub.Calls()) != before || len(w.statuses()) != 0 {
+	if w.reads() != before || len(w.statuses()) != 0 {
 		t.Error("the bot looked or posted beside a request")
 	}
 	close(hold)
@@ -501,9 +505,9 @@ func TestHowOftenItLooks(t *testing.T) {
 	w := newFollowed(t)
 	looked := func(after time.Duration) bool {
 		t.Helper()
-		before := len(w.hub.Calls())
+		before := w.reads()
 		w.look(after)
-		return len(w.hub.Calls()) > before
+		return w.reads() > before
 	}
 	every := func(d time.Duration) {
 		t.Helper()

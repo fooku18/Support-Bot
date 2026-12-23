@@ -293,6 +293,8 @@ func (j *job) push(ctx context.Context, own depot.Head, who depot.Person) error 
 	switch {
 	case own.Commit == "" && j.Work.Tree == base:
 		return nothing(fmt.Errorf("the files of %s are as they were cloned", j.to.PathWithNamespace))
+	case own.Tree == j.Work.Tree && !slices.Contains(j.row.Commits, own.Commit):
+		return nothing(fmt.Errorf("the merge request holds these files of %s already, because a person pushed them", j.to.PathWithNamespace))
 	case own.Tree == j.Work.Tree:
 		j.mark.commit = own.Commit
 		return j.arrived(ctx)

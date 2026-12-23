@@ -75,6 +75,13 @@ func (r *request) status(m *publish.MergeRequest, v verdict) string {
 	if v.line != "" {
 		text += "\n" + v.line
 	}
+	switch by := code("@" + r.Asking); {
+	case r.Asking == "":
+	case r.Answered:
+		text += "\nReplied to a GitLab comment by " + by + "."
+	default:
+		text += "\nA GitLab comment by " + by + " asked for a change; working on it."
+	}
 	return text
 }
 

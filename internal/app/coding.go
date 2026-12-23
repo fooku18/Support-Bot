@@ -131,7 +131,7 @@ func offers(all ...run.Offer) run.Offer {
 			if err != nil {
 				return tool.Offered{}, err
 			}
-			out.Tools, out.System = slices.Concat(out.Tools, more.Tools), slices.Concat(out.System, more.System)
+			out.Tools, out.System, out.InReach = slices.Concat(out.Tools, more.Tools), slices.Concat(out.System, more.System), slices.Concat(out.InReach, more.InReach)
 		}
 		return out, nil
 	}

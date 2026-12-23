@@ -52,7 +52,9 @@ func (j *job) messages() []llm.Message {
 		}
 	}
 	for _, t := range turns {
-		out = append(out, t.Message)
+		if !j.Apart() || t.Run == j.ID {
+			out = append(out, t.Message)
+		}
 	}
 	return out
 }

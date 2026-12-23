@@ -128,11 +128,19 @@ func (f *flow) serve() {
 	effects := effect.New(f.DB)
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: slackapi.NewPeople(f.Clock.Now), Now: f.Clock.Now, Log: f.Log}
 	engine := run.New(ctx, run.Config{
-		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.Standard, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep, Compose: composer.Compose,
+		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.Standard, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
+		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
+			if r.Apart() {
+				return f.follower.Compose(ctx, r)
+			}
+			return composer.Compose(ctx, r, c)
+		},
 		Stage: svc.Stage(run.Standard), Buttons: svc.Buttons, Aside: svc.Aside, Observer: run.Observers{board, svc},
 		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
 			offered, err := svc.Offer(ctx, r, c)
-			offered.Tools = append(offered.Tools, board.Tool())
+			if !r.Apart() {
+				offered.Tools = append(offered.Tools, board.Tool())
+			}
 			return offered, err
 		},
 		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
@@ -146,7 +154,7 @@ func (f *flow) serve() {
 		return bot.Then{Wake: []string{conversation}}, nil
 	})
 	f.follower = follow.New(follow.Config{
-		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
+		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: svc.Adopt, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
 	})
 	intake.Follow(f.follower)
 	f.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {

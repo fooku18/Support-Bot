@@ -69,6 +69,9 @@ func (b *Board) Recover(ctx context.Context) error {
 }
 
 func (b *Board) Working(_ context.Context, r run.Run) {
+	if r.Apart() {
+		return
+	}
 	b.set(r, func(v *view) {
 		if !v.working {
 			v.steps = nil

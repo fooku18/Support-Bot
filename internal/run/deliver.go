@@ -68,6 +68,9 @@ type post struct {
 }
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
+	if r.Apart() {
+		return e.close(ctx, r)
+	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
 		ts, err := e.send(ctx, r, try)
