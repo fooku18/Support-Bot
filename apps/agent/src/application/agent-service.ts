@@ -177,8 +177,8 @@ import { commentOnMergeRequestTool, confirmReviewTool } from '../mastra/tools/re
 import {
   cardButtons,
   CROSS_POST_TOOL,
+  crossPostTools,
   POST,
-  slackCrossPostTool,
   withCardChannels,
 } from '../mastra/tools/slack-cross-post.js';
 import {
@@ -186,6 +186,7 @@ import {
   crossPostKind,
   crossPostPressCurrent,
   readCrossPosts,
+  selectableKind,
   selectCrossPostChannels,
   type CrossPostRow,
 } from '../infrastructure/storage/cross-posts.js';
@@ -1537,43 +1538,41 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             }
           : {}),
         ...(crossPosts
-          ? {
-              slack_cross_post: slackCrossPostTool({
-                runId: r.run_id,
-                identity: {
-                  installationId: r.accepted.installationId,
-                  teamId: r.accepted.teamId,
-                  channelId: r.accepted.channelId,
-                  rootTs: r.accepted.rootTs,
-                  messageTs: r.accepted.messageTs,
-                  userId: r.accepted.userId,
-                  authorBotId: null,
-                },
-                db: options.pool,
-                client: crossPosts,
-                authorize: () => guard(),
-                enabled: async () =>
-                  coordinatorRunConfiguration(
-                    await options.configuration(),
-                    r.accepted.teamId,
-                    r.accepted.channelId,
-                  ).channel.crossPost,
-                ...(searchChannels
-                  ? {
-                      search: async (query: string) => {
-                        await guard('slack');
-                        const found = await searchChannels(query);
-                        await guard('slack');
-                        return found;
-                      },
-                    }
-                  : {}),
-                ...clicked,
-                deadlineAt: () => retryDeadline,
-                signal: signal.signal,
-                log: (line) => options.log.info(line),
-              }),
-            }
+          ? crossPostTools({
+              runId: r.run_id,
+              identity: {
+                installationId: r.accepted.installationId,
+                teamId: r.accepted.teamId,
+                channelId: r.accepted.channelId,
+                rootTs: r.accepted.rootTs,
+                messageTs: r.accepted.messageTs,
+                userId: r.accepted.userId,
+                authorBotId: null,
+              },
+              db: options.pool,
+              client: crossPosts,
+              authorize: () => guard(),
+              enabled: async () =>
+                coordinatorRunConfiguration(
+                  await options.configuration(),
+                  r.accepted.teamId,
+                  r.accepted.channelId,
+                ).channel.crossPost,
+              ...(searchChannels
+                ? {
+                    search: async (query: string) => {
+                      await guard('slack');
+                      const found = await searchChannels(query);
+                      await guard('slack');
+                      return found;
+                    },
+                  }
+                : {}),
+              ...clicked,
+              deadlineAt: () => retryDeadline,
+              signal: signal.signal,
+              log: (line) => options.log.info(line),
+            })
           : {}),
         ...(reviews || question?.tool === 'confirm_review'
           ? { confirm_review: confirmReviewTool(reviewOptions) }
@@ -2388,7 +2387,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const { found, question } = await crossPostCard(identity, card);
     await authorize(found, 'task.read');
     const rows = await readCrossPosts(options.pool, card);
-    if (crossPostKind(card.toolCallId, rows) !== 'several') fail('question_closed');
+    if (!selectableKind(crossPostKind(card.toolCallId, rows))) fail('question_closed');
     return crossPostView(question, rows);
   }
   /**

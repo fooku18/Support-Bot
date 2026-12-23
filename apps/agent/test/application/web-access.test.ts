@@ -100,6 +100,7 @@ describe('private tools (D5)', () => {
       'datadog_call',
       'cloudflare_get',
       'slack_search_messages',
+      'slack_member_channels',
       'optimizely_get_flag',
       'opsgenie_list_alerts',
       'mcp_call',

@@ -90,6 +90,7 @@ class NativeReadClient extends WebClient {
             'conversations.members',
             'conversations.replies',
             'files.info',
+            'users.conversations',
             'users.info',
           ].includes(args[0]) ||
           rate?.kind !== 'rate_limited' ||

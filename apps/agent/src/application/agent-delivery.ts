@@ -148,7 +148,7 @@ const APPROVAL_CARDS: readonly unknown[] = [
 /**
  * A question's notice. An approval card is posted whole, never as a cut
  * preview: the tools keep theirs below Slack's limit (a cross-post message has
- * at most 2,000 characters and 20 channels, a plan 2,500 and its reply 800, an MCP call's and a
+ * at most 2,000 characters and 80 channels, a plan 2,500 and its reply 800, an MCP call's and a
  * review's card 8,000).
  */
 function questionText(

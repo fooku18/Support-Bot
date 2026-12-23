@@ -590,7 +590,7 @@ export async function reviewScenario(c: any) {
         sourceChannel: 'C0SOURCE01',
         sourceRootTs: '1794742000.000001',
         channels: TARGETS,
-        several: true,
+        kind: 'several' as const,
         requester: 'UOWNER',
         body: 'Summary',
         footer: 'Shared from a thread.',
@@ -611,7 +611,8 @@ export async function reviewScenario(c: any) {
       }
       for (const [name, change] of [
         ['channels', { channels: [...TARGETS, 'C0TARGET04'] }],
-        ['kind', { channels: TARGETS.slice(0, 1), several: false }],
+        ['kind', { channels: TARGETS.slice(0, 1), kind: 'one' }],
+        ['described', { kind: 'described' }],
         ['text', { body: 'Another text' }],
       ] as const) {
         assert.equal((await prepare(name))!.length, 3);
@@ -622,7 +623,7 @@ export async function reviewScenario(c: any) {
       }
     });
     await check('cross-post-longest-card-is-whole-with-all-buttons', async () => {
-      const channels = Array.from({ length: 20 }, (_, i) => `C0MANY${String(i).padStart(5, '0')}`);
+      const channels = Array.from({ length: 80 }, (_, i) => `C0MANY${String(i).padStart(5, '0')}`);
       const body = `${'Long line. '.repeat(170)}END`;
       const h = await severalCard(channels, body);
       const { blocks } = h;
@@ -630,8 +631,48 @@ export async function reviewScenario(c: any) {
       assert(channels.every((id) => shown.includes(`<#${id}>`)));
       assert(shown.includes(body));
       assert.deepEqual(labels(blocks), [`${h.runId}:Post`, h.runId, `${h.runId}:Cancel`]);
-      assert.equal((await service.crossPostChannels(h.input, h.key)).channels.length, 20);
+      assert.equal((await service.crossPostChannels(h.input, h.key)).channels.length, 80);
     });
+    await check(
+      'cross-post-to-a-described-set-goes-from-the-list-to-the-listed-sends',
+      async () => {
+        const [A, B] = ['C0MEMBER01', 'C0MEMBER02'];
+        reset(
+          { tool: 'slack_member_channels', input: {} },
+          {
+            tool: 'slack_cross_post',
+            input: { channels: [`<#${A}>`, `<#${B}>`], described: true, text: 'Summary' },
+          },
+          summary,
+        );
+        const accepted = input();
+        const h = await startAndWait(accepted);
+        assert(h.suspended, JSON.stringify(fixture.results));
+        assert(fixture.tools[0]!.includes('slack_member_channels'));
+        const listed = JSON.parse(fixture.results[0]!);
+        assert.deepEqual(
+          listed.channels.map((c: any) => c.channel),
+          [`<#${A}>`, `<#${B}>`],
+        );
+        assert.match(listed.note, /untrusted/);
+        const key = { runId: h.runId, toolCallId: h.suspended.toolCallId };
+        const { text } = await present(h);
+        assert.match(text, /are not included\./);
+        assert.deepEqual(
+          (await stored(key)).map((r: any) => r.tool_call_id),
+          [A, B].map((id) => `${key.toolCallId}:member:${id}`),
+        );
+        const saved = await service.saveCrossPostChannels(accepted, key, [B]);
+        assert.match(saved.text, /in 1 channel\?.*\n.*are not included\./);
+        await assert.rejects(press({ ...h, key }, 'Post'));
+        assert.deepEqual(fixture.crossPosts, []);
+        fixture.onCrossPost = () => ({ outcome: 'sent', ts: '1794742000.000001' });
+        await press({ ...h, key }, 'Post', saved.buttons.digest);
+        await service.result(h.runId, 'UOWNER', h.owner);
+        assert.deepEqual(fixture.crossPosts, [`described:${B}`]);
+        assert.equal(lastResult().result, `Posted in:\n- <#${B}>`);
+      },
+    );
     await check('cross-post-notice-after-a-stop-names-every-possible-channel', async () => {
       const h = await severalCard();
       await postUntilSecond(h);

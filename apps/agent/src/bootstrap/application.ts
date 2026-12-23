@@ -137,6 +137,10 @@ export function adapterCrossPosts(
   adapter: (route: string, body?: unknown) => Promise<unknown>,
 ): CrossPostClient {
   return {
+    channels: async (value) =>
+      (await adapter('/native-cross-post/channels', value)) as Awaited<
+        ReturnType<CrossPostClient['channels']>
+      >,
     destinations: async (value) =>
       (await adapter('/native-cross-post/destinations', value)) as Awaited<
         ReturnType<CrossPostClient['destinations']>
@@ -148,6 +152,10 @@ export function adapterCrossPosts(
     send: async (value) =>
       (await adapter('/native-cross-post/send', value)) as Awaited<
         ReturnType<CrossPostClient['send']>
+      >,
+    sendListed: async (value) =>
+      (await adapter('/native-cross-post/send-listed', value)) as Awaited<
+        ReturnType<CrossPostClient['sendListed']>
       >,
   };
 }
