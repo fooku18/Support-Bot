@@ -159,13 +159,21 @@ var (
 	synthetic  = regexp.MustCompile(`E2E|0123|EXAMPLE|0000|1111|2222|3333`)
 )
 
-func checkPublic() error {
-	out, err := command("git", "ls-files", "--cached", "--others", "--exclude-standard", "cmd", "internal", "e2e", "specs", "docs", "deploy", "AGENTS.md", "README.md")
+func trackedFiles(in ...string) ([]string, error) {
+	out, err := command("git", append([]string{"ls-files", "--cached", "--others", "--exclude-standard"}, in...)...)
 	if err != nil {
-		return fmt.Errorf("git ls-files:\n%s", out)
+		return nil, fmt.Errorf("git ls-files:\n%s", out)
+	}
+	return strings.Split(strings.TrimSpace(out), "\n"), nil
+}
+
+func checkPublic() error {
+	files, err := trackedFiles("cmd", "internal", "e2e", "specs", "docs", "deploy", "AGENTS.md", "README.md")
+	if err != nil {
+		return err
 	}
 	var bad []string
-	for _, f := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

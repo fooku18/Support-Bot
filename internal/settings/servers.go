@@ -467,7 +467,7 @@ func (l *LimitReached) Error() string {
 func (s *Store) CountCall(ctx context.Context, connection, channel, tool string) (undo func(ctx context.Context) error, err error) {
 	day, ends := Day(s.Now())
 	err = s.db.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "select 1 from mcp_servers where connection_id = $1 for no key update", connection); err != nil {
+		if _, err := tx.Exec(ctx, "select 1 from connections where id = $1 for no key update", connection); err != nil {
 			return err
 		}
 		rows, err := db.All[struct {

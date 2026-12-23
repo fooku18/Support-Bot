@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -322,6 +323,31 @@ func TestTwoCallsCannotShareTheLastOne(t *testing.T) {
 	}
 	wait.Wait()
 	b.equal("calls under a limit of 5", sent, 5)
+}
+
+func TestACallWhileItsServerIsSaved(t *testing.T) {
+	spec.Covers(t, "MCP-31")
+	b := newBench(t)
+	c := b.server("handbook")
+	b.listed(c, found("query", settings.Unmarked, "1"))
+	saving, err := b.db.Begin(t.Context())
+	b.must(err)
+	defer saving.Rollback(context.Background())
+	lock := func(sql string) {
+		t.Helper()
+		_, err := saving.Exec(t.Context(), sql, c.ID)
+		b.must(err)
+	}
+	lock("select 1 from connections where id = $1 for update")
+	counted := make(chan error, 1)
+	go func() {
+		_, err := b.CountCall(context.Background(), c.ID, channel, "query")
+		counted <- err
+	}()
+	b.awaitLock()
+	lock("select 1 from mcp_servers where connection_id = $1 for update")
+	b.must(saving.Commit(t.Context()))
+	b.must(<-counted)
 }
 
 func TestTheServersOfAChannel(t *testing.T) {
