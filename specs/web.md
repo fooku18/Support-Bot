@@ -8,6 +8,7 @@ So most of this spec is about what may leave.
 ## Reading a link
 - **WEB-1** `web_fetch` answers one question from one public page. Google's Gemini API retrieves the page and a small model there reads it, so nothing in the operator's network downloads it. The model gets that answer with the passages it quotes, marked as untrusted, never the page itself.
 - **WEB-2** A page counts as read only if the API itself reports that it retrieved the address asked for. Otherwise the model is told that the page could not be retrieved, whatever the reader claims to know about it.
+- **WEB-19** A link whose host has letters outside ASCII, such as `https://bücher.example/`, is read under the ASCII form of that host, `https://xn--bcher-kva.example/`. Both are the same link, whichever of them the person sent.
 - **WEB-3** When the page does not answer the question, the model is told that this is no evidence: a page can show only part of a list, or load its content by script.
 
 ## Searching
@@ -39,4 +40,3 @@ So most of this spec is about what may leave.
 - `WEB_LOOKUP_TAINT_MODE` with its values `log` and `off`. They were for measuring before the rule was switched on. The rule is on; who does not want web lookups does not assign them.
 - Receipts with hashes of every page read and every search. The log names the call, and the usage records count the searches.
 - Reading pages and searching in Mastra Studio. There is no Studio.
-- An address with letters outside ASCII in its host. Its ASCII form (`xn--…`) works, when a person sends that.

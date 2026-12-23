@@ -76,6 +76,7 @@ review comments, drafts, the web lookup policy's log mode.
 | `modernc.org/sqlite` | reads the old settings file, import only |
 | `go.yaml.in/yaml` | Kubernetes templates |
 | `golang.org/x/crypto` | scrypt |
+| `golang.org/x/net` | the ASCII form of a host such as `bücher.example`: the standard library makes it only inside `net/http`, and tables of Unicode decide which letters are the same |
 
 The passwords of the TypeScript version are scrypt hashes, and people keep them when
 their accounts move. Go's standard library has PBKDF2 but no scrypt, and a second hash

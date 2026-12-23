@@ -167,6 +167,21 @@ func TestOnlyALinkAPersonSentIsRead(t *testing.T) {
 	}
 }
 
+func TestALinkWithLettersOutsideASCII(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WEB-19")
+	h := newHome(t)
+	const address = "https://xn--bcher-kva.example/new"
+	root := h.mention("", "What is on <https://bücher.example/new>?", fetch("https://bücher.example/new"))
+	h.mention(root, "and now?", fetch(address))
+	if text := h.last(root); !strings.Contains(text, "END 2 Retrieved: "+address) {
+		t.Error(text)
+	}
+	if got := h.pages(); !slices.Equal(got, []string{address, address}) {
+		t.Errorf("the reader got %q", got)
+	}
+}
+
 func TestLinksOfCorrectionsAndAnswers(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WEB-7", "WEB-9")
