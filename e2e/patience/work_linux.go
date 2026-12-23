@@ -4,9 +4,10 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
-const thread = 1
+const clockOfTheThread = 3
 
 func Work(do func()) time.Duration {
 	runtime.LockOSThread()
@@ -17,7 +18,7 @@ func Work(do func()) time.Duration {
 }
 
 func used() time.Duration {
-	var u syscall.Rusage
-	syscall.Getrusage(thread, &u)
-	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	var t syscall.Timespec
+	syscall.Syscall(syscall.SYS_CLOCK_GETTIME, clockOfTheThread, uintptr(unsafe.Pointer(&t)), 0)
+	return time.Duration(t.Nano())
 }
