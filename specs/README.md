@@ -71,7 +71,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | done |
 | SCH | [schedules](schedules.md) | posts at fixed times | done |
 | XPO | [cross-post](cross-post.md) | a summary in another channel | done |
-| SKL | [skills](skills.md) | reusable instructions | todo |
+| SKL | [skills](skills.md) | reusable instructions | done |
 | ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
 | BUD | [budgets](budgets.md) | monthly limits | todo |
 | PLN | [plans](plans.md) | proposing and confirming a code change | todo |
