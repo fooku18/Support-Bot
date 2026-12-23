@@ -61,6 +61,7 @@ func firstText(r fakemodel.Request) string {
 }
 
 func TestForkContinuesInANewThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-1", "FRK-2", "FRK-3", "FRK-5")
 	b := newBench(t)
 	old := b.mention(rig.Requester, "", "STUB_REPLY amber-582")
@@ -92,6 +93,7 @@ func TestForkContinuesInANewThread(t *testing.T) {
 }
 
 func TestForkOfABusyOrMutedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-6", "FRK-7")
 	b := newBench(t)
 	old := b.mention(rig.Requester, "", held)
@@ -109,6 +111,7 @@ func TestForkOfABusyOrMutedThread(t *testing.T) {
 }
 
 func TestForkIsNotPossible(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-8")
 	b := newBench(t)
 	old := b.mention(rig.Requester, "", "STUB_REPLY one")
@@ -238,6 +241,7 @@ func TestAForkThatSlackNeverConfirms(t *testing.T) {
 }
 
 func TestTheMarkOfPrivateDataGoesAlong(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-7", "CMD-31")
 	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 		return tool.Result{Text: "a private number"}, nil
@@ -269,6 +273,7 @@ func TestTheMarkOfPrivateDataGoesAlong(t *testing.T) {
 }
 
 func TestForkWithoutALink(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-10", "FRK-12")
 	b := newBench(t)
 	old := b.mention(rig.Requester, "", "STUB_REPLY one")
@@ -292,6 +297,7 @@ func TestForkWithoutALink(t *testing.T) {
 }
 
 func TestForkIsRetriedWithTheWholePrompt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-3")
 	b := newBench(t)
 	old := b.mention(rig.Requester, "", "STUB_REPLY one")
@@ -306,6 +312,7 @@ func TestForkIsRetriedWithTheWholePrompt(t *testing.T) {
 	prompt := "a long story " + strings.Repeat("and more ", 200) + "the end"
 	_, root := b.forkOf(rig.Requester, old, prompt)
 	b.posted(root, "Press Try again")
+	b.until(root, "done")
 	again.Store(true)
 	b.say(rig.Requester, root, "continue")
 	b.posted(root, "second try")

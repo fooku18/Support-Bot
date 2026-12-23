@@ -42,6 +42,7 @@ func (s *site) approved(link, code string) string {
 }
 
 func TestAddToSlack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-13")
 	s := open(t)
 	s.Must(s.Settings.RemoveWorkspace(t.Context(), "test", team))
@@ -81,6 +82,7 @@ func TestAddToSlack(t *testing.T) {
 }
 
 func TestTheManifestFitsTheInstallation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-13")
 	raw, err := os.ReadFile("../../deploy/slack-app-settings.json")
 	if err != nil {
@@ -107,6 +109,7 @@ func TestTheManifestFitsTheInstallation(t *testing.T) {
 }
 
 func TestAnInstallationThatDoesNotCount(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-14")
 	s := open(t)
 	s.Must(s.Settings.RemoveWorkspace(t.Context(), "test", team))
@@ -154,6 +157,7 @@ func (b *browser) rows(path string) []string {
 }
 
 func TestTheListOfChannels(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-15")
 	s := open(t)
 	add := func(id, name string, on bool, members ...string) {
@@ -196,6 +200,7 @@ func TestTheListOfChannels(t *testing.T) {
 }
 
 func TestWhenSlackDoesNotListTheChannels(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-16", "UIX-41")
 	s := open(t)
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0002", Name: "fresh", Members: []string{fakeslack.BotUser}})
@@ -247,6 +252,7 @@ func TestWhenSlackDoesNotListTheChannels(t *testing.T) {
 }
 
 func TestTurningAChannelOn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-17", "UIX-9")
 	s := open(t)
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0002", Name: "fresh", Members: []string{fakeslack.BotUser}})
@@ -295,6 +301,7 @@ func TestTurningAChannelOn(t *testing.T) {
 }
 
 func TestTheDefaults(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-18", "UIX-22")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -355,6 +362,7 @@ func TestTheDefaults(t *testing.T) {
 }
 
 func TestTheScopeForCrossPosts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-50")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -368,6 +376,7 @@ func TestTheScopeForCrossPosts(t *testing.T) {
 }
 
 func TestTheNamesOfBotsAreKept(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-41")
 	s := open(t)
 	_, err := s.Settings.SaveTrustedBots(t.Context(), "test", team, []settings.TrustedBot{{BotID: "B0123456789", Everywhere: true}, {BotID: "B0123456780", Everywhere: true}})
@@ -391,6 +400,7 @@ func TestTheNamesOfBotsAreKept(t *testing.T) {
 }
 
 func TestRemovingAWorkspace(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-35")
 	s := open(t)
 	b := s.signedIn(boss)

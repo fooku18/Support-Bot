@@ -14,6 +14,7 @@ import (
 )
 
 func TestTheSettingsOfThePages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-1", "UIX-3", "UIX-5", "UIX-13")
 	single := map[string]string{"ADMIN_OIDC_ISSUER": "https://login.example.com", "ADMIN_OIDC_CLIENT_ID": "lumi", "ADMIN_OIDC_CLIENT_SECRET": "synthetic", "ADMIN_OIDC_EMAIL_DOMAINS": "Example.com, example.org"}
 	with := func(also map[string]string, without ...string) map[string]string {
@@ -66,6 +67,7 @@ func TestTheSettingsOfThePages(t *testing.T) {
 }
 
 func TestTheHealthOfTheProcess(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-37")
 	d := dbtest.New(t)
 	state := &health{db: d}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestWithoutAnAccountNothingIsShownOrChanged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-1")
 	s := open(t)
 	b := s.visitor()
@@ -52,6 +53,7 @@ func TestWithoutAnAccountNothingIsShownOrChanged(t *testing.T) {
 }
 
 func TestSigningInWithAPassword(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-2", "UIX-34")
 	s := open(t)
 	b := s.visitor()
@@ -106,6 +108,7 @@ func colleague(more ...string) map[string]any {
 }
 
 func TestSingleSignOn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-3", "UIX-4")
 	s := open(t)
 	b := s.visitor()
@@ -144,6 +147,7 @@ func TestSingleSignOn(t *testing.T) {
 }
 
 func TestAnAttemptToSignInEnds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-39")
 	s := open(t)
 	b := s.visitor()
@@ -166,6 +170,7 @@ func TestAnAttemptToSignInEnds(t *testing.T) {
 }
 
 func TestAWayInThatWasTurnedOffEndsItsSessions(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-5")
 	s := open(t)
 	known, single := s.signedIn(boss), s.visitor()
@@ -201,6 +206,7 @@ func TestAWayInThatWasTurnedOffEndsItsSessions(t *testing.T) {
 }
 
 func TestSigningOutEverywhereAndANewPassword(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-6", "UIX-12")
 	s := open(t)
 	here, there := s.signedIn(worker), s.signedIn(worker)

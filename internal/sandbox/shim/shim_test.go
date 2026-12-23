@@ -9,6 +9,7 @@ import (
 )
 
 func TestContainersAndBuildsUseTheNetworkOfTheSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-11")
 	extra := addition{container: []string{"-e", "A=1"}, build: []string{"--build-arg", "B=2"}}
 	for given, want := range map[string]string{
@@ -43,6 +44,7 @@ func TestContainersAndBuildsUseTheNetworkOfTheSandbox(t *testing.T) {
 }
 
 func TestServicesOfAStackFindEachOther(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-11")
 	var config object
 	if err := json.Unmarshal([]byte(`{"name":"app","networks":{"default":{}},"services":{

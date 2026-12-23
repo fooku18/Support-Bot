@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && docker
 
 package coding_test
 
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"lumi/e2e/program"
+	"lumi/e2e/boxes"
 	"lumi/internal/coding/box/docker"
 	"lumi/internal/spec"
 )
@@ -75,7 +75,7 @@ func (e engine) image(name string) {
 	}
 	last, _, _ = strings.Cut(last, "\nFROM ")
 	last = "FROM " + os.Getenv("LUMI_TEST_SANDBOX_IMAGE") + "\nLABEL " + checkLabel + "=1\n" + strings.Replace(last, "--from=build ", "", 1)
-	binary, err := os.ReadFile(program.Build(e.t))
+	binary, err := os.ReadFile(boxes.Program(e.t))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -106,9 +106,6 @@ func (e engine) image(name string) {
 
 func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 	t.Helper()
-	if _, err := os.Stat("/var/run/docker.sock"); err != nil {
-		t.Skip("Docker cannot be reached: ", err)
-	}
 	e := engine{t, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
 	}}}}
@@ -146,6 +143,7 @@ func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 }
 
 func TestASandboxIsAContainerOfItsOwn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-31")
 	b, e, r := onDocker(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -236,6 +234,7 @@ func compiled(t *testing.T) string {
 }
 
 func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-11")
 	b, _, _ := onDocker(t)
 	b.project("group/app", map[string]string{
@@ -262,6 +261,7 @@ func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 }
 
 func TestTheModelSeesAPage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-12")
 	b, _, _ := onDocker(t)
 	b.project("group/site", map[string]string{"index.html": `<body style="margin:0;background:#00ff00"><script>

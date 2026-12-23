@@ -9,6 +9,7 @@ import (
 )
 
 func TestARenewedCredentialIsNotPutBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-3")
 	var kept tool.Kept[string]
 	of := func(id string, version int, token string) string {

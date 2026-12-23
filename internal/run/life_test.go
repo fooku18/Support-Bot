@@ -61,6 +61,7 @@ func asks(r llm.Request, word string) bool {
 }
 
 func TestACrashEndsOneRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9")
 	b := newBench(t, func(ctx context.Context, _ int, r llm.Request) (llm.Reply, error) {
 		if asks(r, "in the model") {
@@ -109,6 +110,7 @@ func TestACrashEndsOneRequest(t *testing.T) {
 }
 
 func TestACrashDropsNoCorrection(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-17", "OPS-9")
 	var b *bench
 	b = newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
@@ -121,6 +123,7 @@ func TestACrashDropsNoCorrection(t *testing.T) {
 }
 
 func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9", "HOK-13")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { panic("a bug in the model") })
 	log := b.journal()
@@ -153,6 +156,7 @@ func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
 }
 
 func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-12")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		if len(r.Messages) == 1 {
@@ -196,6 +200,7 @@ func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
 }
 
 func TestOneLineForEachRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-7")
 	b := newBench(t, func(ctx context.Context, _ int, r llm.Request) (llm.Reply, error) {
 		switch {
@@ -279,6 +284,7 @@ func TestOneLineForEachRequest(t *testing.T) {
 }
 
 func TestOldConversationsAreForgotten(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-15")
 	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
 		if asks(r, "look") {
@@ -332,6 +338,7 @@ func TestOldConversationsAreForgotten(t *testing.T) {
 }
 
 func TestAQuestionNobodyAnsweredIsForgotten(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-15")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		return call("q", "ask_user", `{"question":"Which one?"}`)
@@ -354,6 +361,7 @@ func TestAQuestionNobodyAnsweredIsForgotten(t *testing.T) {
 }
 
 func TestACrashInAGoroutineIsOneOfItsCaller(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9")
 	err := crash.Guard(func() error {
 		var all crash.Group
@@ -371,6 +379,7 @@ func TestACrashInAGoroutineIsOneOfItsCaller(t *testing.T) {
 }
 
 func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-13")
 	begun, finish := make(chan struct{}), make(chan struct{})
 	var changes atomic.Int32
@@ -414,6 +423,7 @@ func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
 }
 
 func TestAskChangesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-20")
 	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
 		if len(r.Messages) == 1 {

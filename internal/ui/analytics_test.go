@@ -89,6 +89,7 @@ func december(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0
 func inDecember(c *Config) { c.Now = func() time.Time { return december(10, 9) } }
 
 func TestTheAnalyticsPage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-1", "ANA-2", "ANA-5", "ANA-7")
 	s := open(t, inDecember)
 	s.trialChannel()
@@ -126,6 +127,7 @@ func TestTheAnalyticsPage(t *testing.T) {
 }
 
 func TestTheCostTab(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-6", "ANA-8", "ANA-9")
 	s := open(t, inDecember)
 	s.spent(
@@ -164,6 +166,7 @@ func TestTheCostTab(t *testing.T) {
 }
 
 func TestALongRangeHasNoChart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-17")
 	s := open(t, inDecember)
 	s.spent(asked{december(1, 1), 1, rig.Channel, "one", 0.5})
@@ -178,6 +181,7 @@ func TestALongRangeHasNoChart(t *testing.T) {
 }
 
 func TestVotesOnThePage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-10")
 	s := open(t, inDecember)
 	b := s.signedIn(worker)
@@ -196,6 +200,7 @@ func TestVotesOnThePage(t *testing.T) {
 }
 
 func TestWrittenFeedback(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-11")
 	s := open(t, inDecember)
 	for i := range 51 {
@@ -229,6 +234,7 @@ func TestWrittenFeedback(t *testing.T) {
 }
 
 func TestTheFirstPageShowsTheLastWeek(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-12")
 	s := open(t, inDecember)
 	s.trialChannel()
@@ -240,6 +246,7 @@ func TestTheFirstPageShowsTheLastWeek(t *testing.T) {
 }
 
 func TestCostsForScripts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-13", "UIX-29")
 	s := open(t, inDecember)
 	s.Must(rig.TurnOn(t.Context(), s.Settings, other, "=cmd()"))
@@ -295,6 +302,7 @@ func TestCostsForScripts(t *testing.T) {
 }
 
 func TestWhatAnalyticsRefuses(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-14")
 	s := open(t, inDecember)
 	key, err := s.Accounts.NewToken(t.Context(), "test", "script")
@@ -322,6 +330,7 @@ func TestWhatAnalyticsRefuses(t *testing.T) {
 }
 
 func TestNumbersOnPages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-5")
 	for amount, want := range map[float64]string{0: "$0.00", 0.5: "$0.50", 0.0625: "$0.0625", 0.0001234: "$0.000123", 0.001: "$0.001", 0.999: "$0.999", 1: "$1.00", 1234567.891: "$1,234,567.89", 12.345: "$12.35", 100: "$100.00"} {
 		if got := usd(amount); got != want {

@@ -71,6 +71,7 @@ func same(t *testing.T, got, want string) {
 }
 
 func TestALinkGivesTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-1", "SLT-11")
 	b := newBench(t)
 	root := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, BotID: "B0E2E00099", BotName: "alarm", Attachments: json.RawMessage(`[{"title":"Error rate","text":"High on checkout"}]`)})
@@ -101,6 +102,7 @@ func TestALinkGivesTheThread(t *testing.T) {
 }
 
 func TestWhichChannelsAreRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-2", "SLT-3")
 	b := newBench(t)
 	const hidden = "channel_unavailable: The linked channel cannot be read from here. It is private, a direct message, or not visible to the bot. A private channel can only be read from within that channel. Ask the user to paste the message."
@@ -138,6 +140,7 @@ func TestWhichChannelsAreRead(t *testing.T) {
 }
 
 func TestAPrivateOrSharedChannelIsReadFromInside(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-2")
 	for what, kind := range map[string]fakeslack.Channel{"private": {Private: true}, "shared": {Shared: true}, "private and shared": {Private: true, Shared: true}} {
 		b := newBench(t)
@@ -170,6 +173,7 @@ func TestAPrivateOrSharedChannelIsReadFromInside(t *testing.T) {
 }
 
 func TestAccessIsCheckedAfterTheRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-4")
 	b := newBench(t)
 	ts := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, User: rig.Colleague, Text: "the plan"})
@@ -193,6 +197,7 @@ func TestAccessIsCheckedAfterTheRead(t *testing.T) {
 }
 
 func TestALongThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-1", "SLT-16")
 	b := newBench(t)
 	type read struct {
@@ -232,6 +237,7 @@ func TestALongThread(t *testing.T) {
 }
 
 func TestNothingBehindTheLink(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-15")
 	b := newBench(t)
 	root := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, User: rig.Colleague, Text: "a"})
@@ -259,6 +265,7 @@ func TestNothingBehindTheLink(t *testing.T) {
 }
 
 func TestSearchFindsWhatALinkMayNotOpen(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-9")
 	b := newBench(t)
 	b.searches.Keep(access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: b.Slack.Channel(rig.Channel)[0].TS, User: rig.Requester}, b.Slack.Action(rig.Requester))

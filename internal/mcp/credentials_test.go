@@ -158,6 +158,7 @@ func TestWhatIsNoTokenHasItsReason(t *testing.T) {
 }
 
 func TestACrashWhileSigningInIsAnError(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9")
 	s, c := signingIn(t, 600)
 	s.refuse = func(http.ResponseWriter, int) bool { panic("a bug") }

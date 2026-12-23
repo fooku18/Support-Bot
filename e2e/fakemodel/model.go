@@ -83,6 +83,7 @@ type Script func(Request) *Reply
 type Model struct {
 	Thinks     bool
 	mu         sync.Mutex
+	paused     chan struct{}
 	holdScale  float64
 	script     Script
 	judge      Script
@@ -99,6 +100,18 @@ func (m *Model) SetScript(s Script) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.script = s
+}
+
+func (m *Model) Pause() (resume func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paused = make(chan struct{})
+	return sync.OnceFunc(func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		close(m.paused)
+		m.paused = nil
+	})
 }
 
 func (m *Model) Judge(s Script) {
@@ -161,8 +174,8 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		shape.refuse(w, 400, "invalid_request_error", text)
 		return
 	}
-	reply := m.reply(req)
-	if reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
+	reply := m.reply(r.Context(), req)
+	if reply == nil || reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
 		return
 	}
 	if reply.Status != 0 {
@@ -180,16 +193,23 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 	shape.send(w, req, reply, len(body))
 }
 
-func (m *Model) reply(req Request) *Reply {
+func (m *Model) reply(ctx context.Context, req Request) *Reply {
 	m.mu.Lock()
-	script, fallback := m.script, m.respond
+	script, fallback, paused := m.script, m.respond, m.paused
 	if req.decides() {
 		m.decisions = append(m.decisions, req)
-		script, fallback = m.judge, func(Request) *Reply { return Verdict(true) }
+		script, fallback, paused = m.judge, func(Request) *Reply { return Verdict(true) }, nil
 	} else {
 		m.requests = append(m.requests, req)
 	}
 	m.mu.Unlock()
+	if paused != nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-paused:
+		}
+	}
 	if script != nil {
 		if reply := script(req); reply != nil {
 			return reply

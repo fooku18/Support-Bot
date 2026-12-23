@@ -15,10 +15,10 @@ not change it; port from it or drop it.
 2. Change the spec first. Every requirement has an ID such as `RUN-7`.
 3. Write the test that names the ID, and see it fail. Then write the code, and
    [prove the requirement](#how-to).
-4. Run `go run ./cmd/check` in the background. It needs only Go and Docker, and
-   about 5 minutes; on a busy machine, or after a change that many packages see, up
-   to 20. When it passes, the change is good; when it fails, the message says what
-   to do.
+4. Run `go run ./cmd/check` in the background. It needs only Go and Docker. After a
+   change in one package it takes about a minute, the first time and on a busy
+   machine up to 15. When it passes, the change is good; when it fails, the message
+   says what to do.
 
 # Rules
 
@@ -54,9 +54,39 @@ not change it; port from it or drop it.
 
 # How to
 
+**Write a test.** Begin it with `t.Parallel()` and claim its requirements with
+`spec.Covers`. Other work may take every processor of the machine, so no test may
+depend on how long something takes:
+
+- Wait for a state with `rig.Eventually`, never for a time. A limit of your own
+  comes from `patience.For`.
+- To do something while the model works, hold it: `resume := model.Pause()`.
+- Advance `rig.Clock` instead of sleeping. Code with timers and no network runs in
+  `testing/synctest`.
+- `patience.Work` measures processor time, for a test that something is not slow.
+
+For a sandbox take `boxes.New`: it runs as a process on a small program, without
+Docker. A test that needs the Docker engine goes into a file tagged
+`//go:build linux && docker`; only those get its socket. Do not skip a test: the
+gate counts a skipped one as failed.
+
+**Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
+that need no container also run with plain `go test` once the gate has started
+its database.
+
 **Prove a requirement.** Add the smallest edit that breaks it to
 `specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate
-applies the edit to a copy and insists that the requirement's test fails.
+applies the edit to a copy and insists that the requirement's test fails, by an
+assertion and not by hanging. It replays a proof again when the proof, the package
+it breaks or the package of its test has changed. `prove` without an ID replays all
+of them; do that after a change that reaches far.
+
+**Repair the gate.** It stops after the first group of checks that fails and says
+what to do. A test that failed and then passed alone still fails the gate, because it
+depends on the time, the load or another test: repair the test. `go run ./cmd/check
+report` lists such tests, and the slowest tests and proofs. The tests of the gate itself
+are in `cmd/check/refusals_test.go`; the module under `testdata/sample` holds what it must
+refuse.
 
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something
@@ -184,12 +214,6 @@ uses. No statement that refuses a transaction, such as `create index concurrentl
 nothing that holds a busy table for long. There is no way back but a later migration. A
 table with content of conversations also belongs into `run.Forget`, one with open work
 into an `Abandon`.
-
-**Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
-that need no container also run with plain `go test` once the gate has started
-its database. Tests and proofs run in a container that holds the Docker socket,
-because `internal/coding/docker_test.go` starts real sandboxes. So a test can do on
-this machine whatever its user can do with Docker; no other test may use the socket.
 
 **Break the running program.** `e2e/chaos` runs many threads at once while the
 process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose

@@ -22,6 +22,7 @@ import (
 func text(name, content string) fakeslack.File { return file(name, "text/plain", []byte(content)) }
 
 func TestFilesReachTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-1", "FIL-2", "FIL-5")
 	b := newBench(t)
 	root := b.say("", "look", file("first.png", "image/png", picture(9, 9)))
@@ -40,6 +41,7 @@ func TestFilesReachTheModel(t *testing.T) {
 }
 
 func TestFileOfAnotherOrganizationIsLoaded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-23")
 	b := newBench(t)
 	foreign := text("log.txt", "a log")
@@ -59,6 +61,7 @@ func TestFileOfAnotherOrganizationIsLoaded(t *testing.T) {
 }
 
 func TestFileIsLoadedOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-4")
 	b := newBench(t)
 	root, _ := b.ask("", "one", text("log.txt", "a log"))
@@ -86,6 +89,7 @@ func fileID(b *bench, name string) string {
 }
 
 func TestDeletedFileLeavesTheConversation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-6")
 	b := newBench(t)
 	b.composer.Watch = func(context.Context, []byte, string) (string, error) { return "shows a PASSWORD", nil }
@@ -116,6 +120,7 @@ func compactMessages(all []llm.Message) string {
 }
 
 func TestFileStaysWhenSlackDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-12")
 	b := newBench(t)
 	root, _ := b.ask("", "one", text("log.txt", "a log"))
@@ -135,6 +140,7 @@ func TestFileStaysWhenSlackDoesNotKnow(t *testing.T) {
 }
 
 func TestUnusableFilesAreNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-7", "FIL-8", "FIL-10", "FIL-15")
 	encrypted, err := os.ReadFile("../pdf/testdata/encrypted.pdf")
 	if err != nil {
@@ -172,6 +178,7 @@ func TestUnusableFilesAreNamed(t *testing.T) {
 }
 
 func TestDeletedFilesAreNotMentioned(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-8")
 	b := newBench(t)
 	root := b.say("", "look", text("gone.txt", "gone"))
@@ -181,6 +188,7 @@ func TestDeletedFilesAreNotMentioned(t *testing.T) {
 }
 
 func TestDownloadStaysOnSlacksFileHost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-9")
 	attempts := 0
 	for name, c := range map[string]struct {
@@ -233,6 +241,7 @@ func TestDownloadStaysOnSlacksFileHost(t *testing.T) {
 }
 
 func TestVideoIsWatchedOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-3")
 	b := newBench(t)
 	var watched []string
@@ -251,6 +260,7 @@ func TestVideoIsWatchedOnce(t *testing.T) {
 }
 
 func TestVideoThatCannotBeDescribed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-11")
 	for name, c := range map[string]struct {
 		err  error
@@ -269,6 +279,7 @@ func TestVideoThatCannotBeDescribed(t *testing.T) {
 }
 
 func TestFileThatCrashesItsReaderIsLeftOut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-21")
 	b := newBench(t)
 	b.composer.Watch = func(context.Context, []byte, string) (string, error) { panic("index out of range") }
@@ -278,6 +289,7 @@ func TestFileThatCrashesItsReaderIsLeftOut(t *testing.T) {
 }
 
 func TestUnusableFilesAreNotDownloadedForEver(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-22")
 	b := newBench(t)
 	root := b.say("", "look")
@@ -293,6 +305,7 @@ func TestUnusableFilesAreNotDownloadedForEver(t *testing.T) {
 }
 
 func TestRoomForFilesFollowsTheModelOfTheChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-13")
 	b := newBench(t)
 	b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(c *settings.Choices) { c.Model = "larger" }))
@@ -302,6 +315,7 @@ func TestRoomForFilesFollowsTheModelOfTheChannel(t *testing.T) {
 }
 
 func TestFilesShareTheTokensOfARequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-13")
 	const room = contextTokens / 3
 	filler := func(tokens int) fakeslack.File { return text("filler", strings.Repeat("x", 3*tokens)) }
@@ -328,6 +342,7 @@ func TestFilesShareTheTokensOfARequest(t *testing.T) {
 }
 
 func TestConversationHoldsOnlySoManyFiles(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-14")
 	full := ": attachment limit reached; start a new thread to include it"
 	t.Run("count", func(t *testing.T) {
@@ -353,6 +368,7 @@ func TestConversationHoldsOnlySoManyFiles(t *testing.T) {
 }
 
 func TestLoadingFilesEnds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-19")
 	b := newBench(t)
 	var given time.Duration

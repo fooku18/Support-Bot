@@ -21,6 +21,7 @@ func budget(h *house.House, channel, usd string) {
 func started(h *house.House) int { return h.Count("select count(*) from runs where kind <> 'mention'") }
 
 func TestAUsedUpBudgetSkipsWhatNobodyWaitsFor(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-16")
 	h := house.New(t)
 	once := plan(h, "", in(h, 2*time.Minute, "STUB_REPLY once"))

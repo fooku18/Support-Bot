@@ -22,6 +22,7 @@ func draft(thread, text string) fakeslack.Draft {
 }
 
 func TestTheToolsOfAStage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-1")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -54,6 +55,7 @@ func TestTheToolsOfAStage(t *testing.T) {
 }
 
 func TestCloningAProject(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
 	b := newBench(t)
 	first := b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -74,9 +76,9 @@ func TestCloningAProject(t *testing.T) {
 }
 
 func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
-	b := newBench(t)
-	b.boxes.Parent = "/dev/shm"
+	b := onASmallDisk(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "junk\n"})
 	b.project("group/api", map[string]string{"b.txt": strings.Repeat("b\n", 1<<20)})
 	b.use("clone_repository", object{"project": "group/app"})
@@ -87,6 +89,7 @@ func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
 }
 
 func TestReadingAndEditingFiles(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-3")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"src/a.go": "package a\n\nfunc One() int {\n\treturn 1\n}\n", "src/b.go": "package a\n", ".gitignore": "dist\n", "crlf.txt": "one\r\ntwo\r\n", "logo.png": "\x89PNG\r\n\x1a\n\x00\x00", "long.txt": strings.Repeat("a line of text\n", 9_000)})
@@ -127,6 +130,7 @@ func TestReadingAndEditingFiles(t *testing.T) {
 }
 
 func TestSecretsInFilesShowAsMarkers(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
 	secret, dashes := "hunter2-Zx81Qw", strings.Repeat("-", 5)
@@ -164,6 +168,7 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 }
 
 func TestASecretStaysInItsProject(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
 	secret := "hunter2-Zx81Qw"
@@ -182,6 +187,7 @@ func TestASecretStaysInItsProject(t *testing.T) {
 }
 
 func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
 	secret := "hunter2-Zx81Qw"
@@ -211,19 +217,20 @@ func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
 var marker = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-5", "SBX-27")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"dir/a.txt": "one\n"})
 	b.refused("exec", object{"command": "true"}, "clone one with clone_repository first")
 	b.use("clone_repository", object{"project": "group/app"})
-	b.contains(b.use("exec", object{"command": "cat a.txt; exit 3", "cwd": "dir"}), "The command failed (group/app exit=3, 0.", "s).\none\n")
+	b.contains(b.use("exec", object{"command": "cat a.txt; exit 3", "cwd": "dir"}), "The command failed (group/app exit=3, ", "s).\none\n")
 	b.contains(b.sh("true"), "The command succeeded (group/app exit=0", "(no output)")
 	b.contains(b.sh("kill -9 $$"), "exit=137, ended by the signal killed")
-	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 1}), "The command timed out", "begun")
+	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 3}), "The command timed out", "begun")
 	b.left = time.Second
 	b.contains(b.use("verify", object{"command": "sleep 30"}), "The check timed out")
 	b.left = -time.Second
-	b.contains(b.sh("echo late; sleep 30"), "The command timed out", "late")
+	b.contains(b.sh("sleep 30"), "The command timed out")
 	b.left = time.Hour
 	out := b.sh("seq 100000; echo the end")
 	b.contains(out, " earlier characters left out]\n", "\nthe end\n")
@@ -235,6 +242,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestAPassedCheckIsNotRunAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-7")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "*.log\n"})
@@ -260,6 +268,7 @@ func TestAPassedCheckIsNotRunAgain(t *testing.T) {
 }
 
 func TestAProcessInTheBackground(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-8")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"dir/a.txt": "one\n"})
@@ -280,6 +289,7 @@ func TestAProcessInTheBackground(t *testing.T) {
 }
 
 func TestCallersAreFoundAtTheBase(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-9")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.go": "getTotal(1)\n", "b.go": "nothing\n", "go.sum": "getTotal(1)\n"})
@@ -294,6 +304,7 @@ func TestCallersAreFoundAtTheBase(t *testing.T) {
 }
 
 func TestAnotherRepositoryIsProvided(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-10")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -312,6 +323,7 @@ func TestAnotherRepositoryIsProvided(t *testing.T) {
 }
 
 func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-10")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -331,6 +343,7 @@ func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
 }
 
 func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-13")
 	b := newBench(t)
 	b.project("group/app", map[string]string{
@@ -368,6 +381,7 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 }
 
 func TestACodingRunHasMoreTime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-28")
 	b := newBench(t)
 	for confirmed, want := range map[string]run.Limits{

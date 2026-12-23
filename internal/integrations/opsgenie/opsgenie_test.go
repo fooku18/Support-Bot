@@ -80,6 +80,7 @@ func use(t *testing.T, more fakehost.Answers) (*rig.Desk, *fakehost.Log) {
 }
 
 func TestTheConnectionIsAKeyThatIsChecked(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-1", "OPG-2")
 	desk, _ := use(t, nil)
 	if got := desk.Check(); got.Problem != "" || got.CheckedAt == nil {
@@ -105,6 +106,7 @@ func TestTheConnectionIsAKeyThatIsChecked(t *testing.T) {
 }
 
 func TestOpsgenieIsOnlyRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-3")
 	desk, log := use(t, fakehost.Answers{host + "alerts": data(`[{"id":"` + alertID + `"}]`), host + "alerts/" + alertID: data(`{}`), host + "alerts/" + alertID + "/logs": data(`[]`)})
 	desk.Check()
@@ -145,6 +147,7 @@ func (r routing) people() []string {
 }
 
 func TestATeamIsFound(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-4", "OPG-5", "OPG-9")
 	desk, _ := use(t, nil)
 	for target, want := range map[string]struct {
@@ -193,6 +196,7 @@ func TestATeamIsFound(t *testing.T) {
 }
 
 func TestTheRoutingOfATeam(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-6", "OPG-7")
 	desk, _ := use(t, nil)
 	got := desk.Call("opsgenie_routing", `{"target":"day_alpha"}`).Text
@@ -218,6 +222,7 @@ func TestTheRoutingOfATeam(t *testing.T) {
 }
 
 func TestWhoIsOnCallAtATime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-8")
 	desk, log := use(t, nil)
 	asked := func(at time.Time, layout string) (string, []string) {
@@ -252,6 +257,7 @@ func TestWhoIsOnCallAtATime(t *testing.T) {
 }
 
 func TestTheStateOfAnAlert(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-10", "OPG-11")
 	logs := `[
 		{"log":"Rule[3] -> Received push notification on Alice Phone 15","type":"alertRecipient","owner":"alice@example.com","createdAt":"T8"},
@@ -308,6 +314,7 @@ func TestTheStateOfAnAlert(t *testing.T) {
 }
 
 func TestPeopleAreNamedAndNeverPaged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-12")
 	desk, _ := use(t, nil)
 	tools := desk.Tools()
@@ -325,6 +332,7 @@ func TestPeopleAreNamedAndNeverPaged(t *testing.T) {
 }
 
 func TestLongAnswersAreShortened(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-13")
 	long := strings.Repeat("n", 400)
 	var steps, schedules []string
@@ -354,6 +362,7 @@ func TestLongAnswersAreShortened(t *testing.T) {
 }
 
 func TestWhatOpsgenieLeavesOutIsUnknown(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPG-14", "OPG-5", "SVC-7")
 	desk, _ := use(t, fakehost.Answers{
 		host + "teams":              data(`[{"id":"` + alpha + `","name":"day_alpha"},{"id":"` + alpha + `","name":"day_alpha"}]`),

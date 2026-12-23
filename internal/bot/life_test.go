@@ -15,6 +15,7 @@ import (
 )
 
 func TestACrashOfAHandlerIsAFailure(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-10")
 	b := newBench(t)
 	b.stop()
@@ -47,6 +48,7 @@ func TestACrashOfAHandlerIsAFailure(t *testing.T) {
 }
 
 func TestHandledEventsAreForgotten(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-14")
 	b := newBench(t)
 	b.stop()

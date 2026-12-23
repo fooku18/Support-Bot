@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -72,12 +73,13 @@ const (
 )
 
 func TestEverybodyVotesOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-1", "FBK-2", "FBK-3")
 	b := newBench(t)
 	root := b.finished("42")
 	stopped := b.mention(rig.Requester, root, "STUB_LENGTH")
 	b.until(stopped, "done")
-	b.mention(rig.Requester, root, "STUB_HOLD 5")
+	b.mention(rig.Requester, root, "STUB_HOLD 60")
 	b.requests(tries + 2)
 	b.mention(rig.Requester, root, "stop")
 	b.posted(root, "Stopped by")
@@ -109,6 +111,7 @@ func TestEverybodyVotesOnce(t *testing.T) {
 }
 
 func TestTheReasonOfAVote(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-4", "FBK-5")
 	b := newBench(t)
 	root := b.finished("42")
@@ -171,7 +174,34 @@ func TestTheReasonOfAVote(t *testing.T) {
 	}
 }
 
+func TestAVoteWhileItsReasonIsSaved(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FBK-2", "FBK-5")
+	b := newBench(t)
+	b.stop()
+	failures := &problems{}
+	b.Log = slog.New(slog.NewTextHandler(failures, &slog.HandlerOptions{Level: slog.LevelError}))
+	b.start(run.Standard)
+	answer := b.Own(b.finished("42"))[0]
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(t.Context(), "select id from runs for update").Scan(&id); err != nil {
+			return err
+		}
+		b.press(rig.Requester, answer, "Helpful")
+		rig.Eventually(t, "the vote to wait", func() bool {
+			return b.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") > 0
+		})
+		return settings.SaveVote(t.Context(), tx, id, rig.Requester, settings.NotHelpful, "wrong")
+	}))
+	b.handled()
+	if got := b.votes(); got != rig.Requester+":up:" || failures.all() != "" {
+		t.Errorf("the votes are %q after %s", got, failures.all())
+	}
+}
+
 func TestVotedAnswersAreListed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-6")
 	b := newBench(t)
 	roots := []string{b.finished("one"), b.finished("two"), b.finished("three")}
@@ -207,6 +237,7 @@ func (b *bench) climbs(effort string) {
 }
 
 func TestAnsweringAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-7", "FBK-10", "FBK-12")
 	for label, want := range map[string]struct{ model, effort, footer string }{
 		"Try again":       {"m", "medium", "*Sonnet Mid*"},
@@ -264,6 +295,7 @@ func TestAnsweringAgain(t *testing.T) {
 }
 
 func TestAnotherTryThatStopsKeepsItsModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-12")
 	b := newBench(t)
 	b.climbs("medium")
@@ -295,6 +327,7 @@ func newestBlock(r fakemodel.Request) string {
 }
 
 func TestOnlyTheNewestAnswerIsAnsweredAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-8")
 	b := newBench(t)
 	root := b.finished("one")
@@ -322,9 +355,11 @@ func TestOnlyTheNewestAnswerIsAnsweredAgain(t *testing.T) {
 	only("a run that no message asked for", b.offered(rig.Requester, first, "wrong", ""))
 	_, err = b.DB.Exec(t.Context(), "update runs set kind = 'mention'")
 	b.Must(err)
-	second := b.mention(rig.Requester, root, "STUB_HOLD 1\nSTUB_LENGTH")
+	resume := b.model.Pause()
+	second := b.mention(rig.Requester, root, "STUB_LENGTH")
 	b.requests(2)
 	only("a run works", b.offered(rig.Requester, first, "wrong", ""))
+	resume()
 	b.posted(root, "output limit")
 	b.until(second, "done")
 	only("an older answer", b.offered(rig.Requester, first, "wrong", ""))
@@ -332,6 +367,7 @@ func TestOnlyTheNewestAnswerIsAnsweredAgain(t *testing.T) {
 }
 
 func TestWhoPressesDecidesAboutChanges(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-9", "FBK-11", "FBK-14")
 	b := newBench(t, change(func() {}))
 	press := func(root string, user string) fakemodel.Request {
@@ -348,10 +384,11 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 		t.Error("a press of somebody else gives tools that change something")
 	}
 	root := b.finished("meanwhile")
-	b.model.SetScript(slowly(time.Second))
+	resume := b.model.Pause()
 	press(root, rig.Colleague)
 	mention := b.mention(rig.Requester, root, "change it")
-	b.model.SetScript(nil)
+	b.handled()
+	resume()
 	b.until(mention, "done")
 	if last := b.model.Requests()[len(b.model.Requests())-1]; !last.HasTool("change") {
 		t.Error("a mention during the colleague's try gets no tools that change something")
@@ -378,7 +415,7 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 	}
 	root = b.finished("four")
 	mine, other := b.offered(rig.Requester, b.Own(root)[0], "wrong", ""), b.offered(rig.Colleague, b.Own(root)[0], "other", "")
-	b.model.SetScript(slowly(time.Second))
+	b.model.Pause()
 	b.take(rig.Requester, mine, "Try again")
 	b.take(rig.Colleague, other, "Try again")
 	b.take(rig.Colleague, other, "Think harder")
@@ -390,6 +427,7 @@ func TestWhoPressesDecidesAboutChanges(t *testing.T) {
 }
 
 func TestAnsweringAnAppAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-19")
 	b := newBench(t, lookup(), change(func() {}))
 	b.answersNewMessages("")
@@ -417,6 +455,7 @@ func TestAnsweringAnAppAgain(t *testing.T) {
 }
 
 func TestAnsweringAgainInAMutedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-13")
 	b := newBench(t)
 	root := b.finished("one")
@@ -432,6 +471,7 @@ func TestAnsweringAgainInAMutedThread(t *testing.T) {
 }
 
 func TestAPressThatComesTooLate(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-14")
 	b := newBench(t)
 	b.climbs("")
@@ -464,6 +504,7 @@ func TestAPressThatComesTooLate(t *testing.T) {
 }
 
 func TestAReasonThatIsNotSaved(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-15", "FBK-17")
 	b := newBench(t)
 	root := b.finished("42")
@@ -505,6 +546,7 @@ func TestAReasonThatIsNotSaved(t *testing.T) {
 }
 
 func TestAVoteDoesNotWaitForTheRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-2")
 	b := newBench(t)
 	root := b.finished("one")

@@ -36,7 +36,7 @@ func ReasonLabel(key string) (label string, ok bool) {
 }
 
 func SaveVote(ctx context.Context, tx pgx.Tx, run, user, vote, reason string) error {
-	_, err := tx.Exec(ctx, `insert into votes (run_id, user_id, vote, reason) values ($1, $2, $3, $4) on conflict (run_id, user_id) do update
+	_, err := tx.Exec(ctx, `insert into votes (run_id, user_id, vote, reason) select id, $2, $3, $4 from runs where id = $1 for key share on conflict (run_id, user_id) do update
 		set vote = excluded.vote, voted_at = now(), reason = case when excluded.vote = 'up' or excluded.reason <> '' then excluded.reason else votes.reason end`, run, user, vote, reason)
 	return err
 }

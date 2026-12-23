@@ -119,6 +119,7 @@ func on(day string) *time.Time { d := at(day + " 00:00"); return &d }
 func dollars(usd float64) *float64 { return &usd }
 
 func TestTheFiguresOfARange(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-3", "ANA-4", "ANA-5", "ANA-6", "ANA-7", "ANA-8", "ANA-16")
 	r := read(t, store(t, counted...), usage.Filter{Range: days("11-01", "11-03")})
 	same(t, "the totals", r.Totals, usage.Totals{Runs: 6, InThreads: 5, Threads: 4, Requesters: 3, Requests: 11, NotCompleted: 3, Read: 270, Written: 71, Cost: cost(2.9375, 8, 9)})
@@ -145,6 +146,7 @@ func TestTheFiguresOfARange(t *testing.T) {
 }
 
 func TestWhichChannelsCount(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-2")
 	s := store(t, counted...)
 	november := days("11-01", "11-03")
@@ -163,6 +165,7 @@ func TestWhichChannelsCount(t *testing.T) {
 }
 
 func TestADayAndAnEmptyLedger(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-1", "ANA-3", "ANA-5")
 	s := store(t, counted...)
 	if r := read(t, s, usage.Filter{Range: days("11-02", "11-02")}); r.Totals.Runs != 2 || r.Totals.Threads != 1 || r.Totals.Requests != 3 || len(r.Runs) != 1 || r.Runs[0].Runs != 2 {
@@ -179,6 +182,7 @@ func TestADayAndAnEmptyLedger(t *testing.T) {
 }
 
 func TestNinetyPercent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-16")
 	var many []request
 	for i := 1; i <= 20; i++ {
@@ -195,6 +199,7 @@ func TestNinetyPercent(t *testing.T) {
 }
 
 func TestTheLedgerByGroup(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-13")
 	s := store(t, counted...)
 	for name, want := range map[string][]string{
@@ -222,6 +227,7 @@ func TestTheLedgerByGroup(t *testing.T) {
 }
 
 func TestOldRequestsLeaveTheLedger(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ANA-15")
 	s := store(t, counted[:3]...)
 	if _, err := s.DB.Exec(t.Context(), "update model_requests set at = date_trunc('day', now()) - interval '400 days' - interval '1 second' where duration_ms = 100"); err != nil {

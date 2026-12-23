@@ -47,6 +47,7 @@ func (s *site) offered(c settings.Connection) string {
 }
 
 func TestAddingAServerAndItsPermissions(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-1", "MCP-3", "MCP-12", "MCP-13", "MCP-14", "MCP-15", "MCP-16", "MCP-17", "MCP-20", "MCP-21")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -105,6 +106,7 @@ func TestAddingAServerAndItsPermissions(t *testing.T) {
 }
 
 func TestTheLimitsOnThePages(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-30", "MCP-33", "MCP-34", "MCP-35")
 	s := open(t)
 	c := s.remote("docs", offering("read_page", map[string]any{"readOnlyHint": true}, object))
@@ -155,6 +157,7 @@ func (s *site) channelsOf(c settings.Connection) []string {
 }
 
 func TestAMemberChangesNothingOfAServer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-34", "MCP-36")
 	s := open(t)
 	c := s.remote("docs", offering("read_page", map[string]any{"readOnlyHint": true}, object))
