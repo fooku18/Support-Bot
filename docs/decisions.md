@@ -23,6 +23,10 @@ for both, an operator has one database less to run, to back up and to restore, a
 backup never holds settings and conversations of different moments. Whoever had the
 settings in SQLite loses nothing: the import reads the old file.
 
+One database for everything lets every package write every row, and what must hold
+between two rows holds only where all writes to them are known. So a table has one
+package that writes it, and `boundaries.json` names the nine that have more.
+
 ## D3: Restart instead of drain
 
 Every step is stored, so a restart continues every run. The deploy fence, the
