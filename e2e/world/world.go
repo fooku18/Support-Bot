@@ -102,7 +102,7 @@ func New(t testing.TB) *World {
 	}
 	w.Settings = settings.New(w.DB, box)
 	w.Env = map[string]string{
-		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(),
+		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(), "TMPDIR": t.TempDir(),
 		"DATABASE_URL": url, "ENCRYPTION_KEY": encryptionKey, "SLACK_APP_TOKEN": fakeslack.AppToken,
 		"MODEL_CATALOG":     `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5"},{"key":"opus","route":"anthropic","model":"claude-opus-5-5","label":"Claude Opus 5.5"}]`,
 		"MODEL_DEFAULT_KEY": "sonnet", "NATIVE_ANTHROPIC_API_KEY": fakemodel.Key,

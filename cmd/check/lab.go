@@ -107,6 +107,7 @@ func inContainer(mounts []string, script string) *exec.Cmd {
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
 		"-e", "LUMI_TEST_SANDBOX_IMAGE=" + sandboxImage(),
 		"-e", "GOFLAGS=-buildvcs=false",
+		"-e", "LUMI_CHAOS",
 		"--tmpfs", "/work:exec",
 		"-w", "/work",
 	}

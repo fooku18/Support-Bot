@@ -26,7 +26,7 @@ const (
 	surelyGone  = time.Minute
 )
 
-var retryWaits = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
+var retryWaits = []time.Duration{5 * time.Second, 30 * time.Second, 30 * time.Second, 2 * time.Minute}
 
 type Board struct {
 	db    *db.DB

@@ -345,7 +345,10 @@ func (v *verdict) report() string {
 	for _, one := range v.bad {
 		b.WriteString("  " + one + "\n")
 	}
-	shown := 0
+	shown, logs := 0, []string{}
+	for _, p := range v.w.Processes() {
+		logs = append(logs, strings.Split(p.Log(), "\n")...)
+	}
 	for thread := range v.where {
 		if shown++; shown > 4 {
 			break
@@ -359,6 +362,11 @@ func (v *verdict) report() string {
 		for _, r := range v.runs {
 			if r.Thread == thread {
 				fmt.Fprintf(&b, "  run %s %s %s from %s by %s: %s %s retry=%v\n", r.CreatedAt.UTC().Format("15:04:05.000"), r.ID, r.Kind, r.Source, r.User, r.State, r.Outcome, r.Retry)
+				for _, line := range logs {
+					if strings.Contains(line, r.ID) {
+						fmt.Fprintf(&b, "    %.400s\n", line)
+					}
+				}
 			}
 		}
 	}
