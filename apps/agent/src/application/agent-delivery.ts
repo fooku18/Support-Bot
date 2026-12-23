@@ -328,7 +328,8 @@ export function createNativeAgentDelivery(
   /**
    * Marks a refusal of `runId`'s presentation before it claimed or sent
    * anything as `unsent`, so its caller may tell the requester. Not after a
-   * notice whose send was never confirmed: that one may have arrived.
+   * notice whose send was never confirmed, nor after an answer that is no
+   * longer `retained` (a cancelled run may have one): either may have arrived.
    */
   async function markUnsent(runId: string, error: unknown) {
     if (
@@ -337,16 +338,19 @@ export function createNativeAgentDelivery(
       ANSWERED_ELSEWHERE.has(error.code)
     )
       return;
-    const unconfirmed = await options.pool
+    const maybeSent = await options.pool
       .query(
         `SELECT 1 FROM native_agents.actions n WHERE n.run_id=$1
            AND (n.action LIKE 'notice:question:%' OR n.action IN ('notice:failure','notice:cancel'))
            AND NOT EXISTS (SELECT 1 FROM native_agents.actions k
-                            WHERE k.run_id=n.run_id AND k.action='ack:' || n.action) LIMIT 1`,
+                            WHERE k.run_id=n.run_id AND k.action='ack:' || n.action)
+         UNION ALL
+         SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome <> 'retained'
+         LIMIT 1`,
         [runId],
       )
       .catch(() => null);
-    if (unconfirmed?.rowCount === 0) error.unsent = true;
+    if (maybeSent?.rowCount === 0) error.unsent = true;
   }
   const retries = new Map<string, { attempt: number; timer?: NodeJS.Timeout }>();
   function retryLater({ run_id: runId, owner, accepted }: IdentityRow) {

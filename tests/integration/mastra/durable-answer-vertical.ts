@@ -6361,6 +6361,41 @@ try {
         channelEnabled = true;
       }
     });
+    await check('refusal-after-a-cancel-is-unsent-only-while-the-answer-is-retained', async () => {
+      const h = (await startAndWait(
+        makeInput('REVOKE_CANCELLED', '1794740072.100072', 'revoke-cancelled'),
+      )) as any;
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel','UOWNER')",
+        [h.runId],
+      );
+      const posts = slackBytes.length;
+      const marked: Record<string, unknown> = {};
+      channelEnabled = false;
+      try {
+        for (const outcome of ['uncertain', 'delivered', 'retained']) {
+          await pool.query('UPDATE native_agents.deliveries SET outcome=$2 WHERE run_id=$1', [
+            h.runId,
+            outcome,
+          ]);
+          await assert.rejects(
+            service.present(h.runId, 'UOWNER', h.owner, nativeAgentSender(slack)),
+            (e: Error) => {
+              marked[outcome] = (e as any).unsent;
+              return refusal.test((e as any).code);
+            },
+          );
+        }
+      } finally {
+        channelEnabled = true;
+        await pool.query("UPDATE native_agents.deliveries SET outcome='withheld' WHERE run_id=$1", [
+          h.runId,
+        ]);
+      }
+      assert.deepEqual(marked, { uncertain: undefined, delivered: undefined, retained: true });
+      assert.equal(slackBytes.length, posts);
+      return marked;
+    });
     await check('authorization-change-after-the-answer-withholds-it-visibly', async () => {
       const input = makeInput(
         'REVOKE_AFTER_DISABLED',

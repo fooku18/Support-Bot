@@ -427,11 +427,13 @@ because access to this thread or its files changed. Ask again in a new thread."
 (a thread with an old file record gets
 [its own text](slack-files.md#threads-with-an-old-file-record)). It never
 contains the result. The agent marks a refusal `unsent` only when it decided
-the refusal itself and nothing of the run was claimed or has an unknown
-outcome, so this message never follows an answer that may have arrived.
+the refusal itself, no answer of the run was sent or may have been, and no
+notice of the run has an unknown outcome, so this message never follows an
+answer that may have arrived.
 Everything else is only logged: a failed or timed-out check, an unknown send,
-a duplicate event, a run that is still active, was cancelled or has a new
-owner, and every run started without a mention, by a button or by `!fork`.
+a duplicate event, a refusal because the run is still active, was cancelled or
+has a new owner, and every run started without a mention, by a button or by
+`!fork`.
 
 ### Settings and authorization changes
 
@@ -519,10 +521,14 @@ settings it was accepted with. Authorization changes apply immediately.
   request confirmed in the last 10 s, never past that membership, which eases
   the Slack rate-limit pressure of a run's several checks per step. Notices,
   delivery, controls and a mention run's checks always read the request again.
-  A run refused during execution posts nothing in the thread and retains
-  nothing; the agent logs `native run refused run_id=… reason=<code>`. The
-  person whose mention started it gets the private message
-  [above](#slack-and-operations), without any result.
+  A run refused during execution retains nothing; the agent logs
+  `native run refused run_id=… reason=<code>`. What the thread gets depends on
+  the presentation, which checks authorization again. If that is refused too,
+  for example because the channel was turned off, nothing is posted in the
+  thread, and the person whose mention started the run gets the private message
+  [above](#slack-and-operations). If it is allowed, for example because only a
+  skill the run had loaded was unassigned, the thread gets the usual failure
+  notice and nobody a private message.
   An answer whose recipient is refused at delivery time is **withheld** for
   good: the delivery outcome becomes `withheld`, nothing is sent, and the
   agent logs `native delivery withheld run_id=… reason=<code>`. A withheld

@@ -39,6 +39,8 @@ function fixture(
      * given back with an unsent attempt, and not taken since.
      */
     unsent?: boolean;
+    /** The outcome of the run's answer, if it has one. */
+    delivered?: 'retained' | 'uncertain' | 'delivered' | 'withheld';
     /** What the inspection throws instead of answering. */
     refused?: Error;
   },
@@ -58,6 +60,13 @@ function fixture(
     if (sql.includes("k.action='ack:' || n.action")) {
       const taken = (inspection.actions ?? []).map((a) => a.action);
       const open = taken.filter((a) => /^notice:/.test(a) && !taken.includes(`ack:${a}`));
+      // The answer counts only when the query reads its outcome.
+      if (
+        sql.includes("native_agents.deliveries WHERE run_id=$1 AND outcome <> 'retained'") &&
+        inspection.delivered &&
+        inspection.delivered !== 'retained'
+      )
+        open.push('delivery');
       return { rows: open, rowCount: open.length };
     }
     if (/NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
@@ -551,6 +560,36 @@ describe('native presentation', () => {
       );
       expect((await after('notice:question:call-1')).unsent).toBeUndefined();
       expect((await after('notice:failure')).unsent).toBeUndefined();
+    });
+
+    it.each([
+      ['delivered', undefined],
+      ['uncertain', undefined],
+      ['withheld', undefined],
+      ['retained', true],
+    ] as const)('of a cancelled run with a %s answer has unsent=%s', async (delivered, unsent) => {
+      const thrown = await present(
+        fixture(
+          { active: false, cancelled: true, delivered },
+          undefined,
+          undefined,
+          undefined,
+          async () => {
+            throw refused('origin_revoked');
+          },
+        ),
+      );
+      expect(thrown).toMatchObject({ code: 'origin_revoked' });
+      expect(thrown.unsent).toBe(unsent);
+    });
+
+    // The revoked run stops at its next check and retains nothing, so no
+    // other message follows.
+    it('is marked for a run that still executes when its access was revoked', async () => {
+      const thrown = await present(
+        fixture({ active: true, refused: refused('authorization_revoked') }),
+      );
+      expect(thrown).toMatchObject({ code: 'authorization_revoked', unsent: true });
     });
 
     it('is not marked once the notice is claimed', async () => {
