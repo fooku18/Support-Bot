@@ -92,6 +92,12 @@ func TestTheSchedulesOfAChannel(t *testing.T) {
 	has(t, "the page", p.text(), "Saved. The next run uses it.", "Open alerts")
 	has(t, "the page", b.submit(p, "Save changes").text(), "Nothing was changed.")
 
+	s.limit("", "0")
+	if spent := b.submit(p, "Run now"); spent.Status != http.StatusConflict || !strings.Contains(spent.text(), "This workspace has used its monthly budget.") || strings.Contains(spent.text(), "Next run: now.") {
+		t.Errorf("without budget Run now answers %d %s", spent.Status, spent.text())
+	}
+	s.limit("", "")
+
 	p = b.submit(p, "Run now")
 	has(t, "the page", p.text(), "It runs now.", "Next run: now.")
 	if c := s.latest(); c.Action != "schedule.run" || c.Actor != boss {
