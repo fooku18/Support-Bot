@@ -52,7 +52,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
 | SET | [settings](settings.md) | workspaces, channels, connections and the record of changes: what is stored and counted | done |
 | UIX | [ui](ui.md) | the settings pages: what they show and take; signing in, accounts, installation, API | done |
-| IMP | [import](import.md) | settings of the TypeScript version | todo |
+| IMP | [import](import.md) | settings of the TypeScript version | done |
 | REP | [replies](replies.md) | messages without a mention, trusted bots | done |
 | GLB | [gitlab](gitlab.md) | GitLab reads | done |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |

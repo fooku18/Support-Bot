@@ -125,6 +125,14 @@ is a field in `settings.Connection` and its column in `connectionColumns`. A cha
 goes through a function there that records it with `settings.Record` in the same
 transaction.
 
+**Take over more from the TypeScript version.** One function in
+`internal/settings/legacy`, listed in `records`, that reads the old rows with `each`,
+writes them with `put` and reports with `comes`, `stays` and `then`. Join
+`installations` and `channels`, because old rows can outlive both. Move its tables from
+`staying` to `taken` in `rest.go`, change `testdata/report.txt`, and test with `both`,
+which runs on both old stores. A new kind of connection comes over by itself. See
+[The import](docs/architecture.md#the-import).
+
 **Add a page or a section.** One file in `internal/ui` and a template of the same
 name, like `trustedbots.go` and `trustedbots.html`. An `add…` function, called in
 `New`, names the addresses, each with who may use it: `u.on("POST /…", member, f)`.
