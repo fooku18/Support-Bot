@@ -82,6 +82,9 @@ func (g *GitLab) open(ctx context.Context, by Caller) (access, error) {
 	if err != nil {
 		return access{}, err
 	}
+	if err := g.Settings.Used(ctx, c.ID, by.Channel); err != nil {
+		return access{}, err
+	}
 	return access{host, credential["token"], gitlabapi.New(g.Web, host, credential["token"])}, nil
 }
 

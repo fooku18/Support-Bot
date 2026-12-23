@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"lumi/internal/db"
 	"lumi/internal/redact"
@@ -204,4 +205,38 @@ func TestAConnectionShowsWhetherItWorks(t *testing.T) {
 	uses, err = b.Connection(t.Context(), team, uses.ID)
 	b.must(err)
 	b.equal("problem after pairing again and a late check of the old token", uses.Problem, "")
+}
+
+func TestTheLastUseOfAConnection(t *testing.T) {
+	spec.Covers(t, "SET-28", "SET-29")
+	b := newBench(t)
+	now := time.Date(2026, 1, 2, 10, 0, 50, 0, time.UTC)
+	b.Now = func() time.Time { return now }
+	c := b.connect(forge, "Forge")
+	b.must(b.RecordCheck(t.Context(), c, ""))
+	unused, err := b.Connection(t.Context(), team, c.ID)
+	b.must(err)
+	if unused.UsedAt != nil {
+		t.Fatalf("a check counts as a use at %v", unused.UsedAt)
+	}
+	use := func(where string) string {
+		b.must(b.Used(t.Context(), c.ID, where))
+		restarted := settings.New(b.db, box(t, "0a"))
+		c, err := restarted.Connection(t.Context(), team, c.ID)
+		b.must(err)
+		return c.UsedAt.UTC().Format(time.TimeOnly) + " " + c.UsedIn
+	}
+	written := func() (row string) {
+		b.must(b.db.QueryRow(t.Context(), "select xmin::text from connections where id = $1", c.ID).Scan(&row))
+		return row
+	}
+	const other = "C0123456780"
+	b.equal("the first use", use(channel), "10:00:00 "+channel)
+	first := written()
+	now = now.Add(9 * time.Second)
+	b.equal("a use in the same minute", use(channel), "10:00:00 "+channel)
+	b.equal("the row after it", written(), first)
+	b.equal("a use in another channel", use(other), "10:00:00 "+other)
+	now = now.Add(time.Second)
+	b.equal("a use in the next minute", use(other), "10:01:00 "+other)
 }

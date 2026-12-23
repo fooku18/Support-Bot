@@ -160,5 +160,17 @@
     "file": "internal/settings/kind.go",
     "old": "if fresh || len(e.Settings) > 0 || len(e.Credential) > 0 {",
     "new": "if fresh || true {"
+  },
+  "SET-28": {
+    "break": "a call of a tool does not count as a use of its connection",
+    "file": "internal/tool/offer.go",
+    "old": "b.used(ctx, one, r.Channel)",
+    "new": ""
+  },
+  "SET-29": {
+    "break": "every call is written, also within the same minute",
+    "file": "internal/settings/connection.go",
+    "old": "s.Now().Truncate(time.Minute)",
+    "new": "s.Now()"
   }
 }

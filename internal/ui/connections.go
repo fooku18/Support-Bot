@@ -103,6 +103,7 @@ type connectionPage struct {
 	Trouble *state
 	Fields  []field
 	Used    []link
+	LastIn  string
 	Checked *time.Time
 	Server  *serverPage
 }
@@ -203,7 +204,7 @@ func (u *UI) connection(v *visit) error {
 	now, trouble := stateOf(c), u.stateOf(c)
 	label := c.Label
 	c.Label, c.Note = v.Typed("label", c.Label), v.Typed("note", c.Note)
-	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), Checked: c.CheckedAt}
+	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), LastIn: names.of(c.UsedIn), Checked: c.CheckedAt}
 	for _, id := range c.Channels {
 		data.Used = append(data.Used, link{Title: names.of(id), Path: v.base() + "/channels/" + id + "/tools"})
 	}

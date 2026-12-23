@@ -19,6 +19,7 @@ type Offered struct {
 	Tools    []Tool
 	System   []string
 	Searches int
+	Searched func(ctx context.Context)
 	InReach  []string
 }
 

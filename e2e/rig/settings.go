@@ -30,6 +30,19 @@ func Connect(ctx context.Context, s *settings.Store, kind settings.Kind, label s
 	return s.SaveConnection(ctx, Actor, fakeslack.TeamID, "", kind, settings.Edit{Label: &label, Settings: given, Credential: credential})
 }
 
+func (r *Rig) UsedIn(label string) string {
+	r.T.Helper()
+	all, err := r.Settings.Connections(r.T.Context(), fakeslack.TeamID)
+	r.Must(err)
+	for _, c := range all {
+		if c.Label == label {
+			return c.UsedIn
+		}
+	}
+	r.T.Fatalf("there is no connection %q", label)
+	return ""
+}
+
 func GiveServers(ctx context.Context, s *settings.Store, channel string, ids ...string) error {
 	_, mark, err := s.ServersOf(ctx, fakeslack.TeamID, channel)
 	if err != nil {

@@ -165,6 +165,30 @@ func names(tools []tool.Tool) string {
 	return strings.Join(out, " ")
 }
 
+func TestACallUsesItsConnection(t *testing.T) {
+	spec.Covers(t, "SET-28")
+	b := newBench(t, func(context.Context, tool.Request, query) (tool.Result, error) {
+		return tool.Result{}, fmt.Errorf("the forge answered 502")
+	})
+	b.Must(b.box.Check(t.Context(), b.forge))
+	b.script("return 1")
+	if code, forge := b.UsedIn("codeMode"), b.UsedIn("forge"); code != rig.Channel || forge != "" {
+		t.Errorf("after a script without a read Code Mode was used in %q and the forge in %q", code, forge)
+	}
+	b.script("return await external_forge_read({})")
+	if forge, web := b.UsedIn("forge"), b.UsedIn("web"); forge != rig.Channel || web != "" {
+		t.Errorf("after a read that failed the forge was used in %q and the web in %q", forge, web)
+	}
+	offered := b.offer("forge_read").Tools
+	_, err := b.DB.Exec(t.Context(), "alter table connections rename column used_in to gone")
+	b.Must(err)
+	result, err := b.dispatch.Call(t.Context(), offered, "forge_read", tool.Request{Subject: b.subject, Run: b.run, Conversation: b.conversation, Call: "c2", Input: json.RawMessage("{}")})
+	b.Must(err)
+	if !strings.Contains(result.Text, "the forge answered 502") || !strings.Contains(b.log.String(), "use of a connection not stored") {
+		t.Errorf("a use that cannot be stored: %q, and the log %s", result.Text, b.log.String())
+	}
+}
+
 func TestCodeModeIsOfferedForReads(t *testing.T) {
 	spec.Covers(t, "JSM-1", "JSM-3")
 	b := newBench(t, says("ok"))

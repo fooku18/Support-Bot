@@ -38,6 +38,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	}
 	offered := tool.Discover(tools, j.messages())
 	offered.System, offered.Searches = append(offered.System, all.System...), all.Searches
+	j.searched = all.Searched
 	return offered, nil
 }
 
@@ -78,6 +79,9 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		return e.stop(ctx, j, noticeTooLong)
 	default:
 		return err
+	}
+	if reply.Usage.Searches > 0 && j.searched != nil {
+		j.searched(ctx)
 	}
 	j.Steps++
 	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds())

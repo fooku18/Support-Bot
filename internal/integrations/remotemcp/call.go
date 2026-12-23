@@ -99,6 +99,9 @@ func (m *remote) send(ctx context.Context, s server, t settings.ServerTool, chan
 	if err != nil {
 		return mcp.Result{}, err
 	}
+	if err := m.store.Used(ctx, s.ID, channel); err != nil {
+		m.log.Warn("use of a connection not stored", "connection", s.ID, "kind", s.Kind, "error", err)
+	}
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	got, err := call(limited, t.Name, compact(arguments))

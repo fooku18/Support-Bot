@@ -132,6 +132,9 @@ func offers(all ...run.Offer) run.Offer {
 				return tool.Offered{}, err
 			}
 			out.Tools, out.System, out.Searches = slices.Concat(out.Tools, more.Tools), slices.Concat(out.System, more.System), max(out.Searches, more.Searches)
+			if more.Searched != nil {
+				out.Searched = more.Searched
+			}
 		}
 		return out, nil
 	}

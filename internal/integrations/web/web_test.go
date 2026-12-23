@@ -230,6 +230,19 @@ func TestLinksOfATrustedBot(t *testing.T) {
 	h.Posted(says("", "Checkout fails, see https://example.com/runbook"), "END 1 Retrieved: https://example.com/runbook")
 }
 
+func TestASearchUsesItsConnection(t *testing.T) {
+	spec.Covers(t, "SET-28")
+	h := newHome(t)
+	h.mention("", "Hello.")
+	if got := h.UsedIn("Web search"); got != "" {
+		t.Errorf("without a search it was used in %q", got)
+	}
+	h.mention("", "Search.", searched("https://found.example.com/a"))
+	if search, read := h.UsedIn("Web search"), h.UsedIn("Web fetch"); search != rig.Channel || read != rig.Channel {
+		t.Errorf("after a search and a read they were used in %q and %q", search, read)
+	}
+}
+
 func TestPrivateDataEndsWebLookups(t *testing.T) {
 	spec.Covers(t, "WEB-4", "WEB-5", "WEB-10", "WEB-11", "TOL-11")
 	h := newHome(t)

@@ -41,6 +41,7 @@ show.
 - **UIX-24** The form of a connection is drawn from what its integration describes, with what each field must be. A stored credential is never shown, only that there is one.
 - **UIX-25** A connection is checked at once when it is saved, turned on or when somebody asks for it, and its page shows the result. Without an answer of the service within 20 seconds it counts as not checked.
 - **UIX-26** The list shows connections that do not work first, with the reason, and how many channels use each.
+- **UIX-43** The page of a connection shows when it was last used and in which channel (SET-28), so that an administrator knows before deleting it. Without a recorded use it says that.
 
 ## Overview and record
 - **UIX-27** The first page lists what keeps the bot from answering or using a tool: connections that are refused or lack their credential, channels that wait because they are shared, channels the bot was removed from, and [budgets](budgets.md) that are used up.

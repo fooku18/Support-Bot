@@ -250,5 +250,11 @@
     "file": "internal/ui/channel.go",
     "old": "if !v.MayChooseTools(channel) {",
     "new": "if !v.MayChooseTools(channel) && len(v.PostForm) == 0 {"
+  },
+  "UIX-43": {
+    "break": "the page does not say in which channel a connection was last used",
+    "file": "internal/ui/connection.html",
+    "old": "Last used {{time .}} in {{$.Data.LastIn}}.",
+    "new": "Last used {{time .}}."
   }
 }

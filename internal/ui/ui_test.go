@@ -51,6 +51,7 @@ func (s *site) furnish() {
 		s.Slack.AddChannel(c)
 		s.Must(rig.TurnOn(ctx, s.Settings, c.ID, c.Name))
 	}
+	s.Must(s.Settings.Used(ctx, server.ID, "C0E2EC0004"))
 	s.Must(s.Settings.SeeShared(ctx, team, "C0E2EC0002", true))
 	s.Must(s.Settings.TurnOff(ctx, "test", team, "C0E2EC0003"))
 	s.Slack.SetMembers("C0E2EC0004", rig.Requester)

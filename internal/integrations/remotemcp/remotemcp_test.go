@@ -250,6 +250,21 @@ func TestWhatTheModelReadsOfAServer(t *testing.T) {
 	}
 }
 
+func TestACallUsesItsServer(t *testing.T) {
+	spec.Covers(t, "SET-28")
+	d := desk(t, fakehost.New(t, fakemcp.New(token, offers("read_page", reads, plain))))
+	d.Check()
+	permit(d.Rig, d.Connection, true)
+	d.Call("mcp_call", `{"server":"docs","tool":"other","arguments":{}}`)
+	if got := d.UsedIn(d.Connection.Label); got != "" {
+		t.Errorf("a call that is not sent uses it in %q", got)
+	}
+	d.Call("mcp_call", `{"server":"docs","tool":"read_page","arguments":{}}`)
+	if got := d.UsedIn(d.Connection.Label); got != rig.Channel {
+		t.Errorf("it was used in %q", got)
+	}
+}
+
 func TestACallThatCannotBeCountedIsNotSent(t *testing.T) {
 	spec.Covers(t, "MCP-31")
 	server := fakemcp.New(token, offers("read_page", reads, plain))

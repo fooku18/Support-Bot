@@ -37,6 +37,7 @@
 <section class="card">
 <h2>Used by {{$used}}</h2>
 <p>{{range $i, $c := .Data.Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it under the tools of a channel.{{end}}</p>
+<p class="help">{{with .Data.UsedAt}}Last used {{time .}} in {{$.Data.LastIn}}.{{else}}No use recorded yet.{{end}}</p>
 {{- with .Data.Server}}
 <form method="post" action="{{$path}}/new-channels">
 <fieldset{{if not $.Admin}} disabled{{end}}>

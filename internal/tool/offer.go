@@ -27,14 +27,15 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 		return Offered{}, err
 	}
 	offered := Offered{Tools: append(slices.Clone(without.from(b.Own)), now.tools...), System: now.system}
-	if now.searches {
+	if now.searching != nil {
 		offered.Searches = 1
+		offered.Searched = func(ctx context.Context) { b.used(ctx, *now.searching, channel) }
 	}
 	for _, one := range now.combining {
 		reads := b.reads(now, team, channel, run, without, one)
 		if len(reads.Tools) > 0 {
 			kind, _ := b.kind(one.Kind)
-			offered.Tools = append(offered.Tools, noted(one, kind.Combine(reads))...)
+			offered.Tools = append(offered.Tools, b.recorded(one, noted(one, kind.Combine(reads)))...)
 		}
 	}
 	var missing []string
@@ -51,7 +52,7 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 type assigned struct {
 	tools     []Tool
 	system    []string
-	searches  bool
+	searching *settings.Connection
 	combining []settings.Connection
 	missing   []missing
 }
@@ -80,8 +81,10 @@ func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, witho
 		case kind.Together != nil:
 			together[kind.Name] = append(together[kind.Name], Opened{one, credential})
 		default:
-			now.tools = append(now.tools, noted(one, without.from(its)...)...)
-			now.searches = now.searches || kind.Searches
+			now.tools = append(now.tools, b.recorded(one, noted(one, without.from(its)...))...)
+			if kind.Searches {
+				now.searching = &one
+			}
 		}
 	}
 	for _, kind := range b.Kinds {
@@ -114,6 +117,23 @@ func (b *Toolbox) ready(one settings.Connection) (Integration, settings.Credenti
 	}
 	credential, err := b.open(kind, one)
 	return kind, credential, err
+}
+
+func (b *Toolbox) recorded(one settings.Connection, tools []Tool) []Tool {
+	out := slices.Clone(tools)
+	for i, t := range out {
+		out[i].run = func(ctx context.Context, r Request) (Result, error) {
+			b.used(ctx, one, r.Channel)
+			return t.run(ctx, r)
+		}
+	}
+	return out
+}
+
+func (b *Toolbox) used(ctx context.Context, one settings.Connection, channel string) {
+	if err := b.Settings.Used(ctx, one.ID, channel); err != nil {
+		b.Log.Warn("use of a connection not stored", "connection", one.ID, "kind", one.Kind, "error", err)
+	}
 }
 
 func noted(one settings.Connection, tools ...Tool) []Tool {

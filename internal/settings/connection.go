@@ -32,6 +32,8 @@ type Connection struct {
 	Warning   string          `db:"warning"`
 	CheckedAt *time.Time      `db:"checked_at"`
 	CreatedAt time.Time       `db:"created_at"`
+	UsedAt    *time.Time      `db:"used_at"`
+	UsedIn    string          `db:"used_in"`
 	Channels  []string        `db:"channels"`
 	sealed    []byte
 }
@@ -52,7 +54,7 @@ func (c Connection) Called(title string) string {
 
 func (c Connection) HasCredential() bool { return len(c.sealed) > 0 }
 
-const connectionColumns = `c.id, c.team_id, c.kind, c.label, c.note, c.settings, c.version, c.enabled, c.problem, c.warning, c.checked_at, c.created_at, c.credential,
+const connectionColumns = `c.id, c.team_id, c.kind, c.label, c.note, c.settings, c.version, c.enabled, c.problem, c.warning, c.checked_at, c.created_at, c.used_at, c.used_in, c.credential,
 	array(select a.channel_id from channel_connections a where a.connection_id = c.id order by a.channel_id) as channels`
 
 func connections(ctx context.Context, q db.Querier, sql string, args ...any) ([]Connection, error) {
@@ -344,6 +346,11 @@ func (s *Store) RecordWarning(ctx context.Context, c Connection, warning string)
 
 func (s *Store) recordCheck(ctx context.Context, c Connection, problem, warning string) error {
 	_, err := s.db.Exec(ctx, "update connections set problem = $3, warning = $4, checked_at = now() where id = $1 and version = $2", c.ID, c.Version, shown(problem), shown(warning))
+	return err
+}
+
+func (s *Store) Used(ctx context.Context, id, channel string) error {
+	_, err := s.db.Exec(ctx, "update connections set used_at = $3, used_in = $2 where id = $1 and (used_at is distinct from $3 or used_in <> $2)", id, channel, s.Now().Truncate(time.Minute))
 	return err
 }
 

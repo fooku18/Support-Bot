@@ -162,6 +162,21 @@ func TestTheListOfConnections(t *testing.T) {
 	}
 }
 
+func TestThePageShowsTheLastUse(t *testing.T) {
+	spec.Covers(t, "UIX-43")
+	s := open(t)
+	c := s.forge("Forge")
+	b := s.signedIn(worker)
+	page := base + "/tools/" + c.ID
+	has(t, "the page of a new connection", b.shown(page), "No use recorded yet.")
+	s.Must(s.Settings.Used(t.Context(), c.ID, rig.Channel))
+	c, err := s.Settings.Connection(t.Context(), team, c.ID)
+	s.Must(err)
+	has(t, "the page", b.shown(page), "Last used "+c.UsedAt.UTC().Format("2006-01-02 15:04 UTC")+" in #alerts.")
+	s.Must(s.Settings.Used(t.Context(), c.ID, "C0E2EC0009"))
+	has(t, "the page after a use in a channel nobody knows any more", b.shown(page), "UTC in C0E2EC0009.")
+}
+
 func TestWhatNeedsAttention(t *testing.T) {
 	spec.Covers(t, "UIX-27")
 	s := open(t)
