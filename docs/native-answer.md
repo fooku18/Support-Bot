@@ -192,8 +192,12 @@ guards Slack runs and Studio:
 - **Hosted search.** Once latched, `web_search` leaves the steps, including
   a coding run's, and the model transport refuses any request that still
   carries it, on every dispatch and retry. A request without hosted search
-  also leaves out the conversation's earlier search calls and results
-  (Anthropic refuses them without the tool) and keeps the answers' text.
+  also leaves out the conversation's earlier hosted searches, their results
+  and their errors (Anthropic refuses them without the tool) and keeps the
+  answers' text. If the model calls `web_search` anyway, nothing runs: the
+  next request holds the call and one fixed error, which tells the model to
+  say so and answer the rest. The same holds without a search assignment.
+  A later request that offers search leaves that failed call out.
   The answer still completes.
 - **Page reads.** `web_fetch` reads only a public URL exactly as a person
   sent it in the conversation: the request, earlier requests, corrections

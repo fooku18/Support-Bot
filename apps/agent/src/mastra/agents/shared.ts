@@ -435,31 +435,93 @@ function offersSearch(tools: ReadonlyArray<{ type: string; id?: string }> | unde
   );
 }
 
+/** What the model reads for a `web_search` call that was not available. */
+const SEARCH_UNAVAILABLE =
+  'Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest.';
+
+type SearchPart = {
+  type: 'tool-call' | 'tool-result';
+  toolCallId: string;
+  output?: { type?: unknown; value?: unknown };
+};
+
+function searchPart(part: unknown): part is SearchPart {
+  const { type, toolName } = (part ?? {}) as { type?: unknown; toolName?: unknown };
+  return (type === 'tool-call' || type === 'tool-result') && toolName === 'web_search';
+}
+
 /**
- * A request's prompt without earlier hosted web search calls and results
- * (`web_search` tool-call and tool-result parts), keeping the answers'
- * text. Anthropic and Vertex Claude refuse search blocks in a request that
- * no longer offers the tool, as after the web access latch.
+ * The IDs of the `web_search` calls that never ran: Mastra found no such tool
+ * in the step and wrote this error itself. No provider writes it: a hosted
+ * search fails with an object that holds an error code. Mastra also marks the
+ * call `providerExecuted`, so that flag tells nothing. A call or a result
+ * without its counterpart does not count.
  */
-function withoutSearchHistory<P extends ReadonlyArray<{ role: string; content: unknown }>>(
+function unavailableSearches(prompt: ReadonlyArray<{ content: unknown }>): Set<string> {
+  const parts = prompt
+    .flatMap(({ content }): unknown[] => (Array.isArray(content) ? content : []))
+    .filter(searchPart);
+  const calls = new Set(parts.filter((p) => p.type === 'tool-call').map((p) => p.toolCallId));
+  return new Set(
+    parts
+      .filter(
+        ({ type, toolCallId, output }) =>
+          type === 'tool-result' &&
+          calls.has(toolCallId) &&
+          (output?.type === 'error-text' || output?.type === 'error-json') &&
+          typeof output.value === 'string' &&
+          output.value.startsWith('Tool "web_search" not found.'),
+      )
+      .map((p) => p.toolCallId),
+  );
+}
+
+/**
+ * A request's prompt with the `web_search` history its tools allow, keeping
+ * the answers' text. Anthropic and Vertex Claude refuse hosted search blocks
+ * in a request that no longer offers the tool, as after the web access latch.
+ *
+ * - Hosted searches stay only while the request offers search.
+ * - A call that never ran becomes an ordinary call with an error result, so
+ *   the model learns of it and the prompt does not end on the assistant's
+ *   message, which Claude refuses. Once search is offered (again), the pair
+ *   goes: it would pass as a hosted search, and its error no longer holds.
+ */
+function withSearchHistory<P extends ReadonlyArray<{ role: string; content: unknown }>>(
   prompt: P,
+  offered: boolean,
 ): P {
-  const search = (part: unknown) =>
-    !!part &&
-    typeof part === 'object' &&
-    ['tool-call', 'tool-result'].includes((part as { type?: unknown }).type as string) &&
-    (part as { toolName?: unknown }).toolName === 'web_search';
+  const unavailable = unavailableSearches(prompt);
+  if (offered && !unavailable.size) return prompt;
   return prompt.flatMap((message) => {
     if (message.role !== 'assistant' && message.role !== 'tool') return [message];
-    if (!Array.isArray(message.content) || !message.content.some(search)) return [message];
-    const content = message.content.filter((part) => !search(part));
-    return content.length ? [{ ...message, content }] : [];
+    if (!Array.isArray(message.content) || !message.content.some(searchPart)) return [message];
+    const content: unknown[] = [];
+    // Results inside an assistant message move to a tool message after it.
+    const results: unknown[] = [];
+    for (const part of message.content as unknown[]) {
+      if (!searchPart(part)) content.push(part);
+      else if (!unavailable.has(part.toolCallId)) {
+        if (offered) content.push(part);
+      } else if (!offered) {
+        if (part.type === 'tool-call') content.push({ ...part, providerExecuted: undefined });
+        else
+          (message.role === 'tool' ? content : results).push({
+            ...part,
+            output: { type: 'error-text', value: SEARCH_UNAVAILABLE },
+          });
+      }
+    }
+    return [
+      ...(content.length ? [{ ...message, content }] : []),
+      ...(results.length ? [{ role: 'tool', content: results }] : []),
+    ];
   }) as unknown as P;
 }
 
 /**
  * The answer model as the web access policy needs it. A request that does
- * not offer hosted search carries no earlier search call or result. With a
+ * not offer hosted search carries no earlier hosted search. With a
  * policy, it notes the URLs of hosted search results as the provider
  * streams them, before the model can restate them: only those count as this
  * run's search results for `web_fetch`.
@@ -473,10 +535,10 @@ function webLookupModel<M extends ReturnType<typeof createAnswerModel>>(
     if (access && part.type === 'tool-result' && part.toolName === 'web_search')
       access.noteSearchResults(searchResultUrls(part.result));
   };
-  const prepared = (request: Call): Call =>
-    offersSearch(request.tools)
-      ? request
-      : { ...request, prompt: withoutSearchHistory(request.prompt) };
+  const prepared = (request: Call): Call => ({
+    ...request,
+    prompt: withSearchHistory(request.prompt, offersSearch(request.tools)),
+  });
   return {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
