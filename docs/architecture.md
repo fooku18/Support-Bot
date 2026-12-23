@@ -380,7 +380,8 @@ pages only read and write the database.
   skills, is registered for `member` and calls `visit.mustBeInChannel`: it asks Slack
   for the account with the e-mail address of the single sign-on, each time.
   `visit.editor` does the same for what runs as the person who changes it, and also
-  says who that is in Slack. A password account is nobody in Slack.
+  says who that is in Slack. `visit.lockedOut` gives the reason to a page that hides its
+  buttons or, for notes, what people wrote. A password account is nobody in Slack.
 - **Changes** go through `settings` or `accounts`, which check and record them. What
   two people may edit at once carries a fingerprint of what the page showed, and
   the write compares it under the lock of the row.

@@ -171,9 +171,6 @@ func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
 	removed := func(when string) {
 		t.Helper()
 		last := s.latest()
-		for wait := time.Now().Add(10 * time.Second); last.Action != "webhook.delete" && time.Now().Before(wait); last = s.latest() {
-			time.Sleep(20 * time.Millisecond)
-		}
 		if left := s.triggers(settings.Webhook); len(left) != 0 || last.Action != "webhook.delete" || last.Actor != boss {
 			t.Errorf("%s there are %+v, and the last change is %s by %s", when, left, last.Action, last.Actor)
 		}
@@ -197,6 +194,9 @@ func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
 	}()
 	if _, err := b.http.Do(req); err == nil {
 		t.Error("the browser got an answer")
+	}
+	for wait := time.Now().Add(5 * time.Second); s.latest().Action != "webhook.delete" && time.Now().Before(wait); {
+		time.Sleep(20 * time.Millisecond)
 	}
 	removed("after the browser left")
 	close(answer)
