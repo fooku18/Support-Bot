@@ -325,6 +325,30 @@ offer: at most two families of keys of `MODEL_CATALOG`, each from the weakest to
 the strongest, such as `{"claude":["sonnet","opus"],"gemini":["flash","pro"]}`.
 Without it the buttons offer the same model again and more effort.
 
+## Cost and budgets
+
+- **Where the figures come from.** Each request to a model is a row in the database
+  with its tokens and the list price of that moment ([spec](../specs/analytics.md)).
+  They are estimates: discounts of a contract and taxes are not in them, so compare
+  them with the invoice before you set tight budgets. A model without a known price
+  costs nothing here, and the pages say how many requests are priced. The first page
+  and **Analytics** need the right `TEMP` for the database user, which PostgreSQL gives
+  to everybody unless somebody revoked it.
+- **Reports.** `GET /api/costs?from=2026-11-01&to=2026-11-30&group=channel` and
+  `/costs.csv` with the same parameters take an API token. `group` is `day`,
+  `channel`, `purpose`, `model` or `route`. Rows older than 400 days are deleted, so
+  export what you need longer.
+- **A budget** ([spec](../specs/budgets.md)) stops new work, not work that runs, so a
+  month can end above it. The log line `request refused` with the reason
+  `channel_budget_used_up` or `workspace_budget_used_up` says that one was;
+  `automatic reply skipped` with the same reason is a new message in a busy channel
+  that nobody was told about. Follow-ups, schedules and webhook deliveries that are
+  due meanwhile are skipped, and only the log says so. An administrator raises the
+  budget on the page the overview links to, and the next message is answered; a
+  refused one has to be sent again. A plan that waited can then be confirmed.
+- **Coming from the TypeScript version.** The month starts with nothing spent,
+  because the old ledger is not taken over.
+
 ## Connections
 
 An administrator adds a connection in the settings and assigns it to the
@@ -535,6 +559,7 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 
 | Before | Now |
 | --- | --- |
+| `COST_RETENTION_DAYS` | Gone; the ledger keeps 400 days |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
 | `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
 | `CI_FIX_MAX_ATTEMPTS`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_DIGESTS`, `CODING_MR_MENTIONS`, `CODING_REVIEW`, `GITLAB_REVIEW_COMMENTS` | Gone. All of it is on where the connection can write. A failed pipeline is repaired up to three times |

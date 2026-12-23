@@ -215,6 +215,13 @@ func (s *Store) ResetChannel(ctx context.Context, actor, team, channel string) e
 		if len(own) > 0 {
 			detail["skills"] = own
 		}
+		budget := ""
+		if err := tx.QueryRow(ctx, "select coalesce((select usd::text from budgets where team_id = $1 and channel_id = $2), '')", team, channel).Scan(&budget); err != nil {
+			return err
+		}
+		if budget != "" {
+			detail["budget"] = budget
+		}
 		if _, err := tx.Exec(ctx, "delete from channels where team_id = $1 and channel_id = $2", team, channel); err != nil {
 			return err
 		}

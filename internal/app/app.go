@@ -81,10 +81,11 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	people := slackapi.NewPeople(time.Now)
 	searches := slacktool.NewActions(time.Now)
 	kinds := integrations(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
+	ledger := &usage.Store{DB: d, Log: log}
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Usage: ledger, Slack: transport, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
 		pages = ui.New(shown)
 	} else {
@@ -175,6 +176,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	var beside sync.WaitGroup
 	beside.Go(func() { tools.Watch(ctx, tool.CheckEvery) })
 	beside.Go(func() { timer.Run(ctx) })
+	beside.Go(func() { ledger.KeepShort(ctx) })
 	if work != nil {
 		beside.Go(func() { work.Tend(ctx) })
 		beside.Go(func() { follower.Tend(ctx) })

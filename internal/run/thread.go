@@ -10,6 +10,7 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/db"
+	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -31,7 +32,7 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
 		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> 'comment' and outcome <> 'silent' order by created_at desc, id desc limit 1))
-		order by created_at, id for update`, t.conversation)
+		order by created_at, id for no key update`, t.conversation)
 	return t, err
 }
 
@@ -161,6 +162,13 @@ func (t *Thread) Correct(ctx context.Context, r *Run, ts, text string) error {
 }
 
 func (t *Thread) Answer(ctx context.Context, r *Run, call string, a tool.Answer) (taken bool, err error) {
+	held, err := t.Held(ctx)
+	if err == nil && held {
+		err = settings.WithinBudget(ctx, t.tx, r.TeamID, r.ChannelID)
+	}
+	if err != nil {
+		return false, err
+	}
 	tag, err := t.tx.Exec(ctx, "update questions set answer = $3, answered_at = now() where run_id = $1 and $2 in ('', call_id) and answer is null", r.ID, call, a)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
@@ -209,6 +217,9 @@ func (t *Thread) Drop(ctx context.Context, r *Run) error {
 }
 
 func (t *Thread) Again(ctx context.Context, r *Run) error {
+	if err := settings.WithinBudget(ctx, t.tx, r.TeamID, r.ChannelID); err != nil {
+		return err
+	}
 	if _, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID); err != nil {
 		return err
 	}

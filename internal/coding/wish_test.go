@@ -24,6 +24,7 @@ const (
 	noWorkspace = "I couldn't confirm that you have the Developer role or higher on every repository this thread works in. Ask in the Slack thread of the request that opened this merge request."
 	noAuthority = "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread."
 	unavailable = "I can't take this change on now. Ask in the Slack thread of the request that opened this merge request."
+	noBudget    = "I can't take this change on: the monthly budget for this work is used up. An admin can raise it in the settings."
 )
 
 func newAsked(t *testing.T) *followed {
@@ -185,7 +186,7 @@ func TestOnlyTheNameOfTheBotAsks(t *testing.T) {
 }
 
 func TestWhoMayAsk(t *testing.T) {
-	spec.Covers(t, "MEN-10", "MEN-11", "MEN-12")
+	spec.Covers(t, "MEN-10", "MEN-11", "MEN-12", "MEN-18")
 	for name, c := range map[string]struct {
 		do   func(w *followed)
 		says string
@@ -201,6 +202,7 @@ func TestWhoMayAsk(t *testing.T) {
 		}, noWorkspace},
 		"the requester left":  {func(w *followed) { w.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) }, noAuthority},
 		"the request is gone": {func(w *followed) { w.Slack.Delete(rig.Channel, w.root) }, noAuthority},
+		"a used-up budget":    {func(w *followed) { w.spent() }, noBudget},
 		"an app published last": {func(w *followed) {
 			const app = "B0E2EALERT"
 			_, err := w.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: app, Channels: []string{rig.Channel}}})

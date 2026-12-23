@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/access"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -499,4 +502,20 @@ func TestAReasonThatIsNotSaved(t *testing.T) {
 	if text := b.requests(asked + 1)[asked].AllText(); !strings.Contains(text, "«"+strings.TrimSpace(long)+"»") {
 		t.Errorf("the run reads %s", text)
 	}
+}
+
+func TestAVoteDoesNotWaitForTheRun(t *testing.T) {
+	spec.Covers(t, "FBK-2")
+	b := newBench(t)
+	root := b.finished("one")
+	answer := b.own(root, 1)[0]
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		thread, err := run.Lock(t.Context(), tx, access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: root})
+		if err != nil || len(thread.Runs) != 1 {
+			t.Fatalf("the thread is not locked: %+v, %v", thread, err)
+		}
+		b.press(rig.Colleague, answer, "Helpful")
+		b.told(rig.Colleague, "Thanks, your vote was saved: Helpful.")
+		return nil
+	}))
 }

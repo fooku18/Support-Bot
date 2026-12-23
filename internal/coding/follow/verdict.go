@@ -2,6 +2,7 @@ package follow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"lumi/internal/coding/publish"
 	"lumi/internal/gitlabapi"
+	"lumi/internal/settings"
 )
 
 const (
@@ -211,6 +213,14 @@ func (f *Follower) stands(ctx context.Context, r *request, pipeline int64) (now 
 		exists (select 1 from checkouts where conversation_id = $1 and project_id = $2 and tree <> $3),
 		exists (select 1 from runs where event_key = $4)`, r.Conversation, r.ProjectID, r.Tree, r.repairKey(pipeline)).
 		Scan(&now.asks, &now.unsaved, &planned, &stopped, &unpublished, &before)
+	if err != nil {
+		return now, err
+	}
+	err = settings.WithinBudget(ctx, f.DB, r.Team, r.Channel)
+	used, over := errors.AsType[*settings.UsedUp](err)
+	if err != nil && !over {
+		return now, err
+	}
 	switch {
 	case r.Halted:
 		now.unfit = "`stop` ended the repairs of this thread"
@@ -226,8 +236,10 @@ func (f *Follower) stands(ctx context.Context, r *request, pipeline int64) (now 
 		now.unfit = "a request in this thread stopped before it was done"
 	case unpublished:
 		now.unfit = "the isolated workspace of this thread holds changes that are not published"
+	case over:
+		now.unfit = "the monthly budget of this " + used.Scope() + " is used up"
 	}
-	return now, err
+	return now, nil
 }
 
 func names(jobs []gitlabapi.Job) string {

@@ -16,6 +16,7 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/gitlabapi"
 	"lumi/internal/run"
+	"lumi/internal/settings"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 	noWorkspace = "I couldn't confirm that you have the Developer role or higher on every repository this thread works in. Ask in the Slack thread of the request that opened this merge request."
 	noAuthority = "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread."
 	unavailable = "I can't take this change on now. Ask in the Slack thread of the request that opened this merge request."
+	noBudget    = "I can't take this change on: the monthly budget for this work is used up. An admin can raise it in the settings."
 )
 
 var (
@@ -254,6 +256,9 @@ func (f *Follower) take(ctx context.Context, w *wish) (started bool, err error) 
 	})
 	if errors.Is(err, errMeanwhile) {
 		return false, errLater
+	}
+	if _, used := errors.AsType[*settings.UsedUp](err); used {
+		return false, &refusal{noBudget}
 	}
 	if err != nil {
 		return false, err

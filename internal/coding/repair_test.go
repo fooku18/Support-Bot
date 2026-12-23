@@ -3,6 +3,7 @@
 package coding_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,6 +35,12 @@ func (w *followed) begun() asked {
 	}
 	w.T.Fatal("no repair reached the model")
 	return asked{}
+}
+
+func (w *followed) spent() {
+	w.T.Helper()
+	_, err := w.Settings.SetBudget(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel, "0", nil)
+	w.Must(err)
 }
 
 func (w *followed) published(n int) {
@@ -189,7 +196,8 @@ func TestWhatKeepsARepairFromStarting(t *testing.T) {
 			w.posted(w.root, "Try again")
 			w.quiet(w.root)
 		}, "a request in this thread stopped before it was done"},
-		"a day later": {func(w *followed) { w.Clock.Advance(25 * time.Hour) }, "the last publication is more than a day ago"},
+		"a day later":      {func(w *followed) { w.Clock.Advance(25 * time.Hour) }, "the last publication is more than a day ago"},
+		"a used-up budget": {func(w *followed) { w.spent() }, "the monthly budget of this channel is used up"},
 		"stop": {func(w *followed) {
 			w.has("running")
 			w.look(0)

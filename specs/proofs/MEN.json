@@ -100,5 +100,11 @@
     "file": "internal/coding/follow/answer.go",
     "old": "\tif state != \"done\" {\n\t\treturn errLater",
     "new": "\tif state != \"done\" || outcome == \"canceled\" {\n\t\treturn errLater"
+  },
+  "MEN-18": {
+    "break": "a comment waits a day when the budget is used up",
+    "file": "internal/coding/follow/wish.go",
+    "old": "used {\n\t\treturn false, &refusal{noBudget}",
+    "new": "used {\n\t\treturn false, errLater"
   }
 }

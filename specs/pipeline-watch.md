@@ -31,7 +31,7 @@ requester" is the person whose request published last.
 - **WCH-17** When a repair would go against what the requester asked for, it asks in the thread before it publishes.
 - **WCH-18** After three repairs in a row without a pipeline that passes, the bot stops and the thread is told. Something a person asks for that publishes starts the count again. One pipeline starts at most one repair, also across a restart, and none starts 24 hours after the last publication.
 - **WCH-19** A repair that publishes nothing says why in its answer, and the status message says that a person has to go on. It has no **Try again** button.
-- **WCH-20** Instead of a repair the thread is told of the failure when the plan is no longer in force, when the sandbox holds changes that nobody published, or when a request in the thread stopped and can be tried again. While a question waits in the thread, both wait.
+- **WCH-20** Instead of a repair the thread is told of the failure when the plan is no longer in force, when the sandbox holds changes that nobody published, when a request in the thread stopped and can be tried again, or when a monthly [budget](budgets.md) is used up. While a question waits in the thread, both wait.
 - **WCH-21** `stop` in the thread ends the repairs until somebody publishes again, also when nothing works at that moment.
 - **WCH-22** After `publish` the model knows that the pipeline is followed and repaired, so the answer can say so.
 

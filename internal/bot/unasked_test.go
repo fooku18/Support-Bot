@@ -936,18 +936,20 @@ func (b *bench) earlierRuns(n int, kind, user, thread string, age time.Duration)
 	b.Must(err)
 }
 
+func (b *bench) judged(n int, age time.Duration) {
+	b.T.Helper()
+	_, err := b.DB.Exec(context.Background(), `insert into model_requests (at, purpose, team_id, channel_id, thread_ts, user_id, model_key, route, model, effort, outcome, status, duration_ms,
+			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, searches)
+		select clock_timestamp() - $1::interval, 'decide', $2, $3, '', '', '', '', '', '', 'completed', 200, 0, 0, 0, 0, 0, 0 from generate_series(1, $4)`, age.String(), fakeslack.TeamID, rig.Channel, n)
+	b.Must(err)
+}
+
 func TestHowManyMessagesAreJudged(t *testing.T) {
 	spec.Covers(t, "REP-27")
 	b := newBench(t)
 	b.answersNewMessages("")
-	judged := func(n int, age time.Duration) {
-		_, err := b.DB.Exec(t.Context(), `insert into model_requests (at, purpose, team_id, channel_id, thread_ts, user_id, model_key, route, model, effort, outcome, status, duration_ms,
-				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, searches)
-			select clock_timestamp() - $1::interval, 'decide', $2, $3, '', '', '', '', '', '', 'completed', 200, 0, 0, 0, 0, 0, 0 from generate_series(1, $4)`, age.String(), fakeslack.TeamID, rig.Channel, n)
-		b.Must(err)
-	}
-	judged(500, 61*time.Minute)
-	judged(199, 59*time.Minute)
+	b.judged(500, 61*time.Minute)
+	b.judged(199, 59*time.Minute)
 	b.until(b.say(rig.Requester, "", "the 200th"), "done")
 	b.startsNothing(b.say(rig.Requester, "", "the 201st"), "one message too many")
 	if n := len(b.model.Decisions()); n != 1 {

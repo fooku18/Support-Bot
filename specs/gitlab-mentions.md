@@ -24,6 +24,7 @@ comment.
 - **MEN-13** On a merge request that no thread opened, or that is merged or closed, the reply says that the bot only changes merge requests it opened. A comment there that is more than a day old when the bot first sees it gets no reply and stays a To-Do, so that connecting a GitLab user answers nothing of the past.
 - **MEN-14** If the thread has no confirmed plan in force for the project, if its sandbox holds changes of the project that nobody published, or if the clone is no longer there, the reply says that the bot cannot do it now and names the thread as the place to ask.
 - **MEN-15** Everything is checked when the comment is taken on, and again when the work begins. When GitLab or Slack does not answer such a check, nobody gets access: the comment waits for the next minute, and after a day it gets the reply of MEN-14.
+- **MEN-18** When a monthly [budget](budgets.md) is used up, the reply says so and that an admin can raise it.
 
 ## Failures
 - **MEN-16** If GitLab does not confirm the reply, the bot looks whether it is in the discussion before it sends it again.
@@ -34,4 +35,3 @@ comment.
 - A run without a confirmed plan. The comment approves the change inside the plan of the thread; a change of code always has a plan somebody confirmed.
 - A table of every To-Do with its outcome. GitLab's To-Do is marked as done as soon as the comment is stored.
 - Its own model conversation, thrown away afterwards. The next request in the thread now knows what was changed for the comment.
-- The reply about a used up budget. It belongs to [budgets](budgets.md).
