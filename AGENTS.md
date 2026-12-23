@@ -83,7 +83,9 @@ of them; do that after a change that reaches far.
 **Repair the gate.** It stops after the first group of checks that fails and says
 what to do. A test that failed and then passed alone still fails the gate, because it
 depends on the time, the load or another test: repair the test. `go run ./cmd/check
-report` lists such tests, and the slowest tests and proofs.
+report` lists such tests, and the slowest tests and proofs. The tests of the gate itself
+are in `cmd/check/check_test.go`; the module under `testdata/sample` holds what it must
+refuse.
 
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something

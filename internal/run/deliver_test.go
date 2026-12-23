@@ -39,6 +39,7 @@ func TestAnyRefusalGetsASimplerForm(t *testing.T) {
 	b := newBench(t, answering(tableAnswer))
 	rejecting(b, "chat.postMessage", "attachment_payload_limit_exceeded", 2)
 	e, _ := b.engine()
+	b.Clock.StopAt(time.Now())
 	start := b.Clock.Now()
 	s := b.ask(e, "go")
 	b.ended(s)
@@ -60,6 +61,7 @@ func TestADeliveryWaitsAsLongAsSlackAsks(t *testing.T) {
 			return nil
 		})
 		e, _ := b.engine()
+		b.Clock.StopAt(time.Now())
 		start := b.Clock.Now()
 		s := b.ask(e, "go")
 		b.ended(s)
@@ -208,6 +210,7 @@ func TestTheMessageStandsBelowALateFile(t *testing.T) {
 	b = newBench(t, answering(longAnswer()))
 	b.Slack.ShareLate(1000)
 	e, _ = b.engine()
+	b.Clock.StopAt(time.Now())
 	start := b.Clock.Now()
 	s = b.ask(e, "go")
 	b.ended(s)
@@ -287,6 +290,7 @@ func TestAnAnswerWithoutItsFile(t *testing.T) {
 			return nil
 		})
 		e, _ := b.engine()
+		b.Clock.StopAt(time.Now())
 		start := b.Clock.Now()
 		s := b.ask(e, "go")
 		b.ended(s)
