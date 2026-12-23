@@ -177,4 +177,17 @@ func TestAMemberChangesNothingOfAServer(t *testing.T) {
 		t.Errorf("a member gave or took a server: %v", got)
 	}
 	has(t, "the server", b.shown(base+"/tools/"+c.ID), "Tool permissions", "read_page Read-only")
+	server, before := base+"/tools/"+c.ID, s.latest().ID
+	for path, form := range map[string]url.Values{
+		server: {"label": {"Mine"}}, server + "/permissions": {"mode": {"auto"}, "seen": {"{}"}}, server + "/when-to-use": {"hint_read_page": {"Mine."}}, server + "/new-channels": {"on": {"true"}},
+		server + "/limit": {"tool": {"read_page"}, "calls": {"0"}}, server + "/check": {}, server + "/enabled": {"enabled": {"false"}}, server + "/delete": {},
+		alerts + "/servers": {"server": {other.ID}}, alerts + "/servers/" + c.ID + "/limit": {"tool": {"read_page"}, "calls": {"0"}},
+	} {
+		if p := b.send("POST", path, form); p.Status != http.StatusForbidden {
+			t.Errorf("a member's POST to %s is answered with %d", path, p.Status)
+		}
+	}
+	if now := s.latest(); now.ID != before {
+		t.Errorf("a member changed something: %+v", now)
+	}
 }

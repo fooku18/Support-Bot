@@ -1,0 +1,254 @@
+{
+  "MCP-1": {
+    "break": "the slug of a server can be changed",
+    "file": "internal/integrations/remotemcp/integration.go",
+    "old": "Fixed: true, Hint: aboutSlug",
+    "new": "Hint: aboutSlug"
+  },
+  "MCP-2": {
+    "break": "the secret goes to another host than the server",
+    "file": "internal/integrations/remotemcp/integration.go",
+    "old": "if !strings.EqualFold(token.Hostname(), endpoint.Hostname()) {",
+    "new": "if !strings.EqualFold(token.Hostname(), endpoint.Hostname()) && false {"
+  },
+  "MCP-3": {
+    "break": "the permissions stay when the server gets another address",
+    "file": "internal/settings/servers.go",
+    "old": "if was[\"endpoint\"] == now[\"endpoint\"] {",
+    "new": "if was[\"endpoint\"] == now[\"endpoint\"] || true {"
+  },
+  "MCP-4": {
+    "break": "the page does not say that the name was not found",
+    "file": "internal/integrations/remotemcp/integration.go",
+    "old": "stage = \"DNS failed\"",
+    "new": "stage = \"The list of tools failed\""
+  },
+  "MCP-5": {
+    "break": "a server that worked counts as broken because it did not answer once",
+    "file": "internal/integrations/remotemcp/integration.go",
+    "old": "if final || !known.Listed {",
+    "new": "if final || !known.Listed || true {"
+  },
+  "MCP-6": {
+    "break": "the client does not sign in with HTTP Basic",
+    "file": "internal/mcp/credentials.go",
+    "old": "\"Basic \"+basic",
+    "new": "\"Bearer \"+basic"
+  },
+  "MCP-7": {
+    "break": "a token is not renewed before it ends",
+    "file": "internal/mcp/credentials.go",
+    "old": "if !now.Before(t.renew) {",
+    "new": "if !now.Before(t.renew) && false {"
+  },
+  "MCP-8": {
+    "break": "a token that the server refused is used again",
+    "file": "internal/mcp/credentials.go",
+    "old": "c.current, c.failure = nil, ErrSignIn",
+    "new": "c.failure = ErrSignIn"
+  },
+  "MCP-9": {
+    "break": "the token URL is asked again at once",
+    "file": "internal/mcp/credentials.go",
+    "old": "if now.Before(c.notUntil) {",
+    "new": "if now.Before(c.notUntil) && false {"
+  },
+  "MCP-10": {
+    "break": "a client that is refused reads as a token URL that gave no token",
+    "file": "internal/mcp/credentials.go",
+    "old": "case http.StatusBadRequest, http.StatusUnauthorized:",
+    "new": "case http.StatusBadRequest:"
+  },
+  "MCP-11": {
+    "break": "an access token shows in what a tool returns",
+    "file": "internal/mcp/credentials.go",
+    "old": "redact.Hold(t.value)",
+    "new": "_ = t.value"
+  },
+  "MCP-12": {
+    "break": "a new server starts with Auto",
+    "file": "internal/settings/servers.go",
+    "old": "insert into mcp_servers (connection_id) values ($1)",
+    "new": "insert into mcp_servers (connection_id, auto) values ($1, true)"
+  },
+  "MCP-13": {
+    "break": "a tool the server marks as destructive can be offered",
+    "file": "internal/integrations/remotemcp/classify.go",
+    "old": "case hints.DestructiveHint:",
+    "new": "case hints.DestructiveHint && false:"
+  },
+  "MCP-14": {
+    "break": "Auto offers a tool with a verb of writing in its name",
+    "file": "internal/settings/servers.go",
+    "old": "return t.Listed && t.Class == ReadOnly && !t.Denied",
+    "new": "return t.Listed && t.Class != Blocked && !t.Denied"
+  },
+  "MCP-15": {
+    "break": "a selected tool stays offered after the server changed it",
+    "file": "internal/settings/servers.go",
+    "old": "t.Allowed != \"\" && t.Allowed == t.Hash",
+    "new": "t.Allowed != \"\""
+  },
+  "MCP-16": {
+    "break": "nobody learns that the server has a new tool",
+    "file": "internal/settings/servers.go",
+    "old": "case t.Listed && t.New:",
+    "new": "case t.Listed && t.New && false:"
+  },
+  "MCP-17": {
+    "break": "a save counts although a tool on the page changed meanwhile",
+    "file": "internal/settings/servers.go",
+    "old": "!ok || t.Shown() != hash {",
+    "new": "!ok || t.Shown() != hash && false {"
+  },
+  "MCP-18": {
+    "break": "a tool can be called after its permission is gone",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "if t, ok := s.Tool(name); ok && s.Offers(t) {",
+    "new": "if t, ok := s.Tool(name); ok {"
+  },
+  "MCP-19": {
+    "break": "the model reads the descriptions inside the inputs",
+    "file": "internal/integrations/remotemcp/classify.go",
+    "old": "case data[key]:",
+    "new": "case data[key] && false:"
+  },
+  "MCP-20": {
+    "break": "the model does not read when to use a tool",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "add(\"  - \" + t.Name + \": \" + render.Escape(t.Hint))",
+    "new": "_ = t.Name"
+  },
+  "MCP-21": {
+    "break": "the model reads the sentence of a tool that is not offered",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "for _, t := range s.offered() {",
+    "new": "for _, t := range s.Tools {"
+  },
+  "MCP-22": {
+    "break": "describing a tool asks the server",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "input, err := m.store.ToolInput(ctx, s.ID, t.Name)",
+    "new": "s.mcp.Tools(ctx)\n\t\tinput, err := m.store.ToolInput(ctx, s.ID, t.Name)"
+  },
+  "MCP-23": {
+    "break": "a script runs a query",
+    "file": "internal/integrations/remotemcp/call.go",
+    "old": "if r.Script && (t.Reserved || t.Class == settings.NameBlocked) {",
+    "new": "if r.Script && (t.Reserved || t.Class == settings.NameBlocked) && false {"
+  },
+  "MCP-24": {
+    "break": "the model confirms a call itself",
+    "file": "internal/integrations/remotemcp/call.go",
+    "old": "if _, claims := arguments[reserved]; claims {",
+    "new": "if _, claims := arguments[reserved]; claims && false {"
+  },
+  "MCP-25": {
+    "break": "the card does not write out characters nobody sees",
+    "file": "internal/integrations/remotemcp/approval.go",
+    "old": "if !hidden(r) {",
+    "new": "if !hidden(r) || true {"
+  },
+  "MCP-26": {
+    "break": "a typed Run runs the call",
+    "file": "internal/integrations/remotemcp/approval.go",
+    "old": "if !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != run {",
+    "new": "if r.Answer.By != r.User || r.Answer.Text != run {"
+  },
+  "MCP-27": {
+    "break": "the call runs although the permission was taken away after the card",
+    "file": "internal/integrations/remotemcp/approval.go",
+    "old": "if s.Auto || !s.Offers(t) || !t.Confirms || t.Hash != f.Hash {",
+    "new": "if !t.Confirms {"
+  },
+  "MCP-28": {
+    "break": "a run nobody asked for shows a card",
+    "file": "internal/integrations/remotemcp/call.go",
+    "old": "case !r.MayAsk || s.Auto:",
+    "new": "case s.Auto:"
+  },
+  "MCP-29": {
+    "break": "an approved call whose answer got lost is reported as not run",
+    "file": "internal/integrations/remotemcp/approval.go",
+    "old": "status >= 400 && status < 500 && status != http.StatusRequestTimeout",
+    "new": "status >= 400 && status != http.StatusRequestTimeout"
+  },
+  "MCP-30": {
+    "break": "the limit of the channel does not count",
+    "file": "internal/settings/servers.go",
+    "old": "(channel_id is null or channel_id = $2)",
+    "new": "(channel_id is null or channel_id = $2 and false)"
+  },
+  "MCP-31": {
+    "break": "an answer that only asks for a confirmation counts",
+    "file": "internal/integrations/remotemcp/call.go",
+    "old": "if mcp.Unsent(err) || err == nil && wanted(got, t) != nil {",
+    "new": "if mcp.Unsent(err) {"
+  },
+  "MCP-32": {
+    "break": "the model does not learn that an administrator blocked the tool",
+    "file": "internal/settings/servers.go",
+    "old": "if l.Most == 0 {",
+    "new": "if l.Most == 0 && false {"
+  },
+  "MCP-33": {
+    "break": "the page does not show the calls of today",
+    "file": "internal/settings/servers.go",
+    "old": "day = $3::date and $2 in ('', channel_id)",
+    "new": "day < $3::date and $2 in ('', channel_id)"
+  },
+  "MCP-34": {
+    "break": "the save of the other tools gives a server to a channel",
+    "file": "internal/settings/channel.go",
+    "old": "remote != servers {",
+    "new": "remote != servers && false {"
+  },
+  "MCP-35": {
+    "break": "a new channel gets every server",
+    "file": "internal/settings/channel.go",
+    "old": "and enabled and new_channels",
+    "new": "and enabled"
+  },
+  "MCP-36": {
+    "break": "a member changes the permissions of a server",
+    "file": "internal/ui/servers.go",
+    "old": "u.on(\"POST \"+server+\"/permissions\", admin, u.savePermissions)",
+    "new": "u.on(\"POST \"+server+\"/permissions\", member, u.savePermissions)"
+  },
+  "MCP-37": {
+    "break": "a change made on an older state of the server counts",
+    "file": "internal/settings/serveredit.go",
+    "old": "if c.Revision(now[id]) != e.Made {",
+    "new": "if c.Revision(now[id]) != e.Made && false {"
+  },
+  "MCP-38": {
+    "break": "the error of a tool reads as its answer",
+    "file": "internal/mcp/mcp.go",
+    "old": "Error: answer.IsError}",
+    "new": "Error: answer.IsError && false}"
+  },
+  "MCP-39": {
+    "break": "the model does not learn which server does not work",
+    "file": "internal/settings/connection.go",
+    "old": "return title + \" \" + c.Label",
+    "new": "return title"
+  },
+  "MCP-40": {
+    "break": "the list of the sentences may have ten times its length",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "mostListed = 6_000",
+    "new": "mostListed = 60_000"
+  },
+  "MCP-41": {
+    "break": "a card has no limit",
+    "file": "internal/integrations/remotemcp/approval.go",
+    "old": "mostOnCard   = 8_000",
+    "new": "mostOnCard   = 80_000"
+  },
+  "MCP-42": {
+    "break": "the numbers of calls are kept for 300 days",
+    "file": "internal/settings/servers.go",
+    "old": "keptCallDays = 30",
+    "new": "keptCallDays = 300"
+  }
+}
