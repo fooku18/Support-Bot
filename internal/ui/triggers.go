@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -70,18 +72,6 @@ func nextRun(t settings.Trigger, c settings.Channel, now time.Time) string {
 	return t.NextRun.In(zone).Format("Mon 2 Jan 2006, 15:04") + " (" + t.Zone + ")"
 }
 
-func (v *visit) lockedOut(kind string) (string, error) {
-	err := v.mustBeInChannel(v.PathValue("channel"), kind+"s")
-	if err == nil {
-		return "", nil
-	}
-	status, reason := explain(err)
-	if status == http.StatusInternalServerError {
-		return "", err
-	}
-	return reason, nil
-}
-
 func (u *UI) triggers(v *visit, kind string) error {
 	return u.showChannel(v, kind+"s", func(p *channelPage) error {
 		all, err := u.Settings.Triggers(v.Context(), p.TeamID, p.ChannelID, kind)
@@ -89,7 +79,7 @@ func (u *UI) triggers(v *visit, kind string) error {
 			return err
 		}
 		p.Triggers = u.triggerRows(v, p.Channel, all...)
-		p.Locked, err = v.lockedOut(kind)
+		p.Locked, err = v.lockedOut("change its " + kind + "s")
 		return err
 	})
 }
@@ -99,8 +89,12 @@ func (u *UI) storedTrigger(v *visit, kind string) (settings.Trigger, error) {
 }
 
 func (u *UI) newTrigger(v *visit, kind string) error {
+	channel := v.PathValue("channel")
+	if _, err := u.Settings.Choices(v.Context(), v.Workspace.TeamID, channel); err != nil {
+		return err
+	}
 	if v.Problem == "" {
-		if err := v.mustBeInChannel(v.PathValue("channel"), kind+"s"); err != nil {
+		if err := v.mustBeInChannel(channel, kind+"s"); err != nil {
 			return err
 		}
 	}
@@ -111,7 +105,7 @@ func (u *UI) trigger(v *visit, kind string) error {
 	t, err := u.storedTrigger(v, kind)
 	locked := ""
 	if err == nil && v.Problem == "" {
-		locked, err = v.lockedOut(kind)
+		locked, err = v.lockedOut("change its " + kind + "s")
 	}
 	if err != nil {
 		return err
@@ -128,9 +122,6 @@ type triggerPage struct {
 
 func (u *UI) showTrigger(v *visit, t settings.Trigger, locked, address string) error {
 	team, channel := v.Workspace.TeamID, v.PathValue("channel")
-	if _, err := u.Settings.Choices(v.Context(), team, channel); err != nil {
-		return err
-	}
 	c, err := u.Settings.Channel(v.Context(), team, channel)
 	if err != nil {
 		return err
@@ -150,21 +141,28 @@ func (u *UI) showTrigger(v *visit, t settings.Trigger, locked, address string) e
 			out.Sub = "Next run: " + data.Next + ". " + out.Sub
 		}
 	}
-	data.Trigger = v.retyped(t)
+	data.Trigger = t
+	v.retype(&data)
 	out.Data = data
+	if err := v.Context().Err(); err != nil {
+		return err
+	}
 	return v.show("trigger", out)
 }
 
-func (v *visit) retyped(t settings.Trigger) settings.Trigger {
-	edited := v.PostFormValue("instructions")
-	switch {
-	case v.Problem == "" || !v.PostForm.Has("instructions"):
-	case v.PostFormValue("fingerprint") == t.Fingerprint():
-		t.Name, t.Instructions, t.Cron, t.Zone, t.Creator = v.PostFormValue("name"), edited, v.PostFormValue("cron"), v.PostFormValue("timezone"), v.PostFormValue("creator")
-	case plain(edited) != plain(v.PostFormValue("was_instructions")):
-		t.Instructions = edited
+func (v *visit) retype(p *triggerPage) {
+	if v.Problem == "" || !v.PostForm.Has("instructions") {
+		return
 	}
-	return t
+	edited, seen, was := v.PostFormValue("instructions"), v.PostFormValue("fingerprint"), v.PostFormValue("was_instructions")
+	if v.status == http.StatusConflict && seen != p.Seen {
+		if plain(edited) != plain(was) {
+			p.Instructions = edited
+		}
+		return
+	}
+	p.Seen, p.Stored = seen, was
+	p.Name, p.Instructions, p.Cron, p.Zone, p.Creator = v.PostFormValue("name"), edited, v.PostFormValue("cron"), v.PostFormValue("timezone"), v.PostFormValue("creator")
 }
 
 func (v *visit) triggerEdit() settings.TriggerEdit {
@@ -197,7 +195,12 @@ func (u *UI) addTrigger(v *visit, kind string) error {
 		return v.again(err, func(v *visit) error { return u.newTrigger(v, kind) })
 	}
 	if kind == settings.Webhook {
-		return u.showTrigger(v, t, "", u.PublicURL+t.Path())
+		err := u.showTrigger(v, t, "", u.PublicURL+t.Path())
+		if err != nil {
+			_, failed := u.Settings.DeleteTrigger(context.WithoutCancel(v.Context()), settings.Editor{Actor: v.Actor()}, t.TeamID, t.ChannelID, t.ID)
+			return errors.Join(err, failed)
+		}
+		return nil
 	}
 	return v.done(v.triggersPath(kind)+"/"+t.ID, "Schedule added.")
 }

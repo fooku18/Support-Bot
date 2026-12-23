@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -158,6 +159,56 @@ func TestTheAddressOfANewWebhook(t *testing.T) {
 	}
 }
 
+func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
+	spec.Covers(t, "UIX-52")
+	s := open(t)
+	b := s.signedIn(boss)
+	action, form, err := b.open(alerts + "/webhooks/new").form("Add webhook")
+	s.Must(err)
+	for name, value := range map[string]string{"name": "Builds", "instructions": "Name the job.", "creator": rig.Colleague} {
+		form.Set(name, value)
+	}
+	removed := func(when string) {
+		t.Helper()
+		last := s.latest()
+		for wait := time.Now().Add(10 * time.Second); last.Action != "webhook.delete" && time.Now().Before(wait); last = s.latest() {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if left := s.triggers(settings.Webhook); len(left) != 0 || last.Action != "webhook.delete" || last.Actor != boss {
+			t.Errorf("%s there are %+v, and the last change is %s by %s", when, left, last.Action, last.Actor)
+		}
+	}
+
+	asked, answer := make(chan struct{}, 1), make(chan struct{})
+	s.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "users.info" {
+			asked <- struct{}{}
+			<-answer
+		}
+		return nil
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.server.URL+action, strings.NewReader(form.Encode()))
+	s.Must(err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	go func() {
+		<-asked
+		leave()
+	}()
+	if _, err := b.http.Do(req); err == nil {
+		t.Error("the browser got an answer")
+	}
+	removed("after the browser left")
+	close(answer)
+
+	_, err = s.DB.Exec(t.Context(), "alter table skills rename to elsewhere")
+	s.Must(err)
+	if p := b.send(http.MethodPost, action, form); p.Status != http.StatusInternalServerError {
+		t.Errorf("without a page the answer is %d %s", p.Status, p.text())
+	}
+	removed("without a page")
+}
+
 func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
 	spec.Covers(t, "UIX-44", "UIX-51")
 	s := open(t)
@@ -183,6 +234,10 @@ func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
 	b.submit(b.open(alerts+"/schedules/"+theirs.ID), "Save changes", "instructions", "Look twice.")
 	if now := s.triggers(settings.Schedule)[1]; now.Creator != rig.Colleague {
 		t.Errorf("after other instructions: %+v", now)
+	}
+
+	if p := b.open(base + "/channels/C0E2EC0009/schedules/new"); p.Status != http.StatusNotFound {
+		t.Errorf("the form for a channel without settings answers %d", p.Status)
 	}
 
 	withPassword, chief := s.signedIn(worker), s.signedIn(boss)
@@ -274,6 +329,26 @@ func TestASaveOfAScheduleThatAColleagueOvertook(t *testing.T) {
 			s.Must(err)
 		}
 	}
+	member := s.colleague()
+	old := member.open(alerts + "/schedules/" + one.ID)
+	theirs = "Theirs again."
+	_, err = s.Settings.EditTrigger(t.Context(), settings.SlackMember(team, rig.Requester), team, rig.Channel, one.ID, settings.TriggerEdit{Instructions: &theirs})
+	s.Must(err)
+	s.failing("conversations.members")
+	refused := member.submit(old, "Save changes", "name", "Typed", "instructions", "Typed too.")
+	s.Slack.SetFault(nil)
+	_, shown, err := refused.form("Save changes")
+	s.Must(err)
+	if refused.Status != http.StatusBadGateway || shown.Get("name") != "Typed" || shown.Get("instructions") != "Typed too." {
+		t.Errorf("overtaken while Slack fails: %d %v", refused.Status, shown)
+	}
+	again := member.submit(refused, "Save changes")
+	_, shown, err = again.form("Save changes")
+	s.Must(err)
+	if now := s.triggers(settings.Schedule)[0]; again.Status != http.StatusConflict || now.Instructions != theirs || shown.Get("name") != "Alerts" || shown.Get("instructions") != "Typed too." {
+		t.Errorf("the next save answers %d with %v and stores %+v", again.Status, shown, now)
+	}
+
 	_, err = s.Settings.DeleteTrigger(t.Context(), settings.SlackMember(team, rig.Colleague), team, rig.Channel, one.ID)
 	s.Must(err)
 	if p := b.submit(stale, "Save changes"); p.Status != http.StatusNotFound {
@@ -282,16 +357,30 @@ func TestASaveOfAScheduleThatAColleagueOvertook(t *testing.T) {
 }
 
 func TestTheNotesOfAChannel(t *testing.T) {
-	spec.Covers(t, "UIX-48", "UIX-49")
+	spec.Covers(t, "UIX-48", "UIX-49", "UIX-53")
 	s := open(t)
-	b := s.signedIn(worker)
+	b := s.colleague()
 	has(t, "the empty page", b.shown(alerts+"/notes"), "No notes.")
 	s.note("The runbook is\n<b>here</b>.")
 	s.note("Second.")
-	p := b.open(alerts + "/notes")
-	has(t, "the page", p.text(), "The runbook is <b>here</b>. #1 · confirmed 20", "Second. #2 · confirmed 20", "by requester ("+rig.Requester+")")
-	has(t, "the page", p.Body, "The runbook is\n&lt;b&gt;here")
-	if _, _, err := p.form("Delete"); err == nil {
-		t.Error("the page deletes a note")
+	for who, b := range map[string]*browser{"a member of the channel": b, "an administrator": s.signedIn(boss)} {
+		p := b.open(alerts + "/notes")
+		has(t, who, p.text(), "The runbook is <b>here</b>. #1 · confirmed 20", "Second. #2 · confirmed 20", "by requester ("+rig.Requester+")")
+		has(t, who, p.Body, "The runbook is\n&lt;b&gt;here")
+		if _, _, err := p.form("Delete"); err == nil {
+			t.Errorf("%s deletes a note on the page", who)
+		}
 	}
+	unread := func(who string, b *browser, why string) {
+		t.Helper()
+		all := b.shown(alerts + "/notes")
+		has(t, who, all, "Only members of this channel can read its notes. "+why)
+		lacks(t, who, all, "runbook", "Second.", "No notes.", "confirmed")
+	}
+	unread("a password account", s.signedIn(worker), "Your account has a password and no e-mail address")
+	s.failing("conversations.members")
+	unread("while Slack fails", b, "Slack does not say whether you are one (missing_scope).")
+	s.Slack.SetFault(nil)
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester)
+	unread("somebody who left", b, "You are not in it.")
 }

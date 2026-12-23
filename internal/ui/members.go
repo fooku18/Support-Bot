@@ -11,8 +11,20 @@ import (
 )
 
 func (v *visit) mustBeInChannel(channel, what string) error {
-	_, err := v.slackSelf(channel, what)
+	_, err := v.slackSelf(channel, "change its "+what)
 	return err
+}
+
+func (v *visit) lockedOut(what string) (string, error) {
+	_, err := v.slackSelf(v.PathValue("channel"), what)
+	if err == nil {
+		return "", nil
+	}
+	status, reason := explain(err)
+	if status == http.StatusInternalServerError {
+		return "", err
+	}
+	return reason, nil
 }
 
 func (v *visit) slackSelf(channel, what string) (string, error) {
@@ -20,7 +32,7 @@ func (v *visit) slackSelf(channel, what string) (string, error) {
 		return "", nil
 	}
 	refused := func(status int, reason string) error {
-		return &refusal{status, "Only members of this channel can change its " + what + ". " + reason}
+		return &refusal{status, "Only members of this channel can " + what + ". " + reason}
 	}
 	if !v.Session.Single {
 		return "", refused(http.StatusForbidden, "Your account has a password and no e-mail address, so nobody can tell whether you are one. Sign in with single sign-on, or ask an administrator.")
@@ -47,7 +59,7 @@ func (v *visit) slackSelf(channel, what string) (string, error) {
 }
 
 func (v *visit) editor(channel, what string) (settings.Editor, error) {
-	self, err := v.slackSelf(channel, what)
+	self, err := v.slackSelf(channel, "change its "+what)
 	return settings.Editor{Actor: v.Actor(), Member: self}, err
 }
 

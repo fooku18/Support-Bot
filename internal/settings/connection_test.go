@@ -204,4 +204,9 @@ func TestAConnectionShowsWhetherItWorks(t *testing.T) {
 	uses, err = b.Connection(t.Context(), team, uses.ID)
 	b.must(err)
 	b.equal("problem after pairing again and a late check of the old token", uses.Problem, "")
+	b.must(b.RecordWarning(t.Context(), uses, "a scope is missing"))
+	b.must(b.Pair(t.Context(), admin, paired, "third-token"))
+	uses, err = b.Connection(t.Context(), team, uses.ID)
+	b.must(err)
+	b.equal("warning after pairing again", uses.Warning, "")
 }

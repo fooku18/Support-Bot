@@ -304,5 +304,17 @@
     "file": "internal/ui/members.go",
     "old": "return \"\", refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
     "new": "_ = s\n\t\treturn person.ID, nil"
+  },
+  "UIX-52": {
+    "break": "a webhook whose address nobody saw stays",
+    "file": "internal/ui/triggers.go",
+    "old": "_, failed := u.Settings.DeleteTrigger(context.WithoutCancel(v.Context()), settings.Editor{Actor: v.Actor()}, t.TeamID, t.ChannelID, t.ID)",
+    "new": "failed := context.Cause(v.Context())"
+  },
+  "UIX-53": {
+    "break": "everybody who can sign in reads the notes of every channel",
+    "file": "internal/ui/notes.go",
+    "old": "p.Locked, err = v.lockedOut(\"read its notes\"); err != nil",
+    "new": "p.Locked, err = \"\", nil; err != nil"
   }
 }

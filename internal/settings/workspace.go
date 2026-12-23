@@ -68,7 +68,7 @@ func (s *Store) Pair(ctx context.Context, actor string, w Workspace, token strin
 			w.TeamID, w.Name, w.BotUserID, w.BotID, s.box.Seal(token, w.TeamID), w.Scopes, actor); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "update connections set problem = '', checked_at = null, version = version + 1 where team_id = $1 and credential is null", w.TeamID); err != nil {
+		if _, err := tx.Exec(ctx, "update connections set problem = '', warning = '', checked_at = null, version = version + 1 where team_id = $1 and credential is null", w.TeamID); err != nil {
 			return err
 		}
 		return Record(ctx, tx, actor, "workspace.pair", w.TeamID, map[string]any{"name": w.Name})

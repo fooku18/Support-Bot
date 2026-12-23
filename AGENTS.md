@@ -133,12 +133,14 @@ the browser refuses both. The same change for scripts is a route in `api.go`.
   text that cannot be an ID answers 404 before the handler sees it.
 - What only people of the channel may change has the role `member` and calls
   `v.editor` or `v.mustBeInChannel` before every change (`triggers.go`). Both ask Slack
-  each time, and administrators pass.
+  each time, and administrators pass. `v.lockedOut` returns the reason for a page that
+  is shown without its buttons, or without what people wrote in Slack (`notes.go`).
 - A form that changes what a colleague may have changed too carries a fingerprint of
-  what the person saw (`saveDefaults`; `retyped` when a refused save keeps the text).
+  what the person saw (`saveDefaults`; `retype` when a refused save keeps the text).
 - People are shown with `u.people`, which asks Slack for all names at once.
 - A secret that is shown once is part of the answer to the form, without a redirect
-  and never in `v.done`, whose text goes into a cookie (`addTrigger`).
+  and never in `v.done`, whose text goes into a cookie. What it belongs to is removed
+  again when that answer cannot be sent (`addTrigger`).
 
 Test with `signedIn(t, …)`, `open` and `submit` in `internal/ui/browser_test.go`.
 `TestWhatAMemberMayDo` lists every address that changes something. Add an entry with

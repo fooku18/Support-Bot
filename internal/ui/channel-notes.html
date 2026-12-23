@@ -5,11 +5,15 @@
 <section class="card rows">
 <h2>Notes</h2>
 <p class="help">What people told the assistant to remember about this channel. It reads all of them with every request, as information to check and not as instructions. Members of the workspace change them in the channel: mention the assistant with <code>!memory remember</code> and the text, <code>!memory replace #1</code> and the new text, or <code>!memory delete #1</code>.</p>
+{{- if .Data.Locked}}
+<p class="empty">{{.Data.Locked}}</p>
+{{- else}}
 {{- range .Data.Notes}}
 <div class="row"><div class="grow"><p class="said">{{.Text}}</p>
 <p class="help">#{{.ID}} · confirmed {{time .ConfirmedAt}} by {{.By}}</p></div></div>
 {{- else}}
 <p class="empty">No notes.</p>
+{{- end}}
 {{- end}}
 </section>
 {{end}}
