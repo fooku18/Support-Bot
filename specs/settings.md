@@ -42,7 +42,6 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-25** A mention in a channel that is off waits at most 3 seconds for the invitation to arrive.
 
 ## Dropped
-- The numbered, compiled configuration and its history. Every request reads the settings themselves; the record of changes says who changed what.
-- Turning a channel on without tools when its default tools do not fit. They always fit: there is one of each kind, and no more MCP servers than a channel can have (MCP-35).
-- Fixed addresses as a setting of Slack, Cloudflare, Optimizely and Opsgenie connections. There was only one value to enter.
+- Numbered versions of the configuration. Every request reads the settings themselves; the record of changes says who changed what.
+- The address of Slack, Cloudflare, Optimizely and Opsgenie as a setting. There is only one value to enter.
 - A note whether the bot is a member of a channel. Slack is asked when it matters.

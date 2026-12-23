@@ -37,7 +37,6 @@ comment.
 - **MEN-19** The bot reads the To-Dos of a GitLab user once a minute, however many channels use it and however many merge requests there are. A comment that waits for its thread costs no request.
 
 ## Dropped
-- `CODING_MR_MENTIONS`. The bot answers a comment when the channel has a GitLab connection that can write.
+- A switch. The bot answers a comment when the channel has a GitLab connection that can write.
 - A run without a confirmed plan. The comment approves the change inside the plan of the thread; a change of code always has a plan somebody confirmed.
-- A table of every To-Do with its outcome. GitLab's To-Do is marked as done as soon as the comment is stored.
-- Its own model conversation, thrown away afterwards. The next request in the thread now knows what was changed for the comment.
+- A model conversation of its own, thrown away afterwards. The next request in the thread knows what was changed for the comment.

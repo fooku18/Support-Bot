@@ -55,6 +55,26 @@ And these commands stand after a mention:
 | `!fork <prompt>` | goes on in a new thread that knows this one |
 | `!feedback` | a message to the people who run the bot |
 
+## Starting it
+
+You need Docker with Compose, a key for a model of Anthropic, OpenAI or Google, and a [Slack
+app](docs/operations.md#slack-app) of your own.
+
+Copy `deploy/.env.example` to `deploy/.env` and fill in what you use; the
+[settings](docs/operations.md#settings-of-the-server) are explained one by one. Then:
+
+```sh
+cd deploy
+docker compose run --rm --no-deps lumi check
+docker compose up -d --wait
+docker compose exec lumi lumi admin <your name>
+```
+
+The last command prints a password. Sign in to the settings with it, add the bot to
+Slack and connect the services it may read. [On one machine](docs/operations.md#on-one-machine)
+has each step in detail, with the proxy the settings pages need; there are templates [for
+Kubernetes](docs/operations.md#in-kubernetes) too.
+
 ## How it is built
 
 One Go program and one PostgreSQL database.
@@ -77,8 +97,7 @@ sandbox holds none either, and reaches only the hosts an operator allowed.
 
 ## Further reading
 
-- **Set it up and run it:** [operations](docs/operations.md), and the
-  [cutover](docs/cutover.md) from the TypeScript version.
-- **What it does:** the [specs](specs/README.md).
-- **Change it:** [AGENTS.md](AGENTS.md) and the
-  [architecture](docs/architecture.md).
+- **Set it up and run it:** [operations](docs/operations.md).
+- **What it does, in detail:** the [specs](specs/README.md).
+- **Change it:** [AGENTS.md](AGENTS.md), the [architecture](docs/architecture.md) and the
+  [decisions](docs/decisions.md). `go run ./cmd/check` tests it all and needs only Go and Docker.

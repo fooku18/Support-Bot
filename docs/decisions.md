@@ -3,25 +3,22 @@
 What holds now, and why. A decision that changes is rewritten in place, because Git
 has the history. The order means nothing, and a number is never used again.
 
-## D1: One process instead of eight services
+## D1: One process
 
-The TypeScript version ran the Slack adapter, agent, settings service, tool
-runtime, Code Mode worker, two egress proxies and a proxy for MCP. Most of its
-code moved data and authority between them. One process checks authority where it
-is used and needs no internal tokens, sync or contract versions.
+With a service each for Slack, the agent, the settings, the tools and the scripts, most
+of the code would move data and authority between them. One process checks authority
+where it is used and needs no internal tokens, sync or contract versions.
 
-What the split protected is kept by types ([the four gates](architecture.md#the-four-gates)).
-Lost: a bug that runs foreign code in the server reaches every credential. The
+What such a split protects is kept by types ([the four gates](architecture.md#the-four-gates)).
+The price: a bug that runs foreign code in the server reaches every credential. The
 two places that run foreign code are outside: scripts run in WebAssembly,
 repository code in the sandbox.
 
 ## D2: PostgreSQL only
 
-The bot needed PostgreSQL anyway: its conversations were there, and recovery needs
-its locks. The settings had a database of their own, in SQLite or PostgreSQL. With one
-for both, an operator has one database less to run, to back up and to restore, and a
-backup never holds settings and conversations of different moments. Whoever had the
-settings in SQLite loses nothing: the import reads the old file.
+Recovery needs the locks of PostgreSQL. The settings are in the same database, not in a
+file or a database of their own: an operator has one thing to run, to back up and to
+restore, and a backup never holds settings and conversations of different moments.
 
 One database for everything lets every package write every row, and what must hold
 between two rows holds only where all writes to them are known. So a table has one
@@ -29,9 +26,9 @@ package that writes it, and `boundaries.json` names the nine that have more.
 
 ## D3: Restart instead of drain
 
-Every step is stored, so a restart continues every run. The deploy fence, the
-eleven-minute stop window and the list of runs that survive a deploy are gone.
-Users see a short pause instead of a refusal.
+Every step is stored, so a restart continues every run. A deploy needs no fence that
+refuses new requests, and no long wait for the ones at work. People see a short pause
+instead of a refusal.
 
 ## D4: Code Mode inside the server
 
@@ -50,20 +47,21 @@ the server starts its own binary again for each script, with an empty environmen
 remove the types. It is killed after 5 seconds of work, and Linux gives it no more than
 64 MiB on top of what a Go program needs. That costs 10 ms per script.
 
-Lost: the server must be allowed to start itself, which a container is. On other
+The price: the server must be allowed to start itself, which a container is. On other
 systems than Linux the memory of that process has no limit.
 
 ## D5: Git bundles instead of a mirror on disk
 
-The agent kept a second copy of every checkout and synchronized it after every
-command. A bundle carries the same trees, is checked by Git itself and fits in a
+A second copy of every checkout beside the server would have to be synchronized after
+every command. A bundle carries the same trees, is checked by Git itself and fits in a
 database row. The server needs no volume.
 
 ## D6: Fewer settings
 
-A feature is on when what it needs is configured. Switches that only staged a
-rollout are gone: follow-ups, webhooks, merge request status, digests, mentions,
-review comments, drafts, the web lookup policy's log mode.
+A feature is on when what it needs is configured. There is no switch that only stages a
+rollout, not for follow-ups, webhooks, what becomes of a merge request, drafts, comments
+of a review, or the limits of web lookups. A switch nobody turns off is one more state to
+test.
 
 ## D7: Dependencies
 
@@ -76,19 +74,20 @@ review comments, drafts, the web lookup policy's log mode.
 | `modernc.org/sqlite` | reads the old settings file, import only |
 | `go.yaml.in/yaml` | Kubernetes templates |
 | `golang.org/x/crypto` | scrypt |
+| `golang.org/x/net` | the ASCII form of a host such as `bücher.example`: the standard library makes it only inside `net/http`, and tables of Unicode decide which letters are the same |
 
-The passwords of the TypeScript version are scrypt hashes, and people keep them when
-their accounts move. Go's standard library has PBKDF2 but no scrypt, and a second hash
+Passwords are scrypt hashes because those that [come over](../specs/import.md) are, and
+people keep them. Go's standard library has PBKDF2 but no scrypt, and a second hash
 next to it would mean two ways to check a password for good.
 
 Tools of the gate: `staticcheck`, `deadcode`, `govulncheck`.
 
-## D8: Model settings keep their names, and one hash guards Claude's thinking
+## D8: One catalog of models, and one hash guards Claude's thinking
 
-`MODEL_CATALOG`, `MODEL_DEFAULT_KEY` and the `NATIVE_ANTHROPIC_*`,
-`NATIVE_OPENAI_*` and `NATIVE_VERTEX_*` variables work as in the TypeScript
-version, so an operator copies them. Only the connections the catalog uses need
-credentials.
+`MODEL_CATALOG` names every model, and `NATIVE_ANTHROPIC_*`, `NATIVE_OPENAI_*` and
+`NATIVE_VERTEX_*` hold one connection for each provider. Only the connections the catalog
+uses need credentials. `NATIVE` in the names means nothing any more, but a nicer name would
+only cost every operator a change.
 
 Newer Claude models refuse thinking whose preceding instructions, tools or
 messages changed. The beta setting that lets the API drop such thinking is not
@@ -108,8 +107,8 @@ ever. Nobody searches inside these columns.
 Claude does not take video, so a second model watches it: a Gemini model behind
 `PAGE_READER_MODEL` and `PAGE_READER_API_KEY`, with `PAGE_READER_BASE_URL` for a
 gateway. It is on when model and key are set, and the server does not start with
-only one of them (D6). They replace the `NATIVE_WEB_FETCH_*` settings, because
-the same model is meant to read web pages.
+only one of them (D6). The same model reads web pages, so there is one set of settings
+for both.
 
 ## D11: PDFs are counted by our own reader
 
@@ -140,59 +139,56 @@ means `_meta` in every request and the headers `Mcp-Method`, `Mcp-Name` and
 
 ## D16: One proxy, for sandboxes only
 
-The TypeScript version sent every request of the bot through one of three more
-proxies. The server now connects directly. What the proxies protected is kept like
-this: a sandbox still has `lumi egress` as its only way out; an address somebody else
-chose is checked in `internal/netguard`, at the moment of the connection; a credential
-is only used for the host it was stored with. Lost: a stolen credential of the server
-could be sent to any host, where the old proxies knew only a few. An operator who
-wants that back runs a second `lumi egress` for the server and names it in
-`HTTPS_PROXY`; a NetworkPolicy alone knows addresses, not hosts.
+The server connects directly, and a sandbox has `lumi egress` as its only way out. What a
+proxy for the server would protect is kept like this: an address somebody else chose is
+checked in `internal/netguard`, at the moment of the connection, and a credential is only
+used for the host it was stored with. The price: a stolen credential of the server could
+be sent to any host. An operator who wants to prevent that runs a second `lumi egress` for
+the server and names it in `HTTPS_PROXY`; a NetworkPolicy alone knows addresses, not
+hosts.
 
-`lumi egress` also holds the login of the private image registry, which was a proxy of
-its own. It answers for that one registry with a certificate only the sandboxes trust,
-and cannot read any other tunnel.
+`lumi egress` also holds the login of the private image registry. It answers for that one
+registry with a certificate only the sandboxes trust, and cannot read any other tunnel.
 
-## D17: New names for the allowed hosts
+## D17: Two lists of allowed hosts
 
-`EGRESS_HOSTS` and `EGRESS_INTERNAL_HOSTS` replace `EXECUTOR_EGRESS_HOSTS` and
-`EXECUTOR_EGRESS_RUNTIME_HOSTS`, against the rule of D8, because they mean something
-else: an entry can name a port, and only a host in the second list may have a private
-address. Before, whoever controlled the DNS of a listed host could point it into the
-operator's network.
+Only a host in `EGRESS_INTERNAL_HOSTS` may have a private address, not one in
+`EGRESS_HOSTS`. With one list, whoever controls the DNS of a listed host could point it
+into the operator's network. An entry of either can name a port.
 
-`REFUSED_DESTINATIONS` replaces `MCP_DENY_CIDRS` and `MCP_MESH_ROUTED_HOSTS` and holds
-for web pages and links too. The `REGISTRY_PROXY_*` settings keep their names.
+`REFUSED_DESTINATIONS` is one list for everything the server reaches at an address that
+somebody else chose: MCP servers, web pages and links. It holds address ranges and names,
+because a service mesh sends some names to inside services.
 
 ## D18: A model of the catalog decides about messages without a mention
 
 `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides whether a
 message without a mention is meant for the bot. Without it the default model does,
-so nobody has to set it. It replaces a classification service and its three
-settings. Of 147 real messages that were not for the bot, the service would have
-answered 19, Claude Sonnet 1, and the smallest models 10 and 17. A decision takes
-about a second and 1,300 tokens, and is recorded like any other model request,
-with the purpose `decide`.
+so nobody has to set it. A classification service would be one more thing to run, and it
+judges worse: of 147 real messages that were not for the bot, one would have answered 19,
+Claude Sonnet 1, and the smallest models 10 and 17. A decision takes about a second and
+1,300 tokens, and is recorded like any other model request, with the purpose `decide`.
 
 `REANSWER_LADDER` orders the models of the catalog by strength, which nothing else
 knows. The buttons for another model after a vote need it; without it the bot
 offers the same model and more thought.
 
-Lost: a decision about an alert costs more than the classifier's. At most 200
+The price: a decision about an alert costs more than a classifier's. At most 200
 decisions in an hour and channel bound that.
 
 ## D20: A sandbox can be thrown away
 
-The TypeScript version kept the disk of an idle sandbox for two days, compared a
-second copy of every checkout after each command and repaired Docker's store after a
-bad stop. Most of its code and its worst waits came from that. Now a sandbox has no
-state that matters: the changes are stored after every run (D5), and the next sandbox
-begins with them. With 40,000 files a command waits 40 ms for all this instead of 20
-seconds, storing takes 0.3 seconds and a new sandbox is ready after 6. Lost with it: images, containers, installed dependencies and
-git-ignored files. Downloaded packages are kept apart for the next sandbox of the same
-project, so an install runs again but downloads little. A cache is shared only between
-channels that may read every project it was used for, because its content is written by
-those projects' code.
+A sandbox has no state that matters: the changes are stored after every run (D5), and the
+next sandbox begins with them. Keeping the disk of an idle sandbox instead would need code
+that compares a second copy of every checkout after each command and repairs Docker's
+store after a bad stop. With 40,000 files a command waits 40 ms for what is stored, where
+such a comparison took 20 seconds; storing takes 0.3 seconds, and a new sandbox is ready
+after 6.
+
+The price: images, containers, installed dependencies and git-ignored files go with a
+sandbox. Downloaded packages are kept apart for the next sandbox of the same project, so an
+install runs again but downloads little. A cache is shared only between channels that may
+read every project it was used for, because its content is written by those projects' code.
 
 ## D21: Secrets in files are shown as markers
 
@@ -233,8 +229,8 @@ these containers run without Docker's filter for system calls: it protects nothi
 and with it every `docker build` with a `RUN` fails, because BuildKit always asks for a
 key ring of its own. Pods keep the filter of their runtime.
 
-The daemon listens on port 17080, not on 8080 as before, because every service of a
-repository shares the network of the sandbox and 8080 is what many of them want.
+The daemon listens on port 17080 and not on 8080, because every service of a repository
+shares the network of the sandbox and 8080 is what many of them want.
 
 ## D23: The browser is driven from Go
 
@@ -249,22 +245,22 @@ is closed and a clone over SSH should fail at once.
 
 ## D24: One run from the plan to the merge request
 
-The TypeScript version started a second run when the plan was confirmed, and a third
-when a model handed over, each with a file, a journal entry and a recovery of its own.
-Now a run asks before every step where its thread stands: the stored plans say which
+A run asks before every step where its thread stands: the stored plans say which
 tools it has, which model works, what that model is shown and what is left of its
-time. Nothing is handed over, so nothing gets lost in between. Changing the model costs
-the prompt cache once. The coding model is shown the request and the plan and not the
-exploration, which it would pay for at full price; the plan therefore has to say
-everything, and the check of its callers makes sure that the most common gap is closed.
+time. A second run after the confirmation, or a third for another model, would each need
+a handover and a recovery of its own. Here nothing is handed over, so nothing gets lost
+in between. Changing the model costs the prompt cache once. The coding model is shown the
+request and the plan and not the exploration, which it would pay for at full price; the
+plan therefore has to say everything, and the check of its callers makes sure that the
+most common gap is closed.
 
 ## D25: The merge request says what was checked
 
-A gate that asks for every check on exactly the final files made the bot run whole
-suites again after an edit of one line, and it caught nothing: in 29 recorded runs of
-the acceptance case none failed after the change, and most failures came from the
+A gate that asks for every check on exactly the final files makes the bot run whole
+suites again after an edit of one line, and it catches nothing: in 29 recorded runs of
+one acceptance case none failed after the change, and most failures came from the
 environment. What did go wrong were callers nobody looked at and defaults nobody was
-told about. So the effort went into the plan (PLN-13), and the publication reports: each
+told about. So the effort goes into the plan (PLN-13), and the publication reports: each
 check with its last result, the result from before the change where there is one, edits
 made since, and planned checks nobody ran. One gate is left, because it needs no second
 run: a failure has to be fixed or explained.
@@ -298,14 +294,12 @@ other channels it has to read that the outcome is unknown, so the call keeps its
 The pages are forms that the server renders with `html/template`. There is no
 build step, no framework and no copy of the state in the browser. The policy can
 forbid scripts altogether, which makes text from Slack or a service harmless even
-where escaping would fail. Lost: a page does not notice a colleague's change until
+where escaping would fail. The price: a page does not notice a colleague's change until
 it is saved or opened again.
 
-`ADMIN_PUBLIC_URL`, `ADMIN_OIDC_*`, `ADMIN_PASSWORD_LOGIN`, `SLACK_CLIENT_ID` and
-`SLACK_CLIENT_SECRET` keep their names, so an operator copies them. The pages are
-on when the address is known, single sign-on when its provider is (D6).
-`ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
-one place must be able to close the other door.
+The pages are on when `ADMIN_PUBLIC_URL` is known, single sign-on when its provider is
+(D6). `ADMIN_PASSWORD_LOGIN` is a switch all the same, because a company that manages its
+people in one place must be able to close the other door.
 
 ## D63: GitLab is asked, it does not call
 
@@ -320,10 +314,10 @@ find comments that name it, the bot reads the To-Dos of its own GitLab user, whi
 two requests a minute for a GitLab user instead of one for each merge request.
 
 The bot repairs a failed pipeline three times at most until a person asks for something
-again. Three was the usual setting of the TypeScript version, and somebody has to look at
-a change that three attempts did not put right. Merge requests begin as drafts,
-always, because a reviewer should not be called to a change whose pipeline is red. Whom
-to ask is the one thing the bot cannot know, so the connection has a field for it.
+again, because somebody has to look at a change that three attempts did not put right.
+Merge requests begin as drafts, always, because a reviewer should not be called to a change
+whose pipeline is red. Whom to ask is the one thing the bot cannot know, so the connection
+has a field for it.
 
 ## D64: A comment on GitLab is asked for by nobody in Slack
 
@@ -355,14 +349,14 @@ reads.
 
 It advises and stops nothing. A gate would send the author back for findings that are
 wrong, and every round costs minutes. The findings stand in the merge request, where a
-reviewer sees them, and the author reads them too. It is always on: it was on
-wherever the TypeScript version published, and it takes 5 minutes of an hour at most.
+reviewer sees them, and the author reads them too. It is always on, because it takes
+5 minutes of an hour at most.
 
 ## D40: Webhooks need an address, not a switch
 
-`ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server
-answers under `/hooks/` and the model may offer webhooks, without it neither
-exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
+`ADMIN_PUBLIC_URL` is the only setting: with it the server answers under `/hooks/` and
+the model may offer webhooks, without it neither exists (D6). The settings pages use the
+same address.
 
 A delivery is stored as a run that waits, not in a queue of its own. So the
 limits count runs, a restart loses none, and a process that waits for its turn can
@@ -390,11 +384,11 @@ that a change could forget to raise.
 else. So `conversation_links` holds the SHA-256 of each address and not the address,
 which can hold private data.
 
-Whether a thread holds private data is a mark on its conversation. A thread that began
-under the TypeScript version has no mark, and neither has a post that another
-conversation left there. The thread itself shows both: an own post without a known run
-of an open conversation sets the mark. Lost: some old threads without private data can no
-longer use the web. A new thread can.
+Whether a thread holds private data is a mark on its conversation. A thread from before
+the bot got a new database has no mark, and neither has a post that another conversation
+left there. The thread itself shows both: an own post without a known run of an open
+conversation sets the mark. The price: some of those threads hold nothing private and
+still cannot use the web. A new thread can.
 
 ## D50: A crash ends one request, three deaths end one too
 
@@ -407,19 +401,18 @@ twice for its own reasons.
 
 ## D51: Conversations are kept for 90 days, events for 7
 
-The TypeScript version kept conversations for ever, and used the last 40 messages of
-each. A thread is hardly ever continued after three months, and then the bot
-reads it in Slack again. What stays says who asked what. Slack repeats an
-event for an hour at most; seven days leave time to look into a failure. Neither is a
-setting (D6): nobody could say which other number would be better.
+A thread is hardly ever continued after three months, and then the bot reads it in Slack
+again. What stays says who asked what. Slack repeats an event for an hour at most; seven
+days leave time to look into a failure. Neither is a setting (D6): nobody could say which
+other number would be better.
 
 ## D52: A restored database knows that it is one
 
 After a restore the bot must not post an answer twice or repeat a write that happened
-after the backup. The TypeScript version left that to a checklist. PostgreSQL gives each
-cluster an ID and each database a number, and `pg_dump` takes neither along, so the server
-compares them with those it noted at its last start. A copy of the disk keeps both; there
-the operator has to say it, with one statement.
+after the backup. A checklist would be forgotten in the hour it is needed. PostgreSQL gives
+each cluster an ID and each database a number, and `pg_dump` takes neither along, so the
+server compares them with those it noted at its last start. A copy of the disk keeps both;
+there the operator has to say it, with one statement.
 
 ## D53: One Dockerfile, two images, a rolling deploy
 
@@ -427,8 +420,8 @@ The server and the proxy are one program and one image, because an operator must
 them on the same version anyway. The sandbox has compilers and browsers and is an image of
 its own, ten times as large, from the same build. Both are published together
 or not at all, under `sha-<commit>`, after the server has run as a Compose stack with the
-fakes and the sandbox has worked under gVisor. The record `main-pair` answered which two images
-belong together; the common tag does.
+fakes and the sandbox has worked under gVisor. The common tag says which two belong
+together.
 
 The server waits for its predecessor by a lock in the database. So a new pod may start
 beside the old one, and a wrong setting or a failed migration never takes the bot down.
@@ -446,14 +439,13 @@ end. It needs no new permission: whoever can start it has the database and the k
 
 ## D55: No metrics
 
-The log has one line for each request with everything the metrics of the TypeScript version
-had, and the ledger has the costs. A page of counters would need a system that reads it, and
-that version offered its own only inside Mastra Studio.
+The log has one line for each request with its times, steps, tools and tokens, and the
+ledger has the costs. A page of counters would need a system that reads it.
 
 ## D60: The import runs once, into an empty database
 
-`lumi import` reads the old store itself. An export by the old version would have to
-write every credential to a file, and that version would need a release for it.
+`lumi import` reads the store of the TypeScript version itself. An export by that version
+would have to write every credential to a file, and it would need a release for it.
 
 It fills an empty database in one transaction. Adding to a database in use would need a
 rule for each setting that both sides changed, and nobody could check the result. An

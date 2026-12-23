@@ -40,6 +40,6 @@ itself. This spec holds for every tool, whatever it reads.
 - **TOL-20** One search loads at most three tools, so that the inputs of the others do not fill the context.
 
 ## Dropped
-- A run no longer refuses a tool because its token was renewed meanwhile. It goes on with the new token, and nobody has to ask again.
-- Exempting branch and project names from the rules for secrets. The rules now match whole tokens of their real length and leave names made of plain words alone, so such names pass by themselves.
+- Refusing a tool because its credential was renewed during the run. The run goes on with the new one, and nobody has to ask again.
+- Exempting branch and project names from the rules for secrets. The rules match whole tokens of their real length and leave names made of plain words alone, so such names pass by themselves.
 - Withholding a whole answer that is no valid JSON. It is searched for secrets as text, so people see what the service said.

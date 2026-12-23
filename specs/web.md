@@ -8,6 +8,7 @@ So most of this spec is about what may leave.
 ## Reading a link
 - **WEB-1** `web_fetch` answers one question from one public page. Google's Gemini API retrieves the page and a small model there reads it, so nothing in the operator's network downloads it. The model gets that answer with the passages it quotes, marked as untrusted, never the page itself.
 - **WEB-2** A page counts as read only if the API itself reports that it retrieved the address asked for. Otherwise the model is told that the page could not be retrieved, whatever the reader claims to know about it.
+- **WEB-19** A link whose host has letters outside ASCII, such as `https://bücher.example/`, is read under the ASCII form of that host, `https://xn--bcher-kva.example/`. Both are the same link, whichever of them the person sent.
 - **WEB-3** When the page does not answer the question, the model is told that this is no evidence: a page can show only part of a list, or load its content by script.
 
 ## Searching
@@ -24,7 +25,7 @@ So most of this spec is about what may leave.
 - **WEB-9** These are nobody's links: what a bot or the bot itself wrote, an option a person pressed, a request the model or another system wrote, the details of a vote, the topic of the channel. Of a trusted bot, only the message that starts its run counts, not its other messages, corrections or answers.
 - **WEB-10** Before a tool brought private data into the conversation, `web_fetch` also reads a link from the web search of the same run.
 - **WEB-11** After that (TOL-11) the model can no longer search in this conversation, and links from searches no longer count. The answer still comes, without the web. This lasts for the whole thread, also after `!restart`, with another model and in a fork.
-- **WEB-12** A thread that holds a post of the bot which this database does not know, such as an answer of the TypeScript version, counts as private from the first request on. So does one with a post from a private conversation, such as a cross-post or the answer of a schedule. A thread below the bot's greeting in a channel does not.
+- **WEB-12** A thread that holds a post of the bot which this database does not know, such as an answer from before the bot got a new database, counts as private from the first request on. So does one with a post from a private conversation, such as a cross-post or the answer of a schedule. A thread below the bot's greeting in a channel does not.
 - **WEB-13** An address that is not public is refused without telling the provider: one with a login in it, an IP address, another port than 80 and 443, a name that exists only inside networks, and a host in `REFUSED_DESTINATIONS`.
 - **WEB-14** A question with a link in it is refused, because the reader could open that one too. An address without `https://` counts as well when it has a path or a query; a bare name such as `example.com` does not.
 
@@ -36,7 +37,4 @@ So most of this spec is about what may leave.
 - **WEB-16** A page takes at most 45 seconds, tries and waits included. A question has 3 to 500 characters, an address 2,048, an answer 2,048 tokens and 12,000 characters; a cut answer says so.
 
 ## Dropped
-- `WEB_LOOKUP_TAINT_MODE` with its values `log` and `off`. They were for measuring before the rule was switched on. The rule is on; who does not want web lookups does not assign them.
-- Receipts with hashes of every page read and every search. The log names the call, and the usage records count the searches.
-- Reading pages and searching in Mastra Studio. There is no Studio.
-- An address with letters outside ASCII in its host. Its ASCII form (`xn--…`) works, when a person sends that.
+- A switch that turns the rule about private data (WEB-11) off. Who does not want web lookups does not assign them.

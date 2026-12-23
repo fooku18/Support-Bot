@@ -1,0 +1,100 @@
+an administrator sets:
+    answers to new messages
+  signs: none
+B0E2EALERT says in the channel #1:
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: STUB_OK
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+B0E2EALERT says #2:
+    Resolved. (for nobody)
+  signs: none
+ada says #3:
+    What was it? STUB_RECALL Disk is full|99 %
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: STUB_RECALL Disk is full; 99 %
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+B0E2EALERT says in the channel #4:
+    Disk is full
+  lumi posts #4.1 in the thread of #4:
+    text and markdown: STUB_OK
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
+  user:
+    Slack channel: #alerts. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Disk is full
+    *host* one
+    *Used*
+    99 %
+    since noon
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  the conversation before, then
+  assistant:
+    STUB_OK
+  user:
+    Slack channel: #alerts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    What was it? STUB_RECALL Disk is full|99 %
+
+    (below: the messages posted since the previous request)
+    {"messages":[{"ts":"#2","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"Resolved. (for nobody)"}],"omitted":0,"truncated":false}
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
+  the start of the conversation before, then
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #alerts
+
+  The channel has no instructions.
+
+  <message>
+  Disk is full
+    *host* one
+    *Used*
+    99 %
+    since noon
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 2 messages before the newest):
+  [Writer] Disk is full
+    *host* one
+    *Used*
+    99 %
+    since noon
+  [Assistant] STUB_OK
+
+  Newest message, from Writer:
+  Resolved. (for nobody)
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 3 messages before the newest):
+  [App] Disk is full
+    *host* one
+    *Used*
+    99 %
+    since noon
+  [Assistant] STUB_OK
+  [App] Resolved. (for nobody)
+
+  Newest message, from Writer:
+  What was it? STUB_RECALL Disk is full|99 %
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #alerts
+
+  The channel has no instructions.
+
+  <message>
+  Disk is full
+    *host* one
+    *Used*
+    99 %
+    since noon
+  </message>

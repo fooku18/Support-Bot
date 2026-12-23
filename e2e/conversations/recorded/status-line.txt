@@ -1,0 +1,71 @@
+ada says in the channel #1:
+    <@lumi> STUB_WAIT status-line-1
+    STUB_WAIT status-line-2 1
+    STUB_WAIT status-line-3 2
+    STUB_STEPS Read the *log* <!here>|Compare|Answer
+    STUB_TOOL slack_channel_threads {}
+    STUB_REPLY done
+  lumi shows the status
+  text: Thinking…
+  small print {"text":"_Thinking…_","type":"mrkdwn","verbatim":true}
+  signs: :hourglass_flowing_sand: on #1, status
+the model goes on with:
+    status-line-1
+  lumi shows the status
+  text: Working (0/3 steps)…
+  small print {"text":"*Working* · 0/3 done","type":"mrkdwn","verbatim":true}
+  section {"text":"▸ *Read the log &lt;!here&gt;*\n○ Compare\n○ Answer","type":"mrkdwn","verbatim":true}
+  small print {"text":"_Thinking…_","type":"mrkdwn","verbatim":true}
+  signs: :hourglass_flowing_sand: on #1, status
+the model goes on with:
+    status-line-2
+  lumi shows the status
+  text: Working (0/3 steps)…
+  small print {"text":"*Working* · 0/3 done","type":"mrkdwn","verbatim":true}
+  section {"text":"▸ *Read the log &lt;!here&gt;*\n○ Compare\n○ Answer","type":"mrkdwn","verbatim":true}
+  small print {"text":"_Working…_","type":"mrkdwn","verbatim":true}
+  signs: :hourglass_flowing_sand: on #1, status
+the model goes on with:
+    status-line-3
+  lumi shows the status
+  text: Working (0/3 steps)…
+  small print {"text":"*Working* · 0/3 done","type":"mrkdwn","verbatim":true}
+  section {"text":"▸ *Read the log &lt;!here&gt;*\n○ Compare\n○ Answer","type":"mrkdwn","verbatim":true}
+  small print {"text":"_Reading Slack…_","type":"mrkdwn","verbatim":true}
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: STUB_TOOL_RESULT {"omitted":0,"threads":[]}
+    done
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #status-line. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_WAIT status-line-1
+    STUB_WAIT status-line-2 1
+    STUB_WAIT status-line-3 2
+    STUB_STEPS Read the *log* <!here>|Compare|Answer
+    STUB_TOOL slack_channel_threads {}
+    STUB_REPLY done
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls update_steps {"steps":[{"status":"in_progress","title":"Read the *log* <!here>"},{"status":"pending","title":"Compare"},{"status":"pending","title":"Answer"}]}]
+  user:
+    [gets Checklist updated.]
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_channel_threads slack_cross_post slack_member_channels slack_read_message slack_search_messages update_steps
+  the conversation before, then
+  assistant:
+    [calls search_tools {"query":"slack_channel_threads"}]
+  user:
+    [gets {"loaded":["slack_channel_threads","slack_read_message","slack_search_messages"],"message":"Found and loaded 3 tool(s): slack_channel_threads, slack_read_message, slack_search_messages. Call them now.","results":[{"description":"List the recent threads of the channel this conversation is in, newest first, to find an earlier ale (and so on)","name":"slack_channel_threads"},{"description":"Read the Slack message a message link points at, with its thread, for example an alert the user link (and so on)","name":"slack_read_message"},{"description":"Search messages in this workspace's public channels with the asking user's permissions (Slack's Real (and so on)","name":"slack_search_messages"}]}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls slack_channel_threads {}]
+  user:
+    [gets {"omitted":0,"threads":[]}]

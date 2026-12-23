@@ -19,7 +19,7 @@
   },
   "BUD-4": {
     "break": "a budget stays when its channel is reset",
-    "file": "internal/db/migrations/1700_budgets.sql",
+    "file": "internal/db/migrations/0001_schema.sql",
     "old": "  unique nulls not distinct (team_id, channel_id),\n  foreign key (team_id, channel_id) references channels on delete cascade\n",
     "new": "  unique nulls not distinct (team_id, channel_id)\n"
   },

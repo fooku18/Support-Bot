@@ -1,0 +1,189 @@
+ada says in the channel #1:
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"bar","title":"Orders","categories":["May","June"],"series":[{"name":"shop","values":[3,4]}],"x_label":"month","y_label":"orders"}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+  lumi posts #1.1 in the thread of #1:
+    text: The numbers:
+
+    [Chart: Orders]
+
+    That is all.
+    markdown: The numbers:
+    {"chart":{"axis_config":{"categories":["May","June"],"x_label":"month","y_label":"orders"},"series":[{"data":[{"label":"May","value":3},{"label":"June","value":4}],"name":"shop"}],"type":"bar"},"title":"Orders","type":"data_visualization"}
+    markdown: That is all.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"pie","title":"Share","categories":["a","b"],"series":[{"name":"share","values":[30,70]}]}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+  lumi posts #2.1 in the thread of #1:
+    text: The numbers:
+
+    [Chart: Share]
+
+    That is all.
+    markdown: The numbers:
+    {"chart":{"segments":[{"label":"a","value":30},{"label":"b","value":70}],"type":"pie"},"title":"Share","type":"data_visualization"}
+    markdown: That is all.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"line","title":"Broken","categories":["May"],"series":[{"name":"shop","values":[3,4]}]}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: The numbers:
+
+    _Chart not shown._
+
+    That is all.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ada says #4:
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY not a chart
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+  lumi posts #4.1 in the thread of #1:
+    text and markdown: The numbers:
+
+    _Chart not shown._
+
+    That is all.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada says #5:
+    <@lumi> STUB_TOOL chart {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
+  lumi posts #5.1 in the thread of #1:
+    text and markdown: STUB_TOOL_RESULT ```chart
+    {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
+    ```
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #5
+ada says #6:
+    <@lumi> STUB_TOOL chart {"type":"pie","title":"Errors","categories":["Monday","Monday"],"series":[{"name":"shop","values":[1,0]}]}
+  lumi posts #6.1 in the thread of #1:
+    text and markdown: STUB_TOOL_RESULT Not a valid chart: it needs 1 to 20 different categories of 1 to 20 characters.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #6
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"bar","title":"Orders","categories":["May","June"],"series":[{"name":"shop","values":[3,4]}],"x_label":"month","y_label":"orders"}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    The numbers:
+    ```chart
+    {"type":"bar","title":"Orders","categories":["May","June"],"series":[{"name":"shop","values":[3,4]}],"x_label":"month","y_label":"orders"}
+    ```
+    That is all.
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"pie","title":"Share","categories":["a","b"],"series":[{"name":"share","values":[30,70]}]}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    The numbers:
+    ```chart
+    {"type":"pie","title":"Share","categories":["a","b"],"series":[{"name":"share","values":[30,70]}]}
+    ```
+    That is all.
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY {"type":"line","title":"Broken","categories":["May"],"series":[{"name":"shop","values":[3,4]}]}
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    The numbers:
+    ```chart
+    {"type":"line","title":"Broken","categories":["May"],"series":[{"name":"shop","values":[3,4]}]}
+    ```
+    That is all.
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY The numbers:
+    STUB_REPLY ```chart
+    STUB_REPLY not a chart
+    STUB_REPLY ```
+    STUB_REPLY That is all.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    The numbers:
+    ```chart
+    not a chart
+    ```
+    That is all.
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_TOOL chart {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks chart schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  the conversation before, then
+  assistant:
+    [calls search_tools {"query":"chart"}]
+  user:
+    [gets {"loaded":["chart"],"message":"Found and loaded 1 tool(s): chart. Call them now.","results":[{"description":"Draw a chart in the reply when it makes numbers clearer or the asker wants one. Returns a fenced cha (and so on)","name":"chart"}]}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls chart {"categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}],"title":"Errors","type":"line"}]
+  user:
+    [gets ```chart
+    {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
+    ```]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    STUB_TOOL_RESULT ```chart
+    {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
+    ```
+  user:
+    Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_TOOL chart {"type":"pie","title":"Errors","categories":["Monday","Monday"],"series":[{"name":"shop","values":[1,0]}]}
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls chart {"categories":["Monday","Monday"],"series":[{"name":"shop","values":[1,0]}],"title":"Errors","type":"pie"}]
+  user:
+    [gets Not a valid chart: it needs 1 to 20 different categories of 1 to 20 characters.]

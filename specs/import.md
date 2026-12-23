@@ -50,7 +50,9 @@ SQLite file into an empty database of this version, credentials included.
 - **IMP-24** A year of a busy deployment, 200,000 model requests and 100,000 changes, takes less than two minutes.
 
 ## Dropped
-- Conversations, runs, plans, checkouts, mutes, follow-ups and the watch over merge requests. They are in another database, in the form of another program. The bot reads a thread from Slack again when somebody mentions it there, and an open merge request stays in GitLab.
+- Conversations, runs, plans, checkouts and mutes. The bot reads a thread from Slack again when somebody mentions it there, and goes on from what stands in it. A mute is set again with `!mute`.
+- Follow-ups. On the day of the [cutover](../docs/cutover.md#on-the-day) the operator lists the open ones with their threads and times, so that people can ask for them again.
+- Following the merge requests of the old version. They are finished or closed [before the day](../docs/cutover.md#before-the-day). One that stays open is an ordinary merge request in GitLab, and a new thread opens a new one.
 - Votes on answers. They say how good the answers of the old version were, and the list of voted answers fills again with those of this one.
 - Webhook deliveries that wait. The old version has to work them off before it stops; the report counts them.
 - Results of checks. The server checks every connection when it starts.

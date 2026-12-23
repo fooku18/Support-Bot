@@ -1,0 +1,128 @@
+ada says in the channel #1:
+    <@lumi> STUB_FAIL 400
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    Is there anything? STUB_REPLY never
+  lumi tells ada alone in the thread of #1:
+    text: Mention me to continue: at this point I act in this thread only on messages that mention me.
+  signs: none
+ben presses:
+    Try again
+  lumi tells ben alone in the thread of #1:
+    text: Only the person who asked can try this again.
+  signs: none
+ada presses:
+    Try again
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ben says #3:
+    <@lumi> status
+  lumi tells ben alone in the thread of #1:
+    text: The last request in this thread stopped without an answer. Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+  signs: none
+ada says #4:
+    <@lumi> What now? STUB_REPLY now it works
+  lumi posts #4.1 in the thread of #1:
+    text and markdown: now it works
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada still sees the button and presses:
+    Try again
+  lumi posts #4.2 in the thread of #1:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #5:
+    And now? STUB_REPLY still works
+  lumi tells ada alone in the thread of #1:
+    text: Mention me to continue: at this point I act in this thread only on messages that mention me.
+  signs: none
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Retry the stopped request as a fresh run. Use the thread for context.
+
+    <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  special instructions:
+    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools update_steps
+  the conversation before, then
+  user:
+    Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> What now? STUB_REPLY now it works
+
+    (below: the messages posted since the previous request)
+    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"Is there anything? STUB_REPLY never"},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> status"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  the conversation before, then
+  assistant:
+    now it works
+  user:
+    Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Retry the stopped request as a fresh run. Use the thread for context.
+
+    <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 2 messages before the newest):
+  [Writer] @Assistant STUB_FAIL 400
+  [Assistant] Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+
+  Newest message, from Writer:
+  Is there anything? STUB_REPLY never
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 8 messages before the newest):
+  [Writer] @Assistant STUB_FAIL 400
+  [Assistant] Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+  [Writer] Is there anything? STUB_REPLY never
+  [Assistant] Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+  [Colleague A] @Assistant status
+  [Writer] @Assistant What now? STUB_REPLY now it works
+  [Assistant] now it works
+  [Assistant] Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+
+  Newest message, from Writer:
+  And now? STUB_REPLY still works

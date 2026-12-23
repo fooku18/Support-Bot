@@ -33,7 +33,6 @@ itself is `!feedback`, see [commands](commands.md).
 - **FBK-18** `REANSWER_LADDER` names at most two families of models from `MODEL_CATALOG`, each from the weakest to the strongest: `{"claude":["sonnet","opus"],"gpt":["gpt"]}`. Without it there are no buttons for other models. **Think harder** goes up to `xhigh`.
 
 ## Dropped
-- Not answering a request with files again. The conversation still holds the files.
-- Starting a new conversation, with a notice, when a button changes the model. The conversation goes on (MDL-5).
+- Starting a new conversation when a button changes the model. The conversation goes on (MDL-5).
 - Refusing because the original message was edited. The text of the original request counts, as when it is tried again (CTL-6).
-- "I'm still working in this thread. Press the button again when that is done." By then the thread has moved on, and that is what the presser is told.
+- Taking a press later when the bot works in the thread. By then the thread has moved on, and that is what the presser is told.

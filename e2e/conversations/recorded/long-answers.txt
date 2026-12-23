@@ -1,0 +1,111 @@
+ada says in the channel #1:
+    <@lumi> STUB_LONG 3500
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: Line 00001 of the long stub answer. (and so on)
+    Line 00096 of the long stub answer...........................
+    STUB_LONG_END 3500
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    <@lumi> STUB_LONG 13000
+  lumi shares the file answer.md in the thread of #1:
+    Line 00001 of the long stub answer. (and so on)
+    Line 00360 of the long stub answer......................
+    STUB_LONG_END 13000
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: This answer is longer than one Slack message. The full answer is attached above as `answer.md`. A preview follows.
+
+    Line 00001 of the long stub answer. (and so on)
+    Line 00083 of the long stub answer.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> STUB_LENGTH
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: My answer hit the model’s output limit before I could finish.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ada says #4:
+    <@lumi> STUB_LONG 45000
+  lumi shares the file answer.md in the thread of #1:
+    Line 00001 of the long stub answer. (and so on)
+    Line 01249 of the long stub answer..................
+    STUB_LONG_END 45000
+  lumi posts #4.1 in the thread of #1:
+    text and markdown: This answer is longer than one Slack message. The full answer is attached above as `answer.md`. A preview follows.
+
+    Line 00001 of the long stub answer. (and so on)
+    Line 00083 of the long stub answer.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada says #5:
+    <@lumi> STUB_RECALL Line 00001
+  lumi posts #5.1 in the thread of #1:
+    text and markdown: STUB_RECALL Line 00001
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #5
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_LONG 3500
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    Line 00001 of the long stub answer. (and so on)
+    Line 00096 of the long stub answer...........................
+    STUB_LONG_END 3500
+  user:
+    Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_LONG 13000
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    Line 00001 of the long stub answer. (and so on)
+    Line 00360 of the long stub answer......................
+    STUB_LONG_END 13000
+  user:
+    Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_LENGTH
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    Your last response hit the per-response output limit (32000 tokens incl. reasoning) and was discarded; nothing in it was executed. Keep reasoning short and make one smaller complete action: one file per write, build long files with several edit_file calls.
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  special instructions:
+    The previous request stopped without a final answer. Its notice in the thread: “My answer hit the model’s output limit before I could finish.” This turn is read-only.
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools update_steps
+  the start of the conversation before, then
+  user:
+    Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_LONG 45000
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  the conversation before, then
+  assistant:
+    Line 00001 of the long stub answer. (and so on)
+    Line 01249 of the long stub answer..................
+    STUB_LONG_END 45000
+  user:
+    Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_RECALL Line 00001

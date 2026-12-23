@@ -34,11 +34,8 @@ request or to an earlier message of the thread, and asks about it.
 - **FIL-22** At most 20 files are downloaded for one request, also when they turn out to be unusable. The rest is left out.
 
 ## Dropped
-- Downloading every file again once a minute during a run, and before each answer and each look at a result. The conversation holds its own copy.
+- Downloading a file again while a run works. The conversation holds its own copy.
 - Naming a file that was deleted before the request as "attachment, unsupported type". It has no name and no type any more, and people read in Slack that it was deleted.
 - Refusing the whole conversation once a file was deleted or changed. Only a deleted file goes; of an edited snippet the conversation keeps the version it was asked about.
-- Taking no request in a thread whose files an early version had recorded without saying which of them the model saw, and telling who mentions the bot there to ask in a new thread. No such record comes over (see [import](import.md)): the bot reads such a thread and its files anew and answers there.
-- Naming the files as a reason why a result cannot be shown (ACC-13). No file withholds a result.
-- Leaving out files of people and bots who may not use the bot themselves. Everybody in the channel can open the file, and the text of the same message was read anyway.
-- Hash, revision and installation ID next to each file. The model never used them, and nothing is checked against them any more.
+- Leaving out files of people and bots who may not use the bot themselves. Everybody in the channel can open the file, and the text of the same message is read anyway.
 - Counting files over the whole thread, also after a new conversation started in it. The limit protects one model request, and that holds one conversation.

@@ -32,8 +32,14 @@ func TestWhereALinkBeginsAndEnds(t *testing.T) {
 
 func TestOneFormOfAnAddress(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "WEB-8", "WEB-13")
+	spec.Covers(t, "WEB-8", "WEB-13", "WEB-19")
 	for given, want := range map[string]string{
+		"https://bücher.example/a?q=1":                     "https://xn--bcher-kva.example/a?q=1",
+		"https://XN--BCHER-KVA.example":                    "https://xn--bcher-kva.example/",
+		"http://BÜCHER。example:80":                         "http://xn--bcher-kva.example/",
+		"https://bücher.internal/":                         "",
+		"http://１２７.0.0.1/":                                "",
+		"https://\u200b.example/":                          "",
 		"https://EXAMPLE.com:443/a?q=1#frag":               "https://example.com/a?q=1",
 		"HTTPS://example.com.":                             "https://example.com/",
 		"http://example.com:443/a/":                        "http://example.com:443/a/",

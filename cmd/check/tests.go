@@ -93,8 +93,6 @@ var (
 	dockerTag = regexp.MustCompile(`(?m)^//go:build .*\bdocker\b`)
 )
 
-const againstTypeScript = "TestBaseline"
-
 func needsDocker(src []byte) bool { return dockerTag.Match(src) }
 
 type event struct {
@@ -167,7 +165,7 @@ func (o *outcome) add(e event) {
 	case "fail", "build-fail":
 		o.failed = append(o.failed, key)
 	case "skip":
-		if e.Test != "" && e.Test != againstTypeScript {
+		if e.Test != "" {
 			o.failed = append(o.failed, key)
 			o.output[key].WriteString("a skipped test proves nothing; let it run in the gate's container, or delete it\n")
 		}
@@ -184,7 +182,7 @@ func (o *outcome) neverRan(j job) error {
 	}
 	var missing []string
 	for _, key := range wanted {
-		if _, ran := o.seconds[key]; !ran && !strings.HasSuffix(key, " "+againstTypeScript) {
+		if _, ran := o.seconds[key]; !ran {
 			missing = append(missing, key)
 		}
 	}

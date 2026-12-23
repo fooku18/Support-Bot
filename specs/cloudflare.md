@@ -28,9 +28,5 @@ is asked too often, holds here too.
 - **CFL-13** A connection knows the first 1,000 zones of its token by name. The list is read with every check of the connection, so a new zone is there after 5 minutes at most.
 
 ## Dropped
-- The list of admitted hosts in the environment. There was one value to enter.
-- Refusing the path `/zones` for a connection with named zones. It lists exactly those.
-- Ending a run because the zones of the connection changed at Cloudflare. It goes on with the new list.
 - Replacing Cloudflare's error texts by fixed sentences. Secrets are removed from them like from any result, and the real reason helps more.
 - The path `/accounts/tokens/verify`. Cloudflare has no such address; the status of an account's token is at `/accounts/{account_id}/tokens/verify`.
-- Status and plan of the zones, a hash of their list and a fingerprint of the token in the operator's readiness report. A connection says whether it works and what to do if not.

@@ -180,7 +180,7 @@
     "new": "if errors.Is(err, db.ErrNotFound) {\n\t\terr = nil\n\t}"
   },
   "UIX-30": {
-    "break": "the trusted bots have another name than in the TypeScript version",
+    "break": "the trusted bots have another name than the one scripts use",
     "file": "internal/ui/apiviews.go",
     "old": "`json:\"trustedBotSenders\"`",
     "new": "`json:\"trustedBots\"`"

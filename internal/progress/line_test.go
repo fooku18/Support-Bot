@@ -33,7 +33,7 @@ func TestWhatALineSays(t *testing.T) {
 		{"web_search", `{}`, "Searching the web…"},
 		{"web_fetch", `{"url":"https://example.com"}`, "Reading a web page…"},
 		{"exec", `{}`, "Running a command in the sandbox…"},
-		{"mastra_workspace_read_file", `{}`, "Reading the code…"},
+		{"read_file", `{}`, "Reading the code…"},
 		{"comment_on_merge_request", `{"merge_request_iid":1}`, "Posting review comments…"},
 		{"something_new", `not json`, "Working…"},
 		{"ask_user", `{}`, ""},

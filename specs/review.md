@@ -30,5 +30,4 @@ it.
 - **REV-20** For a request from a comment on GitLab the reviewer gets that comment as what was asked, and nothing of what was asked in Slack, because its findings are visible on GitLab.
 
 ## Dropped
-- `GITLAB_REVIEW_COMMENTS` and `CODING_REVIEW`. Comments need a press of the button for every review and a token that can write. The review before publishing is always there: it was switched on wherever the bot published, and it holds nothing back.
-- Not showing the card when comments are switched off. There is nothing to switch.
+- Switches for comments and for the review before publishing. Comments need a press of the button for every review and a token that can write. The review before publishing holds nothing back, so it is always there.

@@ -28,9 +28,8 @@ never changed, so the way back is to start it again.
 | The record `main-pair` with the digests of the current pair | Gone. Both images of a commit have the tag `sha-<commit>`; the label `org.opencontainers.image.revision` of `main` says which commit is the newest. The workflow lists both digests |
 
 A deployment repository that reads `main-pair` or compares pins has to look at the
-label and the tags instead. The workflows of the old version publish under the same
-names, so the last old digest must be written down before the first new image is
-published.
+label and the tags instead. The old images have the same names, so their last digests must
+be written down before the [new workflows](#the-workflows-of-this-repository) publish.
 
 ## Processes and ports
 
@@ -277,21 +276,40 @@ After two weeks without going back, delete:
 - pods and claims with the label `support-agent/sandbox` in the old namespace;
 - the tag `main-pair` and old packages in the registry, and `ADMIN_STORE_KEY`.
 
-In this repository the TypeScript version then goes as a whole, and with it what exists
-only to compare with it:
+## The workflows of this repository
 
-- `apps/`, `tests/`, `scripts/`, `package.json` and its lock file, `tsconfig.json`,
-  `vitest.config.ts`, `eslint.config.mjs`, `knip.json`, the files of Prettier, `.husky/`,
-  `.env.example`, `.env.e2e.example`, `.mcp.json`, `.trivyignore.yaml`, `.agents/`,
-  `.claude/` and `.codex/`, and in `.dockerignore`, `.gitignore` and `.github/` what is
-  about them;
-- `feature-map.md`, `live-test-rules.md`, `live-test-setup.md`, `native-answer.md`,
-  `slack-files.md` and `testing.md` in `docs/`;
-- `e2e/baseline/`, `e2e/baseline_test.go` with `E2E_BASELINE`, `e2e/parity/decided.go`,
-  `e2e/parity/merge/` and the part of `e2e/parity/record.go` that merges and gives
-  reasons. The records in `e2e/parity/recorded/` stay as what this version does: keep the
-  lines that begin with a blank or `+`, without that sign, and compare whole files;
-- `internal/settings/legacy` and `lumi import`, once no deployment has to come over;
-- in `AGENTS.md` the paragraph about the branch `go`, the row of the TypeScript version
-  and the half of "Change what people or the model see" about two versions, and under
-  "Dropped" in the specs what only explains the old version.
+`deploy/ci/` has the new workflows. GitHub runs only what is in `.github/workflows/`, and
+there the workflows of the TypeScript version remain until somebody whose access may change
+workflows replaces them:
+
+1. Write down the digests of the two images that `main-pair` names. A deployment that
+   follows the tag `main` has to name them instead, because the new images take that tag.
+2. Copy `deploy/ci/ci.yml` over `.github/workflows/ci.yml`, and `deploy/ci/images.yml` to
+   `.github/workflows/images.yml`.
+3. Delete `.github/workflows/publish-runtime-image.yml`.
+4. If a rule of `main` requires the check `checks`, let it require `Gate`.
+
+Do the second and third step in the pull request that removes the TypeScript version, so
+that the gate runs on it. Without them both old workflows fail at `npm ci`; nothing is
+published then, and nothing is tested either. After the merge the new `images.yml`
+publishes the first pair by itself.
+
+## The TypeScript version in this repository
+
+Its files are gone; the history has them. This version was compared with 0.3.0 at commit
+`baecc6dc1fa0f3df649c8e858b75984bbda85e58`, and later states are on `main` up to the
+commit that removed them. A checkout beside this one is enough to read or to build it:
+
+```sh
+git worktree add --detach ../typescript <commit>
+docker build -f ../typescript/deploy/Dockerfile --target admin -t support-agent/admin:go-baseline ../typescript
+```
+
+This is the image that makes the old stores for the tests of the import
+(`internal/settings/legacy/testdata/make.sh`). The import needs a store that `baecc6dc` or a
+later commit has worked with, also when your deployment runs an older one. For the way back
+take the commit your deployment runs.
+
+Once no deployment has to come over any more, `lumi import`, `internal/settings/legacy`,
+the module `modernc.org/sqlite`, `specs/import.md`, the lines of `.gitignore` about that
+version and this page go too.

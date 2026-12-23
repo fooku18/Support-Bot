@@ -52,15 +52,10 @@ below. The bot works on that one only and never merges it.
 - **PUB-28** A file that is too large for the server's copy of the changes (SBX-19), and a repository inside the project, are not in the commit. The model reads their names.
 
 ## Dropped
-- Holding a publication back until every check ran again on exactly the final files, and `replaces`, which retired an older record. After an edit of one line whole suites ran again, for up to 20 minutes, and found nothing the pipeline would not find. The merge request now says what was checked and when, and the pipeline checks the rest.
+- Holding a publication back until every check ran again on exactly the final files (D25). After an edit of one line whole suites ran again, for up to 20 minutes, and found nothing the pipeline would not find. The merge request says what was checked and when, and the pipeline checks the rest.
 - Holding it back when a command failed in `exec`. Such a command is no check, and people wondered which one was meant.
-- Refusing twice to publish until each file beyond the plan has a reason. The merge request shows "no reason given", and the model is asked to add it.
-- A journal of the steps of a publication, with an uncertain state that only an operator could end. GitLab knows what arrived. The bot asks there and goes on.
-- Refusing every later publication in a thread after an uncertain one, for the same reason.
-- "Verified publication" below the answer. The answer names the merge request.
+- Holding it back until each file beyond the plan has a reason. The merge request shows "no reason given", and the model is asked to add it.
 - `close the MR` and `close it` as controls that work without the model. A mention that asks for it gets the same (PUB-23), except in two states. Right after a run that stopped without an answer, the next mention has no tool that changes something (CTL-8), so a person mentions the bot once more. While a run works, the mention of its requester corrects that run (CTL-16), which closes the merge request and goes on; `stop` ends it. A person can always press **Close merge request** in GitLab.
 - Removing the sandbox as soon as every merge request of the thread is merged or closed. It goes an hour after its last use anyway (SBX-25), and earlier when another thread needs the place.
-- Labels **Before** and **After** set by the server. The caption is the model's.
-- The invisible publication ID in the description. It connected the description with the journal.
-- `CODING_PUBLISH`, the switch between a bot that publishes and one that only works in its sandbox. The access token of the channel's GitLab connection decides that now, for each channel. With one that can only read, no answer offers **Create MR** (PLN-22), a plan with a merge request is refused before any work (PLN-15), and a plan for the sandbox alone still works.
-- Continuing merge requests that the TypeScript version opened. Its record of them is not taken over; a new thread opens a new one.
+- A switch between a bot that publishes and one that only works in its sandbox. The access token of the channel's GitLab connection decides that, for each channel. With one that can only read, no answer offers **Create MR** (PLN-22), a plan with a merge request is refused before any work (PLN-15), and a plan for the sandbox alone still works.
+- Continuing a merge request the database does not know, such as one from before the [cutover](../docs/cutover.md#before-the-day), which is finished or closed there. A request in a new thread opens a new one.

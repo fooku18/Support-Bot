@@ -30,6 +30,5 @@ How a command is called, and who may, is in [commands](commands.md).
 
 ## Dropped
 - Refusing `!fork` in a channel shared with another organization. An administrator turned such a channel on, and everybody who can read the new thread can read the old one.
-- Deleting the new message when the request in it is refused. It is started right after the message was posted, and nothing can refuse it in between.
 - "The new thread is open; mention me there to continue.", when somebody mentions the bot in the new thread first. Both requests are answered, one after the other.
 - Refusing to try the request again after the `!fork` message was edited or deleted. The stored prompt counts, as for every request.

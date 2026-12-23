@@ -1,8 +1,8 @@
 # Operations
 
 How to run the bot: set it up, start it, watch it, deploy it, save it. What each
-capability does stands in its [spec](../specs/README.md). Coming from the TypeScript
-version, follow the [cutover](cutover.md).
+capability does stands in its [spec](../specs/README.md). A deployment of the TypeScript
+version moves here with the [cutover](cutover.md).
 
 ## What runs
 
@@ -21,7 +21,9 @@ Compose and Kubernetes do with the files in `deploy/`.
 
 Both images are built from one commit and carry the same tag, `sha-<commit>`. Always
 use the two of the same commit. The tag `main` moves; its label
-`org.opencontainers.image.revision` names the commit it stands for.
+`org.opencontainers.image.revision` names the commit it stands for. To build them yourself,
+run `docker build -f deploy/Dockerfile --target lumi -t <name> .` in a checkout, and the same
+with `--target sandbox`.
 
 ## Settings of the server
 
@@ -343,9 +345,45 @@ scopes `openid email`. Then set all four:
   them an administrator under **Accounts**, then `ADMIN_PASSWORD_LOGIN=false` turns
   passwords off. To get in without single sign-on, set it to `true` again.
 
-**API.** `lumi token <name>` or **API tokens** creates a token; send it as
+### API
+
+`lumi token <name>` or **API tokens** creates a token; send it as
 `Authorization: Bearer <token>`. It can do whatever an administrator can and does not
 expire, so give each script its own and delete it when the script goes.
+
+Bodies and answers are JSON, and a change answers with the new state. `null` takes the
+default, and an unknown field is refused. So is, with status 409, a change made on an old
+state: send the `fingerprint` of the last `GET`, its `revision` as `expectedRevision` or its
+`configRevision` as `expectedConfigRevision`. `<team>` stands for
+`/api/installations/<team ID>`, `<channel>` for `<team>/channels/<channel ID>`.
+
+| Address | Methods | Fields of a change |
+| --- | --- | --- |
+| `/api/installations` | `GET` | |
+| `/api/installations/authorize` | `POST` | none; answers with the link of **Add to Slack** |
+| `<team>` | `PATCH`, `DELETE` | `trustedBotSenders`: a list of `botId` with `allChannels` or `channelIds` |
+| `<team>/channels` | `GET` | `?live=1` adds those of Slack, `&refresh=1` asks Slack anew |
+| `<channel>` | `PUT` | `enabled` |
+| `<team>/cross-post` | `GET`, `PUT` | `crossPost` |
+| `<team>/model` | `GET`, `PUT` | `key`, always; `planningKey`, `codingKey`, `effort` |
+| `<channel>/model` | `PUT` | the same, and `fingerprint` |
+| `<team>/prompt` | `GET`, `PUT` | `text` |
+| `<channel>/prompt` | `PUT` | the same, and `fingerprint` |
+| `<channel>/replies` | `PUT` | `autoReplies`, `newThreads`, `fingerprint` |
+| `<team>/budget`, `<channel>/budget` | `GET`, `PUT` | `monthlyUsd`, such as `"49.99"` |
+| `<team>/tools` | `GET`, `POST` | `kind`, `label`, `note`, `settings`, `credential`, `status`: `enabled` or `disabled` |
+| `<team>/tools/<ID>` | `PUT`, `DELETE` | the same without `kind`; what is left out stays |
+| `<channel>/tools` | `GET` | all settings of the channel, with their `fingerprint` |
+| `<channel>/tools/<kind>` | `PUT`, `DELETE` | `instanceId`: the ID of a connection |
+| `<team>/skills` | `GET`, `POST` | `slug`, `description`, `instructions`, `enabled`, `scope`: `all_channels` or `selected_channels`, or `channelId` for a skill of one channel |
+| `<team>/skills/<ID>` | `GET`, `PATCH`, `DELETE` | the same without `channelId`; always `expectedRevision` |
+| `<channel>/skills` | `GET`, `PUT` | `skillIds`, `fingerprint` |
+| `<team>/mcp-servers` | `GET`, `POST` | `slug`, `label`, `endpoint`, and `token` or `tokenUrl`, `clientId` and `clientSecret`; `giveToNewChannels`, `membersCanAssign` |
+| `<team>/mcp-servers/<ID>` | `GET`, `PATCH`, `DELETE` | the same; `mode`: `auto` with `denied`, or `custom` with `allowed`, a list of `name` with `schemaHash`; `whenToUse`; always `expectedConfigRevision` |
+| `<channel>/mcp-servers` | `GET`, `PUT` | `serverIds`, `fingerprint` |
+| `<team>/mcp-servers/<ID>/limits`, `<channel>/mcp-servers/<ID>/limits` | `GET`, `PUT` | `tool`, `dailyCalls` |
+| `/api/audit` | `GET` | `?limit=` up to 1000 |
+| `/api/costs`, `/costs.csv` | `GET` | `?from=2026-11-01&to=2026-11-30&group=`: `day`, `channel`, `purpose`, `model` or `route`. A line of the file has the key of its group, then `label`, `requests`, `completed_requests`, `failed_requests`, `interrupted_requests`, `input_tokens`, `output_tokens`, `agent_model_estimate_usd`, `priced_steps`, `steps` |
 
 ## Slack app
 
@@ -613,9 +651,10 @@ that at a restart: a new mention brings the search back.
 
 Enter the host and an access token with the scopes `read_api` and `read_repository`. The
 second is for cloning: without it the bot reads through the API but cannot look into a
-project in a [sandbox](#sandboxes), and says so. The bot reads every project the token
-reaches. A personal token dies with the account of its owner; the token of a group or a
-project does not. Another host needs the token again: the stored one is never sent to it.
+project in a [sandbox](#sandboxes), and says so. The role Reporter is enough while the bot
+only reads. The bot reads every project the token reaches. A personal token dies with the
+account of its owner; the token of a group or a project does not. Another host needs the
+token again: the stored one is never sent to it.
 
 To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
 which includes the two and pushing, and the role Developer in each project that may be changed. The
@@ -843,8 +882,20 @@ port 17080. When your database, gateway, proxy or a service has another port, ad
 With `HTTPS_PROXY` set, the requests to Slack, the models and the services go through
 that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
 list of hosts, run a second `lumi egress` with those hosts and point the server at it.
+Its `EGRESS_HOSTS` needs:
 
-If one of them has a certificate of a CA of your own, mount one file with the CAs of the
+| For | Hosts |
+| --- | --- |
+| Slack | `slack.com`, `wss-primary.slack.com`, `wss-backup.slack.com` and `files.slack.com`. Without the second and third the bot hears nothing |
+| Each entry of `MODEL_CATALOG` | the host of its gateway, or `api.anthropic.com`, `api.openai.com` and, for Vertex, `oauth2.googleapis.com` with `<location>-aiplatform.googleapis.com`. The location `global` has `aiplatform.googleapis.com`; `us` and `eu` have `aiplatform.<location>.rep.googleapis.com` |
+| The page reader | the host of `PAGE_READER_BASE_URL`, or `generativelanguage.googleapis.com` |
+| [Single sign-on](#settings-pages) and each [connection](#connections) | the hosts their sections name |
+
+A host with a private address, such as a gateway in your network, belongs to
+`EGRESS_INTERNAL_HOSTS` instead. For each host it refuses, the proxy logs `egress denied`
+and what to add.
+
+If a host has a certificate of a CA of your own, mount one file with the CAs of the
 system and yours, and set `SSL_CERT_FILE` to its path. It then counts for everything the
 server connects to, Git included. If a connection fails with `certificate signed by unknown
 authority`, the file is missing at that path or lacks the CA. `lumi migrate` needs it too
@@ -864,8 +915,8 @@ with their credentials, skills, budgets, notes, webhooks, schedules, accounts, f
 usage and the record of changes. The [spec](../specs/import.md) says in detail what comes
 over and what does not.
 
-1. Run the last TypeScript version once (0.3.0, commit `baecc6dc` or later), so that
-   its settings service brings the old store up to date. For PostgreSQL that is
+1. Run the [last TypeScript version](cutover.md#the-typescript-version-in-this-repository)
+   once, so that its settings service brings the old store up to date. For PostgreSQL that is
    `node apps/admin/dist/cli.js provision-postgres`.
 2. Create an empty PostgreSQL database and run `lumi migrate`.
 3. Give the command the environment of the server and the old store:

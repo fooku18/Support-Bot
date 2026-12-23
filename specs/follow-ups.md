@@ -29,5 +29,4 @@ time has come.
 - **FUP-14** A thread has at most 3 planned follow-ups. An instruction has at most 1,000 characters. Repeated runs are at least 10 minutes apart and end after 30 days or 50 runs, because nobody may be reading any more.
 
 ## Dropped
-- The switch `FOLLOWUPS`. A follow-up needs nothing but the bot itself.
 - Skipping, at the moment of `!unmute`, what came due while the thread was muted. It is skipped when it comes due.

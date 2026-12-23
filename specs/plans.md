@@ -58,12 +58,7 @@ the run.
 - **PLN-28** A plan has at most 20 changes with 6 symbols each, 8 checks and 2,500 characters in Slack. A larger one goes back to the model.
 
 ## Dropped
-- A second run for each change of the model, with a file that hands the request over. The run goes on with the other model, so nothing can get lost between the two, and the thread has one answer instead of three.
-- The message that another model takes over. The answer names its model (RUN-8).
-- The `acceptance` tool, its phases and its record. In 29 recorded runs it never found a defect, and half of them repeated a check. The plan still says how the result shows, and a check that ran before and after the change stands in the merge request with both results (PUB-10). It also filmed the steps of a script in the browser; that stays, without the tool: what a script records goes into the merge request (SBX-37).
-- Counting confirmations of older versions that have no plan. Those threads start anew.
-- Asking for another message when a plan was confirmed but its run could not be started. Confirmation and work are one run now.
-- Reading only the clones that were recorded completely. A clone is stored before it is used.
-- Refusing a write until the rules of a directory were shown. The rules come with the first file read or changed there (SBX-13), and the model can correct what it just wrote.
-- Refusing an answer to a plan that is longer than 10,000 characters. It is read like any other message.
-- Refusing a plan with a merge request when only CI can run the checks of one of its projects. Publishing asked for a check that had passed; here it does not (PUB-10). So such a change gets its merge request too, which says that nobody ran the checks. Whether its pipeline contains them is not known.
+- A second run for each change of the model (D24). The run goes on with the other model, so nothing can get lost between the two, and the thread has one answer instead of three.
+- A message that another model takes over. The answer names its model (RUN-8).
+- An acceptance step of its own before the merge request. In 29 recorded runs it never found a defect, and half of them repeated a check. The plan says how the result shows, and a check that ran before and after the change stands in the merge request with both results (PUB-10). What a script records in the browser goes into the merge request, too (SBX-37).
+- Refusing a plan with a merge request when only CI can run the checks of one of its projects. Such a change gets its merge request, which says that nobody ran the checks (PUB-10). Whether its pipeline contains them is not known.

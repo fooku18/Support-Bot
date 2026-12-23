@@ -20,7 +20,7 @@ One or two sentences: who uses it and for what.
 - **ABC-9** A bound with its number and why it exists.
 
 ## Dropped
-- What the TypeScript version did that this one does not, and why nobody misses it.
+- What the bot does not do on purpose, and why nobody misses it.
 ```
 
 - A fact that can break on its own gets an ID of its own: the next free number of

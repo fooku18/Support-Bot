@@ -18,6 +18,7 @@ type call struct {
 }
 
 func (u *UI) api(pattern string, do func(*call) (any, error)) {
+	u.calls = append(u.calls, pattern)
 	u.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		u.called(w, r, func(c *call) error {
 			body, err := do(c)

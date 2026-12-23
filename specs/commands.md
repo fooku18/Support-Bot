@@ -71,10 +71,6 @@ paired workspace who is no guest, no bot and not deactivated.
 ## Dropped
 - Refusing `!config` itself to guests and people of other organizations. What it says is no secret in the channel, `!help` names the same tools; the form stays closed to them.
 - Posting the syntax, a refused note and "nothing changed" for the whole thread. Only the sender needs them.
-- Buttons that expire after 15 minutes and forms after an hour. The form always opens with the current settings and is refused when they changed, and rights are checked each time.
-- The revision number of the notes. It named a state that a run had pinned; the list shows the notes themselves.
-- A limit on the notes as rendered for the model. The 12,000 characters bound that as well.
-- Ending a request after five minutes when the notes cannot be read. They are in the same database as the request, which continues when that is back.
-- The admin list of the latest 200 confirmations and their state. The bot keeps trying for hours, and one that is given up is in the log.
-- Refusing a command that is older than the installation. Slack does not deliver those.
-- Changing tools, skills, schedules, webhooks and budgets in the form. It never could; the settings pages do.
+- Buttons and forms that expire. The form always opens with the current settings and is refused when they changed, and rights are checked each time.
+- A list of confirmations that did not arrive. The bot keeps trying for hours, and one that is given up is in the log.
+- Changing tools, skills, schedules, webhooks and budgets in the form. The settings pages do that.

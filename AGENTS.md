@@ -5,10 +5,6 @@ the code. So the repository must explain itself: a spec says what each capabilit
 does, a test proves every requirement, and one command says whether a change is
 good.
 
-This is the branch `go`, the rewrite of the TypeScript application. Until the
-cutover the TypeScript tree stays next to it as the reference for behaviour. Do
-not change it; port from it or drop it.
-
 # Change something
 
 1. Find the capability in [specs/README.md](specs/README.md) and read its spec.
@@ -46,11 +42,10 @@ not change it; port from it or drop it.
 | [docs/operations.md](docs/operations.md) | everything an operator needs: settings, start, logs, deploy, backup, credentials, network |
 | [docs/cutover.md](docs/cutover.md) | how a deployment of the TypeScript version moves to this one |
 | `deploy/` | the Dockerfile, the Compose stack, templates for Kubernetes, and in `deploy/ci/` the workflows |
-| the rest of `docs/`, `apps/`, `tests/`, `scripts/` | the TypeScript version; a file goes when its capabilities are done |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
-| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process: Slack, database, settings and the helpers to write, press and read, and `e2e/house` puts the running bot into it; `e2e/parity` holds conversations with a record of what both versions make of them |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process: Slack, database, settings and the helpers to write, press and read, and `e2e/house` puts the running bot into it; `e2e/conversations` plays conversations and compares them with their records |
 
 # How to
 
@@ -74,25 +69,16 @@ gate counts a skipped one as failed.
 that need no container also run with plain `go test` once the gate has started
 its database.
 
-**Change what people or the model see.** `e2e/parity` plays conversations and
+**Change what people or the model see.** `e2e/conversations` plays conversations and
 writes down all of it: messages, buttons, signs, private notes, and every request to
-the model. `recorded/<name>.txt` is what both versions made of one: a line begins with
-`-` when only the TypeScript version has it and with `+` when only this one has it.
-Above each difference stands `@`, the requirement that decided it, or the spec that
-lists it under "Dropped", and the reason. What differs everywhere is a rule in
-`decided.go`. `TestConversations` fails on anything else. After a change you meant to
-make, write the records again, then give every bare `@` its reason:
+the model. `recorded/<name>.txt` is the record of one, and `TestConversations` fails on
+any difference from it. After a change you meant to make, write the records again and
+read in `git diff` whether only that has changed:
 
-    E2E_TRANSCRIPTS=<an empty folder> go run ./cmd/check test ./e2e -run TestConversations
-    go run ./e2e/parity/merge <that folder>
+    E2E_TRANSCRIPTS=e2e/conversations/recorded go run ./cmd/check test ./e2e -run TestConversations
 
-A new conversation is a function in `e2e/parity`, such as those in `talk`. It needs the
-TypeScript version once, from its checkout and its images `support-agent/<role>:go-baseline`.
-That version refuses requests when many come at once, so play two at a time, and one
-that was refused again:
-
-    E2E_BASELINE=<checkout> E2E_TRANSCRIPTS=<another folder> go test ./e2e -run TestBaseline/conversations -parallel 2
-    go run ./e2e/parity/merge <the first folder> <the other folder>
+This run still fails, because it compares with the records from before. A new
+conversation is a function, such as those in `talk`, and gets its record the same way.
 
 **Prove a requirement.** Add the smallest edit that breaks it to
 `specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate
@@ -163,9 +149,12 @@ reads or prints one. Tests use synthetic values and fake services.
 
 # Branches, issues and releases
 
-- Work on a branch and merge into `go` when the gate passes. Never push to
-  `main`.
+- Work on a branch and open a pull request into `main` when the gate passes. Never
+  push to `main`.
 - Workflow files cannot be pushed from every machine. Change them in `deploy/ci/`
   and say in the pull request that somebody has to copy them to `.github/workflows/`.
-- Work items live in Linear, team `KAU`, project **Coding Bot**.
+- Work items live in Linear, team `KAU`, project **Coding Bot**. The skill
+  [linear](.agents/skills/linear/SKILL.md) says how to plan, track and link them,
+  [refine](.agents/skills/refine/SKILL.md) how one gets ready to start. On a branch
+  named after an issue a hook reminds you once to update it.
 - What cannot run on your machine is **BLOCKED**. Never report it as passed.

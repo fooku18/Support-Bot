@@ -59,12 +59,9 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does.
 
 ## Dropped
-- The classifier (`THREAD_REPLY_DECIDER_URL`, `_MODEL`, `_CLIENT_ID`). It could not tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the classifier in 102.
-- Following up only for the person who asked when no such service is configured. A model is always there.
-- An answer to every new message, as if it mentioned the bot, in a channel that answers new messages while no classifier is configured. Every announcement and every thanks got a thread. Who wants an answer to every message writes that into the channel's instructions, which come first (REP-7).
-- Asking a second time for up to 15 seconds after a failed decision about an alert. The event is stored first, so nothing is lost while the model takes its usual time.
+- A classification service in place of a model (D18). It cannot tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it would have answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the service in 102.
+- An answer to every new message, as if it mentioned the bot, in a channel that answers new messages. Every announcement and every thanks would get a thread. Who wants an answer to every message writes that into the channel's instructions, which come first (REP-7).
 - A run for an app's message without any text. There is nothing in it to answer.
 - `cancel`, `status`, `continue` and `retry` of other people without a mention. `stop` works for everybody (CTL-5), the others need a mention.
 - Follow-ups that an app plans (REP-33). They would run and post for days with nobody who asked for them.
 - Naming a trusted bot as the requester. Only its own app would read the mention.
-- Losing a message whose decision a restart cut off (REP-22).

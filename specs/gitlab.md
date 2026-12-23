@@ -39,10 +39,8 @@ cloning to [sandbox](sandbox.md).
 - **GLB-21** A page has at most 100 rows, of deployments 20, because each carries its job.
 
 ## Dropped
-- The list of admitted hosts in the environment. The administrator who enters a host decides about it, and a second place to enter it only made new connections fail.
-- `page_offset` and `page_token` for merge requests, and the limit of 12,000 bytes they were made for. A page of the usual size now fits into one result, and a longer one goes on like every other list. As with every list of GitLab, a merge request that is updated between two pages can appear twice or move past the reader.
-- Reading a search again with a smaller page when its answer was large. The answer is read whole, and what does not fit is on the next page.
+- A list of admitted hosts in the environment. The administrator who enters a host decides about it, and a second place to enter it would only make new connections fail.
+- Pages of merge requests that stay the same while they change. As with every list of GitLab, a merge request that is updated between two pages can appear twice or move past the reader.
 - A project as a JSON number. Its numeric ID is accepted as text.
-- Leaving out a file of more than 60,000 bytes and everything after its first 12,000 characters. Such files can be read in parts.
 - Following private keys through a whole log. A key whose beginning was cut off is still withheld, because its end marks it.
 - Asking GitLab only when its last check succeeded. A connection that GitLab refused is left out (TOL-16); after a mere outage the next question simply tries.

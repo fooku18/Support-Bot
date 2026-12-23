@@ -37,9 +37,6 @@ and errors follow the rules for every [service](services.md).
 - **DDG-21** A call has a minute and a check 20 seconds, whatever Datadog does meanwhile: a stream that never ends is left then.
 
 ## Dropped
-- Checking the inputs of a call before it is sent. Datadog checks them itself and says what is wrong, and a call no longer fails because the bot knew an older version of the tool.
-- Tying a run to the exact list of Datadog's tools. A change at Datadog used to end the run with "ask again".
-- The list of admitted sites in the environment. Only sites of Datadog can be entered, by an administrator.
+- Checking the inputs of a call before it is sent. Datadog checks them itself and says what is wrong, and no call fails because the bot knows an older version of the tool.
 - Replacing Datadog's error texts by fixed sentences. Secrets are removed from them like from any result, and the real reason helps more.
-- The version of Datadog's server, the number of its tools, the names of those left out and a fingerprint of the token. A connection says whether it works and what to do if not.
 - The number of tools and a few names to start with in the instructions. The two tools name an example themselves, and a search finds the rest.

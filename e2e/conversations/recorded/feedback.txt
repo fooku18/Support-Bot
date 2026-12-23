@@ -1,0 +1,49 @@
+ada says in the channel #1:
+    <@lumi> !feedback It is slow.
+    Very slow.
+  lumi tells ada alone in the channel:
+    text: Send feedback to the people who run this bot.
+    section (plain_text): Send feedback to the people who run this bot.
+    buttons: [Send feedback]
+  signs: none
+ada presses:
+    Send feedback
+  lumi opens a form:
+    title (plain_text): Send feedback
+    submit (plain_text): Send
+    close (plain_text): Cancel
+    section (plain_text): Your feedback is stored in this bot's settings, where its admins and everyone with access to the settings can read it. A report contains your Slack user, this channel, a link to the thread if you sent the command in one, and the text below. Messages of the thread are not attached.
+    {"element":{"initial_value":"It is slow.\nVery slow.","max_length":3000,"multiline":true,"type":"plain_text_input"},"label":{"text":"Feedback","type":"plain_text"},"type":"input"}
+  signs: none
+ada sends the form with:
+    Feedback: It is slow, but good.
+  lumi tells ada alone in the channel:
+    text: Thanks, your feedback was sent.
+  signs: none
+ben says #2:
+    <@lumi> !feedback
+  lumi tells ben alone in the thread of #1:
+    text: Send feedback to the people who run this bot.
+    section (plain_text): Send feedback to the people who run this bot.
+    buttons: [Send feedback]
+  signs: none
+ben presses:
+    Send feedback
+  lumi opens a form:
+    title (plain_text): Send feedback
+    submit (plain_text): Send
+    close (plain_text): Cancel
+    section (plain_text): Your feedback is stored in this bot's settings, where its admins and everyone with access to the settings can read it. A report contains your Slack user, this channel, a link to the thread if you sent the command in one, and the text below. Messages of the thread are not attached.
+    {"element":{"max_length":3000,"multiline":true,"type":"plain_text_input"},"label":{"text":"Feedback","type":"plain_text"},"type":"input"}
+  signs: none
+ben sends the form with:
+    Feedback:
+  signs: none
+the form answers:
+    {"errors":{"feedback":"Write your feedback first."},"response_action":"errors"}
+  signs: none
+ben sends the form with:
+    Feedback: Nothing more.
+  lumi tells ben alone in the thread of #1:
+    text: Thanks, your feedback was sent.
+  signs: none

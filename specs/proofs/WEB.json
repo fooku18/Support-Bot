@@ -11,6 +11,12 @@
     "old": "if err != nil || one.Status != retrieved {",
     "new": "if err != nil {"
   },
+  "WEB-19": {
+    "break": "a link with a letter outside ASCII in its host is refused",
+    "file": "internal/weblink/weblink.go",
+    "old": "given, err = idna.Lookup.ToASCII(given)",
+    "new": "_, err = idna.Lookup.ToASCII(given)"
+  },
   "WEB-3": {
     "break": "the model is not told that a page without an answer is no evidence",
     "file": "internal/pagereader/page.go",

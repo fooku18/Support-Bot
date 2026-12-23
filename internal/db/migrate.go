@@ -48,7 +48,10 @@ func (d *DB) Migrate(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var applied []string
+	return d.apply(ctx, all)
+}
+
+func (d *DB) apply(ctx context.Context, all []migration) (applied []string, err error) {
 	err = d.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", leaderKey+1); err != nil {
 			return err

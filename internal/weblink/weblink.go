@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/net/idna"
 
 	"lumi/internal/db"
 	"lumi/internal/netguard"
@@ -54,9 +56,13 @@ func Public(link string) (string, bool) {
 	if err != nil || len(link) > longest || usual[u.Scheme] == "" || u.User != nil {
 		return "", false
 	}
-	host, named := netguard.Name(u.Hostname())
+	given := u.Hostname()
+	if strings.ContainsFunc(given, func(r rune) bool { return r > unicode.MaxASCII }) {
+		given, err = idna.Lookup.ToASCII(given)
+	}
+	host, named := netguard.Name(given)
 	port := u.Port()
-	if !named || netguard.Local(host) || port != "" && port != "80" && port != "443" {
+	if err != nil || !named || netguard.Local(host) || port != "" && port != "80" && port != "443" {
 		return "", false
 	}
 	u.Host = host

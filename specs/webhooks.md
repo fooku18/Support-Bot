@@ -31,6 +31,4 @@ instructions of the webhook say with it.
 - **HOK-17** Name and instructions have the limits of SCH-16.
 
 ## Dropped
-- The switch `WEBHOOKS`. Webhooks are there when `ADMIN_PUBLIC_URL` gives them an address.
 - A webhook that runs as one member with the instructions of another. Whoever writes the instructions becomes the creator, as for a schedule.
-- Losing a delivery that a restart cuts off, and one run at a time: see [schedules](schedules.md).

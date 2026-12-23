@@ -1,0 +1,80 @@
+ada says in the channel #1:
+    <@lumi> !help
+  lumi posts #1.1 in the thread of #1:
+    text: What I can do in this channel
+    section (mrkdwn): *What I can do here*
+    Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
+    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
+    section (mrkdwn): *Tools here*
+    Slack
+    section (mrkdwn): *Not available here*
+    GitLab · Jira/Confluence · Datadog · Cloudflare · Opsgenie · Optimizely · Web fetch · Web search · Code Mode
+    Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    section (mrkdwn): *Try asking*
+    • Has anyone reported this error before?
+    • What did we decide in this thread?
+    • Can you chart these numbers?
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+  signs: none
+ada says #2:
+    <@lumi> help
+  lumi posts #2.1 in the thread of #1:
+    text: What I can do in this channel
+    section (mrkdwn): *What I can do here*
+    Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
+    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
+    section (mrkdwn): *Tools here*
+    Slack
+    section (mrkdwn): *Not available here*
+    GitLab · Jira/Confluence · Datadog · Cloudflare · Opsgenie · Optimizely · Web fetch · Web search · Code Mode
+    Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    section (mrkdwn): *Try asking*
+    • Has anyone reported this error before?
+    • What did we decide in this thread?
+    • Can you chart these numbers?
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+  signs: none
+ada says #3:
+    <@lumi> !HELP me please
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #4:
+    <@lumi> !nonsense
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #5:
+    <@lumi> !
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #6:
+    <@lumi> !hlep
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #7:
+    !help
+  signs: none
+ada says #8:
+    !config
+  signs: none
+cleo says #9:
+    <@lumi> !help
+  lumi posts #9.1 in the thread of #1:
+    text: What I can do in this channel
+    section (mrkdwn): *What I can do here*
+    Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
+    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
+    section (mrkdwn): *Tools here*
+    Slack
+    section (mrkdwn): *Not available here*
+    GitLab · Jira/Confluence · Datadog · Cloudflare · Opsgenie · Optimizely · Web fetch · Web search · Code Mode
+    Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    section (mrkdwn): *Try asking*
+    • Has anyone reported this error before?
+    • What did we decide in this thread?
+    • Can you chart these numbers?
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+  signs: none

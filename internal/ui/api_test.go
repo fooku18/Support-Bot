@@ -5,7 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +103,37 @@ func TestWhoUsesTheAPI(t *testing.T) {
 	}
 	if p := c.send("GET", "/audit", nil, "Authorization", "Bearer "+c.token); p.Status != http.StatusSeeOther {
 		t.Errorf("the token opens a page: %d", p.Status)
+	}
+}
+
+func TestTheAPIHasWhatOperationsSay(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "UIX-30")
+	raw, err := os.ReadFile("../../docs/operations.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(raw), "\n### API\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	quoted := regexp.MustCompile("`([^`]+)`")
+	whole := strings.NewReplacer("<team>", "/api/installations/{team}", "<channel>", "/api/installations/{team}/channels/{channel}", "<ID>", "{id}", "<kind>", "{kind}")
+	var named []string
+	for line := range strings.Lines(section) {
+		cells := strings.Split(line, "|")
+		if len(cells) < 4 {
+			continue
+		}
+		for _, address := range quoted.FindAllStringSubmatch(cells[1], -1) {
+			for _, method := range quoted.FindAllStringSubmatch(cells[2], -1) {
+				named = append(named, method[1]+" "+whole.Replace(address[1]))
+			}
+		}
+	}
+	there := append(slices.Clone(open(t).UI.calls), costsFile)
+	slices.Sort(named)
+	slices.Sort(there)
+	if !slices.Equal(named, there) {
+		t.Errorf("docs/operations.md names\n%s\nthe server has\n%s", strings.Join(named, "\n"), strings.Join(there, "\n"))
 	}
 }
 

@@ -9,7 +9,7 @@ workspace, for a channel or for both. The amounts are the estimates of
 - **BUD-2** What counts is the cost of all model requests of the calendar month (UTC), those of a workspace with all its channels, test channels too. Requests without a known price add nothing, and the page says how many are priced.
 - **BUD-3** A change is recorded with the old and the new amount, and the reset of a channel with the budget it had. A save that a colleague's change overtook is refused.
 - **BUD-4** Removing a workspace or resetting a channel removes its budget.
-- **BUD-5** `GET` and `PUT /api/installations/<team>/budget` and `/api/installations/<team>/channels/<channel>/budget` read and set a budget with the names of the TypeScript version.
+- **BUD-5** `GET` and `PUT /api/installations/<team>/budget` and `/api/installations/<team>/channels/<channel>/budget` read and set a budget with the names in [operations](../docs/operations.md#api).
 - **BUD-6** **Analytics** starts with the budgets of the month: spent, budget, share, and whether it is used up. The first page of the settings lists the ones that are used up.
 
 ## When it is used up
@@ -28,7 +28,3 @@ workspace, for a channel or for both. The amounts are the estimates of
 - **BUD-13** A budget is at most 1,000,000 US dollars.
 - **BUD-14** A bot that writes into a thread is refused without a message there. Otherwise two bots could answer each other without end, because no run counts them.
 - **BUD-15** Whether a message without a mention was meant for the bot is still decided, at most 200 times in an hour and channel ([REP-27](replies.md)). Without it nobody would learn why the bot is quiet. It counts like every request. New messages in the channel itself are left alone once 30 messages were judged there in the hour: no run counts them any more, and a flood of alerts would get the same sentence under each.
-
-## Dropped
-- Refusing new work when the settings service does not answer. There is one process; without its database it hears nothing, and Slack's event is handled when it is back.
-- Spend that arrives some seconds late. A request is stored before the next one is made.

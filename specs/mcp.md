@@ -60,7 +60,7 @@ data from outside.
 - **MCP-36** Everything else about a server is an administrator's: adding, changing, permissions, texts, limits, checking, deleting and both switches. Members read it.
 
 ## API
-- **MCP-37** A script manages servers, their permissions, sentences and limits and the servers of a channel with the paths and names of the TypeScript version. A change of a server names the `configRevision` it was made on, one of the servers of a channel its `fingerprint`, and is refused with 409 when that is no longer so. The revision changes with everything but the sentences, **Give to new channels** and **Channel members can add this server** (`membersCanAssign`). A change counts as a whole or not at all.
+- **MCP-37** A script manages servers, their permissions, sentences and limits and the servers of a channel with the addresses and names in [operations](../docs/operations.md#api). A change of a server names the `configRevision` it was made on, one of the servers of a channel its `fingerprint`, and is refused with 409 when that is no longer so. The revision changes with everything but the sentences, **Give to new channels** and **Channel members can add this server** (`membersCanAssign`). A change counts as a whole or not at all.
 
 ## Failures
 - **MCP-38** A failed call tells the model what happened: signing in, refusal, too many requests, no answer in time, too large, or the tool's own error.
@@ -72,15 +72,9 @@ data from outside.
 - **MCP-42** The numbers of calls are kept for 30 days. Whether a call was approved is in the log, with server, tool and requester but without arguments.
 
 ## Dropped
-- The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and allows some of its tools. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
-- Checking arguments and results against the server's schema in the bot. The server checks its arguments and its error reaches the model; the schema only told the model twice.
-- The proxy of its own (`mcp-egress`), its list of hosts and the notice about hosts of a cluster mesh. The server checks every connection itself; `REFUSED_DESTINATIONS` names internal hosts that look public.
-- The two switches in the form that adds a server. They are on the page that follows, and until an administrator has chosen tools there, the server offers none to anybody.
+- A switch for all remote servers of the deployment. Nothing happens until an administrator adds a server and allows some of its tools. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
+- Checking arguments and results against the server's schema in the bot. The server checks its arguments and its error reaches the model; the schema would only tell the model twice.
+- The two switches of a server in the form that adds it. They are on the page that follows, and until an administrator has chosen tools there, the server offers none to anybody.
 - How many tools a server offers, in the list of connections. Its page lists them, and the list says when one does not work.
 - Looking for changes every minute. It is every 5 minutes, like for all connections, and at once with **Check now**.
-- The limit of 128 KB for the inputs of all tools of a channel. They no longer travel together; the model gets those of one tool when it asks.
-- Ending a running request's use of a server when its permissions, tools or texts change. Each call asks what is allowed at that moment, so a permission that was taken away counts at once and a new one does not cost the request its server.
-- A table of approvals with their outcomes. The question, its answer and the outcome of the call are stored like those of every other question; the log has a line for each step.
-- A limit for tools that Auto must not offer. The page also lists unchecked tools that are gone, and they can be checked again.
-- Signing in as a person in the browser. The TypeScript version had no such servers either.
-- The fields `grantGeneration`, `reviewedNames` and `checks` in the answers for a script. The first two were bookkeeping of the settings page, `configRevision` alone guards a change, and `status.detail` names the check that failed.
+- Signing in as a person in the browser. Everybody in a channel uses the same server, so its account belongs to the channel and is one whose access an administrator chose.
