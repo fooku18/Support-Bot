@@ -195,24 +195,27 @@ guards Slack runs and Studio:
   also leaves out the conversation's earlier hosted search blocks and their
   encrypted data, also in citations (Anthropic refuses the blocks without the
   tool), and keeps the answers' text. In place of each finished or failed
-  search it holds an ordinary call `earlier_search` with the query, and a
-  result: the search ran or failed, and search is not available now. For an
-  empty search it adds only that nothing was found. For any other finished
-  search it also says that the page contents are gone and the record is
-  incomplete, so a detail missing from it is neither made up nor confirmed. It
-  lists title, page age and URL of at most ten results, cited pages first, as
-  untrusted web data and cut to fixed lengths; a URL that is too long, holds
-  credentials or isn't http(s) is left out. A result also holds the passages
-  that the text of the search's own response cites from it: at most eight per
-  search, 200 characters each. Text of a later step adds none, and neither
-  does a search without text after it or one that OpenAI ran. The full page
-  contents exist only encrypted, so a constant instruction where search is
-  assigned asks the model to call search alone and to write down what it needs
-  before the next tool. `earlier_search` is history, not a tool, and its URLs
-  open nothing to `web_fetch`.
+  search still in its history it holds an ordinary call `earlier_search` with
+  the query, and a result: the search ran or failed, and search is not
+  available now. For Claude's empty result list it adds only that nothing was
+  found. For any other finished search, also an OpenAI one without sources, it
+  also says that the page contents are gone and the record is incomplete, so a
+  detail missing from it is neither made up nor confirmed. It lists title,
+  page age and URL of at most ten results, cited pages first, as untrusted web
+  data and cut to fixed lengths; a URL that is too long, holds credentials or
+  isn't http(s) is left out. A result also holds the passages that the text of
+  the search's own response cites from it: at most eight per search, 200
+  characters each. Text of a later step adds none, and neither does a search
+  without text after it or one that OpenAI ran. The full page contents exist
+  only encrypted, so a constant instruction where search is assigned asks the
+  model to call search alone and to write down what it needs before the next
+  tool. `earlier_search` is history, not a tool, and its URLs open nothing to
+  `web_fetch`.
   [`search-history.ts`](../apps/agent/src/mastra/runtime/search-history.ts)
   builds it from its own search and response only, so later requests repeat it
-  unchanged.
+  unchanged while the search is in their history. The search is gone after a
+  switch to another provider, whose requests Mastra builds without it, and
+  when the context budget leaves out its turn.
   An interrupted search without a result leaves nothing. If the model calls
   `web_search` anyway, nothing runs: the
   next request holds the call and one fixed error, which tells the model to
