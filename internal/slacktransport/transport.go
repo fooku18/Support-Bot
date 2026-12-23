@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +18,15 @@ import (
 const DefaultBase = "https://slack.com/api/"
 
 type Transport struct {
-	HTTP *http.Client
-	Base string
+	HTTP     *http.Client
+	Base     string
+	ReadOnly bool
+}
+
+var reads = []string{"info", "list", "members", "history", "replies", "test", "getPermalink", "context", "messages", "lookupByEmail"}
+
+func (t *Transport) mayCall(method string) bool {
+	return !t.ReadOnly || slices.Contains(reads, method[strings.LastIndex(method, ".")+1:])
 }
 
 type Params map[string]any
@@ -50,6 +58,9 @@ func Refused(err error) bool {
 }
 
 func (t *Transport) Call(ctx context.Context, token, method string, params Params, out any) error {
+	if !t.mayCall(method) {
+		return &Error{Method: method, Code: "nothing is written from here"}
+	}
 	form := url.Values{}
 	for k, v := range params {
 		text, err := encode(v)
@@ -127,6 +138,9 @@ func limited(method string, res *http.Response) *Error {
 
 func (t *Transport) Upload(ctx context.Context, address string, data []byte) error {
 	const method = "upload"
+	if !t.mayCall(method) {
+		return &Error{Method: method, Code: "nothing is written from here"}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(data))
 	if err != nil {
 		return &Error{Method: method, Code: "request"}

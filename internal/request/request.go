@@ -67,7 +67,7 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	}
 	read := reader{slack, workspace.BotID, workspace.BotUserID, known, forgotten}
 	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
-	text := opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
+	text := Opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
 	t, err := read.thread(ctx, r, after)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -136,7 +136,7 @@ func (c *Composer) forgotten(ctx context.Context, r run.Run) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func opening(channel, user string, now time.Time, zone string) string {
+func Opening(channel, user string, now time.Time, zone string) string {
 	var b strings.Builder
 	if channel != "" {
 		fmt.Fprintf(&b, "Slack channel: #%s. ", channel)

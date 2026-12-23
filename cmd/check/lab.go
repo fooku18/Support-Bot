@@ -21,7 +21,7 @@ const (
 	postgres    = "postgres:17-bookworm"
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 	labSandbox  = "lumi-check-sandbox"
-	sandboxFile = "deploy/sandbox/Dockerfile"
+	sandboxFile = "deploy/Dockerfile"
 )
 
 func goImage() string { return "golang:" + strings.TrimPrefix(runtime.Version(), "go") + "-bookworm" }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -261,26 +262,19 @@ func (p *Process) Address() string {
 
 func (p *Process) URL(path string) string { return "http://" + p.Address() + path }
 
-func (w *World) Command(args ...string) string {
-	w.T.Helper()
-	cmd := exec.Command(w.bin, args...)
-	for k, v := range w.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		w.T.Fatalf("lumi %s: %v", args[0], err)
-	}
-	return strings.TrimSpace(string(out))
+func (p *Process) Get(path string) (int, error) {
+	status, _, err := p.Read(path)
+	return status, err
 }
 
-func (p *Process) Get(path string) (int, error) {
+func (p *Process) Read(path string) (int, string, error) {
 	res, err := http.Get(p.URL(path))
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	res.Body.Close()
-	return res.StatusCode, nil
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return res.StatusCode, string(body), err
 }
 
 func (w *World) Say(channel, user, thread, text string) string {

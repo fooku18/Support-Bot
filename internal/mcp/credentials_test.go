@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakemcp"
+	"lumi/internal/crash"
 	"lumi/internal/mcp"
 	"lumi/internal/redact"
 	"lumi/internal/spec"
@@ -153,6 +154,15 @@ func TestWhatIsNoTokenHasItsReason(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 		})
+	}
+}
+
+func TestACrashWhileSigningInIsAnError(t *testing.T) {
+	spec.Covers(t, "OPS-9")
+	s, c := signingIn(t, 600)
+	s.refuse = func(http.ResponseWriter, int) bool { panic("a bug") }
+	if _, err := c.Token(t.Context()); crash.Of(err) == nil {
+		t.Errorf("got the error %v, want the crash", err)
 	}
 }
 

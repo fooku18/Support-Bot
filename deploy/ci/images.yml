@@ -1,0 +1,112 @@
+name: Images
+
+on:
+  push:
+    branches: [main]
+    paths: [cmd/**, internal/**, go.mod, go.sum, deploy/**, .dockerignore, .github/workflows/images.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SERVER: ghcr.io/fooku18/support-bot
+  SANDBOX: ghcr.io/fooku18/support-bot-sandbox
+  GVISOR: '20261109'
+  GVISOR_SHA512: 1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: images-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: See whether this commit is published already
+        id: known
+        run: |
+          if docker buildx imagetools inspect "$SERVER:sha-$GITHUB_SHA" && docker buildx imagetools inspect "$SANDBOX:sha-$GITHUB_SHA"; then
+            echo published=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build both images
+        if: steps.known.outputs.published != 'true'
+        run: |
+          build() {
+            docker buildx build --load --provenance=false -f deploy/Dockerfile --target "$1" -t "$2:sha-$GITHUB_SHA" \
+              --cache-from "type=gha,scope=$1" --cache-to "type=gha,scope=$1,mode=max" \
+              --label org.opencontainers.image.source=https://github.com/fooku18/Support-Bot \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.title=$3" .
+          }
+          build lumi "$SERVER" Lumi
+          build sandbox "$SANDBOX" 'Sandbox of Lumi'
+      - name: Try the server the way an operator starts it
+        if: steps.known.outputs.published != 'true'
+        run: go run ./e2e/stack "$SERVER:sha-$GITHUB_SHA"
+      - name: Try the tools of the sandbox
+        if: steps.known.outputs.published != 'true'
+        run: |
+          docker run --rm --entrypoint bash "$SANDBOX:sha-$GITHUB_SHA" -ec \
+            'for tool in chromium docker ffmpeg git go jq make node npm pnpm python3 rg task yarn; do command -v "$tool"; done; lumi 2>&1 | grep -q "lumi sandbox"'
+      - name: Install gVisor
+        if: steps.known.outputs.published != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/x86_64/gvisor.tar.bz2"
+          echo "$GVISOR_SHA512  $RUNNER_TEMP/gvisor.tar.bz2" | sha512sum -c -
+          sudo tar -xjf "$RUNNER_TEMP/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --platform=systrap
+          sudo systemctl restart docker
+      - name: Try the sandbox under gVisor, as in Kubernetes
+        if: steps.known.outputs.published != 'true'
+        run: go run ./e2e/sandbox "$SANDBOX:sha-$GITHUB_SHA" runsc
+      - name: Publish both
+        run: |
+          for image in "$SERVER" "$SANDBOX"; do
+            [ "${{ steps.known.outputs.published }}" = true ] || docker push --quiet "$image:sha-$GITHUB_SHA"
+            digest=$(docker buildx imagetools inspect "$image:sha-$GITHUB_SHA" --format '{{.Manifest.Digest}}')
+            echo "- \`$image:sha-$GITHUB_SHA@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  promote:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: images-main
+      cancel-in-progress: false
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move the tag main of both images forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(docker buildx imagetools inspect "$SERVER:main" --format '{{json .Image}}' | jq -r '.config.Labels["org.opencontainers.image.revision"]')
+          order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .status)
+          if [ "$order" != ahead ] && [ "$order" != identical ]; then
+            echo "The tag main stays at $current, which is not older than this commit ($order)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for image in "$SANDBOX" "$SERVER"; do
+            docker buildx imagetools create --tag "$image:main" "$image:sha-$GITHUB_SHA"
+          done

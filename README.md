@@ -91,16 +91,8 @@ reads the bot user's To-Dos instead of receiving webhooks. See
 
 ## Further reading
 
-- **Set up an instance:** [Slack app setup](docs/operations.md#slack-app),
-  [GitLab](docs/gitlab.md),
-  [deployment and configuration](docs/native-answer.md),
-  [Kubernetes runtime](docs/kubernetes-runtime.md),
-  [coding sandbox](docs/sandbox.md), and
-  [access control](docs/authorization.md).
-- **Operate the app:** [application settings](docs/application-settings.md),
-  [deployment and recovery](docs/production-recovery.md), and
-  [backup and restore](docs/native-answer.md#quiesced-logical-backup-and-fresh-restore).
-- **Explore or test it:** [feature map](docs/feature-map.md),
-  [Mastra Studio](docs/mastra-studio.md), [testing](docs/testing.md) and the
-  [live test setup runbook](docs/live-test-setup.md).
-- **Contribute:** Follow the [development guide](docs/development.md).
+- **Set it up and run it:** [operations](docs/operations.md), and the
+  [cutover](docs/cutover.md) from the TypeScript version.
+- **What it does:** the [specs](specs/README.md).
+- **Change it:** [AGENTS.md](AGENTS.md) and the
+  [architecture](docs/architecture.md).

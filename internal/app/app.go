@@ -30,6 +30,11 @@ import (
 	"lumi/internal/usage"
 )
 
+func Check(_ context.Context, _ Config, log *slog.Logger) error {
+	log.Info("the settings are complete; the database and the network were not tried")
+	return nil
+}
+
 func Migrate(ctx context.Context, c Config, log *slog.Logger) error {
 	d, err := db.Open(ctx, c.DatabaseURL)
 	if err != nil {
@@ -49,7 +54,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	defer d.Close()
-	if err := current(ctx, d); err != nil {
+	if err := usable(ctx, d, log); err != nil {
 		return err
 	}
 	box, err := secretbox.New(c.EncryptionKey)
@@ -86,6 +91,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		pages = ui.New(shown)
 	} else {
 		log.Warn("ADMIN_PUBLIC_URL is not set; the settings pages, the API and webhooks are off")
+	}
+	if err := errors.Join(store.HoldCredentials(ctx), c.Sandboxes.possible()); err != nil {
+		return err
 	}
 	hangUp, err := listen(c.Listen, state.routes(pages, timer.Hooks()), log)
 	if err != nil {
@@ -142,6 +150,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
 	}
+	if err := arrive(ctx, d, log); err != nil {
+		return err
+	}
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}
@@ -154,12 +165,17 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	var beside sync.WaitGroup
-	beside.Go(func() { tools.Watch(ctx, tool.CheckEvery) })
-	beside.Go(func() { timer.Run(ctx) })
-	beside.Go(func() { lookAgain(ctx, log, board.Recover, counted(engine.Recover), counted(intake.Recover)) })
-	beside.Go(func() { ledger.KeepShort(ctx) })
+	keep := func(name string, work func(ctx context.Context)) {
+		beside.Go(func() { keepGoing(ctx, log, name, work) })
+	}
+	keep("the check of connections", func(ctx context.Context) { tools.Watch(ctx, tool.CheckEvery) })
+	keep("schedules and follow-ups", timer.Run)
+	keep("the search for open work", func(ctx context.Context) {
+		lookAgain(ctx, log, board.Recover, counted(engine.Recover), counted(intake.Recover))
+	})
+	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
 	if work != nil {
-		beside.Go(func() { work.Tend(ctx) })
+		keep("the care of sandboxes", work.Tend)
 		defer work.Wait()
 	}
 	state.working.Store(true)
@@ -180,6 +196,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause
 	}
+	leave(d, log)
 	return nil
 }
 

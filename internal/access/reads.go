@@ -29,6 +29,8 @@ func (g *Guard) Readable(ctx context.Context, s Subject, channel string) error {
 		return &Denied{SharedElsewhere}
 	case !there["is_member"]:
 		return &Denied{BotNotThere}
+	case g.operator != nil:
+		return nil
 	}
 	in, err := slack.IsMember(ctx, channel, s.User)
 	if err != nil {

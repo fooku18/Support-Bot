@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"lumi/internal/accounts"
+	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/oidc"
 	"lumi/internal/trigger"
@@ -121,13 +121,22 @@ func (h *health) routes(pages, hooks http.Handler) http.Handler {
 	return mux
 }
 
+func guarded(routes http.Handler, log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := crash.Guard(func() error { routes.ServeHTTP(w, r); return nil }); err != nil {
+			log.Error("a request to the server crashed", "method", r.Method, "error", err)
+			http.Error(w, "Something went wrong here. Try again; if it stays, look into the log of the server.", http.StatusInternalServerError)
+		}
+	})
+}
+
 func listen(address string, routes http.Handler, log *slog.Logger) (stop func(), err error) {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	server := &http.Server{
-		Handler: routes, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
+		Handler: guarded(routes, log), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	go server.Serve(listener)
@@ -156,19 +165,8 @@ func withAccounts(ctx context.Context, c Config, do func(*accounts.Store) (strin
 		return "", err
 	}
 	defer d.Close()
-	if err := current(ctx, d); err != nil {
+	if err := usable(ctx, d, slog.New(slog.DiscardHandler)); err != nil {
 		return "", err
 	}
 	return do(accounts.New(d, time.Now))
-}
-
-func current(ctx context.Context, d *db.DB) error {
-	pending, err := d.Pending(ctx)
-	if err != nil {
-		return fmt.Errorf("the database does not answer: %w", err)
-	}
-	if len(pending) > 0 {
-		return fmt.Errorf("the database lacks %s; run `lumi migrate` first", strings.Join(pending, ", "))
-	}
-	return nil
 }
