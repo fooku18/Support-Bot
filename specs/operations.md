@@ -19,7 +19,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
 ## While it runs
-- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. For a webhook (HOK-13) and for the new message of an app (REP-17) nothing is posted. Every other request goes on, and the log has the place in the code.
+- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again, or below the message of an app to mention the bot (REP-17). For a webhook nothing is posted (HOK-13). Every other request goes on, and the log has the place in the code.
 - **OPS-10** A bug that crashes the handling of a message, a click or a form is treated like any other failure of it: the bot tries again, then gives up and tells the person.
 - **OPS-11** Work in the background that crashes, such as the check of connections, starts again a minute later.
 - **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
