@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,6 +38,7 @@ type World struct {
 	DB       *db.DB
 	Settings *settings.Store
 	Env      map[string]string
+	Quiet    bool
 	bin      string
 	people   int
 	mu       sync.Mutex
@@ -128,7 +130,7 @@ func (w *World) finish() {
 		out := p.out.String()
 		if strings.Contains(out, "DATA RACE") || strings.Contains(out, "panic:") {
 			w.T.Errorf("the process raced or panicked:\n%s", out)
-		} else if w.T.Failed() {
+		} else if w.T.Failed() && !w.Quiet {
 			w.T.Logf("log of the process:\n%s\nrefused by the proxy: %v", out, w.Proxy.Refused())
 		}
 	}
@@ -224,7 +226,22 @@ func (p *Process) Stop() { p.end(syscall.SIGTERM) }
 
 func (p *Process) Kill() { p.end(syscall.SIGKILL) }
 
+func (p *Process) Running() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
 func (p *Process) Log() string { return p.out.String() }
+
+func (w *World) Processes() []*Process {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.all)
+}
 
 func (p *Process) Address() string {
 	address := ""

@@ -33,6 +33,7 @@ type socketHub struct {
 	sequence  int
 	responses []Response
 	inbox     chan *envelope
+	disorder  func(kind string) []time.Duration
 }
 
 type Response struct {
@@ -120,6 +121,11 @@ func (h *socketHub) enqueue(kind string, payload reply) *envelope {
 	e := &envelope{id: fmt.Sprintf("env-%06d", h.sequence), kind: kind, payload: payload}
 	h.envelopes = append(h.envelopes, e)
 	inbox := h.inbox
+	if inbox == nil && h.disorder != nil {
+		defer h.mu.Unlock()
+		h.scatter(e)
+		return e
+	}
 	h.mu.Unlock()
 	if inbox != nil {
 		h.deliver(e)
