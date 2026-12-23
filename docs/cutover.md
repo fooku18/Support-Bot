@@ -5,9 +5,9 @@ which order the work goes, what to check, and how to go back. How this version r
 stands in [operations](operations.md); read that first.
 
 It has been tried with synthetic services only: [`deploy/compose.yaml`](../deploy/compose.yaml)
-as a whole, the sandbox under gVisor in Docker, and the templates for Kubernetes against
-their schema. Nobody has yet moved a real deployment or run this version in a real
-cluster. Do it on a test installation, with a Slack app of its own, before the real one.
+as a whole, the sandbox under gVisor in Docker, and the templates for Kubernetes in a
+cluster of one machine without gVisor. Nobody has yet moved a real deployment. Do it on
+a test installation, with a Slack app of its own, before the real one.
 
 ## In short
 
@@ -50,6 +50,8 @@ published.
 | Job `upgrade`, `admin-cli provision-postgres` | `migrate`, before every start: an init container, or the service `migrate` in Compose |
 | `admin-cli config-check --role …` | `check` with the environment of the server. `egress` checks itself when it starts |
 | `admin-cli create-admin`, `set-password` | `admin <name>` |
+| `admin-cli create-api-token` | `token <name>` |
+| `/metrics` of `egress` on port 3129 | Gone. Its log names each refused host |
 | `admin-cli sandbox-check`, `gitlab-probe`, `code-mode-probe` | Gone. The first sandbox and the check of a connection say what is wrong |
 | The daemon in a sandbox, 17080 | The same port |
 
@@ -85,7 +87,7 @@ example a malformed `ADMIN_OIDC_EMAIL_DOMAINS`. `lumi check` finds it beforehand
 | Before | Now |
 | --- | --- |
 | `ADMIN_STORE_KEY` | `ENCRYPTION_KEY`, a new one |
-| `NATIVE_PG_HOST`, `NATIVE_PG_PORT`, `NATIVE_PG_PASSWORD`, `NATIVE_PG_SSLMODE`, `NATIVE_PG_SSLROOTCERT`, `NATIVE_RUNTIME_PASSWORD_FILE`, `ADMIN_DATABASE_URL`, `ADMIN_DB` | `DATABASE_URL`. `require` checked the certificate before; now only `sslmode=verify-full` does |
+| `NATIVE_PG_HOST`, `NATIVE_PG_PORT`, `NATIVE_PG_PASSWORD`, `NATIVE_PG_SSLMODE`, `PGSSLMODE`, `NATIVE_PG_SSLROOTCERT`, `NATIVE_RUNTIME_PASSWORD_FILE`, `ADMIN_DATABASE_URL`, `ADMIN_DB` | `DATABASE_URL`. `require` checked the certificate before; now only `sslmode=verify-full` does |
 | `NATIVE_PG_ADMIN_PASSWORD`, `NATIVE_PG_SOCKET` | `DATABASE_URL` of `lumi migrate`, if the server has a [role of its own](operations.md#postgresql) |
 | `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY`, `NATIVE_WEB_FETCH_BASE_URL` | `PAGE_READER_MODEL`, `PAGE_READER_API_KEY`, `PAGE_READER_BASE_URL` |
 | `ADMIN_HOST_PORT` | `LUMI_PORT` in Compose |
@@ -119,7 +121,8 @@ Gone, with nothing to do for it:
 | `NATIVE_LENGTH_RETRIES`, `NATIVE_DEFAULT_CODING_EFFORT`, `TOOL_INSTANCE_PROBE_MS`, `COST_RETENTION_DAYS` | Fixed values |
 | `SLACK_SOCKET_MODE` | Without `SLACK_APP_TOKEN` the bot does not connect |
 | `NATIVE_CODING_STORE`, `CODING_WORKSPACE_TTL_DAYS`, `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_RUNC_COMPAT`, `SANDBOX_CHECK_…` | The work is in the database; the limits are in the spec |
-| `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `NATIVE_SANDBOX_TOKEN`, `NATIVE_TEST_…`, `NATIVE_MODEL_STUB`, `MODEL_STUB_PORT` | Belonged to test stacks |
+| `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `NATIVE_SANDBOX_TOKEN`, `NATIVE_TEST_…`, `NATIVE_MODEL_STUB`, `MODEL_STUB_PORT`, `SLACK_API_URL` | Belonged to test stacks |
+| `SUPPORT_AGENT_REVISION` | The label `org.opencontainers.image.revision` of the image |
 
 ## Secrets
 
@@ -190,13 +193,16 @@ Gone, with nothing to do for it:
    select task_key, due_at, cron, timezone, instruction from native_agents.followups where state = 'pending' order by due_at;
    ```
 
-3. Fence the old agent and wait until nothing blocks (`POST /native/fence`,
-   `GET /native/status`), at most as long as you like to wait.
-4. Stop the adapter first, then the agent and all other processes of the old version,
-   schedules of your pipeline included. **Two versions must never use the same Slack app at
-   the same time:** Slack gives each message to only one of them.
-5. Import the settings.
-6. Start the new version: `migrate`, then `serve`, then `egress`.
+3. Fence the old agent. In its container, send `POST http://127.0.0.1:9879/native/fence`
+   with `{"owner":"cutover"}` and the header `Authorization: Bearer <SERVICE_TOKEN>`. Then
+   ask `GET /native/status` until every count in `blocking` is zero. The fence falls after
+   15 minutes; to wait longer, send `/native/fence/renew` with `owner` and the `epoch` of
+   the first answer.
+4. Stop the adapter first, then the agent and all other processes of the old version, and
+   pause the jobs of your pipeline that could start it again. **Two versions must never use
+   the same Slack app at the same time:** Slack gives each message to only one of them.
+5. Run `lumi migrate`, then [import](#steps-in-the-database) the settings.
+6. Start `serve`, and `egress` for work on code.
 7. Point the HTTPS proxy at port 8080 of the new server.
 
 Slack sends messages again for some minutes when nobody takes them, so a mention during
@@ -221,16 +227,32 @@ a short break is answered afterwards. After a longer one people have to ask agai
 
 At any time before the old databases are deleted:
 
-1. Stop the new server and see that it has gone.
-2. Start the old version with the digests and settings written down before, and lift
-   its fence.
+1. Stop the new server, set to zero replicas in Kubernetes, and see that it has gone.
+2. Start the old version with the digests and settings written down before. A new start
+   has no fence.
 3. Point the HTTPS proxy back at port 9883.
+4. Delete the sandboxes that the new server left: pods with the label
+   `support-agent/sandbox` in its namespace, or containers with the label `lumi.sandbox`.
 
-The old version goes on where it stopped. It does not know what happened since: answers
-of the new version, changed settings, new webhooks and connections. Do changes that must
-stay in both, or wait with them. Buttons under answers of the new version do nothing in
-the old one. When a credential was renewed in between, enter it in the old settings too;
-for a new token of Slack, add the bot to Slack again there.
+The old version goes on where it stopped and does not know what happened since:
+
+- Changed settings, new webhooks, schedules and connections of the new version are not in
+  it. Do changes that must stay in both, or wait with them.
+- When a credential was renewed in between, enter it in the old settings too. For a new
+  token of Slack, add the bot to Slack again there.
+- Its schedules and follow-ups that came due within the last hour run at once, also if the
+  new version ran them already. What came due earlier is skipped, and what is due later
+  comes at its time. When one must not run twice, wait until its hour is over.
+- Within six hours after it was stopped, it continues changes of code that the stop cut
+  off. If somebody has asked the new version for the same change, there will be two merge
+  requests.
+- It reads the answers of the new version in Slack like any message. Buttons under them do
+  nothing.
+- Follow-ups and plans of the new version are lost, and nobody watches the merge requests
+  it opened.
+
+Before the next attempt give the new version another empty database. With the old one it
+would continue what was open there.
 
 ## Afterwards
 

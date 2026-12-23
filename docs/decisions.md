@@ -276,6 +276,10 @@ belong together; the common tag does.
 
 The server waits for its predecessor by a lock in the database. So a new pod may start
 beside the old one, and a wrong setting or a failed migration never takes the bot down.
+For that it must look for everything that would stop it before it answers the first probe,
+not once it has the lock: by then the old pod is gone. The lock hangs on a connection, and
+PostgreSQL notices a machine that is gone after two hours by default; the server asks for
+one minute.
 
 ## D54: `lumi ask` runs in the real tables
 

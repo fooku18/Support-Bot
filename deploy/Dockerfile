@@ -1,5 +1,4 @@
-ARG GO_VERSION=1.27.5
-FROM golang:${GO_VERSION}-bookworm AS go
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go
 FROM node:26.14.0-bookworm-slim@sha256:6e51a111eda76beb77c2d4ff863d21727f0a4e11239afd06280c4a00b0b68c3a AS node
 FROM ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 AS base
 
@@ -49,7 +48,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright PATH=/usr/local/go/bin:/usr/local/sb
 RUN set -eux; \
     ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
     ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \
-    npm install --global --no-audit --no-fund pnpm@10 yarn@1; \
+    npm install --global --no-audit --no-fund pnpm@10.34.10 yarn@1.22.22; \
     node /app/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium; \
     ln -s "$(find /ms-playwright -type f -name chrome-headless-shell)" /usr/local/bin/chromium; \
     rm -rf /var/lib/apt/lists/* /root/.npm; \

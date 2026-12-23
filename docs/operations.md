@@ -14,7 +14,8 @@ version, follow the [cutover](cutover.md).
 | For work on code only: a [sandbox](#sandboxes) for each thread | `ghcr.io/fooku18/support-bot-sandbox` | 8 GiB for each |
 
 Nothing else keeps state. One server works at a time. A second one on the same
-database waits until the first has gone, and then takes over.
+database waits until the first has gone, and then takes over: at once when it was stopped
+or killed, after about a minute when its machine or network failed.
 
 Both images are built from one commit and carry the same tag, `sha-<commit>`. Always
 use the two of the same commit. The tag `main` moves; its label
@@ -85,8 +86,9 @@ address up to `/publishers` and neither variable. A gateway that lists prices un
 The bot needs one database of its own. It is tested with PostgreSQL 17 and needs no
 extension. Over a network, check the certificate:
 `?sslmode=verify-full&sslrootcert=/run/secrets/database-ca.crt`; without `sslrootcert`
-the CAs of the image count. A pooler in transaction mode, such as PgBouncer, does not
-work in between: the server holds a lock for as long as its connection lives.
+the CAs of the image count. In the password, write characters such as `@`, `/`, `:` and
+`%` as `%40`, `%2F`, `%3A` and `%25`. A pooler in transaction mode, such as PgBouncer, does
+not work in between: the server holds a lock for as long as its connection lives.
 
 `lumi migrate` needs the owner of the database. The server can have a role of its own
 that only reads and writes rows. Create it once, as the owner, and give `lumi migrate`
@@ -180,7 +182,7 @@ happened before.
 | `run given up: the process died again and again…` | the process ended three times while it worked on this request. Most likely it ran out of memory; look at its limit and at the files of the thread |
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
-| `the process before this one ended without a stop` | it was killed, or its machine was |
+| `the process before this one ended without a stop` | it was killed, its machine was, or it lost the database |
 
 `lumi ask` runs one question the way the bot would and prints the answer with
 everything behind it: the instructions, the tools, each step, each call with its
@@ -195,7 +197,8 @@ lumi ask -channel C0123456789 "Which pipeline failed last night?" # as in this c
 lumi ask -channel C0123456789 -model gpt -effort high -json -     # another model, question from standard input, JSON
 ```
 
-Whoever runs it reads everything the connections of the channel can read. The question
+Whoever runs it reads everything the connections of the channel can read, and with a link
+in the question the thread behind it, in every channel the bot is in. The question
 comes from no thread, so the search of Slack and the list of the threads of the channel
 are missing. Its cost is in the usage records under `ask`.
 
@@ -231,9 +234,12 @@ pg_dump -Fc -f lumi.dump "$DATABASE_URL"                               # elsewhe
 A backup holds conversations and their files, so protect it like them. Credentials in
 it are encrypted, and `ENCRYPTION_KEY` is not in it. You need both.
 
-To restore, stop the server, create an empty database and run:
+To restore, stop the server, replace the database by an empty one and fill it:
 
 ```sh
+docker compose stop lumi
+docker compose exec -T postgres dropdb -U lumi lumi
+docker compose exec -T postgres createdb -U lumi lumi
 docker compose exec -T postgres pg_restore -U lumi --no-owner --exit-on-error -d lumi < lumi.dump
 ```
 
@@ -247,8 +253,13 @@ reads them again.
 
 - A snapshot of a disk or of a managed database looks like the same database. Say so
   before the server starts on it: `update installation set home = 'restored';`
+- To move the bot to another PostgreSQL, stop the server first, copy, and run
+  `update installation set home = '';` in the copy. Then nothing is given up: open requests
+  go on there. Never do that with a backup of a server that went on working.
 - A server on a copy is the bot: it answers and runs the schedules of all channels. To
-  look into a backup, use `psql`, or run `update workspaces set bot_token = '';` first.
+  look into a backup, use `psql`. Or run `update workspaces set bot_token = '';` first and
+  start the server without `SLACK_APP_TOKEN` and `SANDBOX_IMAGE`; with the second it would
+  delete the sandboxes of the real one.
 - Try a restore before you need one.
 
 ### A lost encryption key
@@ -272,7 +283,7 @@ credentials at their services as well.
 | --- | --- |
 | Events of Slack, once handled | 7 days |
 | What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
-| Requests and answers, who asked, usage records, the history of the settings | for ever |
+| Requests with their corrections, questions and answers, who asked, usage records, the history of the settings | for ever |
 | Work on code that was not published | 30 days |
 
 ## Settings pages
@@ -642,9 +653,9 @@ again through the settings, which store the new token.
 ## Connections of the server
 
 The server connects directly to Slack, the models and the services of its
-connections. In Kubernetes its NetworkPolicy has to allow DNS, PostgreSQL, port 443,
-the sandboxes on port 17080, the API of the cluster, often on port 6443, and your own
-services.
+connections. The NetworkPolicy in `lumi.yaml` lets it out to DNS, to the ports 443, 80,
+5432 (PostgreSQL) and 6443 (the API of the cluster) everywhere, and to the sandboxes on
+port 17080. When your database, gateway, proxy or a service has another port, add it there.
 
 With `HTTPS_PROXY` set, the requests to Slack, the models and the services go through
 that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
@@ -652,7 +663,9 @@ list of hosts, run a second `lumi egress` with those hosts and point the server 
 
 If one of them has a certificate of a CA of your own, mount one file with the CAs of the
 system and yours, and set `SSL_CERT_FILE` to its path. It then counts for everything the
-server connects to, Git included.
+server connects to, Git included. If a connection fails with `certificate signed by unknown
+authority`, the file is missing at that path or lacks the CA. `lumi migrate` needs it too
+when the certificate of PostgreSQL comes from that CA and `sslrootcert` does not name it.
 
 Where somebody else chooses the address, such as a web page or a remote MCP server,
 the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
