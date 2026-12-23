@@ -54,7 +54,6 @@ type Bot struct {
 	clicks   map[string]Action
 	forms    map[string]Form
 	commands []Command
-	sections []Section
 	follower Follower
 }
 

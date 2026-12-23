@@ -11,82 +11,49 @@ import (
 	"lumi/internal/settings"
 )
 
-type Section func(ctx context.Context, c settings.Channel) (Part, error)
-
-type Part struct {
-	Line    string
-	Warning string
-	Tools   []Tool
-}
-
-type Tool struct {
-	Kind  string
-	Name  string
-	Ask   string
-	Works bool
-}
-
-func (b *Bot) OnConfig(s Section) { b.sections = append(b.sections, s) }
-
 func (b *Bot) addConfig() {
-	b.OnConfig(b.connections)
 	b.OnCommand(Command{Name: "config", Short: "channel settings", Long: "channel settings, including automatic thread replies", Do: b.config})
 	b.OnClick(editSettings, b.editSettings)
 	b.OnForm(settingsForm, Form{Field: "part1", Members: true, Do: b.saveSettings})
 }
 
-func (b *Bot) connections(ctx context.Context, c settings.Channel) (Part, error) {
-	assigned, err := b.Settings.Assigned(ctx, c.TeamID, c.ChannelID)
-	var p Part
-	for _, a := range assigned {
-		t := Tool{Kind: a.Kind, Name: a.Kind, Works: a.Enabled && a.Problem == ""}
-		if i := slices.IndexFunc(b.Kinds, func(k settings.Kind) bool { return k.Name == a.Kind }); i >= 0 {
-			t.Name, t.Ask = a.Called(b.Kinds[i].Title), b.Kinds[i].Ask
-		}
-		p.Tools = append(p.Tools, t)
-	}
-	return p, err
-}
-
 type overview struct {
 	settings.Channel
-	tools    []Tool
-	lines    []string
-	warnings []string
+	tools []assigned
+}
+
+type assigned struct {
+	kind, name, ask string
+	works           bool
 }
 
 func (b *Bot) look(ctx context.Context, team, channel string) (o overview, err error) {
 	if o.Channel, err = b.Settings.Channel(ctx, team, channel); err != nil {
 		return o, err
 	}
-	for _, s := range b.sections {
-		p, err := s(ctx, o.Channel)
-		if err != nil {
-			return o, err
+	all, err := b.Settings.Assigned(ctx, team, channel)
+	for _, a := range all {
+		t := assigned{kind: a.Kind, name: a.Kind, works: a.Enabled && a.Problem == ""}
+		if i := slices.IndexFunc(b.Kinds, func(k settings.Kind) bool { return k.Name == a.Kind }); i >= 0 {
+			t.name, t.ask = a.Called(b.Kinds[i].Title), b.Kinds[i].Ask
 		}
-		o.tools = append(o.tools, p.Tools...)
-		if p.Line != "" {
-			o.lines = append(o.lines, p.Line)
-		}
-		if p.Warning != "" {
-			o.warnings = append(o.warnings, p.Warning)
-		}
+		o.tools = append(o.tools, t)
 	}
-	return o, nil
+	return o, err
 }
 
 func (o overview) named(works bool) []string {
 	var out []string
 	for _, t := range o.tools {
-		if t.Works == works {
-			out = append(out, t.Name)
+		if t.works == works {
+			out = append(out, t.name)
 		}
 	}
 	return out
 }
 
 func (o overview) changesCode() bool {
-	return slices.ContainsFunc(o.tools, func(t Tool) bool { return t.Kind == "gitlab" })
+	return slices.ContainsFunc(o.tools, func(t assigned) bool { return t.kind == "gitlab" })
 }
 
 func (b *Bot) page(team, channel, tab string) string {
@@ -159,19 +126,16 @@ func (b *Bot) summary(o overview) string {
 	} else if o.WorkspaceInstructions != "" {
 		follow = ", and follow the workspace instructions"
 	}
-	first := fmt.Sprintf("%s I answer %s. I use %s and %s%s.", where, settings.AnswersTo(o.AutoReplies, o.NewThreads), tools, with, follow)
-	return strings.Join(append([]string{first}, o.lines...), "\n")
+	return fmt.Sprintf("%s I answer %s. I use %s and %s%s.", where, settings.AnswersTo(o.AutoReplies, o.NewThreads), tools, with, follow)
 }
 
 func (o overview) warning() string {
-	all := slices.Clone(o.warnings)
-	if broken := o.named(false); len(broken) == 1 {
-		all = append(all, "1 tool is not working: "+broken[0])
-	} else if len(broken) > 1 {
-		all = append(all, fmt.Sprintf("%d tools are not working: %s", len(broken), strings.Join(broken, ", ")))
-	}
-	if len(all) == 0 {
+	switch broken := o.named(false); len(broken) {
+	case 0:
 		return ""
+	case 1:
+		return "⚠ 1 tool is not working: " + broken[0]
+	default:
+		return fmt.Sprintf("⚠ %d tools are not working: %s", len(broken), strings.Join(broken, ", "))
 	}
-	return "⚠ " + strings.Join(all, "\n⚠ ")
 }

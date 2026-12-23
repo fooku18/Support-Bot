@@ -3,6 +3,7 @@ package bot_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
-	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -58,6 +58,17 @@ func (b *bench) assign(kinds ...string) {
 	}
 	_, err := b.Settings.Assign(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel, tools)
 	b.Must(err)
+}
+
+func (b *bench) give(servers ...string) {
+	b.T.Helper()
+	var ids []string
+	for i, label := range servers {
+		c, err := rig.Connect(context.Background(), b.Settings, b.kind(settings.Remote), label, map[string]any{"slug": fmt.Sprintf("server%d", i)}, nil)
+		b.Must(err)
+		ids = append(ids, c.ID)
+	}
+	b.Must(rig.GiveServers(context.Background(), b.Settings, rig.Channel, ids...))
 }
 
 func TestACommandIsNoRequest(t *testing.T) {
@@ -457,13 +468,7 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-11", "CMD-9")
 	b := newBench(t)
-	b.stop()
-	b.add = func(intake *bot.Bot) {
-		intake.OnConfig(func(context.Context, settings.Channel) (bot.Part, error) {
-			return bot.Part{Tools: []bot.Tool{{Name: "<!here> docs", Works: true, Ask: "What is <b>?"}, {Name: "broken docs"}}}, nil
-		})
-	}
-	b.start(run.Standard)
+	b.give("<!here> docs")
 	b.assign("gitlab", "slack")
 	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where kind = 'gitlab'")
 	b.Must(err)
@@ -477,9 +482,9 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 	b.Must(json.Unmarshal(post.Blocks, &blocks))
 	for i, want := range []string{
 		"Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.\nAsk me to share a summary in another public channel",
-		"*Tools here*\nSlack · &lt;!here&gt; docs",
+		"*Tools here*\nMCP server &lt;!here&gt; docs · Slack",
 		"*Not available here*\nGitLab · Datadog\nAssign a ready connection on the Tools tab in the <https://lumi.example.com/workspaces/" + fakeslack.TeamID + "/channels/" + rig.Channel + "/tools|channel settings>.",
-		"*Try asking*\n• Has anyone reported this error before?\n• What is &lt;b&gt;?\n• What did we decide in this thread?",
+		"*Try asking*\n• What is on the servers?\n• Has anyone reported this error before?\n• What did we decide in this thread?",
 	} {
 		if got := blocks[i].Text.Text; !strings.Contains(got, want) || (i == 1 && got != want) {
 			t.Fatalf("part %d:\n%s\nwant:\n%s", i, blocks[i].Text.Text, want)
@@ -494,13 +499,7 @@ func TestEveryServerHasItsLabel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-44", "CMD-9")
 	b := newBench(t)
-	var ids []string
-	for slug, label := range map[string]string{"docs": "Docs <!here>", "notes": "Team notes", "wiki": "Old <wiki>"} {
-		c, err := rig.Connect(t.Context(), b.Settings, b.kind(settings.Remote), label, map[string]any{"slug": slug}, nil)
-		b.Must(err)
-		ids = append(ids, c.ID)
-	}
-	b.Must(rig.GiveServers(t.Context(), b.Settings, rig.Channel, ids...))
+	b.give("Docs <!here>", "Team notes", "Old <wiki>")
 	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where label = 'Old <wiki>'")
 	b.Must(err)
 	post := b.Posted(b.Mention(rig.Requester, "", "!help"), "What I can do")

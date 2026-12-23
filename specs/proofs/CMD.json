@@ -101,12 +101,6 @@
     "old": "return wrong(f.Field, why), nil",
     "new": "return nil, nil"
   },
-  "CMD-18": {
-    "break": "the warning of a section is dropped",
-    "file": "internal/bot/config.go",
-    "old": "o.warnings = append(o.warnings, p.Warning)",
-    "new": "_ = p.Warning"
-  },
   "CMD-19": {
     "break": "the number of a deleted note is used again",
     "file": "internal/settings/notes.go",

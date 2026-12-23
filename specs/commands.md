@@ -32,7 +32,6 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-15** The confirmation of a saved form names only what changed. Of the instructions it says "set", "edited" or "removed" and how long they are, never the text. A form that changes nothing posts nothing.
 - **CMD-16** A form that was opened before somebody else changed the settings is refused and says so (SET-22). A form that is sent again because its first answer got lost is accepted and changes and posts nothing more.
 - **CMD-17** What the settings refuse is said in the form, which stays open.
-- **CMD-18** Another capability can add its line and its warning to the answer of `!config`.
 
 ## `!memory`
 - **CMD-19** `!memory remember <text>` saves a note for the channel, `!memory replace #<id> <text>` changes one and `!memory delete #<id>` deletes one. Numbers are never used again. A note replaced by the same text counts as unchanged.

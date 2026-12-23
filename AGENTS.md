@@ -148,13 +148,6 @@ a change with `confirmation`, tell the sender alone with `tells`. Text of a pers
 a service goes into `literal`, `render.Plain` or through `render.Escape`. See
 [Commands](docs/architecture.md#commands).
 
-**Add a section to `!config`.** One file in `internal/bot` with a function that
-calls `Bot.OnConfig`, and its call in `addCommands`; a package above `bot` calls it
-on the finished bot. The function gets the channel and returns a `Part`: a line for
-the answer of `!config`, a warning, and tools that are no connection, such as the
-servers of another kind, which `!help` and `!config` then count and name. What the
-settings pages change is not changed in Slack.
-
 **Add an integration.** A package under `internal/integrations` that returns one
 `tool.Integration`, listed in `integrations` in `internal/app/tools.go`. Its `Kind`
 describes the fields an administrator fills in, which is all that checking,

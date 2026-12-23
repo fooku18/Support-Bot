@@ -428,7 +428,6 @@ A request, a correction and a typed answer are read with the same
 | --- | --- |
 | a word that controls | `read` in `internal/bot/message.go` recognises it, `controlled` in `requests.go` acts |
 | a command with `!` | `Bot.OnCommand`, see [Commands](#commands) |
-| a line of `!config`, or tools that are no connection | `Bot.OnConfig`, see [Commands](#commands) |
 | a reason to start nothing without a mention | `unwanted` in `unasked.go` before the decision, `joinIn` for the state of the thread after it |
 | what the model that decides reads or is told | `internal/decide` |
 | another event | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
