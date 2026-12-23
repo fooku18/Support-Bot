@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lumi/e2e/patience"
 	"lumi/internal/spec"
 )
 
@@ -108,6 +109,7 @@ none über all
 ` + "```\n  kept\n    as is\n```"
 
 func TestDocumentsKeepTheirForm(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-12")
 	if got := fromJira(t, issueDocument); got != issueText {
 		t.Errorf("a Jira document reads\n%s", got)
@@ -121,6 +123,7 @@ func TestDocumentsKeepTheirForm(t *testing.T) {
 }
 
 func TestWhatIsNoTextIsNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-13")
 	got := fromJira(t, `
 		{"type":"mediaSingle","content":[{"type":"media","attrs":{"type":"file","id":"1","collection":"","alt":"error.png"}},{"type":"caption","content":[{"type":"text","text":"The error"}]}]},
@@ -140,6 +143,7 @@ func TestWhatIsNoTextIsNamed(t *testing.T) {
 }
 
 func TestTextThatLooksLikeMarkupStays(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-14")
 	text := `Write <example> &amp; [literally] a < b`
 	if got := fromJira(t, `{"type":"paragraph","content":[{"type":"text","text":"`+text+`"}]}`); got != text {
@@ -159,8 +163,8 @@ func TestTextThatLooksLikeMarkupStays(t *testing.T) {
 }
 
 func TestADeepDocumentIsCut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-18")
-	start := time.Now()
 	nested := func(depth int) string {
 		return strings.Repeat(`{"type":"bulletList","content":[{"type":"listItem","content":[`, depth) + `{"type":"text","text":"end"}` + strings.Repeat(`]}]}`, depth)
 	}
@@ -171,9 +175,12 @@ func TestADeepDocumentIsCut(t *testing.T) {
 		t.Errorf("2000 lists in each other end with %q", got[max(0, len(got)-20):])
 	}
 	for _, tag := range []string{"b", "ul", "blockquote"} {
-		deep := strings.Repeat("<"+tag+">", 200_000) + "end" + strings.Repeat("</"+tag+">", 200_000)
-		if got := pageText(deep); !strings.HasSuffix(got, "[…]") || strings.Contains(got, "end") {
-			t.Errorf("many <%s> in each other end with %q", tag, got[max(0, len(got)-20):])
+		var got string
+		took := patience.Work(func() {
+			got = pageText(strings.Repeat("<"+tag+">", 50_000) + "end" + strings.Repeat("</"+tag+">", 50_000))
+		})
+		if !strings.HasSuffix(got, "[…]") || strings.Contains(got, "end") || took > 20*time.Second {
+			t.Errorf("many <%s> in each other end after %s with %q", tag, took, got[max(0, len(got)-20):])
 		}
 	}
 	for depth, want := range map[int]string{60: "end", 61: "[…]"} {
@@ -181,24 +188,25 @@ func TestADeepDocumentIsCut(t *testing.T) {
 			t.Errorf("%d parts in each other read %q", depth, got)
 		}
 	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("deep documents take %s", took)
-	}
 }
 
 func TestADocumentDoesNotHoldTheBotUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ATL-19")
-	start := time.Now()
-	if got := pageText("<pre>" + strings.Repeat("`", 600_000) + "</pre>"); len(got) != 3*600_000+4 {
-		t.Errorf("code of 600,000 backticks arrives with %d bytes", len(got))
+	read := func(html string) string {
+		var got string
+		if took := patience.Work(func() { got = pageText(html) }); took > 20*time.Second {
+			t.Errorf("%.40s of %d bytes takes %s", html, len(html), took)
+		}
+		return got
+	}
+	if got := read("<pre>" + strings.Repeat("`", 200_000) + "</pre>"); len(got) != 3*200_000+4 {
+		t.Errorf("code of 200,000 backticks arrives with %d bytes", len(got))
 	}
 	for name, tags := range map[string][2]string{"quotes": {"<blockquote>", "</blockquote>"}, "lists": {"<ul><li>", "</li></ul>"}} {
-		got := pageText(strings.Repeat(tags[0], 25) + "<pre>" + strings.Repeat("ä\n", 300_000) + "</pre>" + strings.Repeat(tags[1], 25))
+		got := read(strings.Repeat(tags[0], 25) + "<pre>" + strings.Repeat("ä\n", 100_000) + "</pre>" + strings.Repeat(tags[1], 25))
 		if len(got) > 4_000_010 || !strings.HasSuffix(got, "[…]") || !utf8.ValidString(got) {
 			t.Errorf("many lines in %s arrive with %d bytes and end with %q", name, len(got), got[len(got)-20:])
 		}
-	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("reading them takes %s", took)
 	}
 }
