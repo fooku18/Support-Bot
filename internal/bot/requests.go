@@ -19,7 +19,6 @@ const (
 	noticeRefused   = "I can’t take this request right now."
 	noticeMention   = "Mention me to continue: at this point I act in this thread only on messages that mention me."
 	noticeActive    = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it."
-	noticeWatched   = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch."
 	noticeNotToStop = "There’s nothing here to stop."
 	noticeNoRetry   = "There’s nothing here to try again."
 	noticeCancel    = "Only the person who asked can cancel this."
