@@ -8,3 +8,4 @@
 - **SUM-6** It has no proof.
 - **SUM-7** It has no test.
 - **SUM-8** Its proof is stale.
+- **SUM-10** Its proof breaks the test.

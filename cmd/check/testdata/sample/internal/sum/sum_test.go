@@ -8,7 +8,7 @@ import (
 )
 
 func TestNotices(t *testing.T) {
-	spec.Covers(t, "SUM-1", "SUM-3", "SUM-6", "SUM-8", "SUM-9")
+	spec.Covers(t, "SUM-1", "SUM-3", "SUM-6", "SUM-8", "SUM-9", "SUM-10")
 	if Of(1, 2) != 3 {
 		t.Error("a wrong sum")
 	}

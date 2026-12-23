@@ -28,7 +28,7 @@ func TestWhatCountsAsAProof(t *testing.T) {
 	building, running = make(chan struct{}, 1), make(chan struct{}, 1)
 	verdicts := map[string]string{
 		"SUM-1": "", "SUM-2": "still passes", "SUM-3": "does not compile", "SUM-4": "did not fail by itself", "SUM-5": "a reason of its own",
-		"SUM-7": "no test claims it", "SUM-8": "0 times",
+		"SUM-7": "no test claims it", "SUM-8": "0 times", "SUM-10": "no part of the program",
 	}
 	if len(all) != len(verdicts) {
 		t.Fatalf("%d proofs, want %d", len(all), len(verdicts))

@@ -199,6 +199,9 @@ func readProofs() (map[string]proof, error) {
 }
 
 func (p proof) apply() (string, error) {
+	if !matches([]string{"cmd/lumi/...", "internal/..."}, path.Dir(p.File)) || strings.HasSuffix(p.File, "_test.go") {
+		return "", fmt.Errorf("%s is no part of the program; break what the test tests, not the test", p.File)
+	}
 	src, err := os.ReadFile(p.File)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("%s does not exist", p.File)

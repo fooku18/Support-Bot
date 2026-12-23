@@ -5,5 +5,6 @@
   "SUM-4": { "break": "it subtracts", "file": "internal/sum/sum.go", "old": "a + b", "new": "a - b" },
   "SUM-5": { "break": "it subtracts", "file": "internal/sum/sum.go", "old": "a + b", "new": "a - b" },
   "SUM-7": { "break": "it subtracts", "file": "internal/sum/sum.go", "old": "a + b", "new": "a - b" },
-  "SUM-8": { "break": "it subtracts", "file": "internal/sum/sum.go", "old": "a * b", "new": "a - b" }
+  "SUM-8": { "break": "it subtracts", "file": "internal/sum/sum.go", "old": "a * b", "new": "a - b" },
+  "SUM-10": { "break": "it expects something else", "file": "internal/sum/sum_test.go", "old": "a wrong sum", "new": "a wrong number" }
 }
