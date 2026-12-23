@@ -361,4 +361,10 @@ func TestTheServersOfAChannel(t *testing.T) {
 	}
 	b.refused(give(append(many, second.ID)...), "at most 16 MCP servers")
 	b.equal("tools after too many", b.tools(channel), []string{"mcp SECOND"})
+	for _, id := range many[:15] {
+		b.must(b.GiveToNewChannels(t.Context(), admin, team, id, true))
+	}
+	b.refused(b.GiveToNewChannels(t.Context(), admin, team, many[15], true), "at most 16 MCP servers")
+	b.turnOn("C0123456782")
+	b.equal("servers of a channel that gets as many as it can have", len(b.tools("C0123456782")), 16)
 }

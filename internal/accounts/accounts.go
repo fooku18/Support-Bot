@@ -125,21 +125,29 @@ func (s *Store) Rescue(ctx context.Context, actor, name string) (string, error) 
 
 func (s *Store) SetAdmin(ctx context.Context, by Account, id int64, admin bool) error {
 	action := map[bool]string{true: "admin.grant", false: "admin.revoke"}[admin]
-	return s.change(ctx, by, id, action, "You cannot change your own role.", "admin = $2", admin, false)
+	return s.change(ctx, by, id, action, "You cannot change your own role.", "admin = $2 where id = $1", admin, false)
 }
 
 func (s *Store) SetDisabled(ctx context.Context, by Account, id int64, disabled bool) error {
 	action := map[bool]string{true: "admin.disable", false: "admin.enable"}[disabled]
-	return s.change(ctx, by, id, action, "You cannot disable yourself.", "disabled = $2", disabled, disabled)
+	return s.change(ctx, by, id, action, "You cannot disable yourself.", "disabled = $2 where id = $1", disabled, disabled)
 }
 
-func (s *Store) change(ctx context.Context, by Account, id int64, action, own, set string, value, endSessions bool) error {
+func (s *Store) SetPassword(ctx context.Context, by Account, id int64, password string) error {
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.change(ctx, by, id, "admin.password", "Change your own password under your name.", "password = $2 where id = $1 and password <> ''", hash, true)
+}
+
+func (s *Store) change(ctx context.Context, by Account, id int64, action, own, set string, value any, endSessions bool) error {
 	if id == by.ID {
 		return invalid("%s", own)
 	}
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
 		var name string
-		err := tx.QueryRow(ctx, "update accounts set "+set+" where id = $1 returning name", id, value).Scan(&name)
+		err := tx.QueryRow(ctx, "update accounts set "+set+" returning name", id, value).Scan(&name)
 		if errors.Is(err, db.ErrNotFound) {
 			return fmt.Errorf("unknown account: %w", err)
 		}

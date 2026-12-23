@@ -59,6 +59,12 @@
     "old": "detail[\"previous\"] = was.record()",
     "new": "detail[\"previous\"] = nil"
   },
+  "SCH-20": {
+    "break": "the log says how a run ended, but not of which schedule",
+    "file": "internal/run/report.go",
+    "old": "\"trigger\", r.Trigger, \"outcome\"",
+    "new": "\"outcome\""
+  },
   "SCH-11": {
     "break": "a time that was missed long ago is made up for",
     "file": "internal/trigger/schedule.go",

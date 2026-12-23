@@ -59,6 +59,12 @@
     "old": "if id == by.ID {",
     "new": "if id == by.ID && !endSessions {"
   },
+  "UIX-54": {
+    "break": "a new password makes a member an administrator",
+    "file": "internal/accounts/accounts.go",
+    "old": "\"password = $2 where id = $1",
+    "new": "\"password = $2, admin = true where id = $1"
+  },
   "UIX-11": {
     "break": "a disabled account stays disabled",
     "file": "internal/accounts/accounts.go",

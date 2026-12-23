@@ -2,7 +2,10 @@ package db_test
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,8 +49,18 @@ func TestAMigrationDoesNotWaitForABusyTable(t *testing.T) {
 	if err := reader.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := d.Migrate(t.Context()); err != nil || strings.Join(applied, ",") != "1900_operations" {
-		t.Fatalf("applied %v: %v", applied, err)
+	var applied [2][]string
+	var errs [2]error
+	var both sync.WaitGroup
+	for i := range applied {
+		both.Go(func() { applied[i], errs[i] = d.Migrate(t.Context()) })
+	}
+	both.Wait()
+	if all := slices.Concat(applied[0], applied[1]); errors.Join(errs[:]...) != nil || strings.Join(all, ",") != "1900_operations" {
+		t.Fatalf("two at the same moment applied %v: %v", applied, errs)
+	}
+	if again, err := d.Migrate(t.Context()); err != nil || len(again) != 0 {
+		t.Fatalf("once more: applied %v: %v", again, err)
 	}
 }
 

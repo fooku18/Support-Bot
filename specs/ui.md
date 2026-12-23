@@ -18,6 +18,7 @@ show.
 ## Accounts
 - **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12) and change schedules and webhooks (UIX-44). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
+- **UIX-54** An administrator sets a new password for a password account of somebody else, who has forgotten theirs. That ends the sessions of the account and changes neither its role nor whether it is disabled. An account that uses single sign-on has no password to set.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
 
@@ -59,7 +60,7 @@ show.
 
 ## API
 - **UIX-29** A script uses `/api/` with a token that an administrator or `lumi token <name>` creates. It is shown once and stored as a hash, has the rights of an administrator, is named in the record and ends when it is deleted. A session of a browser is no token.
-- **UIX-30** The API lists workspaces, changes trusted bots, cross-posting, defaults, connections, channels, their settings and tools, creates installation links and reads the record, with the paths and names of the TypeScript version. A connection has the fields its integration describes. For MCP servers there is more (MCP-37).
+- **UIX-30** The API lists workspaces, changes trusted bots, cross-posting, defaults, connections, channels, their settings and tools, creates installation links and reads the record, with the paths and names of the TypeScript version, except for two fields of a connection, see [Dropped](#dropped). A connection has the fields its integration describes. For MCP servers there is more (MCP-37).
 - **UIX-31** An answer of the API that is not a success is JSON with the reason. A field it does not know is refused, never ignored.
 
 ## All pages
@@ -81,7 +82,8 @@ show.
 - The compiled configuration, its versions and its hash, on the pages and in the API. There is none any more; what a page shows is what counts.
 - Notices that a page is out of date, and the WebSocket behind them. A save on old settings is refused (SET-22), and an old list hurts nobody.
 - The command palette, the switch between light and dark and the folding side bar. Every page is two clicks away, and light or dark follows the system.
-- The link to Mastra Studio. There is no Studio.
+- `host` and `credential` as fields of a connection of their own in the API. A host is now one of its `settings`, like everything its kind needs, and `credential` is an object with a name for each secret, because a kind can have several and one can be renewed alone (SET-16). A script that sends the old form gets a 400 and changes nothing; the [cutover](../docs/cutover.md#what-people-notice) names it.
+- The link to Mastra Studio. [Operations](operations.md#dropped) say what took its place.
 - Checking the signature of an ID token. It comes from the provider itself over TLS, for which OpenID Connect does not ask for the signature.
 - The API of the internal services, their tokens and the record of every credential they read. There is one process.
 - `lumi` asking for a password on the terminal. It prints a generated one, which its owner changes.
