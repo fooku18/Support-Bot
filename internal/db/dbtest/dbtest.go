@@ -48,7 +48,7 @@ func New(t testing.TB) *db.DB {
 	t.Helper()
 	d, err := db.Open(context.Background(), URL(t))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("no test database: %v", err)
 	}
 	t.Cleanup(d.Close)
 	return d

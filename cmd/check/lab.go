@@ -44,6 +44,8 @@ var withoutRaceDetector = []string{
 	"modernc.org/sqlite/lib",
 }
 
+const allocatorTheRaceDetectorSees = "nosizespecializedmalloc"
+
 func goFlags() string {
 	flags := "-buildvcs=false"
 	for _, pkg := range withoutRaceDetector {
@@ -150,6 +152,7 @@ func (j job) run() (string, error) {
 		"-v", "lumi-check-state:" + records,
 		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
 		"-e", "GOFLAGS=" + goFlags(),
+		"-e", "GOEXPERIMENT=" + allocatorTheRaceDetectorSees,
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
 	if j.Docker {

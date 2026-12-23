@@ -397,10 +397,11 @@ server smaller, but it would be a second image to build, scan and find.
 
 ## D61: The gate replays only the proofs that a change touches
 
-A proof is replayed when it, the package it breaks or the package of its test has
-changed. A change further away could still make a test stop noticing the break.
-Replaying every proof after each change took minutes, and a gate that slow gets run
-less often. `go run ./cmd/check prove` replays all.
+A proof is replayed when it, the package it breaks, the package of its test or the code
+that judges it (`cmd/check/proofs.go`) has changed. A change further away could still
+make a test stop noticing the break. Replaying every proof after each change took
+minutes, and a gate that slow gets run less often. `go run ./cmd/check prove` replays
+all.
 
 A replay builds the test with `go test -overlay`, without the race detector: it asks
 whether a test notices a broken behaviour, not whether the code has races. A test of
@@ -411,6 +412,9 @@ The race detector leaves out the compiler of wazero, scrypt and the C code of SQ
 that was translated to Go. They compute and start no goroutine of their own. With it the
 first script of a test took 6 seconds instead of one, a password half a second and the
 import of a large SQLite file 23 seconds instead of 14, on a machine that has other work.
+Go compiles packages left out like this with an allocator that the race detector does not
+see, and then reports races that do not exist: memory that one goroutine had freed and
+another got. `GOEXPERIMENT` in `cmd/check/lab.go` keeps them on the usual allocator.
 
 A test runs again only when what it is built from has changed, also one that starts
 containers. The gate does not notice a newer image behind the same tag;
