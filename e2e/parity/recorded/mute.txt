@@ -66,7 +66,7 @@
 +    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
    signs: none
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.

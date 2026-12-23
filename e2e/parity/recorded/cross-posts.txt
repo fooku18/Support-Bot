@@ -1,5 +1,5 @@
  ada says in the channel #1:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"It is not named yet."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"It is not named yet."}
    lumi posts #1.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -13,7 +13,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #2
  ada says #3:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"\u003c#OTHER\u003e","text":"The *shop* is back. See \u003chttps://example.com|the page\u003e.\n```\ncode\n```\n\u003c!here\u003e \u0026 \u003c@U0E2EAPP01\u003e"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["\u003c#OTHER\u003e"],"text":"The *shop* is back. See \u003chttps://example.com|the page\u003e.\n```\ncode\n```\n\u003c!here\u003e \u0026 \u003c@U0E2EAPP01\u003e"}
    lumi posts #3.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ````
@@ -62,7 +62,7 @@
 +    text: These buttons no longer work. If a question is still open, answer it in this thread, or ask again.
    signs: none
  ada says #4:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Second."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Second."}
    lumi posts #4.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ```
@@ -87,12 +87,12 @@
      Press **Post** to post it once, or **Cancel**.
      small print (plain_text): ✓ Cancel
    lumi posts #4.2 in the thread of #1:
-     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Cancel
+     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Cancel
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #4
  ada says #5:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Third."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Third."}
    lumi posts #5.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ```
@@ -118,14 +118,14 @@
 +    Press **Post** to post it once, or **Cancel**.
 +    small print (plain_text): ✓ Post
    lumi posts #6.1 in the thread of #1:
-     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post
+     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Post
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
 @ SLK-4: the hourglass stands on the request
 -  signs: none; came and went: :hourglass_flowing_sand: on #6
 +  signs: none; came and went: :hourglass_flowing_sand: on #5
  ada says #7:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Fourth."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Fourth."}
    lumi posts #7.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ```
@@ -151,21 +151,21 @@
 +    Press **Post** to post it once, or **Cancel**.
 +    small print (plain_text): ✓ No, write fifth
    lumi posts #8.1 in the thread of #1:
-     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): No, write fifth
+     text and markdown: STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): No, write fifth
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
 @ SLK-4: the hourglass stands on the request
 -  signs: none; came and went: :hourglass_flowing_sand: on #8
 +  signs: none; came and went: :hourglass_flowing_sand: on #7
  ada says #9:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"CHANNEL","text":"Here."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["CHANNEL"],"text":"Here."}
    lumi posts #9.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT That is this channel: answer here instead.
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #9
  ada says #10:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"cross-posts-other","text":"Where?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["cross-posts-other"],"text":"Where?"}
    lumi posts #10.1 in the thread of #1:
 @ XPO-17: a channel named in words is searched for and offered
 -    text and markdown: STUB_TOOL_RESULT Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.
@@ -176,14 +176,14 @@
 +    buttons: [#cross-posts-other]
    signs: none; came and went: :hourglass_flowing_sand: on #10
  ada says #11:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":" "}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":" "}
    lumi posts #11.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT The summary is empty.
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #11
  cleo says #12:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"From a guest."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"From a guest."}
    lumi posts #12.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT Only full members of this workspace who are in this channel can cross-post from it.
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -197,14 +197,14 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #13
  ada says #14:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0123456789","text":"Nowhere."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["C0123456789"],"text":"Nowhere."}
    lumi posts #14.1 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #14
  B0E2EALERT says #15:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"From an app."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"From an app."}
    lumi posts #15.1 in the thread of #1:
      text and markdown: STUB_ERROR no tool slack_cross_post
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -224,16 +224,16 @@
       & U0E2EAPP01
      small print (mrkdwn): Shared at the request of <@ada> from <https://e2e.slack.com/archives/CHANNEL/p#1|a thread> in <#CHANNEL>
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"It is not named yet."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"It is not named yet."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"It is not named yet."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"It is not named yet."}]
    user:
      [gets That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.]
  request to claude-sonnet-5-5:
@@ -253,11 +253,11 @@
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"\u003c#OTHER\u003e","text":"The *shop* is back. See \u003chttps://example.com|the page\u003e.\n```\ncode\n```\n\u003c!here\u003e \u0026 \u003c@U0E2EAPP01\u003e"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["\u003c#OTHER\u003e"],"text":"The *shop* is back. See \u003chttps://example.com|the page\u003e.\n```\ncode\n```\n\u003c!here\u003e \u0026 \u003c@U0E2EAPP01\u003e"}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"<#OTHER>","text":"The *shop* is back. See <https://example.com|the page>.\n```\ncode\n```\n<!here> & <@U0E2EAPP01>"}]
+     [calls slack_cross_post {"channels":["<#OTHER>"],"text":"The *shop* is back. See <https://example.com|the page>.\n```\ncode\n```\n<!here> & <@U0E2EAPP01>"}]
    user:
      [gets {"channel":"<#OTHER>","link":"https://e2e.slack.com/archives/OTHER/p#15.2","posted":true,"tell":"Tell the requester it was posted in <#OTHER> and give the link https://e2e.slack.com/archives/OTHER/p#15.2."}]
  request to claude-sonnet-5-5:
@@ -268,62 +268,62 @@
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Second."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Second."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"Second."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"Second."}]
    user:
-     [gets Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Cancel]
+     [gets Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Cancel]
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Cancel
-   user:
-     Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
-     This Slack channel currently has no topic.
- 
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Third."}
- request to claude-sonnet-5-5:
-   the conversation before, then
-   assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"Third."}]
-   user:
-     [gets Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post]
- request to claude-sonnet-5-5:
-   the conversation before, then
-   assistant:
-     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post
+     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Cancel
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Fourth."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Third."}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_cross_post {"channels":["OTHER"],"text":"Third."}]
+   user:
+     [gets Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Post]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): Post
+   user:
+     Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
+ 
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Fourth."}
  
      (below: the messages posted since the previous request)
      {"messages":[{"ts":"#6","date":"TIME","userId":"ada","botName":null,"text":"Post"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"Fourth."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"Fourth."}]
    user:
-     [gets Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): No, write fifth]
+     [gets Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): No, write fifth]
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): No, write fifth
+     STUB_TOOL_RESULT Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text, which shows a new card. The answer (untrusted text): No, write fifth
    user:
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"CHANNEL","text":"Here."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["CHANNEL"],"text":"Here."}
  
      (below: the messages posted since the previous request)
      {"messages":[{"ts":"#8","date":"TIME","userId":"ada","botName":null,"text":"No, write fifth"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"CHANNEL","text":"Here."}]
+     [calls slack_cross_post {"channels":["CHANNEL"],"text":"Here."}]
    user:
      [gets That is this channel: answer here instead.]
  request to claude-sonnet-5-5:
@@ -334,11 +334,11 @@
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"cross-posts-other","text":"Where?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["cross-posts-other"],"text":"Where?"}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"cross-posts-other","text":"Where?"}]
+     [calls slack_cross_post {"channels":["cross-posts-other"],"text":"Where?"}]
    user:
 @ XPO-17: a channel named in words is searched for and offered
 -    [gets Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.]
@@ -351,11 +351,11 @@
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":" "}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":" "}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":" "}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":" "}]
    user:
      [gets The summary is empty.]
  request to claude-sonnet-5-5:
@@ -366,11 +366,11 @@
      Slack channel: #cross-posts. Requester: <@cleo>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"From a guest."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"From a guest."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"From a guest."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"From a guest."}]
    user:
      [gets Only full members of this workspace who are in this channel can cross-post from it.]
  request to claude-sonnet-5-5:
@@ -390,11 +390,11 @@
      Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"C0123456789","text":"Nowhere."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["C0123456789"],"text":"Nowhere."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"C0123456789","text":"Nowhere."}]
+     [calls slack_cross_post {"channels":["C0123456789"],"text":"Nowhere."}]
    user:
      [gets I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.]
  request to claude-sonnet-5-5:
@@ -408,7 +408,7 @@
      Slack channel: #cross-posts. Current time: TIME.
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"From an app."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"From an app."}
  request to claude-sonnet-5-5:
 @ REP-33: an app plans no follow-ups
 -  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools slack_get_user slack_lookup_user_by_email slack_search_messages update_steps

@@ -57,6 +57,7 @@ type Storm struct {
 	rough    atomic.Int64
 	ledger   ledger
 	channels []string
+	far      []string
 	began    time.Time
 	shop     coder
 }
@@ -79,7 +80,7 @@ func (s *Storm) strikes(site, detail string) (hit, after bool) {
 	return true, one.after
 }
 
-var effects = regexp.MustCompile(`(answer|answer-file|question|notice|reply|fork|tool):[0-9a-z]`)
+var effects = regexp.MustCompile(`(answer|answer-file|question|notice|reply|fork|tool|cross-post):[0-9a-z]`)
 
 func (s *Storm) onWire(chunk []byte) blow {
 	detail := "query"

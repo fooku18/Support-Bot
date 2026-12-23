@@ -64,6 +64,7 @@ func New(ctx context.Context, c Config) *Bot {
 	b.OnClick(run.ChoiceAction, b.choose)
 	b.OnClick(run.RetryAction, b.tryAgain)
 	b.addVotes()
+	b.addChannels()
 	b.addCommands()
 	return b
 }

@@ -10,10 +10,6 @@
    signs: none; came and went: :hourglass_flowing_sand: on #1
  ada presses:
      Apply
-@ HOK-5: the card changes after the address was shown, because without it the webhook would be removed again
-+  lumi tells ada alone in the thread of #1:
-+    text: Webhook *Pipeline* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:
-+    `https://settings.example.com/hooks/channel/SECRET`
    lumi changes #1.1:
      text and markdown: Add the webhook "Pipeline" to this channel? It runs as you for every delivery to its URL and follows these instructions:
      ```
@@ -21,10 +17,9 @@
      ```
      Press **Apply** to add it; its URL then comes to you in a message only you see.
      small print (plain_text): ✓ Apply
-@ HOK-5: the card changes after the address was shown, because without it the webhook would be removed again
--  lumi tells ada alone in the thread of #1:
--    text: Webhook *Pipeline* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:
--    `https://settings.example.com/hooks/channel/SECRET`
+   lumi tells ada alone in the thread of #1:
+     text: Webhook *Pipeline* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:
+     `https://settings.example.com/hooks/channel/SECRET`
    lumi posts #1.2 in the thread of #1:
      text and markdown: STUB_TOOL_RESULT {"webhook":{"creatorUserId":"ada","enabled":true,"id":"ID","instructions":"[webhooks] Post what failed.","name":"Pipeline"}}
      small print (mrkdwn): ✅ Done · *sonnet*
@@ -154,7 +149,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #6
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
@@ -257,7 +252,7 @@
  
      MARK
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation 6 requests before, then
    assistant:
      STUB_TOOL_RESULT {"webhook":{"creatorUserId":"ada","enabled":true,"id":"ID","instructions":"[webhooks] Post what failed.","name":"Pipeline"}}

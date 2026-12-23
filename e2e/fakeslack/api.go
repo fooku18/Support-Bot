@@ -1,6 +1,7 @@
 package fakeslack
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -156,13 +157,7 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 		}
 		return failure("users_not_found")
 	case "users.conversations":
-		rows := []reply{}
-		for _, id := range slices.Sorted(maps.Keys(s.channels)) {
-			if c := s.channels[id]; slices.Contains(c.Members, BotUser) && !c.Archived {
-				rows = append(rows, channelView(c))
-			}
-		}
-		return reply{"ok": true, "channels": rows, "response_metadata": reply{"next_cursor": ""}}
+		return s.ownChannels(p)
 	case "views.open":
 		return s.open(p.Get("trigger_id"), json.RawMessage(p.Get("view")))
 	case "files.info":
@@ -479,18 +474,38 @@ func compare(a, b string) int {
 }
 
 func page(views []reply, p url.Values) reply {
+	rows, next := onPage(views, p)
+	return reply{"ok": true, "messages": rows, "has_more": next != "", "response_metadata": reply{"next_cursor": next}}
+}
+
+func onPage(views []reply, p url.Values) (rows []reply, next string) {
 	limit, _ := strconv.Atoi(p.Get("limit"))
 	if limit <= 0 {
 		limit = 100
 	}
 	start, _ := strconv.Atoi(p.Get("cursor"))
 	end := min(start+limit, len(views))
-	start = min(start, end)
-	next := ""
 	if end < len(views) {
 		next = strconv.Itoa(end)
 	}
-	return reply{"ok": true, "messages": views[start:end], "has_more": next != "", "response_metadata": reply{"next_cursor": next}}
+	return views[min(start, end):end], next
+}
+
+func (s *Slack) ownChannels(p url.Values) reply {
+	types := strings.Split(cmp.Or(p.Get("types"), "public_channel"), ",")
+	views := []reply{}
+	for _, id := range slices.Sorted(maps.Keys(s.channels)) {
+		c := s.channels[id]
+		kind := "public_channel"
+		if c.Private {
+			kind = "private_channel"
+		}
+		if slices.Contains(c.Members, BotUser) && slices.Contains(types, kind) && !(c.Archived && p.Get("exclude_archived") == "true") {
+			views = append(views, channelView(c))
+		}
+	}
+	rows, next := onPage(views, p)
+	return reply{"ok": true, "channels": rows, "response_metadata": reply{"next_cursor": next}}
 }
 
 func (s *Slack) Files() http.Handler {

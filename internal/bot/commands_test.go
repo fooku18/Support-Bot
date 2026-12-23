@@ -481,7 +481,7 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 	}
 	b.Must(json.Unmarshal(post.Blocks, &blocks))
 	for i, want := range []string{
-		"Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.\nAsk me to share a summary in another public channel",
+		"Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.\nAsk me to share a summary in other public channels: name each channel, or describe a set of the channels I am in",
 		"*Tools here*\nMCP server &lt;!here&gt; docs · Slack",
 		"*Not available here*\nGitLab · Datadog\nAssign a ready connection on the Tools tab in the <https://lumi.example.com/workspaces/" + fakeslack.TeamID + "/channels/" + rig.Channel + "/tools|channel settings>.",
 		"*Try asking*\n• What is on the servers?\n• Has anyone reported this error before?\n• What did we decide in this thread?",

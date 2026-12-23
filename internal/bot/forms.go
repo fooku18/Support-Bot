@@ -75,6 +75,7 @@ type place struct {
 	Thread      string `json:"thread"`
 	Source      string `json:"source"`
 	Run         string `json:"run,omitempty"`
+	Call        string `json:"call,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 

@@ -137,3 +137,7 @@ func (s *Store) settle(ctx context.Context, key string, state State, result any)
 	_, err = s.db.Exec(context.WithoutCancel(ctx), "update effects set state = $2, result = $3, ended_at = now() where key = $1", key, string(state), raw)
 	return Outcome{State: state, Result: raw}, err
 }
+
+func (s *Store) Begun(ctx context.Context, prefix string) ([]string, error) {
+	return db.Strings(ctx, s.db, "select key from effects where starts_with(key, $1) order by started_at, key", prefix)
+}

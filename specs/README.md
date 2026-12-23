@@ -70,7 +70,7 @@ Most used first.
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot |
 | SCH | [schedules](schedules.md) | posts at fixed times |
-| XPO | [cross-post](cross-post.md) | a summary in another channel |
+| XPO | [cross-post](cross-post.md) | a summary in other channels |
 | SKL | [skills](skills.md) | reusable instructions |
 | ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger |
 | BUD | [budgets](budgets.md) | monthly limits of workspaces and channels |

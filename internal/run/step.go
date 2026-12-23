@@ -230,13 +230,12 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 		}
 	}
 	e.calling(ctx, j.Run, call)
-	result, err := e.tools.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
-	})
-	if err == nil && asked.Answer != nil {
+	if asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)
 	}
-	return result, err
+	return e.tools.Call(ctx, offered.Tools, call.Name, tool.Request{
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
+	})
 }
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {

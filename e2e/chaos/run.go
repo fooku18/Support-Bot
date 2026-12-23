@@ -96,6 +96,11 @@ func Run(t testing.TB, plan Plan) {
 }
 
 func (s *Storm) settle(t testing.TB) []*life {
+	for i := range 2 {
+		far := fakeslack.Channel{ID: fmt.Sprintf("C0E2EF%04d", i), Name: fmt.Sprintf("far-%d", i)}
+		s.w.Slack.AddChannel(far)
+		s.far = append(s.far, far.ID)
+	}
 	for i := range max(2, s.Lives/4) {
 		channel, _ := s.w.Channel(fmt.Sprintf("alerts-%d", i))
 		s.channels = append(s.channels, channel)

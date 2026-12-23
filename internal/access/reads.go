@@ -18,16 +18,16 @@ func (g *Guard) Readable(ctx context.Context, s Subject, channel string) error {
 		return err
 	}
 	slack := slackapi.New(g.transport, token)
-	there, _, err := placeOf(ctx, slack, channel)
+	there, err := placeOf(ctx, slack, channel)
 	if err != nil {
 		return err
 	}
 	switch {
-	case !there.known() || there["is_im"] || there["is_mpim"], !there.not("is_private") && channel != s.Channel:
+	case len(there.Flags) == 0 || there.Flags["is_im"] || there.Flags["is_mpim"], !there.Not("is_private") && channel != s.Channel:
 		return &Denied{ChannelUnavailable}
-	case !there.not("is_ext_shared", "is_org_shared", "is_pending_ext_shared") && channel != s.Channel:
+	case !there.Not("is_ext_shared", "is_org_shared", "is_pending_ext_shared") && channel != s.Channel:
 		return &Denied{SharedElsewhere}
-	case !there["is_member"]:
+	case !there.Flags["is_member"]:
 		return &Denied{BotNotThere}
 	case g.operator != nil:
 		return nil

@@ -1,5 +1,5 @@
  ada says in the channel #1:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"the shop channel","text":"Which one?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["the shop channel"],"text":"Which one?"}
    lumi posts #1.1 in the thread of #1:
 @ XPO-17: a channel named in words is searched for, and only when none is found the requester has to pick it
 -    text and markdown: STUB_TOOL_RESULT Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.
@@ -15,7 +15,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #2
  ada says #3:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Hello."}
    lumi posts #3.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ```
@@ -48,7 +48,7 @@
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #3
  ada says #4:
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello again."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Hello again."}
    lumi posts #4.1 in the thread of #1:
      text and markdown: **Post this as a new message in <#OTHER>?** Everyone who can see that public channel can read it.
      ```
@@ -78,21 +78,21 @@
    lumi posts #4.2 in the thread of #1:
 @ XPO-11: after an error that says nothing about the post, nobody claims that it is not there
 -    text and markdown: STUB_TOOL_RESULT Nothing was posted. Slack refused the post.
-+    text and markdown: STUB_TOOL_RESULT Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again.
++    text and markdown: STUB_TOOL_RESULT Slack did not confirm whether the message was posted in <#OTHER>. It is never posted again on its own: tell the requester to check <#OTHER> before asking again.
      small print (mrkdwn): ✅ Done · *sonnet*
      buttons: [Helpful] [Not helpful]
    signs: none; came and went: :hourglass_flowing_sand: on #4
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"the shop channel","text":"Which one?"}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["the shop channel"],"text":"Which one?"}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"the shop channel","text":"Which one?"}]
+     [calls slack_cross_post {"channels":["the shop channel"],"text":"Which one?"}]
    user:
 @ XPO-17: a channel named in words is searched for, and only when none is found the requester has to pick it
 -    [gets Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.]
@@ -116,11 +116,11 @@
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Hello."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"Hello."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"Hello."}]
    user:
      [gets Nothing was posted. I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.]
  request to claude-sonnet-5-5:
@@ -131,12 +131,12 @@
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
  
-     <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello again."}
+     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"Hello again."}
  request to claude-sonnet-5-5:
    the conversation before, then
    assistant:
-     [calls slack_cross_post {"channel":"OTHER","text":"Hello again."}]
+     [calls slack_cross_post {"channels":["OTHER"],"text":"Hello again."}]
    user:
 @ XPO-11: after an error that says nothing about the post, nobody claims that it is not there
 -    [gets Nothing was posted. Slack refused the post.]
-+    [gets Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again.]
++    [gets Slack did not confirm whether the message was posted in <#OTHER>. It is never posted again on its own: tell the requester to check <#OTHER> before asking again.]

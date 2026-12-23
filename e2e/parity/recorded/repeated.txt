@@ -48,7 +48,7 @@
 +    text: There’s nothing here to stop.
    signs: none
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
      This Slack channel currently has no topic.
@@ -94,7 +94,7 @@
 -    (below: the thread's earlier messages)
 -    {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"cron\":\"0 9 * * 1-5\",\"instruction\":\"Count the open alerts. STUB_REPLY none\",\"timezone\":\"Europe/Berlin\"}"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_TOOL_RESULT {\"scheduled\":\"<!date^TIME^{date_short_pretty} at {time}|TIME>\",\"until\":\"<!date^TIME^{date_short_pretty} at {time}|TIME>\"}"},{"ts":"#1.2","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"none"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
  request to claude-sonnet-5-5:
-   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    the conversation before, then
    assistant:
      none

@@ -20,6 +20,7 @@ import (
 
 const (
 	ChoiceAction  = "ask_user_answer"
+	ChangeAction  = "change_question"
 	mostChoices   = 25
 	longestChoice = 75
 	mostQuestion  = 3000
@@ -121,9 +122,13 @@ func (s store) ask(ctx context.Context, r Run, call string, q tool.Question) (as
 	return asked, err
 }
 
-func (s store) asked(ctx context.Context, r Run, call, ts string) error {
+func (s store) asked(ctx context.Context, r Run, q question) error {
 	return s.locked(ctx, r, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update questions set message_ts = $3 where run_id = $1 and call_id = $2", r.ID, call, ts); err != nil {
+		if _, err := tx.Exec(ctx, "update questions set message_ts = $3 where run_id = $1 and call_id = $2", r.ID, q.CallID, q.MessageTS); err != nil {
+			return err
+		}
+		var now tool.Question
+		if err := tx.QueryRow(ctx, "select question from questions where run_id = $1 and call_id = $2", r.ID, q.CallID).Scan(&now); err != nil || now.Edition != q.Question.Edition {
 			return err
 		}
 		_, err := tx.Exec(ctx, "update runs set state = 'waiting' where id = $1 and state = 'asking'", r.ID)
@@ -146,18 +151,29 @@ func (e *Engine) sendQuestion(ctx context.Context, r Run) error {
 	}
 	p := post{key: "question:" + r.ID + ":" + q.CallID, event: questionEvent, call: q.CallID, text: q.Question.Text}
 	if len(q.Question.Choices) > 0 {
-		var buttons []render.Button
-		for i, choice := range q.Question.Choices {
-			buttons = append(buttons, render.Button{Action: fmt.Sprintf("%s:%d", ChoiceAction, i), Text: choice, Value: r.ID + ":" + choice})
-		}
-		p.below = []any{render.Buttons(q.CallID, buttons...)}
+		p.below = []any{render.Buttons(q.CallID, q.buttons(r.ID)...)}
 		p.plain = "- " + render.Escape(strings.Join(q.Question.Choices, "\n- "))
 	}
-	ts, err := e.post(ctx, r, p)
+	if q.MessageTS == "" {
+		q.MessageTS, err = e.post(ctx, r, p)
+	} else if err = e.Guard.Update(ctx, r.Subject(), q.MessageTS, p.forms()...); access.PostRefused(err) {
+		e.Log.Warn("a question stays as it was shown", "run", r.ID, "error", err)
+		err = nil
+	}
 	if err != nil {
 		return err
 	}
-	return e.store.asked(context.WithoutCancel(ctx), r, q.CallID, ts)
+	return e.store.asked(context.WithoutCancel(ctx), r, q)
+}
+
+func (q question) buttons(run string) (all []render.Button) {
+	for i, choice := range q.Question.Choices {
+		all = append(all, render.Button{Action: fmt.Sprintf("%s:%d:%d", ChoiceAction, i, q.Question.Edition), Text: choice, Value: run + ":" + choice})
+	}
+	if q.Question.Change != "" {
+		all = slices.Insert(all, 1, render.Button{Action: ChangeAction, Text: q.Question.Change, Value: run})
+	}
+	return all
 }
 
 func (e *Engine) showAnswer(ctx context.Context, r Run, q question) {

@@ -114,6 +114,7 @@ refuse.
 outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 `Approved: true` beside it when nothing changes before the requester pressed a
 button under the exact change, and then a request without a mention gets it too;
+`Stepwise: true` beside it when one call makes several changes;
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
 needs more than a minute to read or two to write; `InThread`, `Attended`, `InName` or

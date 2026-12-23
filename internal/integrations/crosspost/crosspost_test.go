@@ -29,10 +29,16 @@ const (
 func newHouse(t *testing.T) *house.House {
 	t.Helper()
 	h := house.New(t)
+	h.Stop()
 	slack := func() slacktool.Slack {
 		return slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now}
 	}
-	h.Tools = func(run.Run) []tool.Tool { return []tool.Tool{crosspost.Tool(h.Guard, slack().Channels, h.Log)} }
+	poster := crosspost.Poster{Guard: h.Guard, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Search: func(ctx context.Context, r tool.Request, words string) []string {
+		return slack().Channels(ctx, r, words)
+	}}
+	h.Tools = func(run.Run) []tool.Tool { return poster.Tools() }
+	h.Parts = []run.Part{{Aside: func(ctx context.Context, r run.Run) string { return poster.Aside(ctx, r.ID) }}}
+	h.Start()
 	h.Kinds = []tool.Integration{slacktool.Integration(slack())}
 	c, err := rig.Connect(t.Context(), h.Settings, slacktool.Kind, "Slack", nil, nil)
 	h.Must(err)
@@ -49,9 +55,13 @@ func turn(h *house.House, on bool) {
 	h.Must(err)
 }
 
-func share(channel, text string) string {
+func share(channel, text string) string { return shareWith("", text, channel) }
+
+func shareWith(more, text string, channels ...string) string {
+	plain := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&")
 	quoted, _ := json.Marshal(text)
-	return fmt.Sprintf(`STUB_TOOL slack_cross_post {"channel":"%s","text":%s}`, channel, strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(quoted)))
+	where, _ := json.Marshal(channels)
+	return fmt.Sprintf(`STUB_TOOL slack_cross_post {"channels":%s,%s"text":%s}`, plain.Replace(string(where)), more, plain.Replace(string(quoted)))
 }
 
 func there(h *house.House, channel string) []fakeslack.Message {
@@ -125,13 +135,13 @@ func TestOnlyTheRequestersPostPosts(t *testing.T) {
 	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
 	h.Say(rig.Requester, root, "<@"+rig.Colleague+"> is this fine?")
 	h.Say(rig.Requester, root, "Post")
-	h.Posted(root, "Nothing was posted: only the requester's Post button posts it. The answer (untrusted text): Post")
+	h.Posted(root, "shows a new card. The answer (untrusted text): Post")
 	h.Idle()
 	h.Press(rig.Requester, card, "Post")
 	h.Idle()
 	root, card = carded(h, "News.")
 	h.Press(rig.Requester, card, "Cancel")
-	h.Posted(root, "Nothing was posted: only the requester's Post button posts it.")
+	h.Posted(root, "Nothing was posted: only the requester's Post button posts it, and this card is closed. If the answer changes the channels or the text, call slack_cross_post again with all channels and the complete text")
 	root, old := carded(h, "News.")
 	h.Mention(rig.Requester, root, "Something else, tell <#"+incidents+">.\n"+share(incidents, "Other news."))
 	h.Posted(root, "Other news.")
@@ -274,7 +284,7 @@ func TestASourceThatIsSharedWhileTheCardIsOpen(t *testing.T) {
 func TestAPostNobodyConfirms(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "XPO-11")
-	const unsure = "Slack did not confirm whether the message was posted. It is never posted again on its own: tell the requester to check the other channel before asking again."
+	const unsure = "Slack did not confirm whether the message was posted in <#" + incidents + ">. It is never posted again on its own: tell the requester to check <#" + incidents + "> before asking again."
 	h := newHouse(t)
 	root, card := carded(h, "News.")
 	h.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
@@ -293,7 +303,7 @@ func TestAPostNobodyConfirms(t *testing.T) {
 	root, card = carded(h, "Other news.")
 	h.Idle()
 	h.Stop()
-	_, err := h.DB.Exec(context.Background(), "insert into effects (key, state) select 'tool:' || run_id || ':' || call_id, 'started' from questions where answer is null")
+	_, err := h.DB.Exec(context.Background(), "insert into effects (key, state) select kind || run_id || ':' || call_id || place, 'started' from questions, (values ('tool:', ''), ('cross-post:', ':' || $1)) as begun (kind, place) where answer is null", incidents)
 	h.Must(err)
 	h.Start()
 	h.Press(rig.Requester, card, "Post")
@@ -385,7 +395,7 @@ func TestAChannelNamedInWords(t *testing.T) {
 		} else if strings.Contains(text, `"candidates"`) {
 			channel = "<#" + more + ">"
 		}
-		return fakemodel.Tool("slack_cross_post", map[string]string{"channel": channel, "text": "News."})
+		return fakemodel.Tool("slack_cross_post", map[string]any{"channels": []string{channel}, "text": "News."})
 	})
 	root = h.Mention(rig.Requester, "", "Tell the others.")
 	h.Press(rig.Requester, h.Posted(root, "Which channel shall this go to?"), "#incident-updates-eu")

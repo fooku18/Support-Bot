@@ -8,35 +8,6 @@ import (
 	"lumi/internal/slacktransport"
 )
 
-const mostChannelPages = 50
-
-func (c *Client) OwnChannels(ctx context.Context) ([]Channel, error) {
-	const method = "users.conversations"
-	var all []Channel
-	seen, cursor := map[string]bool{}, ""
-	for range mostChannelPages {
-		var out struct {
-			Channels []Channel
-			Next     struct {
-				Cursor string `json:"next_cursor"`
-			} `json:"response_metadata"`
-		}
-		if err := c.read(ctx, method, slacktransport.Params{"types": "public_channel,private_channel", "exclude_archived": true, "limit": perPage, "cursor": cursor}, &out); err != nil {
-			return nil, err
-		}
-		for _, one := range out.Channels {
-			if one.ID != "" && !seen[one.ID] {
-				seen[one.ID] = true
-				all = append(all, one)
-			}
-		}
-		if cursor = out.Next.Cursor; cursor == "" {
-			return all, nil
-		}
-	}
-	return nil, &slacktransport.Error{Method: method, Code: "too_many_pages"}
-}
-
 func (c *Client) BotName(ctx context.Context, id string) (string, error) {
 	var out struct{ Bot struct{ Name string } }
 	err := c.read(ctx, "bots.info", slacktransport.Params{"bot": id}, &out)

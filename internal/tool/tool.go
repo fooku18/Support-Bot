@@ -19,6 +19,7 @@ type Spec struct {
 	Input       schema.Schema
 	Writes      bool
 	Approved    bool
+	Stepwise    bool
 	Changes     bool
 	Public      bool
 	Always      bool

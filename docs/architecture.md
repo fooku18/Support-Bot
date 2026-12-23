@@ -48,7 +48,10 @@ types and package boundaries leave no way around it.
    the outcome. A write that was started and never confirmed is reported as
    uncertain and is not run again, unless `Look` read the whole target, did not
    find it and a minute has passed. A tool with `Writes: true` always runs through
-   it. The guard holds the ledger (`Guard.Effects`), and `Guard.PostOnce` is the way
+   it. One that makes several changes is `Stepwise: true` as well (D65): it wraps each of
+   them in `Guard.Once`, runs again after a restart, where a change that has begun is not
+   repeated, and returns `ctx.Err()` when a stop left some of them out. `Store.Begun` lists
+   the changes for the notice. The guard holds the ledger (`Guard.Effects`), and `Guard.PostOnce` is the way
    to post a message once: it checks, posts, takes the next simpler form when Slack
    refuses one, and looks for the key in the metadata of the messages. `Guard.Once`
    does the same for what cannot be found that way: a private note, a file, the
@@ -222,6 +225,7 @@ stateDiagram-v2
     queued --> working
     working --> asking: a tool asks a person
     asking --> waiting: the question is in the thread
+    waiting --> asking: its question was changed
     waiting --> working: answered
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
@@ -255,6 +259,10 @@ stateDiagram-v2
   then calls the second function only after the requester pressed it. Else it answers
   with `Question.Otherwise` and logs what was declined, which `Question.About` names. A
   typed answer has the same text, but the model could have been told to expect it.
+  A question that people can still change has a button named by `Question.Change`, whose
+  click `bot` handles. `Thread.Change` stores the new question, and the engine shows it
+  in the same message. Each version has its `Edition`, which stands in the buttons, so
+  `bot` recognises `Press` on an outdated one and has the question shown again.
   A script cannot wait for a person, so there a call with a question is refused.
   `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
   keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
@@ -320,10 +328,12 @@ stateDiagram-v2
 question. The metadata names the run, and the call of a question. Below an answer
 stand its footer and **Try again** when it can be repeated. The greeting in a channel,
 which no request asked for, goes through `Guard.Announce`. A post in another channel
-goes through `Guard.PostAcross`, which checks both channels, the switch and the person
-again; `Guard.Across` makes the same checks for the card and `Guard.Destinations` for
-the channels that are offered when the request names one in words. A writing tool with
-text for the model about an outcome nobody knows sets `Spec.Unsure`.
+goes through an `access.Crossing`, which checks both channels, the switch and the person
+again. `Refused` makes the same checks for the card, `Found` for the channels that are
+offered when the request names one in words, and `Own` lists those of the bot. Between
+the posts of one crossing the checks of the source and the person count for 10 seconds,
+so take a new one for each card and each round of posts. A writing tool with text for
+the model about an outcome nobody knows sets `Spec.Unsure`.
 
 **Other packages join a run** as a `run.Part`: the tools and prompts it offers
 (`Offer`), what it learns of the work (`Working`, `Calling`, `Ended`; not of a run
