@@ -15,6 +15,7 @@ import (
 	"lumi/internal/settings"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
+	"lumi/internal/usage"
 )
 
 type Config struct {
@@ -23,6 +24,7 @@ type Config struct {
 	Guard        *access.Guard
 	Toolbox      *tool.Toolbox
 	Models       *llm.Catalog
+	Usage        *usage.Store
 	Slack        *slacktransport.Transport
 	SlackApp     SlackApp
 	SingleSignOn *oidc.Provider
@@ -68,6 +70,8 @@ func New(c Config) *UI {
 	u.addSkills()
 	u.addDefaults()
 	u.addTrustedBots()
+	u.addBudgets()
+	u.addAnalytics()
 	u.addAudit()
 	u.addAccounts()
 	u.addTokens()
@@ -106,16 +110,18 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (u *UI) on(pattern string, who role, do func(*visit) error) {
 	u.routes = append(u.routes, route{pattern, who})
-	u.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		v := &visit{UI: u, Request: r, w: w}
-		err := v.enter(who)
-		if err == nil {
-			err = do(v)
-		}
-		if err != nil {
-			v.fail(err)
-		}
-	})
+	u.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { u.visited(w, r, who, do) })
+}
+
+func (u *UI) visited(w http.ResponseWriter, r *http.Request, who role, do func(*visit) error) {
+	v := &visit{UI: u, Request: r, w: w}
+	err := v.enter(who)
+	if err == nil {
+		err = do(v)
+	}
+	if err != nil {
+		v.fail(err)
+	}
 }
 
 type entry struct {

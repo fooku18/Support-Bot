@@ -156,8 +156,14 @@ func (s *Scheduler) deliver(ctx context.Context, address []string, d delivery) e
 		case waiting >= mostWaiting || all >= mostWaitingInAll:
 			return tooBusy
 		}
+		if affords, err := affordable(ctx, tx, t.TeamID, t.ChannelID); err != nil {
+			return err
+		} else if !affords {
+			s.Log.Info("delivery dropped; the monthly budget is used up", "webhook", t.ID)
+			return nil
+		}
 		conversation, _, err = run.Accept(ctx, tx, run.Start{
-			Subject: access.Subject{Team: t.TeamID, Channel: t.ChannelID, User: t.Creator}, EventKey: key, Kind: run.Webhook, Trigger: t, Text: d.request(),
+			Subject: access.Subject{Team: t.TeamID, Channel: t.ChannelID, User: t.Creator}, EventKey: key, Kind: run.Webhook, Trigger: t, Text: d.request(), InBudget: true,
 		})
 		return err
 	})

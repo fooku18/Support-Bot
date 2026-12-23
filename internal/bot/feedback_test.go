@@ -13,7 +13,7 @@ import (
 
 func (b *bench) reports() []settings.Report {
 	b.T.Helper()
-	all, err := b.Settings.Reports(b.T.Context(), 10)
+	all, err := b.Settings.Reports(b.T.Context(), 10, 0)
 	b.Must(err)
 	return all
 }

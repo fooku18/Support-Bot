@@ -29,3 +29,13 @@ func TestInAChannelSharedLaterPeopleReadWhoCanTurnItOn(t *testing.T) {
 		})
 	}
 }
+
+func TestATrustedBotIsNotServedInAnUnconfirmedChannelEither(t *testing.T) {
+	spec.Covers(t, "ACC-11")
+	b := newBench(t)
+	b.trust(alerts)
+	b.Slack.SetShared(rig.Channel, true)
+	root := b.app(alerts, "", "<@"+fakeslack.BotUser+"> STUB_REPLY for the app")
+	b.handled()
+	b.never("it answered in a shared channel", func() bool { return len(b.Own(root)) > 0 || len(b.model.Requests()) > 0 })
+}

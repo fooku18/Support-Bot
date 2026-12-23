@@ -321,7 +321,17 @@ func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error
 	if err != nil {
 		return err
 	}
-	return b.settle(ctx, id, m.Subject, do)
+	return b.within(ctx, id, m.Subject, do, m.unaffordable)
+}
+
+func (b *Bot) within(ctx context.Context, id string, s access.Subject, do Work, refused func(notice string) (Then, error)) error {
+	err := b.settle(ctx, id, s, do)
+	used, over := errors.AsType[*settings.UsedUp](err)
+	if !over {
+		return err
+	}
+	b.Log.Info("request refused", "event", id, "reason", used.Scope()+"_budget_used_up", "channel", s.Channel)
+	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return refused(used.Error()) })
 }
 
 func (b *Bot) sender(ctx context.Context, d delivery, s access.Subject) string {

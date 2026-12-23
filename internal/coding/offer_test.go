@@ -133,6 +133,54 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 	f.waits(root)
 }
 
+func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
+	spec.Covers(t, "BUD-7", "BUD-8", "BUD-9", "BUD-17")
+	const spent = "This channel has used its monthly budget."
+	f, root, answer := suggested(t)
+	budget := func(usd string) {
+		t.Helper()
+		_, err := f.Settings.SetBudget(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, usd, nil)
+		f.Must(err)
+	}
+	notes := func(n int) {
+		t.Helper()
+		rig.Eventually(t, "a private note about the budget", func() bool {
+			told := f.Slack.Ephemerals(rig.Colleague)
+			return len(told) == n && strings.HasPrefix(told[n-1].Plain(), spent)
+		})
+	}
+	f.says(planner(written))
+	budget("0")
+	f.press(rig.Colleague, answer, "Create MR")
+	notes(1)
+	if f.count("runs") != 1 {
+		t.Fatal("Create MR started a run without budget")
+	}
+	budget("")
+	f.press(rig.Colleague, answer, "Create MR")
+	plan := f.posted(root, "**Goal:** Show prices with two decimals.")
+	f.waits(root)
+
+	before := len(f.requests())
+	budget("0")
+	f.press(rig.Colleague, plan, "Confirm plan")
+	f.quiet(root)
+	if f.count("questions where answer is not null") != 0 {
+		t.Fatal("the button confirmed the plan without budget")
+	}
+	notes(2)
+	f.mention(rig.Colleague, root, "Confirm plan")
+	f.posted(root, spent)
+	f.quiet(root)
+	f.waits(root)
+	if len(f.requests()) != before {
+		t.Fatal("a message confirmed the plan without budget")
+	}
+	budget("1")
+	f.press(rig.Colleague, plan, "Confirm plan")
+	f.posted(root, "changed")
+}
+
 func TestWhichAnswersOfferNoChange(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-27")
