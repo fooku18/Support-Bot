@@ -79,14 +79,17 @@ func TestWhenAProofIsReplayed(t *testing.T) {
 		file    string
 		replays bool
 	}{
-		{"internal/sum/words/words.txt", true}, {"internal/sum/sum.go", true}, {"internal/sum/sum_test.go", true}, {theJudge, true},
-		{"internal/spec/spec.go", false}, {"internal/sum/inner/inner.go", false},
+		{"internal/sum/sum.go", true}, {"internal/sum/sum_test.go", true}, {theJudge, true},
+		{"internal/sum/other.go", false}, {"internal/sum/other_test.go", false}, {"internal/spec/spec.go", false},
 	} {
 		before := print()
 		if err := os.MkdirAll(filepath.Dir(c.file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		text, _ := os.ReadFile(c.file)
+		text, err := os.ReadFile(c.file)
+		if err != nil {
+			text = []byte("package sum\n")
+		}
 		if err := os.WriteFile(c.file, append(text, "\nvar _ = 1\n"...), 0o644); err != nil {
 			t.Fatal(err)
 		}
