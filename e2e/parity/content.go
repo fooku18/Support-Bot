@@ -117,7 +117,7 @@ var content = map[string]func(p *Play){
 		p.Mention("ada", `STUB_TOOL web_fetch {"url":"http://localhost/"}`)
 	},
 	"slack-tools": func(p *Play) {
-		p.Mention("ada", "The word is apple. STUB_REPLY noted")
+		p.Mention("ada", "The word is quince. STUB_REPLY noted")
 		link := "https://example.slack.com/archives/" + p.Channel + "/p" + strings.ReplaceAll(p.sent[0], ".", "")
 		for _, one := range []struct {
 			tool  string
@@ -126,11 +126,11 @@ var content = map[string]func(p *Play){
 			{"slack_read_message", given{"permalink": link}},
 			{"slack_read_message", given{"permalink": "https://example.com/"}},
 			{"slack_channel_threads", given{}},
-			{"slack_channel_threads", given{"hours": 1, "query": "apple"}},
+			{"slack_channel_threads", given{"hours": 1, "query": "quince"}},
 			{"slack_get_user", given{"user": p.people["ben"]}},
 			{"slack_get_user", given{"user": "U0NOBODY01"}},
 			{"slack_lookup_user_by_email", given{"email": "nobody@example.com"}},
-			{"slack_search_messages", given{"query": "apple"}},
+			{"slack_search_messages", given{"query": "quince"}},
 		} {
 			p.call("ada", one.tool, one.input)
 		}

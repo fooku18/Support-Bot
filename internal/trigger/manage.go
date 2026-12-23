@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,7 @@ func (m manager) ask(ctx context.Context, r tool.Request, c change) (*tool.Quest
 		}
 		i := slices.IndexFunc(all, func(t settings.Trigger) bool { return t.ID == c.ID })
 		if i < 0 {
-			return nil, refused("No " + m.kind + " with ID " + c.ID + " in this channel.")
+			return nil, refused("No " + m.kind + " with ID " + cmp.Or(c.ID, "(none)") + " in this channel.")
 		}
 		now = all[i]
 	}
@@ -250,7 +251,7 @@ func (s *Scheduler) Webhooks() tool.Tool {
 }
 
 func (s *Scheduler) showAddress(ctx context.Context, who access.Subject, t settings.Trigger) error {
-	err := s.Guard.Whisper(ctx, who, access.Message{Text: "Webhook *" + render.Escape(t.Name) + "* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:\n`" + s.Address + t.Path() + "`"})
+	err := s.Guard.Whisper(ctx, who, access.Message{InThread: true, Text:"Webhook *" + render.Escape(t.Name) + "* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:\n`" + s.Address + t.Path() + "`"})
 	if err == nil {
 		return nil
 	}

@@ -18,14 +18,14 @@ func (w *writer) mine(r fakemodel.Request) bool {
 
 func (w *writer) model(all []fakemodel.Request) {
 	var before [][]string
-	tools := ""
+	tools, described := "", map[string]bool{}
 	for _, r := range all {
 		if !w.mine(r) {
 			continue
 		}
-		w.line("request %d to %s%s:", len(before)+1, r.Model, effort(r))
-		if w.play.Prompts && len(before) == 0 {
-			w.everything(r)
+		w.line("request to %s%s:", r.Model, effort(r))
+		if w.play.Prompts {
+			w.everything(r, len(before) == 0, described)
 		}
 		for _, part := range extra.FindAllString(r.SystemText(), -1) {
 			w.indented(1, "special instructions:")
@@ -35,9 +35,13 @@ func (w *writer) model(all []fakemodel.Request) {
 			w.indented(1, "tools: "+now)
 			tools = now
 		}
-		said := make([]string, len(r.Messages))
+		var said []string
 		for i := range r.Messages {
-			said[i] = r.Messages[i].Role + ":\n" + spoken(r.Blocks(i))
+			for _, b := range r.Blocks(i) {
+				if text := spoken(b); text != "" {
+					said = append(said, r.Messages[i].Role+":\n"+text)
+				}
+			}
 		}
 		same, of := 0, 0
 		for i, earlier := range before {
@@ -50,11 +54,22 @@ func (w *writer) model(all []fakemodel.Request) {
 			}
 		}
 		if same > 0 {
-			w.indented(1, fmt.Sprintf("the first %d messages of request %d, then", same, of))
+			part, which := "the conversation", "before"
+			if same < len(before[of-1]) {
+				part = "the start of the conversation"
+			}
+			if back := len(before) - of; back > 0 {
+				which = fmt.Sprintf("%d requests before", back+1)
+			}
+			w.indented(1, part+" "+which+", then")
 		}
+		role := ""
 		for _, text := range said[same:] {
 			head, rest, _ := strings.Cut(text, "\n")
-			w.indented(1, head)
+			if head != role {
+				w.indented(1, head)
+				role = head
+			}
 			w.indented(2, rest)
 		}
 		before = append(before, said)
@@ -76,16 +91,21 @@ func effort(r fakemodel.Request) string {
 
 var extra = regexp.MustCompile(`(?s)<(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>.*?</(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>|The previous request stopped without[^\n]*|## (?:Scheduled|Webhook) run.*?</(?:schedule|webhook)_instructions>`)
 
-func (w *writer) everything(r fakemodel.Request) {
-	w.indented(1, "instructions:")
-	w.indented(2, r.SystemText())
-	w.indented(1, "descriptions of the tools:")
+func (w *writer) everything(r fakemodel.Request, first bool, described map[string]bool) {
+	if first {
+		w.indented(1, "instructions:")
+		w.indented(2, r.SystemText())
+	}
 	var raw struct{ Tools []map[string]any }
 	json.Unmarshal(r.Raw, &raw)
 	slices.SortFunc(raw.Tools, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
 	for _, t := range raw.Tools {
-		delete(t, "cache_control")
-		w.indented(2, compact(limited(t)))
+		if name := t["name"].(string); !described[name] {
+			described[name] = true
+			delete(t, "cache_control")
+			w.indented(1, "the tool "+name+":")
+			w.indented(2, compact(limited(t)))
+		}
 	}
 }
 
@@ -116,9 +136,6 @@ func limited(v any) any {
 				}
 			}
 		}
-		if v["minLength"] == 0.0 {
-			delete(v, "minLength")
-		}
 		for k := range v {
 			v[k] = limited(v[k])
 		}
@@ -139,24 +156,22 @@ func toolNames(r fakemodel.Request) string {
 	return strings.Join(names, " ")
 }
 
-func spoken(blocks []fakemodel.Block) string {
-	var out []string
-	for _, b := range blocks {
-		switch b.Type {
-		case "text":
-			out = append(out, b.Text)
-		case "tool_use":
-			out = append(out, "[calls "+b.Name+" "+string(b.Input)+"]")
-		case "tool_result":
-			out = append(out, "[gets "+result(b.Content)+"]")
-		case "thinking", "redacted_thinking":
-		case "document", "image":
-			out = append(out, "["+b.Type+" "+source(b.Source)+"]")
-		default:
-			out = append(out, "["+b.Type+"]")
-		}
+func spoken(b fakemodel.Block) string {
+	switch b.Type {
+	case "text":
+		return b.Text
+	case "tool_use":
+		var input any
+		json.Unmarshal(b.Input, &input)
+		return "[calls " + b.Name + " " + compact(input) + "]"
+	case "tool_result":
+		return "[gets " + result(b.Content) + "]"
+	case "thinking", "redacted_thinking":
+		return ""
+	case "document", "image":
+		return "[" + b.Type + " " + source(b.Source) + "]"
 	}
-	return strings.Join(out, "\n")
+	return "[" + b.Type + "]"
 }
 
 func source(s *fakemodel.Source) string {
@@ -176,7 +191,11 @@ func result(raw json.RawMessage) string {
 	}
 	var parts []fakemodel.Block
 	json.Unmarshal(raw, &parts)
-	return spoken(parts)
+	out := make([]string, len(parts))
+	for i, b := range parts {
+		out[i] = spoken(b)
+	}
+	return strings.Join(out, "\n")
 }
 
 func (w *writer) decisions(all []fakemodel.Request) {

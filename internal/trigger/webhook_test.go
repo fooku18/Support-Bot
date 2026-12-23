@@ -323,7 +323,7 @@ func TestASenderThatNeverFinishes(t *testing.T) {
 
 func TestAWebhookFromAThread(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "HOK-4", "HOK-5", "HOK-6")
+	spec.Covers(t, "HOK-4", "HOK-5", "HOK-6", "HOK-18")
 	h := house.New(t)
 	manage := func(input map[string]any) string {
 		raw, _ := json.Marshal(input)
@@ -341,6 +341,9 @@ func TestAWebhookFromAThread(t *testing.T) {
 	root = h.Mention(rig.Requester, "", add)
 	press(h, rig.Requester, h.Posted(root, question...), "Apply")
 	told := h.Told(rig.Requester, "Webhook *Builds &amp; more* is ready.", "Only you see this message, and the URL is not shown again:")
+	if told.ThreadTS != root {
+		t.Errorf("the address stands in the thread %q, want that of the request", told.ThreadTS)
+	}
 	h.Posted(root, `{"webhook":{"id":"`)
 	one := webhooks(h)[0]
 	address := regexp.MustCompile("`https://lumi\\.example\\.com(/hooks/channel/" + one.ID + `\.([A-Za-z0-9_-]{43}))` + "`").FindStringSubmatch(told.Plain())

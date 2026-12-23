@@ -28,7 +28,7 @@ const (
 
 func (p *Play) id(name string) string {
 	p.Helper()
-	return p.Found(`"id":"([\w-]{12,})","name":"` + name)
+	return p.Found(`"id":"([\w-]{12,})"[^{}]*"name":"` + name)
 }
 
 var later = map[string]func(p *Play){

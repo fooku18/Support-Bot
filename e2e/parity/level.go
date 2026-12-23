@@ -18,16 +18,18 @@ var levelers = []struct {
 	{regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d( UTC)?`), "TIME"},
 	{regexp.MustCompile(`<!date\^\d+\^`), "<!date^TIME^"},
 	{regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`), "ID"},
-	{regexp.MustCompile(`"id":"[\w-]{12,}"`), `"id":"ID"`},
+	{regexp.MustCompile(`"(id|deleted)":"[\w-]{12,}"`), `"$1":"ID"`},
+	{regexp.MustCompile(`\b[0-9a-f]{32}\b`), "MARK"},
+	{regexp.MustCompile(`"description":"((?:[^"\\]|\\.){100})(?:[^"\\]|\\.)*","name"`), `"description":"$1 (and so on)","name"`},
 	{regexp.MustCompile(`hooks/channel/[\w.~-]+`), "hooks/channel/SECRET"},
 	{regexp.MustCompile(`F0E2E\d{5}`), "FILE"},
-	{regexp.MustCompile(`(Line \d{5} of the long stub answer\.)(\s+Line \d{5} of the long stub answer\.)*(\s+Line \d{5} of the long stub answer\.)`), "$1 (and so on) $3"},
+	{regexp.MustCompile(`(Line \d{5} of the long stub answer\.)(\s+Line \d{5} of the long stub answer\.)*(\s+Line \d{5} of the long stub answer\.)`), "$1 (and so on)$3"},
 	{regexp.MustCompile(`STUB_OK [0-9a-f]{12}`), "STUB_OK"},
 }
 
 var (
-	stamp     = regexp.MustCompile(`\b(p?)(\d{10})\.?(\d{6})\b`)
-	nameTable = regexp.MustCompile(`"names":\{[^{}]*\}`)
+	stamp  = regexp.MustCompile(`\b(p?)(\d{10})\.?(\d{6})\b`)
+	object = regexp.MustCompile(`(?m)(STUB_TOOL_RESULT |\[gets )(\{.*\})(\]?)$|("names":)(\{[^{}]*\})()`)
 )
 
 func (w *writer) level(text string) string {
@@ -41,12 +43,13 @@ func (w *writer) level(text string) string {
 	for _, one := range levelers {
 		text = one.is.ReplaceAllString(text, one.as)
 	}
-	return nameTable.ReplaceAllStringFunc(text, func(raw string) string {
-		var names map[string]string
-		if json.Unmarshal([]byte(strings.TrimPrefix(raw, `"names":`)), &names) != nil {
+	return object.ReplaceAllStringFunc(text, func(raw string) string {
+		part := object.FindStringSubmatch(raw)
+		var fields any
+		if json.Unmarshal([]byte(part[2]+part[5]), &fields) != nil {
 			return raw
 		}
-		return `"names":` + compact(names)
+		return part[1] + part[4] + compact(fields) + part[3]
 	})
 }
 

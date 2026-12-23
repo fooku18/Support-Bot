@@ -88,7 +88,9 @@ func (s Schema) MarshalJSON() ([]byte, error) {
 		put("pattern", s.pattern.String())
 	}
 	if names, ok := map[string][2]string{"string": {"minLength", "maxLength"}, "array": {"minItems", "maxItems"}, "integer": {"minimum", "maximum"}, "number": {"minimum", "maximum"}}[s.kind]; ok && s.low != nil {
-		put(names[0], *s.low)
+		if *s.low != 0 || names[0] == "minimum" {
+			put(names[0], *s.low)
+		}
 		put(names[1], *s.high)
 	}
 	if s.item != nil {

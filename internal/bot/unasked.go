@@ -181,7 +181,7 @@ func (b *Bot) ask(ctx context.Context, m message) (bool, error) {
 
 func (b *Bot) before(ctx context.Context, m message) ([]decide.Said, error) {
 	var from string
-	err := b.DB.QueryRow(ctx, `select coalesce(min(source_ts), $3) from (select distinct source_ts from runs where team_id = $1 and channel_id = $2 and thread_ts = $3
+	err := b.DB.QueryRow(ctx, `select case when count(*) < $4 then $3 else min(source_ts) end from (select distinct source_ts from runs where team_id = $1 and channel_id = $2 and thread_ts = $3
 		order by source_ts desc limit $4) newest`, m.Team, m.Channel, m.Thread, requestsToRead).Scan(&from)
 	if err != nil {
 		return nil, err

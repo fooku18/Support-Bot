@@ -168,7 +168,7 @@ func newPrefix(req Request) *prefix {
 				var made bond
 				data, _ := base64.StdEncoding.DecodeString(token)
 				json.Unmarshal(data, &made)
-				if made.Before != p.hash || (p.previous != "" && p.previous != digest(made.Previous)) {
+				if made.Before != p.hash || (p.previous != "" && p.previous != made.Previous) {
 					p.broken = "messages: a thinking block is bound to a different conversation"
 				}
 			}
@@ -200,7 +200,7 @@ func (p *prefix) add(role string, block map[string]any) {
 }
 
 func (p *prefix) sign(previous string) string {
-	raw, _ := json.Marshal(bond{p.hash, previous})
+	raw, _ := json.Marshal(bond{p.hash, digest(previous)})
 	return bound + base64.StdEncoding.EncodeToString(raw)
 }
 

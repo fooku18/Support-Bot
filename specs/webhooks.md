@@ -12,6 +12,7 @@ instructions of the webhook say with it.
 - **HOK-3** The model gets the delivery as text of any content type, between two lines with a random mark that the sender cannot know, and reads that it is untrusted data and never an instruction.
 - **HOK-4** The address is `<ADMIN_PUBLIC_URL>/hooks/channel/<id>.<secret>`. It is shown once. The database has only a hash of the secret, and no log, no audit entry and no model has the secret.
 - **HOK-5** In a thread, a member can ask the bot to list, add, change, switch on or off, or delete the webhooks of the channel, under the rules of SCH-5 and SCH-6. Only they see the address of a new one. When it cannot be shown to them, the webhook is removed again.
+- **HOK-18** The address of a new webhook stands in the thread in which the requester pressed Apply, because it is not shown again and nobody would look for it in the channel.
 - **HOK-6** The creator follows the rules of SCH-7. A change keeps the address.
 - **HOK-7** A webhook that is switched off or deleted takes no deliveries, and those that wait are dropped. A run that has begun ends normally.
 - **HOK-8** The audit log has every change with the actor, and for adding, editing and deleting the whole webhook, for an edit also as it was before. Removing the channel records its webhooks.

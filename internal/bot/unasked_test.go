@@ -951,6 +951,23 @@ func TestOnlyTheEndOfALongThreadIsRead(t *testing.T) {
 	}
 }
 
+func TestTheModelSeesWhatTheThreadIsAbout(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-34")
+	b := newBench(t)
+	alert := b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Attachments: json.RawMessage(`[{"title":"Checkout is down","text":"5 % of requests fail"}]`)})
+	b.say(rig.Colleague, alert, "again?")
+	b.mention(rig.Requester, alert, "STUB_REPLY it is the queue")
+	b.posted(alert, "it is the queue")
+	b.say(rig.Requester, alert, "since when? STUB_REPLY since noon")
+	b.posted(alert, "since noon")
+	thread := b.decisions(1)[0].AllText()
+	want := "Thread, oldest first (the last 4 messages before the newest):\n[App] Checkout is down\n  5 % of requests fail\n[Colleague A] again?\n[Writer] @Assistant STUB_REPLY it is the queue\n[Assistant] it is the queue\n\n"
+	if !strings.HasPrefix(thread, want) {
+		t.Errorf("the model that decides reads\n%s\nwant\n%s", thread, want)
+	}
+}
+
 func (b *bench) earlierRuns(n int, kind, user, thread string, age time.Duration) {
 	b.T.Helper()
 	ctx := context.Background()

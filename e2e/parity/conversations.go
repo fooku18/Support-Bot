@@ -32,6 +32,9 @@ var talk = map[string]func(p *Play){
 		p.Prompts = true
 		p.Mention("ada", "STUB_REPLY hello")
 		p.Say("ada", "And tomorrow? STUB_REPLY rain")
+		p.call("ada", "slack_get_user", given{"user": p.people["ben"]})
+		p.call("ada", "slack_channel_threads", given{"query": "nothing like this"})
+		p.call("ada", "chart", given{"type": "bar", "title": "One", "categories": []string{"a"}, "series": []given{{"name": "b", "values": []int{1}}}})
 	},
 	"replies": func(p *Play) {
 		p.Mention("ada", "How many orders today? STUB_REPLY 42")
@@ -282,7 +285,7 @@ var steering = map[string]func(p *Play){
 	"slack-refuses": func(p *Play) {
 		p.Refuse(p.Channel, "chat.postMessage invalid_blocks")
 		p.Mention("ada", "STUB_REPLY | a | b |\nSTUB_REPLY | --- | --- |\nSTUB_REPLY | 1 | <https://example.com|2> |")
-		p.Refuse(p.Channel, "chat.postMessage invalid_blocks","chat.postMessage invalid_blocks")
+		p.Refuse(p.Channel, "chat.postMessage invalid_blocks", "chat.postMessage invalid_blocks")
 		p.Mention("ada", "STUB_REPLY **bold** <!here>")
 	},
 }

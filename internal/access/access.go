@@ -245,6 +245,7 @@ type Message struct {
 	Text     string
 	Blocks   []any
 	Metadata *slackapi.Metadata
+	InThread bool
 }
 
 func (m Message) params(s Subject) slacktransport.Params {
@@ -261,7 +262,7 @@ func (m Message) params(s Subject) slacktransport.Params {
 func (m Message) whisper(s Subject) slacktransport.Params {
 	p := m.params(s)
 	p["user"] = s.User
-	if s.Thread != s.Source {
+	if m.InThread || s.Thread != s.Source {
 		p["thread_ts"] = s.Thread
 	}
 	return p
