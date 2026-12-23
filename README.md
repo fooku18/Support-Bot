@@ -91,7 +91,7 @@ reads the bot user's To-Dos instead of receiving webhooks. See
 
 ## Further reading
 
-- **Set up an instance:** [Slack app setup](docs/slack-app-setup.md),
+- **Set up an instance:** [Slack app setup](docs/operations.md#slack-app),
   [GitLab](docs/gitlab.md),
   [deployment and configuration](docs/native-answer.md),
   [Kubernetes runtime](docs/kubernetes-runtime.md),

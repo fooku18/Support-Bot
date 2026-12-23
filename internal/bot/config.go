@@ -89,11 +89,19 @@ func (o overview) changesCode() bool {
 	return slices.ContainsFunc(o.tools, func(t Tool) bool { return t.Kind == "gitlab" })
 }
 
-func (b *Bot) page(o settings.Channel, tab string) string {
+func (b *Bot) page(team, channel, tab string) string {
 	if b.PublicURL == "" {
 		return ""
 	}
-	return strings.TrimSuffix(b.PublicURL, "/") + "/workspaces/" + o.TeamID + "/channels/" + o.ChannelID + "/" + tab
+	return b.PublicURL + "/workspaces/" + team + "/channels/" + channel + "/" + tab
+}
+
+func (b *Bot) channelSettings(team, channel string) string {
+	const name = "channel settings"
+	if page := b.page(team, channel, "tools"); page != "" {
+		return render.Link(page, name)
+	}
+	return name
 }
 
 func (b *Bot) config(ctx context.Context, c Call) (Work, error) {
@@ -108,7 +116,7 @@ func (b *Bot) config(ctx context.Context, c Call) (Work, error) {
 		blocks = append(blocks, small(render.Head(warning, 2000)))
 	}
 	buttons := []render.Button{{Action: editSettings, Text: "Edit settings", Value: c.Thread + ":" + c.Source, Primary: true}}
-	full := b.page(o.Channel, "settings")
+	full := b.page(c.Team, c.Channel, "settings")
 	if full != "" {
 		buttons = append(buttons, render.Button{Action: "open_settings", Text: "Open full settings", URL: full})
 	}
@@ -151,7 +159,7 @@ func (b *Bot) summary(o overview) string {
 	} else if o.WorkspaceInstructions != "" {
 		follow = ", and follow the workspace instructions"
 	}
-	first := fmt.Sprintf("%s I answer %s. I use %s and %s%s.", where, whenIAnswer(o.AutoReplies, o.NewThreads), tools, with, follow)
+	first := fmt.Sprintf("%s I answer %s. I use %s and %s%s.", where, settings.AnswersTo(o.AutoReplies, o.NewThreads), tools, with, follow)
 	return strings.Join(append([]string{first}, o.lines...), "\n")
 }
 
@@ -166,19 +174,4 @@ func (o overview) warning() string {
 		return ""
 	}
 	return "⚠ " + strings.Join(all, "\n⚠ ")
-}
-
-func whenIAnswer(followUps, newThreads bool) string {
-	when := []string{"mentions"}
-	if followUps {
-		when = append(when, "follow-ups")
-	}
-	if newThreads {
-		when = append(when, "new top-level messages")
-	}
-	last := len(when) - 1
-	if last == 0 {
-		return when[0]
-	}
-	return strings.Join(when[:last], ", ") + " and " + when[last]
 }

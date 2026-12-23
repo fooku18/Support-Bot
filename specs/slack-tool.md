@@ -9,7 +9,7 @@ what the channel and the requester may see.
 
 ## Behaviour
 - **SLT-1** A link to a message gives the message with its thread: author, time and text of each, with the blocks and attachments of apps. The linked one is marked and always there.
-- **SLT-2** A message is read when the channel is public, belongs to this workspace alone, and the bot and the requester are both in it. A private channel is read only in a request from that same channel, and a direct message never.
+- **SLT-2** A message is read when the channel is public, belongs to this workspace alone, and the bot and the requester are both in it. A private channel, or one shared with another organization, is read only in a request from that same channel, and a direct message never.
 - **SLT-3** A refusal says what a person can change. For a private channel elsewhere it says only that the channel cannot be read, exactly as for one that does not exist.
 - **SLT-4** Access to the channel of a link is checked before the read and again after it, before the model gets anything.
 - **SLT-5** The model can list the earlier threads of the request's own channel, newest first: link, time, author and beginning of the first message, the number of replies, the beginning of the bot's last answer and the last two replies of people. The thread of the request is left out, and no other channel can be named.

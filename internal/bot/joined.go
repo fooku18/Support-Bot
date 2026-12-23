@@ -16,7 +16,7 @@ const (
 • Mention <@%[1]s> with a question. By default I also answer clear follow-ups in threads where I was mentioned.
 • <@%[1]s> ` + "`!help`" + ` lists the tools this channel has and the ones it is missing.
 • <@%[1]s> ` + "`!config`" + ` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.
-• A new channel starts with every tool this workspace has connected. Add or remove tools in the channel settings.`
+• A new channel starts with every tool this workspace has connected. Add or remove tools in the %[2]s.`
 
 	invitationMayTake = 3 * time.Second
 )
@@ -47,7 +47,7 @@ func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string)
 		return err
 	}
 	b.Log.Info("channel turned on by an invitation", "team", d.TeamID, "channel", d.Event.Channel)
-	return b.announce(ctx, id, d, thanks+fmt.Sprintf(welcome, botUser))
+	return b.announce(ctx, id, d, thanks+fmt.Sprintf(welcome, botUser, b.channelSettings(d.TeamID, d.Event.Channel)))
 }
 
 func (b *Bot) announce(ctx context.Context, id string, d delivery, text string) error {
