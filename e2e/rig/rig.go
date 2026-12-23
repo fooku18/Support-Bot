@@ -113,6 +113,14 @@ func (r *Rig) Ask(user, thread, text string) access.Subject {
 	return access.Subject{Team: fakeslack.TeamID, Channel: Channel, Thread: thread, User: user, Source: ts}
 }
 
+func (r *Rig) Begin(s access.Subject) (conversation, run string) {
+	r.T.Helper()
+	r.Must(r.DB.QueryRow(r.T.Context(), "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) returning id", s.Team, s.Channel, s.Thread).Scan(&conversation))
+	r.Must(r.DB.QueryRow(r.T.Context(), "insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request) values ($1, 'mention', $2, $3, $4, $5, $6, $1, 'go') returning id",
+		s.Source, conversation, s.Team, s.Channel, s.Thread, s.User).Scan(&run))
+	return conversation, run
+}
+
 func (r *Rig) Own(thread string) []fakeslack.Message {
 	var out []fakeslack.Message
 	for _, m := range r.Slack.Thread(Channel, thread) {
