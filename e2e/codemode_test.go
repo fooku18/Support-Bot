@@ -98,16 +98,16 @@ func TestAScriptRunsAgainAfterARestart(t *testing.T) {
 	}
 	p := w.Start()
 	root := w.Say(channel, user, "", "go")
-	for _, begun := range []func() bool{func() bool { return len(w.Model.Requests()) > 1 }, read} {
-		p.Until("the script", begun)
-		time.Sleep(200 * time.Millisecond)
-		began := time.Now()
-		p.Stop()
-		if took := time.Since(began); took > 3*time.Second || len(w.Answers(channel, root)) > 0 {
-			t.Errorf("the server stopped after %s with %d answers", took, len(w.Answers(channel, root)))
-		}
-		p = w.Start()
+	p.Until("the call of the script", func() bool { return len(w.Model.Requests()) > 1 })
+	time.Sleep(200 * time.Millisecond)
+	p.Stop()
+	p = w.Start()
+	p.Until("the read of the script", read)
+	p.Stop()
+	if n := len(w.Answers(channel, root)); n > 0 || !strings.Contains(p.Log(), `"outcome":"Error"`) {
+		t.Errorf("the server stopped with %d answers and did not end the script:\n%s", n, p.Log())
 	}
+	w.Start()
 	if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, `the script says true,"result":"person elsewhere"}`) {
 		t.Errorf("answer: %s", text)
 	}

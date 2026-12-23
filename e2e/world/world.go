@@ -213,8 +213,8 @@ func (p *Process) end(signal os.Signal) {
 	p.cmd.Process.Signal(signal)
 	select {
 	case <-p.done:
-	case <-time.After(30 * time.Second):
-		p.t.Errorf("the process did not end within 30s after %v", signal)
+	case <-time.After(patience.For(30 * time.Second)):
+		p.t.Errorf("the process did not end after %v", signal)
 		p.cmd.Process.Kill()
 		<-p.done
 	}

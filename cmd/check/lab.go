@@ -51,6 +51,9 @@ func (j job) run() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := startPostgres(); err != nil {
+		return "", err
+	}
 	root, err := os.Getwd()
 	if err != nil {
 		return "", err

@@ -44,7 +44,7 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "fast":
-		return steps(fast)
+		return steps(atOnce, []step{{"lint", quiet(checkLint)}})
 	case "test":
 		return test(args[1:])
 	case "prove":
@@ -60,9 +60,8 @@ func run(args []string) error {
 	return nil
 }
 
-var fast = []step{
+var atOnce = []step{
 	{"format", quiet(checkFormat)},
-	{"lint", quiet(checkLint)},
 	{"boundaries", quiet(checkBoundaries)},
 	{"specs", quiet(checkSpecs)},
 	{"public content", quiet(checkPublic)},
@@ -73,9 +72,6 @@ func quiet(check func() error) func() (string, error) {
 }
 
 func gate() error {
-	if err := startPostgres(); err != nil {
-		return err
-	}
 	tests, dockerTests, err := testJobs(packages, "")
 	if err != nil {
 		return err
@@ -84,12 +80,12 @@ func gate() error {
 	if err != nil {
 		return err
 	}
-	first := append(fast, step{"dead code", checkDeadCode}, step{"vulnerabilities", quiet(checkVulnerabilities)}, step{"tests", tests.run})
-	second := []step{{"proofs", proofs.run}}
+	then := []step{{"lint", quiet(checkLint)}, {"dead code", checkDeadCode}, {"vulnerabilities", quiet(checkVulnerabilities)}, {"tests", tests.run}}
+	last := []step{{"proofs", proofs.run}}
 	if withDocker := dockerTests.with(dockerProofs); withDocker.any() {
-		second = append(second, step{"tests that start containers", withDocker.run})
+		last = append(last, step{"tests that start containers", withDocker.run})
 	}
-	return steps(first, second)
+	return steps(atOnce, then, last)
 }
 
 func test(args []string) error {
@@ -163,7 +159,7 @@ func steps(groups ...[]step) error {
 					fmt.Printf("not run: %s\n", s.name)
 				}
 			}
-			return fmt.Errorf("the gate failed: %s", strings.Join(failed, ", "))
+			return fmt.Errorf("the gate failed: %s; repair that and run it again", strings.Join(failed, ", "))
 		}
 	}
 	fmt.Println("the gate passed")

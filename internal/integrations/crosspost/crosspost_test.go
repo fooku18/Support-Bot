@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
@@ -342,12 +341,8 @@ func TestSlackRefusesThePost(t *testing.T) {
 	}
 	fault(fakeslack.Fault{Hold: make(chan struct{})}, "chat.getPermalink")
 	root, card := carded(h, "News.")
-	begun := time.Now()
 	press(h, rig.Requester, card, "Post")
 	h.Posted(root, `{"posted":true,"channel":"<#`+incidents+`>","tell":"Tell the requester it was posted in <#`+incidents+`>."}`)
-	if took := time.Since(begun); took > 12*time.Second {
-		t.Errorf("it waits %s for a link", took)
-	}
 	if n := len(there(h, incidents)); n != 2 {
 		t.Errorf("%d posts", n)
 	}

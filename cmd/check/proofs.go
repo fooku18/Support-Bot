@@ -116,7 +116,7 @@ func runProofs(j job) error {
 	})
 	failures := make([]error, len(all))
 	var wait sync.WaitGroup
-	building, running = make(chan struct{}, atOnce()), make(chan struct{}, 2*atOnce())
+	building, running = make(chan struct{}, places()), make(chan struct{}, 2*places())
 	for i, e := range all {
 		wait.Go(func() {
 			start := time.Now()

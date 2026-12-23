@@ -81,7 +81,7 @@ type outcome struct {
 }
 
 func goTest(args ...string) (*outcome, error) {
-	cmd := exec.Command("go", append([]string{"test", "-race", "-json", "-vet=off", "-timeout=10m", "-parallel=8", "-p=" + strconv.Itoa(atOnce())}, args...)...)
+	cmd := exec.Command("go", append([]string{"test", "-race", "-json", "-vet=off", "-timeout=10m", "-parallel=8", "-p=" + strconv.Itoa(places())}, args...)...)
 	if !slices.Contains(args, "-count=1") {
 		cmd.Env = append(os.Environ(), "LUMI_TEST_PATIENCE=1m")
 	}
@@ -203,7 +203,7 @@ func remember(list, line string) {
 	fmt.Fprintln(f, line)
 }
 
-func atOnce() int {
+func places() int {
 	const each = 450 << 10
 	info, err := os.ReadFile("/proc/meminfo")
 	m := regexp.MustCompile(`MemAvailable: +(\d+) kB`).FindSubmatch(info)
