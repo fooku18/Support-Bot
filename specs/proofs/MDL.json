@@ -74,8 +74,14 @@
   "MDL-13": {
     "break": "search results stay in a request that allows no search",
     "file": "internal/llm/prepare.go",
-    "old": "searched := r.Searches == 0 &&",
-    "new": "searched := r.Searches < 0 &&"
+    "old": "return r.Searches == 0 && b.Kind == Search",
+    "new": "return r.Searches < 0 && b.Kind == Search"
+  },
+  "MDL-32": {
+    "break": "a request that can search still says that there is no web search",
+    "file": "internal/llm/prepare.go",
+    "old": "return r.Searches > 0 && b.Kind == Call",
+    "new": "return r.Searches < 0 && b.Kind == Call"
   },
   "MDL-14": {
     "break": "results of the current request are left out before older ones",

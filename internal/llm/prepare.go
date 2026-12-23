@@ -50,8 +50,9 @@ func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
 func readable(m Model, r Request, neutral bool) ([]Message, bool) {
 	own := false
 	out := make([]Message, 0, len(r.Messages))
+	outdated := func(b Block) bool { return r.Searches > 0 && b.Kind == Call && b.Name == "web_search" }
 	for _, msg := range r.Messages {
-		searched := r.Searches == 0 && slices.ContainsFunc(msg.Blocks, func(b Block) bool { return b.Kind == Search })
+		searched := slices.ContainsFunc(msg.Blocks, func(b Block) bool { return r.Searches == 0 && b.Kind == Search || outdated(b) })
 		blocks := make([]Block, 0, len(msg.Blocks))
 		for _, b := range msg.Blocks {
 			if neutral || searched || b.Route != m.Route {
@@ -60,7 +61,7 @@ func readable(m Model, r Request, neutral bool) ([]Message, bool) {
 			switch {
 			case b.Native != nil:
 				own = true
-			case b.Kind == Reasoning || b.Kind == Search || b.Kind == Native || (b.Kind == Text && strings.TrimSpace(b.Text) == ""):
+			case outdated(b) || b.Kind == Reasoning || b.Kind == Search || b.Kind == Native || (b.Kind == Text && strings.TrimSpace(b.Text) == ""):
 				continue
 			}
 			blocks = append(blocks, b)

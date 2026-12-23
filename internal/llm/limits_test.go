@@ -1,6 +1,7 @@
 package llm_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -223,6 +224,44 @@ func TestSearchThatNeverRanIsLeftOut(t *testing.T) {
 	b.send("claude", r)
 	if last := b.last(); last.Messages[len(last.Messages)-1].Role != "user" || !strings.Contains(last.AllText(), "Looking.") {
 		t.Fatalf("a paused reply without its search ends the request: %s", last.Raw)
+	}
+}
+
+func TestAFailedSearchIsLeftOutOnceThereIsOne(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-32")
+	call := func(id, name string) llm.Block {
+		return llm.Block{Kind: llm.Call, ID: id, Name: name, Input: json.RawMessage(`{"q":"x"}`)}
+	}
+	search, other := call("toolu_1", "web_search"), call("toolu_2", "lookup")
+	failed := llm.Block{Kind: llm.Result, ID: search.ID, Name: search.Name, Text: "There is no search here.", Error: true}
+	found := llm.Block{Kind: llm.Result, ID: other.ID, Name: other.Name, Text: "The port is 8123."}
+	looking := llm.Block{Kind: llm.Text, Text: "Looking."}
+	for _, key := range []string{"claude", "gpt", "vertex"} {
+		b := newBench(t, strings.ReplaceAll(entry(key), `"route"`, `"webSearch":true,"route"`))
+		for name, c := range map[string]struct{ said, results []llm.Block }{
+			"alone":              {[]llm.Block{looking, search}, []llm.Block{failed}},
+			"without a word":     {[]llm.Block{search}, []llm.Block{failed}},
+			"beside another one": {[]llm.Block{looking, search, other}, []llm.Block{failed, found}},
+		} {
+			r := llm.Request{Tools: tools("lookup"), Messages: []llm.Message{said("1", "go"), {Role: llm.Assistant, Run: "1", Blocks: c.said}, {Role: llm.User, Run: "1", Blocks: c.results}}}
+			b.send(key, r)
+			if raw := string(b.last().Raw); !strings.Contains(raw, failed.Text) {
+				t.Errorf("%s, %s: the model does not learn that there is no search: %s", key, name, raw)
+			}
+			r.Searches = 1
+			b.send(key, r)
+			raw := string(b.last().Raw)
+			if strings.Contains(raw, failed.Text) || strings.Contains(raw, search.ID) || strings.Contains(raw, "result of this call is unknown") {
+				t.Errorf("%s, %s: a request that can search holds the failed one: %s", key, name, raw)
+			}
+			if strings.Contains(raw, looking.Text) != (len(c.said) > 1) || strings.Contains(raw, found.Text) != (len(c.results) > 1) {
+				t.Errorf("%s, %s: something else is gone: %s", key, name, raw)
+			}
+			if last := b.last(); key == "claude" && last.Messages[len(last.Messages)-1].Role != "user" {
+				t.Errorf("%s: the request ends on the reply of the model: %s", name, raw)
+			}
+		}
 	}
 }
 
