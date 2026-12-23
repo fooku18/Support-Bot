@@ -127,6 +127,9 @@ func limited(v any) any {
 						var n float64
 						if number, is := strings.CutPrefix(limit, words); is {
 							fmt.Sscan(number, &n)
+							if v["type"] == "array" {
+								key = strings.Replace(key, "Length", "Items", 1)
+							}
 							v[key] = n
 						}
 					}

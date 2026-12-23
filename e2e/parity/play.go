@@ -24,6 +24,7 @@ const (
 
 	neverAcknowledged  = 20 * time.Second
 	checkedBeforeAPost = 6 * time.Second
+	betweenStatuses    = 4 * time.Second
 )
 
 type Admin interface {
@@ -292,12 +293,16 @@ func (p *Play) settle() {
 		}
 		return !p.working() && (p.Idle == nil || p.Idle(p.Channel))
 	}
+	silence := p.Silence
+	if p.Statuses {
+		silence = max(silence, betweenStatuses)
+	}
 	before, since := 0, time.Now()
 	p.until("the end of the work", func() bool {
 		if now := len(p.Slack.Journal(p.Channel)); now != before || !settled() {
 			before, since = now, time.Now()
 		}
-		return time.Since(since) > p.Silence
+		return time.Since(since) > silence
 	})
 }
 

@@ -41,7 +41,7 @@ var Decisions = []decision{
 	{"CMD-7", "the notification says what was done",
 		rewrite(`(?m)^    text: Channel command receipt\.\n    \{"elements":\[\{"elements":\[\{"type":"user","user_id":"\w+"\},\{"text":`+json_+`,"type":"text"\}\],"type":"rich_text_section"\}\],"type":"rich_text"\}$`, announced)},
 	{"CMD-19", "the notes have no revision", swap(` ?(?:· revision \d+|\(revision \d+\))`, "")},
-	{"SLK-4", "the request carries the hourglass, also after a press on a button of its question", swap(`(:hourglass_flowing_sand: on #\d+)\.\d+`, "$1")},
+	{"SLK-4", "the request carries the hourglass, also after a press on a button of its question", swap(`(?m)^(\w+ presses:\n(?:(?:    .*|  lumi .*|)\n)*  signs: .*:hourglass_flowing_sand: on #\d+)\.\d+`, "$1")},
 	{"SCH-5", "the name of a button is bold", swap(`Press \*Apply\* to`, "Press **Apply** to")},
 	{"XPO-1", "the card is one text with the exact message in it",
 		swap("(?s)    text: (\\*\\*Post this as a new message in [^\n]*)\n\n    (`+)verbatim\n(.*?)\n\n    (Requested by [^\n]*)\n    Press \\*Post\\* to post it once, or \\*Cancel\\*\\.\n    markdown: .*?\n    Press \\*Post\\* to post it once, or \\*Cancel\\*\\.",

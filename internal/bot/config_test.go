@@ -46,7 +46,7 @@ func (b *bench) configure(user, thread string) (string, fakeslack.Ephemeral) {
 
 func TestConfigSaysWhatHoldsHere(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CMD-12", "CMD-18")
+	spec.Covers(t, "CMD-12", "CMD-18", "CTL-43")
 	b := newBench(t)
 	b.stop()
 	b.add = func(intake *bot.Bot) {

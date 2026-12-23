@@ -35,6 +35,7 @@ request or to an earlier message of the thread, and asks about it.
 
 ## Dropped
 - Downloading every file again once a minute during a run, and before each answer and each look at a result. The conversation holds its own copy.
+- Naming a file that was deleted before the request as "attachment, unsupported type". It has no name and no type any more, and people read in Slack that it was deleted.
 - Refusing the whole conversation once a file was deleted or changed. Only a deleted file goes; of an edited snippet the conversation keeps the version it was asked about.
 - Leaving out files of people and bots who may not use the bot themselves. Everybody in the channel can open the file, and the text of the same message was read anyway.
 - Hash, revision and installation ID next to each file. The model never used them, and nothing is checked against them any more.

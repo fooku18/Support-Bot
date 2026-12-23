@@ -35,6 +35,11 @@ var talk = map[string]func(p *Play){
 		p.call("ada", "slack_get_user", given{"user": p.people["ben"]})
 		p.call("ada", "slack_channel_threads", given{"query": "nothing like this"})
 		p.call("ada", "chart", given{"type": "bar", "title": "One", "categories": []string{"a"}, "series": []given{{"name": "b", "values": []int{1}}}})
+		p.Say("ben", "I am here too. "+forNobody)
+		p.Mention("ada", "Who is here? STUB_RECALL here too")
+		p.New()
+		p.Say("ben", "Another thread. "+forNobody)
+		p.Mention("ada", "What is this? STUB_RECALL Another thread")
 	},
 	"replies": func(p *Play) {
 		p.Mention("ada", "How many orders today? STUB_REPLY 42")

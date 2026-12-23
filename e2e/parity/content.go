@@ -109,12 +109,11 @@ var content = map[string]func(p *Play){
 	"wrong-calls": func(p *Play) {
 		p.Mention("ada", "STUB_TOOL ask_user {}")
 		p.Mention("ada", `STUB_TOOL ask_user {"question":"","options":[]}`)
-		p.Mention("ada", `STUB_TOOL ask_user {"question":"One?","options":[{"label":"only"}],"more":true}`)
-		p.Say("ada", "only")
 		p.Mention("ada", `STUB_TOOL search_tools {}`)
 		p.Mention("ada", `STUB_TOOL load_tool {"name":"no_such_tool"}`)
 		p.Mention("ada", `STUB_TOOL chart {"type":"cake"}`)
 		p.Mention("ada", `STUB_TOOL web_fetch {"url":"http://localhost/"}`)
+		p.Mention("ada", `STUB_TOOL ask_user {"question":"One?","options":[{"label":"only"}],"more":true}`)
 	},
 	"slack-tools": func(p *Play) {
 		p.Mention("ada", "The word is quince. STUB_REPLY noted")

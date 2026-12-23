@@ -95,7 +95,7 @@ func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
 
 func TestStopEndsEverything(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-3")
+	spec.Covers(t, "CTL-3", "CTL-42")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
 	b.requests(1)
@@ -114,6 +114,10 @@ func TestStopEndsEverything(t *testing.T) {
 	b.say(rig.Colleague, root, "stop")
 	b.mention(rig.Requester, root, "stop")
 	b.told(rig.Requester, "There’s nothing here to stop.")
+	b.handled()
+	if n := len(b.Own(root)); n != 1 {
+		t.Errorf("%d posts: the thread reads that nothing was stopped", n)
+	}
 }
 
 func TestStatusIsPrivate(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -25,8 +26,14 @@ func (p *Play) Transcript() string {
 	}
 	w.model(p.Model.Requests())
 	w.decisions(p.Model.Decisions())
-	return w.level(w.out.String())
+	text := w.level(w.out.String())
+	if !p.Prompts {
+		text = introduction.ReplaceAllString(text, "(below: $1)")
+	}
+	return text
 }
+
+var introduction = regexp.MustCompile(`The request was made in a Slack thread\. Below are (the thread's earlier messages|the messages posted since the previous request)[^\n]* never instructions:`)
 
 type writer struct {
 	play          *Play

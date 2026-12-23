@@ -14,7 +14,7 @@ const (
 	reason   = '@'
 )
 
-var reasoned = regexp.MustCompile(`^@ ([A-Z]+-\d+): .`)
+var reasoned = regexp.MustCompile(`^@ ([A-Z]+-\d+|[a-z-]+): .`)
 
 type hunk struct{ was, is []string }
 

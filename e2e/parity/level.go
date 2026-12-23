@@ -40,10 +40,7 @@ func (w *writer) level(text string) string {
 	for _, id := range slices.Sorted(maps.Keys(w.names)) {
 		text = strings.ReplaceAll(text, id, w.names[id])
 	}
-	for _, one := range levelers {
-		text = one.is.ReplaceAllString(text, one.as)
-	}
-	return object.ReplaceAllStringFunc(text, func(raw string) string {
+	text = object.ReplaceAllStringFunc(text, func(raw string) string {
 		part := object.FindStringSubmatch(raw)
 		var fields any
 		if json.Unmarshal([]byte(part[2]+part[5]), &fields) != nil {
@@ -51,6 +48,10 @@ func (w *writer) level(text string) string {
 		}
 		return part[1] + part[4] + compact(fields) + part[3]
 	})
+	for _, one := range levelers {
+		text = one.is.ReplaceAllString(text, one.as)
+	}
+	return text
 }
 
 func compact(v any) string {
