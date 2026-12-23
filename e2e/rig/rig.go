@@ -28,14 +28,24 @@ const (
 )
 
 type Clock struct {
-	mu     sync.Mutex
-	offset time.Duration
+	mu      sync.Mutex
+	offset  time.Duration
+	stopped time.Time
 }
 
 func (c *Clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.stopped.IsZero() {
+		return c.stopped.Add(c.offset)
+	}
 	return time.Now().Add(c.offset)
+}
+
+func (c *Clock) StopAt(moment time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped, c.offset = moment, 0
 }
 
 func (c *Clock) Advance(d time.Duration) {
