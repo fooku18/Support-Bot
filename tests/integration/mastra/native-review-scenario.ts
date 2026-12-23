@@ -4,6 +4,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
+import {
+  claimCrossPost,
+  prepareCrossPostCard,
+} from '../../../apps/agent/src/infrastructure/storage/cross-posts.js';
 
 const START = 'Start review';
 const SHA = 'c'.repeat(40);
@@ -28,6 +32,12 @@ export const reviewFixture = {
   /** Each channel search with its action token, and each sent cross-post's destination. */
   searches: [] as string[][],
   crossPosts: [] as string[],
+  /** Runs when a cross-post arrives, before its answer; without one it is `uncertain`. */
+  onCrossPost: undefined as
+    | undefined
+    | ((
+        target: string,
+      ) => Promise<{ outcome: 'sent'; ts: string } | undefined> | { outcome: 'sent'; ts: string }),
 };
 let notes = 0;
 
@@ -114,6 +124,7 @@ export async function reviewScenario(c: any) {
     fixture.searches = [];
     fixture.crossPosts = [];
     fixture.onComment = undefined;
+    fixture.onCrossPost = undefined;
   };
   let index = phase === 'review' ? 0 : phase === 'review-killed' ? 300 : 600;
   const input = (change: object = {}) => {
@@ -151,6 +162,41 @@ export async function reviewScenario(c: any) {
   };
   const labels = (blocks: any[]) =>
     blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements.map((e: any) => e.value));
+  const crossPost = (channels: string | string[], before?: () => void): Step => ({
+    tool: 'slack_cross_post',
+    input: { channels: [channels].flat(), text: 'Summary' },
+    ...(before ? { before } : {}),
+  });
+  const TARGETS = ['C0TARGET01', 'C0TARGET02', 'C0TARGET03'];
+  /** A run up to the card for several channels. */
+  const severalCard = async (channels = TARGETS, text = 'Summary') => {
+    reset(
+      { tool: 'slack_cross_post', input: { channels: channels.map((id) => `<#${id}>`), text } },
+      summary,
+    );
+    const accepted = input();
+    const h = await startAndWait(accepted);
+    assert(h.suspended, JSON.stringify(fixture.results));
+    const key = { runId: h.runId as string, toolCallId: h.suspended.toolCallId as string };
+    // The card takes an answer or a save only once it is posted.
+    return { ...h, input: accepted, key, blocks: (await present(h)).blocks };
+  };
+  /** A press on a card whose Post carries `digest`. */
+  const press = (h: any, label: string, digest?: string) =>
+    service.resume(h.runId, 'UOWNER', h.owner, h.key.toolCallId, label, 'button', false, digest);
+  /** Presses Post and resolves once the second send started, which never ends. */
+  const postUntilSecond = async (h: any) => {
+    const second = new Promise<void>((resolve) => {
+      fixture.onCrossPost = (target) => {
+        if (target !== TARGETS[1]) return { outcome: 'sent', ts: '1794742000.000001' };
+        resolve();
+        return new Promise(() => {});
+      };
+    });
+    const { buttons } = await service.crossPostChannels(h.input, h.key);
+    await press(h, 'Post', buttons.digest);
+    await second;
+  };
   const lastResult = () => JSON.parse(fixture.results.at(-1)!);
   const outcomes = () => lastResult().comments.map((r: any) => r.outcome);
 
@@ -327,16 +373,11 @@ export async function reviewScenario(c: any) {
       assert.deepEqual(labels(blocks), [`${h.runId}:${START}`]);
     });
     await check('cross-post-card-keeps-both-buttons', async () => {
-      reset({ tool: 'slack_cross_post', input: { channel: '<#C0123456789>', text: 'Summary' } });
+      reset({ tool: 'slack_cross_post', input: { channels: ['<#C0123456789>'], text: 'Summary' } });
       const h = await startAndWait(input());
       assert(h.suspended, JSON.stringify(fixture.results));
       const { blocks } = await present(h);
       assert.deepEqual(labels(blocks), [`${h.runId}:Post`, `${h.runId}:Cancel`]);
-    });
-    const crossPost = (channel: string, before?: () => void): Step => ({
-      tool: 'slack_cross_post',
-      input: { channel, text: 'Summary' },
-      ...(before ? { before } : {}),
     });
     await check('cross-post-to-a-name-offers-buttons-and-one-press-leads-to-the-card', async () => {
       const token = 'synthetic-cross-post-action';
@@ -424,6 +465,221 @@ export async function reviewScenario(c: any) {
         }
       },
     );
+    const stored = async (key: { runId: string; toolCallId: string }) =>
+      (
+        await pool.query(
+          'SELECT tool_call_id, target_channel, outcome, failure FROM native_agents.cross_posts WHERE run_id=$1 AND starts_with(tool_call_id,$2) ORDER BY created_at, tool_call_id',
+          [key.runId, key.toolCallId],
+        )
+      ).rows;
+    await check('cross-post-to-several-channels-posts-the-saved-list-once', async () => {
+      const [A, B, C] = TARGETS as [string, string, string];
+      const h = await severalCard();
+      const { blocks } = h;
+      const shown = await service.crossPostChannels(h.input, h.key);
+      const elements = blocks.find((b: any) => b.type === 'actions').elements;
+      assert.deepEqual(
+        elements.map((e: any) => [e.action_id, e.value]),
+        [
+          [`ask_user_answer:0:${shown.buttons.digest}`, `${h.runId}:Post`],
+          ['cross_post_channels', h.runId],
+          [`ask_user_answer:1:${shown.buttons.digest}`, `${h.runId}:Cancel`],
+        ],
+      );
+      assert.deepEqual(
+        (await stored(h.key)).map((r: any) => r.tool_call_id),
+        TARGETS.map((id) => `${h.key.toolCallId}:${id}`),
+      );
+      const save = (channels: string[], change: object = {}) =>
+        service.saveCrossPostChannels({ ...h.input, ...change }, h.key, channels);
+      const code = (expected: string) => (error: any) =>
+        error.code === expected || error.message === expected;
+      const stranger = { userId: 'UOTHER' };
+      await assert.rejects(save([A], stranger), code('thread_owner_required'));
+      await assert.rejects(
+        service.crossPostChannels({ ...h.input, ...stranger }, h.key),
+        code('thread_owner_required'),
+      );
+      await assert.rejects(save([]), code('invalid_channels'));
+      await assert.rejects(save([A, 'C0FOREIGN1']), code('invalid_channels'));
+      await save([B]);
+      const saved = await save([A, C]);
+      assert.deepEqual(saved.channels, [
+        { id: A, selected: true },
+        { id: B, selected: false },
+        { id: C, selected: true },
+      ]);
+      assert.match(saved.text, /in 2 channels\?\*\* <#C0TARGET01>, <#C0TARGET03>\./);
+      assert.deepEqual(await stored(h.key), [
+        {
+          tool_call_id: `${h.key.toolCallId}:${A}`,
+          target_channel: A,
+          outcome: 'prepared',
+          failure: null,
+        },
+        {
+          tool_call_id: `${h.key.toolCallId}:${B}`,
+          target_channel: B,
+          outcome: 'failed',
+          failure: 'deselected',
+        },
+        {
+          tool_call_id: `${h.key.toolCallId}:${C}`,
+          target_channel: C,
+          outcome: 'prepared',
+          failure: null,
+        },
+      ]);
+      for (const digest of [undefined, shown.buttons.digest])
+        await assert.rejects(press(h, 'Post', digest), code('cross_post_card_changed'));
+      assert.deepEqual(fixture.crossPosts, []);
+      const pressed = { ...h.input, text: 'Post' };
+      assert.equal(
+        (await service.thread(pressed, false, undefined, h.key)).question,
+        h.key.toolCallId,
+      );
+      fixture.onCrossPost = () => ({ outcome: 'sent', ts: '1794742000.000001' });
+      await press(h, 'Post', saved.buttons.digest);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.deepEqual(fixture.crossPosts, [A, C]);
+      assert.match(lastResult().result, /^Posted in:\n- <#C0TARGET01>\n- <#C0TARGET03>$/);
+      await assert.rejects(save([A]), code('question_closed'));
+      await assert.rejects(
+        service.thread(pressed, false, undefined, h.key),
+        code('question_closed'),
+      );
+      await press(h, 'Post', saved.buttons.digest).catch(() => {});
+      assert.deepEqual(fixture.crossPosts, [A, C]);
+    });
+    await check('cross-post-save-and-post-exclude-each-other', async () => {
+      const outcomes = [];
+      for (let round = 0; round < 4; round++) {
+        const h = await severalCard();
+        const { buttons } = await service.crossPostChannels(h.input, h.key);
+        const calls = [
+          () => service.saveCrossPostChannels(h.input, h.key, [TARGETS[0]]),
+          () => press(h, 'Post', buttons.digest),
+        ];
+        const settled = await Promise.allSettled(
+          (round % 2 ? calls.toReversed() : calls).map((call) => call()),
+        );
+        const [saved, posted] = round % 2 ? settled.toReversed() : settled;
+        if (posted!.status === 'fulfilled') await service.result(h.runId, 'UOWNER', h.owner);
+        // Exactly one: a list saved is not posted from the card that showed another one.
+        assert.equal(settled.filter((s) => s.status === 'fulfilled').length, 1);
+        const code = (s: PromiseSettledResult<unknown>) =>
+          s.status === 'rejected' ? (s.reason.code ?? String(s.reason)) : undefined;
+        const refused = code(saved!) ?? code(posted!);
+        // `task_busy`: the other one held the task lock and had not finished yet.
+        assert(
+          [
+            'task_busy',
+            saved!.status === 'rejected' ? 'question_closed' : 'cross_post_card_changed',
+          ].includes(refused),
+          refused,
+        );
+        assert.deepEqual(fixture.crossPosts, posted!.status === 'fulfilled' ? TARGETS : []);
+        outcomes.push([saved!.status, posted!.status, refused]);
+      }
+      return { outcomes };
+    });
+    await check('cross-post-card-is-frozen-and-claimed-once-per-channel', async () => {
+      const { runId } = await severalCard();
+      const card = {
+        teamId: 'TDURABLE',
+        sourceChannel: 'C0SOURCE01',
+        sourceRootTs: '1794742000.000001',
+        channels: TARGETS,
+        several: true,
+        requester: 'UOWNER',
+        body: 'Summary',
+        footer: 'Shared from a thread.',
+        permalink: 'https://example.com/thread',
+      };
+      const prepare = (toolCallId: string, change: object = {}) =>
+        prepareCrossPostCard(pool, { runId, toolCallId }, { ...card, ...change });
+      const both = await Promise.all([prepare('frozen'), prepare('frozen')]);
+      assert.deepEqual(both[0], both[1]);
+      assert.deepEqual(
+        both[0]!.map((row) => row.target_channel),
+        TARGETS,
+      );
+      for (const row of both[0]!) {
+        const key = { runId, toolCallId: row.tool_call_id };
+        const claims = await Promise.all([claimCrossPost(pool, key), claimCrossPost(pool, key)]);
+        assert.equal(claims.filter(Boolean).length, 1);
+      }
+      for (const [name, change] of [
+        ['channels', { channels: [...TARGETS, 'C0TARGET04'] }],
+        ['kind', { channels: TARGETS.slice(0, 1), several: false }],
+        ['text', { body: 'Another text' }],
+      ] as const) {
+        assert.equal((await prepare(name))!.length, 3);
+        assert.equal(await prepare(name, change), undefined);
+        const rows = await stored({ runId, toolCallId: name });
+        assert.equal(rows.length, 3);
+        assert(rows.every((r: any) => r.outcome === 'failed' && r.failure === 'card_changed'));
+      }
+    });
+    await check('cross-post-longest-card-is-whole-with-all-buttons', async () => {
+      const channels = Array.from({ length: 20 }, (_, i) => `C0MANY${String(i).padStart(5, '0')}`);
+      const body = `${'Long line. '.repeat(170)}END`;
+      const h = await severalCard(channels, body);
+      const { blocks } = h;
+      const shown = JSON.stringify(blocks);
+      assert(channels.every((id) => shown.includes(`<#${id}>`)));
+      assert(shown.includes(body));
+      assert.deepEqual(labels(blocks), [`${h.runId}:Post`, h.runId, `${h.runId}:Cancel`]);
+      assert.equal((await service.crossPostChannels(h.input, h.key)).channels.length, 20);
+    });
+    await check('cross-post-notice-after-a-stop-names-every-possible-channel', async () => {
+      const h = await severalCard();
+      await postUntilSecond(h);
+      // The sends hold the task lock: the card is closed, not the assistant busy.
+      await assert.rejects(
+        service.saveCrossPostChannels(h.input, h.key, [TARGETS[2]]),
+        (error: any) => error.code === 'question_closed',
+      );
+      await service.cancel(h.runId, 'UOWNER', h.owner);
+      assert.match(
+        (await present(h)).text,
+        /The message may already be in <#C0TARGET01>, <#C0TARGET02>\.$/,
+      );
+      assert.deepEqual(fixture.crossPosts, TARGETS.slice(0, 2));
+    });
+    await check('cross-post-typed-stop-names-channels-only-for-the-run-it-cancelled', async () => {
+      const reports: string[] = [];
+      options.send = async ({ text }: { text: string }) => {
+        reports.push(text);
+        return { ts: '1794742000.000009' };
+      };
+      const stop = (h: any) =>
+        service.stopThread({
+          ...h.input,
+          eventId: `${h.input.eventId}-stop`,
+          messageTs: (Date.now() / 1000).toFixed(6),
+          text: 'stop',
+          canonicalText: 'stop',
+        });
+      try {
+        const working = await severalCard();
+        await postUntilSecond(working);
+        await stop(working);
+        assert.deepEqual(fixture.crossPosts, TARGETS.slice(0, 2));
+        const finished = await severalCard();
+        const { buttons } = await service.crossPostChannels(finished.input, finished.key);
+        await press(finished, 'Post', buttons.digest);
+        await service.result(finished.runId, 'UOWNER', finished.owner);
+        assert.deepEqual(fixture.crossPosts, TARGETS);
+        await stop(finished);
+        assert.deepEqual(reports, [
+          'Stopped by <@UOWNER>. The message may already be in <#C0TARGET01>, <#C0TARGET02>.',
+          'Stopped by <@UOWNER>.',
+        ]);
+      } finally {
+        delete options.send;
+      }
+    });
     await check('review-reports-each-failed-comment-and-goes-on', async () => {
       const h = await card(4, comment(4, ['One', 'Two', 'Three']), summary);
       fixture.onComment = (body) =>
@@ -518,6 +774,13 @@ export async function reviewScenario(c: any) {
       await second;
       cut.push(h);
     }
+    const posts = [];
+    for (let i = 0; i < 2; i++) {
+      const h = await severalCard();
+      await postUntilSecond(h);
+      posts.push(h);
+    }
+    await fs.writeFile(root + '/cross-post-killed.json', JSON.stringify(posts));
     await fs.writeFile(root + '/review-killed.json', JSON.stringify(cut));
     await new Promise(() => {});
   } else {
@@ -564,6 +827,29 @@ export async function reviewScenario(c: any) {
         assert.deepEqual(posted(), []);
       },
     );
+    const possible = 'The message may already be in <#C0TARGET01>, <#C0TARGET02>.';
+    await check('cross-post-killed-between-two-sends-names-both-and-sends-no-more', async () => {
+      const [failed, updated] = JSON.parse(
+        await fs.readFile(root + '/cross-post-killed.json', 'utf8'),
+      );
+      reset(summary);
+      assert((await present(failed)).text.includes(possible));
+      // The next check's recovery, once per process, continues this one too.
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'preempted','UOWNER')",
+        [updated.runId],
+      );
+      const { rows } = await pool.query(
+        'SELECT outcome FROM native_agents.cross_posts WHERE run_id=ANY($1) ORDER BY run_id, created_at',
+        [[failed.runId, updated.runId]],
+      );
+      const outcomes = ['sent', 'claimed', 'prepared'];
+      assert.deepEqual(
+        rows.map((r: any) => r.outcome),
+        [...outcomes, ...outcomes],
+      );
+      assert.deepEqual(fixture.crossPosts, []);
+    });
     await check('review-continued-after-an-update-says-that-comments-may-exist', async () => {
       const [, h] = JSON.parse(await fs.readFile(root + '/review-killed.json', 'utf8'));
       // As an update leaves the run that it cuts.
@@ -571,7 +857,7 @@ export async function reviewScenario(c: any) {
         "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'preempted','UOWNER')",
         [h.runId],
       );
-      reset(ask(12));
+      reset(ask(12), summary);
       const before = slackBytes.length;
       await service.recoverInterrupted();
       const texts = slackBytes
@@ -583,6 +869,8 @@ export async function reviewScenario(c: any) {
         ),
         JSON.stringify(texts),
       );
+      assert(texts.includes(`I was updated and am continuing. ${possible}`), JSON.stringify(texts));
+      assert.deepEqual(fixture.crossPosts, []);
     });
   }
 }

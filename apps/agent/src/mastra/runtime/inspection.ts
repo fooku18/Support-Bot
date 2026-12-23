@@ -167,6 +167,13 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
       ...((NAMED_QUESTIONS as readonly string[]).includes(payload.toolName)
         ? { tool: payload.toolName as NamedQuestion }
         : {}),
+      ...(payload.toolName === 'slack_cross_post' && crossPostButtons(payload.toolCallSuspended)),
     };
   }
+}
+
+/** What the buttons of a cross-post card for several channels carry. */
+function crossPostButtons(suspended: { channels?: { digest?: unknown; change?: unknown } }) {
+  const { digest, change } = suspended.channels ?? {};
+  return typeof digest === 'string' ? { channels: { digest, change: change === true } } : {};
 }

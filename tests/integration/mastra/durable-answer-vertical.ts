@@ -1160,15 +1160,17 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
             outcome: 'checked' as const,
             channels: channels.map((id) => ({ id, name: `name-${id.toLowerCase()}` })),
           }),
-          prepare: async ({ text }) => ({
+          prepare: async ({ text, targets }) => ({
             outcome: 'prepared' as const,
             body: text,
             footer: 'Shared from a thread.',
             permalink: 'https://example.com/thread',
+            channels: targets,
+            refused: [],
           }),
           send: async ({ target }) => {
             reviewFixture.crossPosts.push(target);
-            return { outcome: 'uncertain' as const };
+            return (await reviewFixture.onCrossPost?.(target)) ?? { outcome: 'uncertain' as const };
           },
         },
       }
@@ -1451,7 +1453,7 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
     : phase.startsWith('review')
-      ? { outputTokens: 256, maxSteps: 8, timeoutMs: 180000 }
+      ? { outputTokens: 256, maxSteps: 8, timeoutMs: 300000 }
       : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
 };
 /**
@@ -4060,6 +4062,48 @@ try {
         return { runId: run.runId };
       },
     );
+    await check('stop-report-names-cross-posts-only-of-the-run-it-cancelled', async () => {
+      const texts = [];
+      for (const [index, finished] of [false, true].entries()) {
+        const input = makeInput(
+          'HOLD_BOUNDARY',
+          `1794740050.10024${5 + index}`,
+          `stop-effects-${index}`,
+        );
+        const started = new Promise<void>((resolve) => {
+          boundaryStarted = resolve;
+        });
+        const run = await service.start(input);
+        await started;
+        const from = stopReports.length;
+        try {
+          // As the cross-post tool records it right before a send.
+          await pool.query(
+            "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cross-post:C0TARGET01','UOWNER')",
+            [run.runId],
+          );
+          if (finished) {
+            releaseBoundary?.();
+            await service.result(run.runId, 'UOWNER', run.owner);
+          }
+          await service.stopThread({
+            ...input,
+            messageTs: `${baseTs}.10024${7 + index}`,
+            text: 'stop',
+            canonicalText: 'stop',
+          });
+          for (let i = 0; i < 100 && stopReports.length === from; i++)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        } finally {
+          releaseBoundary?.();
+        }
+        texts.push(...stopReports.slice(from));
+      }
+      assert.deepEqual(texts, [
+        'Stopped by <@UOWNER>. The message may already be in <#C0TARGET01>.',
+        'Stopped by <@UOWNER>.',
+      ]);
+    });
     await check('stop-during-routing-answer-presentation-blocks-coding-admission', async () => {
       const { runId } = await service.start(stopHandoffInput);
       for (let i = 0; ; i++) {

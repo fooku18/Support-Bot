@@ -23,7 +23,7 @@ interface SuspendableContext {
   agent?: {
     toolCallId: string;
     resumeData?: unknown;
-    suspend?: (payload: { question: string; options: Array<{ label: string }> }) => unknown;
+    suspend?: (payload: object) => unknown;
   };
 }
 
@@ -47,6 +47,8 @@ export async function requesterConfirmation(
   question: string,
   labels: { confirm: string; cancel?: string },
   clicked: RequesterClick | undefined,
+  /** More of the tool's own suspend payload. */
+  extra: object = {},
 ): Promise<Confirmation> {
   const agent = (context as SuspendableContext | undefined)?.agent;
   if (agent?.resumeData === undefined) {
@@ -56,6 +58,7 @@ export async function requesterConfirmation(
         { label: labels.confirm },
         ...(labels.cancel === undefined ? [] : [{ label: labels.cancel }]),
       ],
+      ...extra,
     });
     return { state: 'asked' };
   }

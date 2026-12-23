@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { replyParts } from '../../src/domain/delivery/slack-charts.js';
-import { payloadDigest, type CrossPostRow } from '../../src/infrastructure/storage/cross-posts.js';
+import {
+  cardChannels,
+  channelsDigest,
+  crossPostKind,
+  crossPostPressCurrent,
+  payloadDigest,
+  readCrossPosts,
+  selectCrossPostChannels,
+  type CrossPostRow,
+} from '../../src/infrastructure/storage/cross-posts.js';
 import { requesterConfirmation } from '../../src/mastra/tools/requester-confirmation.js';
 import {
   channelReference,
   slackCrossPostTool,
+  withCardChannels,
   type CrossPostClient,
 } from '../../src/mastra/tools/slack-cross-post.js';
 
@@ -19,24 +29,29 @@ const identity = {
 };
 const footer = 'Shared at the request of <@U0REQUESTER> from <https://example.com/t|a thread>';
 
-/** The cross_posts table, answering the four statements the store sends. */
+/** The cross_posts table and the run's actions, answering the statements the store sends. */
 function fakeDb() {
   const rows = new Map<string, CrossPostRow>();
-  const id = (params: unknown[]) => `${params[0]}/${params[1]}`;
+  /** What was recorded and claimed, in order. */
+  const events: string[] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
-    const key = id(params);
+    if (/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory)/.test(sql)) return { rows: [], rowCount: 0 };
+    if (sql.includes('native_agents.actions')) {
+      events.push(params.find((value) => String(value).startsWith('cross-post:')) as string);
+      return { rows: [], rowCount: 1 };
+    }
+    const [runId, toolCallId] = params as string[];
+    const key = `${runId}/${toolCallId}`;
     const row = rows.get(key);
     if (sql.startsWith('INSERT')) {
-      if (row) return { rows: [], rowCount: 0 };
-      const [run_id, tool_call_id, operation_id, team_id, source_channel, source_root_ts] =
-        params as string[];
-      const created: CrossPostRow = {
-        run_id: run_id!,
-        tool_call_id: tool_call_id!,
-        operation_id: operation_id!,
-        team_id: team_id!,
-        source_channel: source_channel!,
-        source_root_ts: source_root_ts!,
+      if (row) throw new Error('duplicate key');
+      rows.set(key, {
+        run_id: runId!,
+        tool_call_id: toolCallId!,
+        operation_id: params[2] as string,
+        team_id: params[3] as string,
+        source_channel: params[4] as string,
+        source_root_ts: params[5] as string,
         target_channel: params[6] as string,
         requester: params[7] as string,
         body: params[8] as string,
@@ -46,24 +61,39 @@ function fakeDb() {
         outcome: 'prepared',
         failure: null,
         slack_ts: null,
-      };
-      rows.set(key, created);
-      return { rows: [{ ...created }], rowCount: 1 };
+      });
+      return { rows: [], rowCount: 1 };
     }
-    if (sql.startsWith('SELECT')) return { rows: row ? [{ ...row }] : [], rowCount: row ? 1 : 0 };
+    if (sql.startsWith('SELECT')) {
+      const found = [...rows].flatMap(([stored, value]) =>
+        stored === key || stored.startsWith(`${key}:`) ? [{ ...value }] : [],
+      );
+      return { rows: found, rowCount: found.length };
+    }
+    if (!row) return { rows: [], rowCount: 0 };
     if (sql.includes("SET outcome='claimed'")) {
-      if (row?.outcome !== 'prepared') return { rows: [], rowCount: 0 };
+      if (row.outcome !== 'prepared') return { rows: [], rowCount: 0 };
       row.outcome = 'claimed';
+      events.push(`claim:${row.target_channel}`);
       return { rows: [{ ...row }], rowCount: 1 };
     }
+    if (sql.includes('SET outcome=$3')) {
+      row.outcome = params[2] as CrossPostRow['outcome'];
+      row.failure = params[3] as string | null;
+      return { rows: [], rowCount: 1 };
+    }
     // settleCrossPost
-    if (!row || row.outcome !== params[2]) return { rows: [], rowCount: 0 };
+    if (row.outcome !== params[2]) return { rows: [], rowCount: 0 };
     row.outcome = params[3] as CrossPostRow['outcome'];
     row.failure = params[4] as string | null;
     row.slack_ts = params[5] as string | null;
     return { rows: [], rowCount: 1 };
   });
-  return { rows, db: { query } as never };
+  return {
+    rows,
+    events,
+    db: { query, connect: async () => ({ query, release: () => {} }) } as never,
+  };
 }
 
 function fixture(
@@ -75,23 +105,31 @@ function fixture(
     destinations?: CrossPostClient['destinations'];
     /** Channel IDs the search finds; without it the run has no search. */
     search?: (query: string) => Promise<string[]>;
+    /** Milliseconds left for sends; read before every send. */
+    left?: () => number;
+    wait?: (ms: number) => Promise<unknown>;
+    toolCallId?: string;
+    signal?: AbortSignal;
   } = {},
 ) {
-  const { rows, db } = fakeDb();
+  const { rows, events, db } = fakeDb();
+  const toolCallId = options.toolCallId ?? 'call-1';
   const lines: string[] = [];
-  const prepare = vi.fn(
+  const prepare = vi.fn<CrossPostClient['prepare']>(
     options.prepare ??
-      (async ({ text }: { text: string }) => ({
-        outcome: 'prepared' as const,
+      (async ({ text, targets }) => ({
+        outcome: 'prepared',
         body: text.trim(),
         footer,
         permalink: 'https://example.com/t',
+        channels: targets,
+        refused: [],
       })),
   );
-  const send = vi.fn(
+  const send = vi.fn<CrossPostClient['send']>(
     options.send ??
       (async () => ({
-        outcome: 'sent' as const,
+        outcome: 'sent',
         ts: '1700000001.000100',
         link: 'https://example.com/p',
       })),
@@ -105,8 +143,8 @@ function fixture(
   );
   const search = options.search && vi.fn(options.search);
   const authorize = vi.fn(async () => {});
-  const clicked =
-    options.clicked === undefined ? { toolCallId: 'call-1', answer: 'Post' } : options.clicked;
+  const clicked = options.clicked === undefined ? { toolCallId, answer: 'Post' } : options.clicked;
+  const wait = vi.fn(options.wait ?? (async () => {}));
   const tool = slackCrossPostTool({
     runId: 'run-1',
     identity,
@@ -116,21 +154,43 @@ function fixture(
     enabled: async () => options.enabled?.() ?? true,
     ...(search ? { search } : {}),
     ...(clicked ? { clicked } : {}),
+    deadlineAt: () => Date.now() + (options.left?.() ?? 1_000_000),
+    signal: options.signal ?? new AbortController().signal,
+    wait,
     log: (line) => lines.push(line),
   });
   const run = async (input: Record<string, unknown>, resumeData?: string) => {
     const suspend = vi.fn(async () => {});
     const result = await tool.execute!(
       input as never,
-      { agent: { suspend, resumeData, toolCallId: 'call-1', messages: [] } } as never,
+      { agent: { suspend, resumeData, toolCallId, messages: [] } } as never,
     );
     return { result, suspend };
   };
   const row = () => rows.get('run-1/call-1');
-  return { run, row, rows, destinations, search, prepare, send, authorize, lines };
+  const key = { runId: 'run-1', toolCallId };
+  const stored = () => readCrossPosts(db, key);
+  const save = (ticked: string[]) => selectCrossPostChannels(db, key, ticked);
+  return {
+    run,
+    row,
+    rows,
+    events,
+    db,
+    key,
+    stored,
+    save,
+    destinations,
+    search,
+    prepare,
+    send,
+    authorize,
+    wait,
+    lines,
+  };
 }
 
-const input = { channel: '<#C0TARGET01|incidents>', text: 'Builds fail since 10:00 UTC.' };
+const input = { channels: ['<#C0TARGET01|incidents>'], text: 'Builds fail since 10:00 UTC.' };
 
 describe('requester confirmation', () => {
   it('asks with both buttons, then confirms only the requester’s own click on this call', async () => {
@@ -173,7 +233,7 @@ describe('slack_cross_post tool', () => {
   });
 
   it('shows the frozen message on a card and posts exactly that text once after Post', async () => {
-    const { run, row, send, lines } = fixture();
+    const { run, row, send, lines, db, key } = fixture();
     const asked = await run(input);
     expect(asked.result).toBeUndefined();
     const [card] = asked.suspend.mock.calls[0] as unknown as [
@@ -191,9 +251,12 @@ describe('slack_cross_post tool', () => {
       payload_sha256: payloadDigest('Builds fail since 10:00 UTC.', footer),
     });
     expect(send).not.toHaveBeenCalled();
+    // Today's card for one named channel, also one an older image showed, needs no digest.
+    expect(card).not.toHaveProperty('channels');
+    expect(await crossPostPressCurrent(db, key, undefined)).toBe(true);
 
     // The resumed arguments are not what is sent: the frozen row is.
-    const posted = await run({ channel: '<#C0OTHER001>', text: 'Something else.' }, 'Post');
+    const posted = await run({ channels: ['<#C0OTHER001>'], text: 'Something else.' }, 'Post');
     expect(posted.result).toMatchObject({ posted: true, channel: '<#C0TARGET01>' });
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![0]).toMatchObject({
@@ -241,12 +304,22 @@ describe('slack_cross_post tool', () => {
     expect(send.mock.calls[0]![0]).toMatchObject({ body: text, footer });
   });
 
-  it('keeps the first payload when the first execution repeats', async () => {
-    const { run, row, prepare } = fixture();
-    await run(input);
-    await run({ ...input, text: 'A different summary.' });
-    expect(prepare).toHaveBeenCalledTimes(2);
-    expect(row()!.body).toBe('Builds fail since 10:00 UTC.');
+  it('shows the card again when the first execution repeats, and refuses another text', async () => {
+    const { run, row, send, lines } = fixture();
+    const first = await run(input);
+    const same = await run(input);
+    expect(same.suspend.mock.calls).toEqual(first.suspend.mock.calls);
+    const other = await run({ ...input, text: 'A different summary.' });
+    expect(other.suspend).not.toHaveBeenCalled();
+    expect(other.result).toEqual({ error: expect.stringContaining('already prepared') });
+    expect(row()).toMatchObject({
+      body: 'Builds fail since 10:00 UTC.',
+      outcome: 'failed',
+      failure: 'card_changed',
+    });
+    expect(lines.at(-1)).toContain('reason=card_changed');
+    await run(input, 'Post');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('posts nothing on a typed reply, a click on another tool call, or Cancel', async () => {
@@ -275,7 +348,7 @@ describe('slack_cross_post tool', () => {
     expect(off.prepare).not.toHaveBeenCalled();
 
     const bare = fixture();
-    const named = await bare.run({ ...input, channel: '#incidents' });
+    const named = await bare.run({ ...input, channels: ['#incidents'] });
     expect(named.result).toEqual({ error: expect.stringContaining('#channel autocomplete') });
     expect(bare.prepare).not.toHaveBeenCalled();
 
@@ -313,7 +386,7 @@ describe('slack_cross_post tool', () => {
     authorize.mockRejectedValueOnce(new Error('requester membership revoked'));
     await expect(run(input, 'Post')).rejects.toThrow('requester membership revoked');
     expect(send).not.toHaveBeenCalled();
-    expect(row()!.outcome).toBe('prepared');
+    expect(row()).toMatchObject({ outcome: 'failed', failure: 'authority_lost' });
   });
 
   it('records an ambiguous send as uncertain and never retries it', async () => {
@@ -361,7 +434,7 @@ describe('slack_cross_post tool', () => {
 
 describe('slack_cross_post with a channel name', () => {
   const HINT = { error: expect.stringContaining('#channel autocomplete') };
-  const named = (channel: string) => ({ ...input, channel });
+  const named = (channel: string) => ({ ...input, channels: [channel] });
   type Suggested = { candidates: Array<{ channel: string; label: string }>; tell: string };
 
   it('offers the allowed channels as labels and prepares the chosen one with a second call', async () => {
@@ -467,5 +540,405 @@ describe('slack_cross_post with a channel name', () => {
     });
     expect(f.search).not.toHaveBeenCalled();
     expect(f.destinations).not.toHaveBeenCalled();
+  });
+});
+
+describe('slack_cross_post for several channels', () => {
+  const A = 'C0TARGET01';
+  const B = 'C0TARGET02';
+  const C = 'C0TARGET03';
+  const three = { ...input, channels: [`<#${A}|one>`, `<#${B}>`, `<#${C}>`, `<#${A}>`] };
+  type Card = {
+    question: string;
+    options: unknown[];
+    channels?: { digest: string; change: boolean };
+  };
+  const card = (asked: { suspend: ReturnType<typeof vi.fn> }) =>
+    (asked.suspend.mock.calls[0] as [Card])[0];
+  const targets = (f: ReturnType<typeof fixture>) => f.send.mock.calls.map(([v]) => v.target);
+  const result = async (f: ReturnType<typeof fixture>) =>
+    ((await f.run(three, 'Post')).result as { result: string }).result;
+  const partly =
+    (refused: Array<{ channel: string; code: string }>): CrossPostClient['prepare'] =>
+    async ({ text, targets: asked }) => ({
+      outcome: 'prepared',
+      body: text,
+      footer,
+      permalink: 'https://example.com/t',
+      channels: asked.filter((id) => !refused.some(({ channel }) => channel === id)),
+      refused,
+    });
+
+  it('shows one card with all channels, then records, claims and sends one after the other', async () => {
+    const f = fixture();
+    const asked = await f.run(three);
+    expect(asked.suspend).toHaveBeenCalledOnce();
+    const shown = card(asked);
+    expect(shown.question.split('\n')[0]).toBe(
+      `**Post this as a new message in 3 channels?** <#${A}>, <#${B}>, <#${C}>. Everyone who can see these public channels can read it.`,
+    );
+    expect(shown.question).toContain(`Builds fail since 10:00 UTC.\n\n${footer}`);
+    expect(shown.question).not.toContain('Not possible in');
+    expect(shown.question).toContain('To remove a channel, press *Change channels*');
+    expect(shown.options).toEqual([{ label: 'Post' }, { label: 'Cancel' }]);
+    expect(shown.channels).toEqual({ digest: channelsDigest([C, B, A]), change: true });
+    expect([...f.rows.keys()]).toEqual([A, B, C].map((id) => `run-1/call-1:${id}`));
+
+    const { result: posted } = await f.run(three, 'Post');
+    expect(posted).toEqual({
+      result: `Posted in:\n- <#${A}>: https://example.com/p\n- <#${B}>: https://example.com/p\n- <#${C}>: https://example.com/p`,
+      tell: expect.stringContaining('completely'),
+    });
+    expect(f.events).toEqual([A, B, C].flatMap((id) => [`cross-post:${id}`, `claim:${id}`]));
+    expect(targets(f)).toEqual([A, B, C]);
+    expect(new Set(f.send.mock.calls.map(([v]) => v.operationId)).size).toBe(3);
+    expect(f.lines.filter((line) => line.includes('outcome=sent'))).toHaveLength(3);
+    // A replay reports the stored outcomes and sends nothing.
+    expect(await result(f)).toContain(`<#${C}>`);
+    expect(f.send).toHaveBeenCalledTimes(3);
+  });
+
+  it('names refused channels on the card by their reference only, and keeps the digest for one left', async () => {
+    const f = fixture({
+      prepare: partly([
+        { channel: B, code: 'channel_unavailable' },
+        { channel: C, code: 'channel_unavailable' },
+      ]),
+    });
+    const shown = card(await f.run(three));
+    expect(shown.question).toContain('in 1 channel?');
+    expect(shown.question).toContain(
+      `**Not possible in**\n- <#${B}>, <#${C}>: I cannot post in that channel.`,
+    );
+    expect(shown.question).not.toContain('Change channels');
+    expect(shown.channels).toEqual({ digest: channelsDigest([A]), change: false });
+    expect([...f.rows.keys()]).toEqual([`run-1/call-1:${A}`]);
+    expect(await crossPostPressCurrent(f.db, f.key, undefined)).toBe(false);
+    expect(await crossPostPressCurrent(f.db, f.key, channelsDigest([A]))).toBe(true);
+    await f.run(three, 'Post');
+    expect(targets(f)).toEqual([A]);
+  });
+
+  it('shows no card when no channel is allowed, or when one is not named in the thread', async () => {
+    for (const code of ['channel_unavailable', 'channel_not_in_thread']) {
+      const f = fixture({
+        prepare: async () => ({
+          outcome: 'refused',
+          code,
+          refused: [
+            { channel: A, code },
+            { channel: B, code: 'channel_shared' },
+          ],
+        }),
+      });
+      const asked = await f.run(three);
+      expect(asked.suspend).not.toHaveBeenCalled();
+      expect((asked.result as { error: string }).error).toMatch(
+        new RegExp(`- <#${A}>: .*\\n- <#${B}>: That channel is shared`),
+      );
+      expect(f.rows.size).toBe(0);
+    }
+  });
+
+  it('refuses more channels than the maximum with both numbers, and takes the maximum', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `<#C0MANY${String(i).padStart(4, '0')}>`);
+    const f = fixture();
+    const { result: refused } = await f.run({ ...input, channels: many });
+    expect((refused as { error: string }).error).toMatch(/21 channels.*at most 20/);
+    expect(f.prepare).not.toHaveBeenCalled();
+    await f.run({ ...input, channels: [...many.slice(1), many[1]!] });
+    expect(f.rows.size).toBe(20);
+  });
+
+  it('searches one name among references and hints for several, storing nothing', async () => {
+    const f = fixture({ search: async () => [C] });
+    const one = await f.run({ ...input, channels: [`<#${A}>`, '#incident updates'] });
+    expect(f.search).toHaveBeenCalledExactlyOnceWith('incident updates');
+    expect((one.result as { tell: string }).tell).toContain(`all channels: <#${A}>`);
+    const several = await f.run({ ...input, channels: [`<#${A}>`, 'alerts', 'builds'] });
+    expect(several.result).toEqual({ error: expect.stringContaining('#channel autocomplete') });
+    expect(f.search).toHaveBeenCalledOnce();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.rows.size).toBe(0);
+  });
+
+  it('saves the ticked channels, takes them back, and posts only to the saved ones', async () => {
+    const f = fixture();
+    const shown = card(await f.run(three));
+    expect(await f.save([A, C])).toMatchObject({ outcome: 'saved' });
+    expect(f.rows.get(`run-1/call-1:${B}`)).toMatchObject({
+      outcome: 'failed',
+      failure: 'deselected',
+    });
+    // The card still shows three channels: its Post does not match any more.
+    expect(await crossPostPressCurrent(f.db, f.key, shown.channels!.digest)).toBe(false);
+    expect(await crossPostPressCurrent(f.db, f.key, channelsDigest([A, C]))).toBe(true);
+    const text = withCardChannels(shown.question, cardChannels(await f.stored()));
+    expect(text).toContain(`in 2 channels?** <#${A}>, <#${C}>.`);
+    expect(text.split('\n').slice(1)).toEqual(shown.question.split('\n').slice(1));
+
+    expect(await f.save([A, B, C])).toMatchObject({ outcome: 'saved' });
+    expect(cardChannels(await f.stored())).toEqual([A, B, C]);
+    await f.save([B]);
+    await f.save([B]);
+    // One channel left still needs the digest.
+    expect(await crossPostPressCurrent(f.db, f.key, undefined)).toBe(false);
+    expect(await result(f)).toBe(`Posted in:\n- <#${B}>: https://example.com/p`);
+    expect(targets(f)).toEqual([B]);
+  });
+
+  it('saves nothing for an empty list or a foreign channel, and nothing after the answer', async () => {
+    const f = fixture();
+    await f.run(three);
+    expect(await f.save([])).toEqual({ outcome: 'invalid' });
+    expect(await f.save([A, 'C0FOREIGN1'])).toEqual({ outcome: 'invalid' });
+    expect(cardChannels(await f.stored())).toEqual([A, B, C]);
+    await f.run(three, 'Post');
+    expect(await f.save([A])).toEqual({ outcome: 'closed' });
+
+    const cancelled = fixture({ clicked: { toolCallId: 'call-1', answer: 'Cancel' } });
+    await cancelled.run(three);
+    const reply = await cancelled.run(three, 'also in the other channel');
+    expect(reply.result).toContain('call slack_cross_post again');
+    expect(await cancelled.save([A])).toEqual({ outcome: 'closed' });
+    expect(cancelled.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a repeated call with other channels, another kind or text, and adds no row', async () => {
+    for (const changed of [
+      { ...three, channels: [...three.channels, '<#C0TARGET04>'] },
+      { ...three, channels: [`<#${A}>`] },
+      { ...three, text: 'Another text.' },
+    ]) {
+      const f = fixture();
+      await f.run(three);
+      const again = await f.run(changed);
+      expect(again.suspend).not.toHaveBeenCalled();
+      expect(f.rows.size).toBe(3);
+      expect([...f.rows.values()].every((row) => row.failure === 'card_changed')).toBe(true);
+      await f.run(changed, 'Post');
+      expect(f.send).not.toHaveBeenCalled();
+    }
+    const same = fixture();
+    const first = await same.run(three);
+    await same.save([A, B]);
+    const again = await same.run(three);
+    expect(card(again).question).toContain('in 2 channels?');
+    expect(card(first).question).toContain('in 3 channels?');
+  });
+
+  it('posts nothing of a card with an unknown key, and stores none that is too long', async () => {
+    const f = fixture();
+    await f.run(three);
+    const known = f.rows.get(`run-1/call-1:${C}`)!;
+    f.rows.delete(`run-1/call-1:${C}`);
+    f.rows.set(`run-1/call-1:member:${C}`, { ...known, tool_call_id: `call-1:member:${C}` });
+    expect(crossPostKind('call-1', await f.stored())).toBe('unknown');
+    expect((await f.run(three, 'Post')).result).toEqual({
+      error: expect.stringContaining('newer version'),
+    });
+    expect(f.send).not.toHaveBeenCalled();
+
+    const long = fixture({ toolCallId: 'x'.repeat(250) });
+    const refused = await long.run(three);
+    expect(refused.result).toHaveProperty('error');
+    expect(long.prepare).not.toHaveBeenCalled();
+    expect(long.rows.size).toBe(0);
+    // One channel uses the bare key, which still fits.
+    expect((await long.run(input)).suspend).toHaveBeenCalledOnce();
+  });
+
+  it('goes on after a refused and an unconfirmed channel, and names both', async () => {
+    const f = fixture({
+      send: async ({ target }) =>
+        target === A
+          ? { outcome: 'refused', code: 'channel_unavailable' }
+          : target === B
+            ? { outcome: 'uncertain' }
+            : { outcome: 'sent', ts: '1700000001.000100' },
+    });
+    await f.run(three);
+    const text = await result(f);
+    expect(text).toContain(`Posted in:\n- <#${C}>`);
+    expect(text).toContain(`Not posted in:\n- <#${A}>: I cannot post in that channel.`);
+    expect(text).toMatch(new RegExp(`Not confirmed by Slack.*\\n- <#${B}>`));
+    expect(targets(f)).toEqual([A, B, C]);
+  });
+
+  it('stops the remaining sends when the switch goes off, authority is lost or time runs out', async () => {
+    let on = true;
+    const off = fixture({
+      enabled: () => on,
+      send: async () => {
+        on = false;
+        return { outcome: 'sent', ts: '1700000001.000100' };
+      },
+    });
+    await off.run(three);
+    expect(await result(off)).toContain(`- <#${B}>, <#${C}>: Cross-posting is off`);
+    expect(targets(off)).toEqual([A]);
+
+    const revoked = fixture();
+    await revoked.run(three);
+    revoked.authorize.mockResolvedValueOnce().mockRejectedValueOnce(new Error('revoked'));
+    expect(await result(revoked)).toContain(`- <#${B}>, <#${C}>: I could no longer confirm`);
+    expect(targets(revoked)).toEqual([A]);
+
+    const times = [90_500, 90_500, 89_000];
+    const late = fixture({ left: () => times.shift() ?? 0 });
+    await late.run(three);
+    expect(await result(late)).toContain(`- <#${B}>, <#${C}>: My time`);
+    expect(targets(late)).toEqual([A]);
+  });
+
+  it('sends nothing when the time ends or the run is stopped while a channel is claimed', async () => {
+    const times = [90_500, 89_000];
+    const late = fixture({ left: () => times.shift() ?? 0 });
+    await late.run(three);
+    expect(await result(late)).toContain(`- <#${A}>, <#${B}>, <#${C}>: My time`);
+    expect(late.events).toEqual([`cross-post:${A}`, `claim:${A}`]);
+    expect((await late.stored()).map((row) => [row.outcome, row.failure])).toEqual(
+      Array(3).fill(['failed', 'no_time']),
+    );
+    expect(targets(late)).toEqual([]);
+
+    const stop = new AbortController();
+    const stopped = fixture({
+      signal: stop.signal,
+      left: () => {
+        // After the authority check, before the claim.
+        stop.abort();
+        return 1_000_000;
+      },
+    });
+    await stopped.run(three);
+    await result(stopped);
+    expect((await stopped.stored()).map((row) => row.failure)).toEqual(
+      Array(3).fill('authority_lost'),
+    );
+    expect(targets(stopped)).toEqual([]);
+  });
+
+  describe('a rate limit', () => {
+    const limited = (retryAfterMs?: number) => {
+      const calls: string[] = [];
+      const send: CrossPostClient['send'] = async ({ target }) => {
+        calls.push(target);
+        return target === A && calls.length === 1
+          ? {
+              outcome: 'refused',
+              code: 'rate_limited',
+              ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+            }
+          : { outcome: 'sent', ts: '1700000001.000100' };
+      };
+      return send;
+    };
+
+    it('is waited out once, with a fresh check in the adapter', async () => {
+      const f = fixture({ send: limited(20_000) });
+      await f.run(three);
+      expect(await result(f)).not.toContain('Not posted');
+      expect(f.wait).toHaveBeenCalledExactlyOnceWith(20_000, expect.anything());
+      expect(targets(f)).toEqual([A, A, B, C]);
+      expect(f.send.mock.calls.map(([v]) => v.fresh)).toEqual([
+        undefined,
+        true,
+        undefined,
+        undefined,
+      ]);
+      expect(f.events.filter((event) => event === `claim:${A}`)).toHaveLength(1);
+    });
+
+    it.each<[string, number | undefined, () => number]>([
+      ['longer than 20 s', 20_001, () => 1_000_000],
+      ['without a time', undefined, () => 1_000_000],
+      ['with too little time left', 10_000, () => 99_000],
+    ])('%s is reported and not retried', async (_, ms, left) => {
+      const f = fixture({ send: limited(ms), left });
+      await f.run(three);
+      expect(await result(f)).toContain(`- <#${A}>: Slack’s rate limit, try again later.`);
+      expect(f.wait).not.toHaveBeenCalled();
+      expect(targets(f)).toEqual([A, B, C]);
+    });
+
+    it('twice for one channel is reported, and the others still go out', async () => {
+      const f = fixture({
+        send: async ({ target }) =>
+          target === A
+            ? { outcome: 'refused', code: 'rate_limited', retryAfterMs: 1000 }
+            : { outcome: 'sent', ts: '1700000001.000100' },
+      });
+      await f.run(three);
+      expect(await result(f)).toContain(`Not posted in:\n- <#${A}>: Slack’s rate limit`);
+      expect(targets(f)).toEqual([A, A, B, C]);
+    });
+
+    it('posts nothing when the switch or the authority goes while it is waited out', async () => {
+      let on = true;
+      const off = fixture({
+        send: limited(1000),
+        enabled: () => on,
+        wait: async () => void (on = false),
+      });
+      await off.run(three);
+      expect(await result(off)).toContain(`- <#${A}>, <#${B}>, <#${C}>: Cross-posting is off`);
+      expect(targets(off)).toEqual([A]);
+
+      let member = true;
+      const revoked = fixture({ send: limited(1000), wait: async () => void (member = false) });
+      revoked.authorize.mockImplementation(async () => {
+        if (!member) throw new Error('revoked');
+      });
+      await revoked.run(three);
+      expect(await result(revoked)).toContain('I could no longer confirm');
+      expect(targets(revoked)).toEqual([A]);
+
+      const stopped = fixture({
+        send: limited(1000),
+        wait: async () => Promise.reject(new Error('aborted')),
+      });
+      await stopped.run(three);
+      await result(stopped);
+      expect(targets(stopped)).toEqual([A]);
+    });
+
+    it.each(['authority', 'switch'])(
+      'sends nothing again when the run is stopped during the %s check of the retry',
+      async (during) => {
+        const stop = new AbortController();
+        let waited = false;
+        const check = (name: string) => {
+          if (waited && name === during) stop.abort();
+        };
+        const f = fixture({
+          signal: stop.signal,
+          send: limited(1000),
+          wait: async () => void (waited = true),
+          enabled: () => {
+            check('switch');
+            return true;
+          },
+        });
+        await f.run(three);
+        f.authorize.mockImplementation(async () => check('authority'));
+        await result(f);
+        expect(stop.signal.aborted).toBe(true);
+        expect(targets(f)).toEqual([A]);
+        expect((await f.stored()).map((row) => [row.outcome, row.failure])).toEqual(
+          Array(3).fill(['failed', 'authority_lost']),
+        );
+      },
+    );
+  });
+
+  it('sends nothing more after a crash in the middle, and says which channels are open', async () => {
+    const f = fixture();
+    await f.run(three);
+    f.rows.get(`run-1/call-1:${A}`)!.outcome = 'claimed';
+    const text = await result(f);
+    expect(text).toContain(`Not posted in:\n- <#${B}>, <#${C}>: I was interrupted`);
+    expect(text).toMatch(new RegExp(`Not confirmed by Slack.*\\n- <#${A}>`));
+    expect(f.send).not.toHaveBeenCalled();
   });
 });
