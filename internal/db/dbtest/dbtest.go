@@ -18,11 +18,21 @@ import (
 
 const local = "postgres://postgres:postgres@127.0.0.1:54330/postgres?sslmode=disable"
 
-var (
-	once     sync.Once
-	template string
-	failed   error
-)
+var template = sync.OnceValues(func() (string, error) {
+	files, err := db.Migrations.ReadDir("migrations")
+	if err != nil {
+		return "", err
+	}
+	all := sha256.New()
+	for _, f := range files {
+		sql, err := db.Migrations.ReadFile("migrations/" + f.Name())
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(all, "%s\n%s\n", f.Name(), sql)
+	}
+	return "template_" + hex.EncodeToString(all.Sum(nil))[:16], nil
+})
 
 func New(t testing.TB) *db.DB {
 	t.Helper()
@@ -43,15 +53,18 @@ func URL(t testing.TB) string {
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, server)
 	if err != nil {
-		t.Fatalf("no test database; start it with `go run ./cmd/check test ./internal/db`: %v", err)
+		t.Fatalf("no test database; every test in the gate starts it, such as `go run ./cmd/check test ./internal/access`: %v", err)
 	}
 	defer admin.Close(ctx)
-	once.Do(func() { template, failed = prepare(ctx, admin, server) })
-	if failed != nil {
-		t.Fatal(failed)
+	from, err := template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(ctx, admin, server, from); err != nil {
+		t.Fatal(err)
 	}
 	name := "test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, template)); err != nil {
+	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, from)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -70,44 +83,37 @@ func named(server, name string) string {
 	return base[:strings.LastIndex(base, "/")+1] + name + "?" + query
 }
 
-func prepare(ctx context.Context, admin *pgx.Conn, server string) (string, error) {
-	files, err := db.Migrations.ReadDir("migrations")
-	if err != nil {
-		return "", err
+func prepare(ctx context.Context, admin *pgx.Conn, server, name string) error {
+	exists := func() (found bool, err error) {
+		err = admin.QueryRow(ctx, "select exists (select 1 from pg_database where datname = $1)", name).Scan(&found)
+		return found, err
 	}
-	all := sha256.New()
-	for _, f := range files {
-		sql, err := db.Migrations.ReadFile("migrations/" + f.Name())
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(all, "%s\n%s\n", f.Name(), sql)
+	if found, err := exists(); err != nil || found {
+		return err
 	}
-	name := "template_" + hex.EncodeToString(all.Sum(nil))[:16]
 	if _, err := admin.Exec(ctx, "select pg_advisory_lock(7)"); err != nil {
-		return "", err
+		return err
 	}
 	defer admin.Exec(ctx, "select pg_advisory_unlock(7)")
-	var exists bool
-	if err := admin.QueryRow(ctx, "select exists (select 1 from pg_database where datname = $1)", name).Scan(&exists); err != nil || exists {
-		return name, err
+	if found, err := exists(); err != nil || found {
+		return err
 	}
 	building := name + "_building"
 	if _, err := admin.Exec(ctx, fmt.Sprintf("drop database if exists %s with (force)", building)); err != nil {
-		return "", err
+		return err
 	}
 	if _, err := admin.Exec(ctx, "create database "+building); err != nil {
-		return "", err
+		return err
 	}
 	d, err := db.Open(ctx, named(server, building))
 	if err != nil {
-		return "", err
+		return err
 	}
 	_, err = d.Migrate(ctx)
 	d.Close()
 	if err != nil {
-		return "", err
+		return err
 	}
 	_, err = admin.Exec(ctx, fmt.Sprintf("alter database %s rename to %s", building, name))
-	return name, err
+	return err
 }

@@ -103,7 +103,10 @@ func test(args []string) error {
 		pkgs = packages
 	}
 	plain, docker, err := testJobs(pkgs, name)
-	return errors.Join(err, alone(plain, docker))
+	if err != nil {
+		return err
+	}
+	return alone(plain, docker)
 }
 
 func prove(ids []string) error {
@@ -116,9 +119,6 @@ func prove(ids []string) error {
 }
 
 func alone(jobs ...job) error {
-	if err := startPostgres(); err != nil {
-		return err
-	}
 	for _, j := range jobs {
 		if !j.any() {
 			continue

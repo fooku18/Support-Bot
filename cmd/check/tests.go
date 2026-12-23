@@ -25,7 +25,8 @@ func testJobs(pkgs []string, name string) (plain, docker job, err error) {
 	if err != nil {
 		return plain, docker, err
 	}
-	wanted, err := regexp.Compile(name)
+	first, _, _ := strings.Cut(name, "/")
+	wanted, err := regexp.Compile(first)
 	if err != nil {
 		return plain, docker, fmt.Errorf("-run %s: %w", name, err)
 	}
@@ -39,17 +40,22 @@ func testJobs(pkgs []string, name string) (plain, docker job, err error) {
 		if err != nil {
 			return plain, docker, err
 		}
-		if !needsDocker(src) {
-			continue
-		}
 		for _, m := range testName.FindAllSubmatch(src, -1) {
-			if wanted.Match(m[1]) {
+			switch {
+			case !wanted.Match(m[1]):
+			case needsDocker(src):
 				names, docker.Packages = append(names, string(m[1])), append(docker.Packages, "./"+dir)
+			default:
+				plain.Packages = append(plain.Packages, "./"+dir)
 			}
 		}
 	}
-	docker.Docker, docker.Packages, docker.Name = true, slices.Compact(docker.Packages), "^("+strings.Join(names, "|")+")$"
-	return job{Packages: pkgs, Name: name}, docker, nil
+	if len(plain.Packages)+len(docker.Packages) == 0 {
+		return plain, docker, fmt.Errorf("no test in %s matches %q", strings.Join(pkgs, " "), name)
+	}
+	plain.Packages, plain.Name = slices.Compact(plain.Packages), name
+	docker.Packages, docker.Name, docker.Docker = slices.Compact(docker.Packages), "^("+strings.Join(names, "|")+")$", true
+	return plain, docker, nil
 }
 
 func trimmed(patterns []string) []string {
