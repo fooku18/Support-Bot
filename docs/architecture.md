@@ -622,7 +622,8 @@ flowchart LR
   its rate limit is reached is asked nothing more in that pass. Nothing is subscribed or
   kept in memory: a merge request is followed because it stands in `publications`, and
   `followed` says what the thread was told, when to look again and how often the bot
-  repaired. `look` reads GitLab without
+  repaired. `stop` stores its time there, `stopped_at`, and counts for every publication
+  that began before it, also for one whose push is on its way. `look` reads GitLab without
   a lock, `judge` turns what it read into a verdict, and only then is the
   conversation locked (`run.Lock`), looked at once more and the state stored together
   with what follows from it: a message (`bot.News`, which stores it as an event of the
