@@ -393,3 +393,28 @@ func TestNoSignsWithoutAccess(t *testing.T) {
 		t.Fatalf("the outsider has access: %v", err)
 	}
 }
+
+func TestWhatIsLeftIsLookedForWithoutHurry(t *testing.T) {
+	spec.Covers(t, "SLK-31")
+	s := newStage(t, rig.Requester)
+	s.board.Working(t.Context(), s.run)
+	s.shows("Thinking…")
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "chat.delete" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	s.board.Ended(t.Context(), s.run)
+	_, err := s.DB.Exec(t.Context(), "update runs set state = 'done'")
+	s.Must(err)
+	tried := func() int { return len(s.Slack.Calls("chat.delete")) }
+	rig.Eventually(t, "the attempt", func() bool { return tried() == 1 })
+	for range 5 {
+		s.Must(s.board.Recover(t.Context()))
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := tried(); n != 1 {
+		t.Fatalf("%d attempts at once", n)
+	}
+}

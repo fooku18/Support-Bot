@@ -27,6 +27,7 @@ type Reply struct {
 	Text    string
 	Blocks  []any
 	Private bool
+	Notice  bool
 }
 
 type storedReply struct {
@@ -108,6 +109,9 @@ func (b *Bot) deliver(ctx context.Context, event string, payload []byte) error {
 func (b *Bot) postReply(ctx context.Context, event string, r Reply) (string, error) {
 	if r.Private {
 		return b.once(ctx, "reply:"+event, request.ReplyEvent, func(ctx context.Context, _ *slackapi.Metadata) (string, error) {
+			if r.Notice {
+				return "", b.Guard.Tell(ctx, r.Subject, r.Text)
+			}
 			return "", b.Guard.Whisper(ctx, r.Subject, access.Message{Text: r.Text, Blocks: r.Blocks})
 		}, nil)
 	}

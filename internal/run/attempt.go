@@ -35,6 +35,9 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 	}
 	r.Outcome, r.Answer, r.Retry = outcomeFailed, r.goesOn(noticeFailed), r.kind().Retry
 	return e.store.locked(ctx, r, func(tx pgx.Tx) error {
-		return moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $3, answer = $4, retry = $5 where id = $1 and state = $2", r.ID, r.State, r.Outcome, r.Answer, r.Retry))
+		if err := moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $3, answer = $4, retry = $5 where id = $1 and state = $2", r.ID, r.State, r.Outcome, r.Answer, r.Retry)); err != nil {
+			return err
+		}
+		return nameLate(ctx, tx, r)
 	})
 }

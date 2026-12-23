@@ -104,7 +104,7 @@ func (b *Bot) receiveInteraction(ctx context.Context, payload []byte) (any, erro
 	}
 	if c, ok := i.click(); ok && b.action(c) != nil {
 		id := "click:" + c.Trigger
-		return nil, b.store(ctx, id, id, payload)
+		return nil, patiently(ctx, func() error { return b.store(ctx, id, id, payload) })
 	}
 	form := b.forms[i.View.CallbackID]
 	if i.Type != "view_submission" || form == nil {

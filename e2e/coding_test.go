@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,6 +46,43 @@ func codes(r fakemodel.Request) *fakemodel.Reply {
 		return fakemodel.Tool("clone_repository", object{"project": "group/app"})
 	}
 	return fakemodel.Text("I do not know how to go on from: " + said)
+}
+
+func TestASandboxNobodyStartedIsReplaced(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-35")
+	w := world.New(t)
+	git, gitlab := fakegit.New(t), fakegitlab.New()
+	gitlab.Host(git)
+	git.Project("group/app", map[string]string{"price.txt": "1.5\n"})
+	gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"path_with_namespace": "group/app"}})
+	w.Proxy.Handle(fakegitlab.Host, gitlab.Handler())
+	if _, err := rig.Connect(t.Context(), w.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password}); err != nil {
+		t.Fatal(err)
+	}
+	sandboxes := boxes.New(t)
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, sandboxes.Docker()
+	channel, user := w.Channel("alerts")
+	w.Model.SetScript(codes)
+	var server atomic.Pointer[world.Process]
+	var died atomic.Bool
+	sandboxes.Dies = func() bool {
+		if died.Swap(true) {
+			return false
+		}
+		server.Load().Kill()
+		return true
+	}
+	server.Store(w.Start())
+	root := w.Say(channel, user, "", "cents, please")
+	for end := time.Now().Add(patience.For(20 * time.Second)); server.Load().Running(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no sandbox was started")
+		}
+	}
+	w.Start().Until("the plan, which needs a sandbox", func() bool {
+		return slices.ContainsFunc(w.Slack.Thread(channel, root), func(m fakeslack.Message) bool { return m.FromApp() && len(m.Buttons()) == 2 })
+	})
 }
 
 func TestAChangeSurvivesTheServer(t *testing.T) {

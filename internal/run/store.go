@@ -322,9 +322,13 @@ func (s store) answered(ctx context.Context, r Run) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, "update runs set answer = answer || $2 where id = $1 and exists (select 1 from corrections where run_id = $1 and not read)", r.ID, "\n\n"+lateCorrection)
-		return err
+		return nameLate(ctx, tx, r)
 	})
+}
+
+func nameLate(ctx context.Context, tx pgx.Tx, r Run) error {
+	_, err := tx.Exec(ctx, "update runs set answer = answer || $2 where id = $1 and exists (select 1 from corrections where run_id = $1 and not read)", r.ID, "\n\n"+lateCorrection)
+	return err
 }
 
 func (s store) done(ctx context.Context, r Run) error {

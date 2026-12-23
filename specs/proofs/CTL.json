@@ -140,7 +140,7 @@
   "CTL-24": {
     "break": "a click is acknowledged only once it is handled",
     "file": "internal/bot/clicks.go",
-    "old": "return nil, b.store(ctx, id, id, payload)",
+    "old": "return nil, patiently(ctx, func() error { return b.store(ctx, id, id, payload) })",
     "new": "if err := b.handleClick(ctx, id, payload); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\treturn nil, b.store(ctx, id, id, payload)"
   },
   "CTL-25": {
@@ -232,5 +232,11 @@
     "file": "internal/run/thread.go",
     "old": "func (r Run) open() bool { return r.State != stateDone && r.Outcome != outcomeCanceled }",
     "new": "func (r Run) open() bool { return r.State != stateDone && r.State != stateAnswered }"
+  },
+  "CTL-40": {
+    "break": "a private note is sent once and not kept",
+    "file": "internal/bot/bot.go",
+    "old": "if err := note.queue(ctx, tx); err != nil {\n\t\t\t\treturn err\n\t\t\t}",
+    "new": "go b.Guard.Tell(ctx, s, note.Text)"
   }
 }

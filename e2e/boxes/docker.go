@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 
@@ -59,11 +60,14 @@ func (p *Processes) Docker() (address string) {
 			one.cache += m.Source
 		}
 		n := hosts.Add(1)
-		one.address = fmt.Sprintf("127.0.%d.%d", 1+n/250, 1+n%250)
+		one.address = fmt.Sprintf("127.%d.%d.%d", 1+os.Getpid()%250, 1+n/250, 1+n%250)
 		made[name] = one
 		says(w, 201, map[string]any{"Id": name, "Warnings": []string{}})
 	})
 	handle("POST /containers/{name}/start", func(w http.ResponseWriter, _ *http.Request, name string) {
+		if p.Dies != nil && p.Dies() {
+			panic(http.ErrAbortHandler)
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		one := made[name]
