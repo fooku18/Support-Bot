@@ -1,7 +1,6 @@
 package app
 
 import (
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -109,10 +108,12 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
-	if at, err := url.Parse(c.ReaderURL); err != nil || at.Scheme != "https" || at.Host == "" {
+	if !strings.HasPrefix(c.ReaderURL, "https://") || !names(c.ReaderURL) {
 		problems = append(problems, errors.New("PAGE_READER_BASE_URL must be an https address"))
 	}
-	problems = append(problems, network(env, readFile)...)
+	if proxy := env("HTTPS_PROXY"); proxy != "" && !names(proxy) && (strings.Contains(proxy, "://") || !names("http://"+proxy)) {
+		problems = append(problems, errors.New("HTTPS_PROXY must be an address such as http://proxy.example.com:3128"))
+	}
 	problems = append(problems, c.Pages.problems()...)
 	refused, err := netguard.ParseDestinations(c.Internal)
 	if err != nil {
@@ -125,22 +126,9 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	return c, errors.Join(problems...)
 }
 
-func network(env func(string) string, readFile func(string) ([]byte, error)) []error {
-	var problems []error
-	if proxy := env("HTTPS_PROXY"); proxy != "" {
-		if !strings.Contains(proxy, "://") {
-			proxy = "http://" + proxy
-		}
-		if at, err := url.Parse(proxy); err != nil || at.Hostname() == "" {
-			problems = append(problems, errors.New("HTTPS_PROXY must be an address such as http://proxy.example.com:3128"))
-		}
-	}
-	if path := env("SSL_CERT_FILE"); path != "" {
-		if raw, err := readFile(path); err != nil || !x509.NewCertPool().AppendCertsFromPEM(raw) {
-			problems = append(problems, errors.New("SSL_CERT_FILE must be the path of a file with the certificates of the CAs in PEM, those of the system included"))
-		}
-	}
-	return problems
+func names(address string) bool {
+	at, err := url.Parse(address)
+	return err == nil && at.Hostname() != ""
 }
 
 func (c Config) Outside() *http.Client {

@@ -149,7 +149,6 @@ func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
 		{"DOCKER_HOST", "synthetic", "DOCKER_HOST: "},
 		{"HTTPS_PROXY", "http://synthetic:synthetic@", "HTTPS_PROXY must be an address"},
 		{"HTTPS_PROXY", "proxy.example.com:3128", ""},
-		{"SSL_CERT_FILE", "/missing/ca.pem", "SSL_CERT_FILE must be the path"},
 	} {
 		env := map[string]string{
 			"DATABASE_URL": "postgres://lumi:x@db.example.com/lumi", "ENCRYPTION_KEY": strings.Repeat("0a", 32), "MODEL_CATALOG": `[{"key":"opus","route":"anthropic","model":"m"}]`, "MODEL_DEFAULT_KEY": "opus",
