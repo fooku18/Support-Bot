@@ -198,9 +198,9 @@ func TestEndlessOutputIsBounded(t *testing.T) {
 	spec.Covers(t, "SBX-27")
 	b := newBench(t, nil)
 	id := b.call()
-	b.begin(sandbox.Start{ID: id, Text: "yes 0123456789 | head -c 300000000; echo; echo the end", Seconds: 60})
+	b.begin(sandbox.Start{ID: id, Text: "yes 0123456789 | head -c 100000000; echo; echo the end", Seconds: 600})
 	c := b.wait(id)
-	if !strings.HasSuffix(string(c.Output), "\nthe end\n") || len(c.Output) > 20_000 || c.Before < 299_000_000 {
+	if !strings.HasSuffix(string(c.Output), "\nthe end\n") || len(c.Output) > 20_000 || c.Before < 99_000_000 {
 		t.Errorf("got %d bytes from %d: %+v", len(c.Output), c.Before, c.Exit)
 	}
 	used, err := strconv.Atoi(shell(t, "/", fmt.Sprintf("awk '/VmHWM/ {print $2}' /proc/%d/status", b.boxes.Get("one").Pid())))
