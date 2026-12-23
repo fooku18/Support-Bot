@@ -115,11 +115,15 @@ func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service,
 	gitlab := &publish.GitLab{Settings: n.settings, Web: httpClient()}
 	return coding.New(ctx, coding.Config{
 		DB: d, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Reach: gitlab.Reach, ReadsOnly: gitlab.ReadsOnly, Find: gitlab.Find, Unfit: gitlab.Unfit, Most: s.most, Pin: n.board.Pin, Meanwhile: n.board.Meanwhile,
-		HTTP: &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}, Log: log, Now: time.Now, Sleep: pause,
+		HTTP: sandboxClient(), Log: log, Now: time.Now, Sleep: pause,
 		Key:       func(name string) string { return n.keys.Derive("sandbox:" + name) },
 		Model:     func(key string) string { return n.models.Model(key).Key },
 		Publisher: &publish.Publisher{GitLab: gitlab, DB: d, Effects: n.effects, Log: log, Sleep: pause},
 	}), nil
+}
+
+func sandboxClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
 }
 
 func createChange(work *coding.Service) bot.Action {

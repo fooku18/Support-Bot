@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -53,6 +52,6 @@ func CheckSandboxes(ctx context.Context, c Config, args []string, out io.Writer)
 		return err
 	}
 	key := rand.Text()
-	return coding.Config{Runtime: runtime, HTTP: &http.Client{}, Key: func(string) string { return key }, Now: time.Now, Sleep: pause}.
+	return coding.Config{Runtime: runtime, HTTP: sandboxClient(), Key: func(string) string { return key }, Now: time.Now, Sleep: pause}.
 		Isolated(ctx, i, func(line string) { fmt.Fprintln(out, line) })
 }

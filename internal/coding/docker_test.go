@@ -105,7 +105,7 @@ func (e engine) image(name string) {
 	if err := w.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	status, out := e.ask("POST", "/build?nocache=1&t="+name,"application/x-tar", &files)
+	status, out := e.ask("POST", "/build?nocache=1&t="+name, "application/x-tar", &files)
 	if status != http.StatusOK || bytes.Contains(out, []byte(`"error"`)) {
 		e.t.Fatalf("build the image: %d %s", status, out)
 	}
