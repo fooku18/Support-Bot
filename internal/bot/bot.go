@@ -383,7 +383,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 		if then, err = do(ctx, tx); err != nil {
 			return err
 		}
-		if note.Text = then.Tell; note.Text != "" && !s.IsBot() {
+		if note.Text = then.Tell; note.Text != "" {
 			if err := note.queue(ctx, tx); err != nil {
 				return err
 			}

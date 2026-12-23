@@ -217,7 +217,7 @@ func TestNothingOpenWaitsForARestart(t *testing.T) {
 	left := w.Await(channel, answered, 1)[0]
 	p.Until("the end of the run", func() bool {
 		var ended bool
-		w.DB.QueryRow(t.Context(), "select state = 'done' from runs").Scan(&ended)
+		w.DB.QueryRow(t.Context(), "select state = 'done' and not exists (select 1 from progress) from runs").Scan(&ended)
 		return ended
 	})
 	if _, err := w.DB.Exec(t.Context(), "insert into progress (run_id, message_ts) select id, answer_ts from runs"); err != nil {
