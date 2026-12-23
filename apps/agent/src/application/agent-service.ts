@@ -74,6 +74,7 @@ import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/autho
 import { skillContentDigest } from '../contracts/skills.js';
 import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
+import { INPUT_RECORD_UNCONFIRMED } from '../contracts/refusals.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { AuthorityDenied, CoordinatorError } from './errors.js';
 import { BUDGET_HANDOFF_ACTION, BUDGET_REFUSALS, budgetRefusalText } from './budget-check.js';
@@ -101,6 +102,7 @@ import {
   hasUncertainPublication,
   planCancelled,
   recordAction,
+  requireInputRecords,
   retryableFix,
   ANSWER_POLICY,
   SETTINGS_CHANGED,
@@ -277,7 +279,11 @@ const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 const FENCE_DURATION_MS = 900_000;
 const FOLLOWUP_PASS_MS = 60 * 1000;
-const FOLLOWUP_ENDING_REFUSALS = new Set(['origin_revoked', 'authorization_revoked']);
+const FOLLOWUP_ENDING_REFUSALS = new Set([
+  'origin_revoked',
+  'authorization_revoked',
+  INPUT_RECORD_UNCONFIRMED,
+]);
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
 /** Appended to a watch's report that withdrew its fix run's question. */
 const FIX_QUESTION_WITHDRAWN =
@@ -2692,6 +2698,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const steered = await steer(r, accepted.canonicalText, expectedOwner);
       if (steered) return steered;
     }
+    // Every run of such a thread would be refused at its input check, without
+    // a word. A GitLab mention run reads no Slack file and goes on.
+    if (!safe.mention) await requireInputRecords(options.pool, r.task_key);
     // A used-up monthly budget refuses new work before anything is consumed:
     // offers, open stops and mute state stay. A run already running finishes.
     await forkGate(async () => {

@@ -26,6 +26,19 @@ name, type, size and reason of each skipped file and says so when it matters.
 The agent logs one `request input skipped` line per skipped file of the
 request, with the type, size and reason but not the name.
 
+### Threads with an old file record
+
+Runs before 10 December kept a file record that does not say which files of
+the thread the model saw. A thread with such a record takes no new run and
+shows no earlier result. A request that mentions the bot there, or a button
+such as **Create MR**, gets the private notice "I can’t continue in this
+thread, because it has files from before 10 December. Ask again in a new
+thread and link this one." No request is stored and no model is called. A
+reply without a mention stays unanswered, a scheduled follow-up ends without a
+message, and an automatic pipeline fix ends its watch with the usual message.
+A mention on a merge request of the thread still runs: it reads no Slack file
+and answers on GitLab.
+
 ## Limits
 
 One set of limits applies to the request's files and the thread's files

@@ -106,7 +106,8 @@ Supported [Slack inputs](slack-files.md) load within the
 and rechecked like files attached to the request. If a recorded file is
 deleted or loses authorization, access to the retained conversation and its
 results is refused. Older threads with an acquisition record that cannot
-establish which files were shown require a fresh thread.
+establish which files were shown
+[require a new thread](slack-files.md#threads-with-an-old-file-record).
 
 The model gets the name of each attachment left out (audio, a video that
 could not be described, an encrypted PDF, an image over 3.5 MB, unreadable

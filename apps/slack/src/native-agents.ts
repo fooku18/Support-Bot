@@ -10,6 +10,8 @@ import {
   flattenMessageContent,
 } from '../../agent/src/contracts/slack-message-content.js';
 
+import { INPUT_RECORD_UNCONFIRMED } from '../../agent/src/contracts/refusals.js';
+
 const PROFILE_LOOKUP_MS = 2000;
 
 export class NativeAgentRefusal extends Error {
@@ -92,7 +94,8 @@ export function createNativeAgentAdapter(options: {
     });
     if (!response.ok) {
       if (
-        (response.status === 409 && ['followup', 'start', 'resume'].includes(operation)) ||
+        (response.status === 409 &&
+          ['followup', 'start', 'resume', 'inspect'].includes(operation)) ||
         (response.status === 503 && ['start', 'followup', 'resume'].includes(operation))
       ) {
         const refusal = (await response.json().catch(() => ({}))) as { error?: unknown };
@@ -100,10 +103,12 @@ export function createNativeAgentAdapter(options: {
           typeof refusal?.error === 'string' &&
           (response.status === 503
             ? refusal.error === 'native_agent_fenced'
-            : // A resume exposes only these: its other refusals keep the generic notice.
+            : // These expose only the codes named here: their other refusals keep the generic notice.
               operation === 'resume'
-              ? ['thread_muted', QUESTION_EXPIRED].includes(refusal.error)
-              : /^[a-z_]{1,64}$/.test(refusal.error))
+              ? ['thread_muted', QUESTION_EXPIRED, INPUT_RECORD_UNCONFIRMED].includes(refusal.error)
+              : operation === 'inspect'
+                ? refusal.error === INPUT_RECORD_UNCONFIRMED
+                : /^[a-z_]{1,64}$/.test(refusal.error))
         )
           throw new NativeAgentRefusal(operation, refusal.error, response.status);
       }

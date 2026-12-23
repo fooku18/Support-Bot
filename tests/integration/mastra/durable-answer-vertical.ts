@@ -2274,8 +2274,7 @@ try {
 
         const delivered = (await adapter.deliver(wireArgs(handle))) as any;
         assert.equal(delivered.outcome, 'delivered');
-        const calls = gatewayCalls,
-          posts = slackBytes.length;
+        const posts = slackBytes.length;
         fileAvailable = false;
         await assert.rejects(adapter.result(wireArgs(handle)));
         await assert.rejects(adapter.inspect(wireArgs(handle)));
@@ -2285,24 +2284,158 @@ try {
         // A retained acquisition from the old version does not attest to
         // which thread files reached the model, even when reads work again.
         fileAvailable = true;
+        const refused = /input_provenance_unconfirmed_start_fresh_thread/;
+        const turn = (suffix: string, eventId: string) => ({
+          ...makeInput('FOLLOW_UP_INPUT', `1794740000.${suffix}`, eventId),
+          rootTs: thread,
+        });
+        const last = (await startAndWait(turn('290003', 'thread-reply-answered'))) as any;
         await pool.query(
           "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'input-acquire','UOWNER')",
           [handle.runId],
         );
+        await assert.rejects(service.inspect(last.runId, 'UOWNER', last.owner), refused);
+        // The answer retained before is withheld with its reason, once.
+        const requests = async () =>
+          (
+            await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
+              buildTaskKey(input),
+            ])
+          ).rowCount;
+        const admitted = await requests();
+        const answered = gatewayCalls;
+        const sent = slackBytes.length;
+        const withheld = (await service.present(
+          last.runId,
+          'UOWNER',
+          last.owner,
+          nativeAgentSender(slack),
+        )) as any;
+        assert.equal(withheld.outcome, 'withheld', JSON.stringify(withheld));
+        assert.match(withheld.reason, refused);
+        // A mention and an unmentioned reply are refused at admission: no
+        // request row and no model call.
         await assert.rejects(
-          service.inspect(handle.runId, 'UOWNER', handle.owner),
-          /input_provenance_unconfirmed_start_fresh_thread/,
+          adapter.mention(
+            {
+              type: 'app_mention',
+              channel: input.channelId,
+              user: input.userId,
+              ts: turn('290004', '').messageTs,
+              thread_ts: thread,
+              text: '<@UBOT> FOLLOW_UP_INPUT',
+            },
+            'thread-reply-follow-up-' + caseId,
+          ),
+          refused,
         );
-        const next = await service.start({
-          ...makeInput('FOLLOW_UP_INPUT', '1794740000.290003', 'thread-reply-follow-up'),
-          rootTs: thread,
+        await assert.rejects(service.start(turn('290004', 'thread-reply-follow-up')), refused);
+        await assert.rejects(
+          service.followup(turn('290005', 'thread-reply-unmentioned'), last.owner),
+          refused,
+        );
+        assert.equal(await requests(), admitted);
+        assert.equal(gatewayCalls, answered);
+        assert.equal(slackBytes.length, sent);
+
+        // A GitLab mention run reads no Slack file: it is admitted in the
+        // same thread and answers on GitLab.
+        const host = 'gitlab.example.com';
+        const mr = {
+          host,
+          projectId: 42,
+          mrIid: 29,
+          taskKey: buildTaskKey(input),
+          assignmentId: 'ti_1',
+          canonicalPath: 'group/project',
+          mrUrl: `https://${host}/group/project/-/merge_requests/29`,
+          sourceBranch: 'support-agent/0290003290003290',
+          targetBranch: 'main',
+          openedRunId: last.runId,
+        };
+        await recordMergeRequest(pool, mr);
+        const replies: any[] = [];
+        let hooks: GitlabMentionHooks | undefined;
+        const withMentions = createNativeAgentService({
+          ...serviceOptions,
+          coding: {
+            version: 'mention-fixture',
+            publish: false,
+            storageDir: `${root}/mention-store`,
+            prepare: async () => undefined,
+            // The sweep that carries the watch and mention passes; the run
+            // itself has no workspace.
+            sandbox: {
+              provider: {},
+              pass: async (_after: unknown, watchOnly: () => Promise<void>) => watchOnly(),
+            } as never,
+            watch: {
+              poller: new CiWatchPoller({
+                storageDir: `${root}/mention-store`,
+                maxAttempts: 1,
+                gitlab: unavailable,
+                log: stopLog,
+              }),
+              maxAttempts: 1,
+              recheck() {},
+              assigned: async () => true,
+              holds: async () => true,
+              status: { pass: async () => {} },
+              mentions: {
+                pass: async (given: GitlabMentionHooks) => {
+                  hooks = given;
+                },
+                replyToRun: async (_task: string, _mention: unknown, reply: unknown) => {
+                  replies.push(reply);
+                  return 9029;
+                },
+              },
+            } as never,
+          },
+          sandboxSweepMs: 100,
+          send: async () => ({ ts: `${baseTs}.290009` }),
         });
-        await assert.rejects(
-          service.result(next.runId, 'UOWNER', next.owner),
-          /input_provenance_unconfirmed_start_fresh_thread/,
-        );
-        assert.equal(gatewayCalls, calls);
-        return { skipped: 'excel-export', revocationEnforced: true, legacyRefused: true };
+        try {
+          const until = async (done: () => boolean, what: string) => {
+            for (let i = 0; !done(); i++) {
+              assert(i < 200, what);
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+          };
+          await until(() => hooks !== undefined, 'the mention pass never ran');
+          const tracked = (await readMergeRequest(pool, mr))!;
+          const mention = await hooks!.admit(
+            tracked,
+            {
+              host,
+              projectId: 42,
+              mrIid: 29,
+              noteId: 2900,
+              discussionId: 'd'.repeat(40),
+              userId: 7,
+              username: 'dev',
+              assignmentId: 'ti_1',
+              targetBranch: 'main',
+            } as never,
+            'MENTION_IN_OLD_THREAD',
+          );
+          assert.equal(mention.outcome, 'started', JSON.stringify(mention));
+          assert(mention.outcome === 'started');
+          mention.present();
+          await until(() => replies.length > 0, 'the mention run never replied');
+          assert.match(JSON.stringify(replies), /Native answer/);
+          assert.equal(replies.length, 1);
+        } finally {
+          await withMentions.close();
+        }
+        assert.equal(await requests(), admitted! + 1);
+        assert.equal(slackBytes.length, sent);
+        return {
+          skipped: 'excel-export',
+          revocationEnforced: true,
+          legacyRefused: true,
+          mentionAnswered: true,
+        };
       } finally {
         sourceAuthor = 'UOWNER';
         fileAvailable = true;
@@ -6200,7 +6333,8 @@ try {
         const posts = slackBytes.length;
         await assert.rejects(
           service.present(h.runId, 'UOWNER', h.owner, nativeAgentSender(slack)),
-          (e: Error) => refusal.test((e as any).code),
+          // Nothing was claimed or sent, so the requester may be told.
+          (e: Error) => refusal.test((e as any).code) && (e as any).unsent === true,
         );
         await settle(h.runId);
         assert.equal(duringModel, undefined);
