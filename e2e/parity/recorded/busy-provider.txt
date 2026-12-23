@@ -1,0 +1,76 @@
+ ada says in the channel #1:
+     <@lumi> STUB_FAIL 529 1
+     STUB_REPLY after a pause
+   lumi posts #1.1 in the thread of #1:
+@ MDL-21: a provider that is busy is asked again for a while
+-    text and markdown: Something went wrong and I couldn’t finish this.
+-
+-    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+-    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+-    buttons: [Try again]
++    text and markdown: after a pause
++    small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> STUB_FAIL 429 1
+     STUB_REPLY after another pause
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: after another pause
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada says #3:
+     <@lumi> STUB_FAIL 500
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: Something went wrong and I couldn’t finish this.
+@ MDL-21: a provider that is busy is asked again for a while
++
++    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
++    small print (mrkdwn): ⚠️ Stopped · *sonnet*
++    buttons: [Try again]
++    buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_FAIL 529 1
+     STUB_REPLY after a pause
+ request to claude-sonnet-5-5:
+@ MDL-21: a provider that is busy is asked again for a while
+-  special instructions:
+-    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools update_steps
+   the conversation before, then
+@ MDL-21: a provider that is busy is asked again for a while
++request to claude-sonnet-5-5:
++  the conversation before, then
++  assistant:
++    after a pause
+   user:
+     Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_FAIL 429 1
+     STUB_REPLY after another pause
+@ MDL-21: a provider that is busy is asked again for a while
+-
+-    (below: the thread's earlier messages)
+-    {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_FAIL 529 1\nSTUB_REPLY after a pause"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"Something went wrong and I couldn’t finish this. Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+ request to claude-sonnet-5-5:
+@ MDL-21: a provider that is busy is asked again for a while
+-  special instructions:
+-    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+   the conversation before, then
+ request to claude-sonnet-5-5:
+@ MDL-21: a provider that is busy is asked again for a while
+-  special instructions:
+-    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+   the conversation before, then
+   assistant:
+     after another pause
+   user:
+     Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_FAIL 500

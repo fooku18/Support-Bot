@@ -1,2 +1,3 @@
 *.pdf binary
 *.wasm binary
+e2e/parity/recorded/*.txt text eol=lf

@@ -18,7 +18,7 @@ itself. This spec holds for every tool, whatever it reads.
 
 ## Calling tools
 - **TOL-9** The calls of one step run one after another, in the order the model wrote them.
-- **TOL-10** A call whose input does not fit is not made. The model reads what is wrong with it.
+- **TOL-10** A call whose input does not fit, or names a field that the tool does not have, is not made. The model reads what is wrong with it.
 - **TOL-11** Before a tool that can return private data runs, the conversation is stored as private. If that cannot be stored, the tool does not run.
 - **TOL-23** Every call is made and gets its own result, also when a provider uses the ID of an earlier call of the run again.
 

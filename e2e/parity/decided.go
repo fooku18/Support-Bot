@@ -36,7 +36,7 @@ var Decisions = []decision{
 		swap(`Cause: no_answer\. This turn is read-only\. Confirmed publications for the stopped run:`, "Its notice in the thread: “"+stopped+"” This turn is read-only.")},
 	{"CTL-29", "what the stopped run did stands in the conversation itself", swap(`Use the thread and confirmed receipts for context\.`, "Use the thread for context.")},
 	{"CMD-16", "no button and no form expires", swap(` (?:Edit settings|This private entry) expires in 15 minutes; send !(?:config|feedback) again if it disappears\.`, "")},
-	{"SET-2", "a change counts from the next request on", swap(`Applies to later runs in`, "Applies to later requests in")},
+	{"CMD-15", "people send requests, not runs", swap(`Applies to later runs in`, "Applies to later requests in")},
 	{"CMD-7", "nothing of a confirmation can become a mention or a link, so Slack may format it", swap(` with parse=none:`, ":")},
 	{"CMD-7", "the notification says what was done",
 		rewrite(`(?m)^    text: Channel command receipt\.\n    \{"elements":\[\{"elements":\[\{"type":"user","user_id":"\w+"\},\{"text":`+json_+`,"type":"text"\}\],"type":"rich_text_section"\}\],"type":"rich_text"\}$`, announced)},

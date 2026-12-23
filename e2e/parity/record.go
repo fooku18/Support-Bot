@@ -112,7 +112,7 @@ func Merge(was, is, earlier string) (record string, open int) {
 func side(record string, which byte) string {
 	var out strings.Builder
 	for _, line := range split(record) {
-		if line[0] == both || line[0] == which {
+		if line != "" && (line[0] == both || line[0] == which) {
 			out.WriteString(line[1:] + "\n")
 		}
 	}

@@ -141,7 +141,7 @@ func (w *writer) happening(h fakeslack.Happening, s *signs) {
 		w.content(m.Text, m.Blocks)
 	case "chat.delete":
 		if isStatus {
-			s.vanish(m.TS)
+			delete(s.shown, m.TS)
 			return
 		}
 		w.indented(1, "lumi deletes "+w.message(m.TS))
@@ -171,7 +171,6 @@ func (w *writer) status(m fakeslack.Message, s *signs) {
 	}
 	if shown := "status\n" + looks(m.Text, m.Blocks); s.shown[m.TS] != shown {
 		w.indented(1, "lumi shows the "+shown)
-		s.vanish(m.TS)
 	}
 	s.appear(m.TS, "status")
 }

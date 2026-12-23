@@ -85,7 +85,9 @@ func TestBaseline(t *testing.T) {
 		for _, name := range parity.Names() {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				stage.Perform(t, name)
+				if diff := parity.Differs(parity.Baseline(parity.Record(t, name)), parity.Decided(stage.Perform(t, name))); diff != "" {
+					t.Errorf("not as recorded (- recorded, + now):\n%s", diff)
+				}
 			})
 		}
 	})

@@ -1,0 +1,224 @@
+ ada says in the channel #1:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","name":"Alerts"}
+   lumi posts #1.1 in the thread of #1:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    text and markdown: STUB_TOOL_RESULT add needs a name, instructions, cron and timezone.
++    text and markdown: STUB_TOOL_RESULT The schedule instructions must not be empty.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"*/5 * * * *","instructions":"Too often.","name":"Alerts","timezone":"Europe/Berlin"}
+   lumi posts #2.1 in the thread of #1:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    text and markdown: Add the schedule "Alerts" to this channel? It runs as you at `*/5 * * * *` (Europe/Berlin), follows these instructions and posts a new message here:
+-    ```
+-    Too often.
+-    ```
+-    Press **Apply** to add it.
+-    buttons: [Apply] [Cancel]
++    text and markdown: STUB_TOOL_RESULT Runs must be at least one hour apart.
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada says #3:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * *","instructions":"No zone.","name":"Alerts","timezone":"Mars/Base"}
+   lumi posts #3.1 in the thread of #1:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    text and markdown: Add the schedule "Alerts" to this channel? It runs as you at `0 9 * * *` (Mars/Base), follows these instructions and posts a new message here:
+-    ```
+-    No zone.
+-    ```
+-    Press **Apply** to add it.
+-    buttons: [Apply] [Cancel]
++    text and markdown: STUB_TOOL_RESULT Give the time zone as an IANA name, e.g. Europe/Berlin.
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada says #4:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"each day","instructions":"No cron.","name":"Alerts","timezone":"Europe/Berlin"}
+   lumi posts #4.1 in the thread of #1:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    text and markdown: Add the schedule "Alerts" to this channel? It runs as you at `each day` (Europe/Berlin), follows these instructions and posts a new message here:
+-    ```
+-    No cron.
+-    ```
+-    Press **Apply** to add it.
+-    buttons: [Apply] [Cancel]
++    text and markdown: STUB_TOOL_RESULT Give the schedule as five cron fields: minute hour day month weekday.
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit","id":"ID","name":"Other"}
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No schedule with ID ID in this channel.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ ada says #6:
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit"}
+   lumi posts #6.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No schedule with ID (none) in this channel.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","id":"ID"}
+   lumi posts #7.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No schedule with ID ID in this channel.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ ada says #8:
+     <@lumi> STUB_TOOL channel_schedules {"action":"delete","id":"1"}
+   lumi posts #8.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No schedule with ID 1 in this channel.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #8
+ ada says #9:
+     <@lumi> STUB_TOOL channel_schedules {"action":"rename"}
+   lumi posts #9.1 in the thread of #1:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    text and markdown: STUB_TOOL_RESULT {"error":true,"message":"Tool input validation failed for channel_schedules. Please fix the following errors and try again:\n- action: Invalid option: expected one of \"list\"|\"add\"|\"edit\"|\"switch\"|\"delete\"\n\nProvided arguments: {\n  \"action\": \"rename\"\n}","validationErrors":{"errors":[],"fields":{"action":{"errors":["Invalid option: expected one of \"list\"|\"add\"|\"edit\"|\"switch\"|\"delete\""],"fields":{}}}}}
++    text and markdown: STUB_TOOL_RESULT The call was not made: input.action must be one of: list, add, edit, switch, delete.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #9
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","name":"Alerts"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"add","name":"Alerts"}]
+   user:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    [gets add needs a name, instructions, cron and timezone.]
++    [gets The schedule instructions must not be empty.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    STUB_TOOL_RESULT add needs a name, instructions, cron and timezone.
++    STUB_TOOL_RESULT The schedule instructions must not be empty.
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"*/5 * * * *","instructions":"Too often.","name":"Alerts","timezone":"Europe/Berlin"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++  assistant:
++    [calls channel_schedules {"action":"add","cron":"*/5 * * * *","instructions":"Too often.","name":"Alerts","timezone":"Europe/Berlin"}]
+   user:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++    [gets Runs must be at least one hour apart.]
++request to claude-sonnet-5-5:
++  the conversation before, then
++  assistant:
++    STUB_TOOL_RESULT Runs must be at least one hour apart.
++  user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * *","instructions":"No zone.","name":"Alerts","timezone":"Mars/Base"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++  assistant:
++    [calls channel_schedules {"action":"add","cron":"0 9 * * *","instructions":"No zone.","name":"Alerts","timezone":"Mars/Base"}]
+   user:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++    [gets Give the time zone as an IANA name, e.g. Europe/Berlin.]
++request to claude-sonnet-5-5:
++  the conversation before, then
++  assistant:
++    STUB_TOOL_RESULT Give the time zone as an IANA name, e.g. Europe/Berlin.
++  user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"each day","instructions":"No cron.","name":"Alerts","timezone":"Europe/Berlin"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++  assistant:
++    [calls channel_schedules {"action":"add","cron":"each day","instructions":"No cron.","name":"Alerts","timezone":"Europe/Berlin"}]
+   user:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
++    [gets Give the schedule as five cron fields: minute hour day month weekday.]
++request to claude-sonnet-5-5:
++  the conversation before, then
++  assistant:
++    STUB_TOOL_RESULT Give the schedule as five cron fields: minute hour day month weekday.
++  user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit","id":"ID","name":"Other"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"edit","id":"ID","name":"Other"}]
+   user:
+     [gets No schedule with ID ID in this channel.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No schedule with ID ID in this channel.
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"edit"}]
+   user:
+     [gets No schedule with ID (none) in this channel.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No schedule with ID (none) in this channel.
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","id":"ID"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"switch","id":"ID"}]
+   user:
+     [gets No schedule with ID ID in this channel.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No schedule with ID ID in this channel.
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"delete","id":"1"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"delete","id":"1"}]
+   user:
+     [gets No schedule with ID 1 in this channel.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No schedule with ID 1 in this channel.
+   user:
+     Slack channel: #wrong-schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"rename"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"rename"}]
+   user:
+@ SCH-14: what cannot work is refused before anybody is asked, and the model reads why
+-    [gets {"error":true,"message":"Tool input validation failed for channel_schedules. Please fix the following errors and try again:\n- action: Invalid option: expected one of \"list\"|\"add\"|\"edit\"|\"switch\"|\"delete\"\n\nProvided arguments: {\n  \"action\": \"rename\"\n}","validationErrors":{"errors":[],"fields":{"action":{"errors":["Invalid option: expected one of \"list\"|\"add\"|\"edit\"|\"switch\"|\"delete\""],"fields":{}}}}}]
++    [gets The call was not made: input.action must be one of: list, add, edit, switch, delete.]

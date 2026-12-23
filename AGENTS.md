@@ -50,7 +50,7 @@ not change it; port from it or drop it.
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
-| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process; `e2e/scenarios` holds conversations that pass on the TypeScript version, `ready` in `e2e/scenarios_test.go` names those whose capabilities exist |
+| `e2e/` | the real program against a fake Slack (`fakeslack`), a scripted model (`fakemodel`) and PostgreSQL; `e2e/world` starts it, `e2e/rig` is the same without a process; `e2e/scenarios` holds conversations that pass on the TypeScript version, `ready` in `e2e/scenarios_test.go` names those whose capabilities exist; `e2e/parity` holds conversations with a record of what both versions make of them |
 
 # How to
 
@@ -73,6 +73,26 @@ gate counts a skipped one as failed.
 **Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
 that need no container also run with plain `go test` once the gate has started
 its database.
+
+**Change what people or the model see.** `e2e/parity` plays conversations and
+writes down all of it: messages, buttons, signs, private notes, and every request to
+the model. `recorded/<name>.txt` is what both versions made of one: a line begins with
+`-` when only the TypeScript version has it and with `+` when only this one has it.
+Above each difference stands `@`, the requirement that decided it, or the spec that
+lists it under "Dropped", and the reason. What differs everywhere is a rule in
+`decided.go`. `TestConversations` fails on anything else. After a change you meant to
+make, write the records again, then give every bare `@` its reason:
+
+    E2E_TRANSCRIPTS=<an empty folder> go run ./cmd/check test ./e2e -run TestConversations
+    go run ./e2e/parity/merge <that folder>
+
+A new conversation is a function in `e2e/parity`, such as those in `talk`. It needs the
+TypeScript version once, from its checkout and its images `support-agent/<role>:go-baseline`.
+That version refuses requests when many come at once, so play two at a time, and one
+that was refused again:
+
+    E2E_BASELINE=<checkout> E2E_TRANSCRIPTS=<another folder> go test ./e2e -run TestBaseline/conversations -parallel 2
+    go run ./e2e/parity/merge <the first folder> <the other folder>
 
 **Prove a requirement.** Add the smallest edit that breaks it to
 `specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate

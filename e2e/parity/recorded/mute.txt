@@ -1,0 +1,141 @@
+ ada says in the channel #1:
+     <@lumi> !mute
+   lumi tells ada alone in the channel:
+@ CMD-33: the hint names the setting as the form does
+-    text: Muting works per thread: send `<@lumi> !mute` inside the thread you mean. To stop unprompted replies in every thread, turn off Automatic thread replies in `!config`.
++    text: Muting works per thread: send `<@lumi> !mute` inside the thread you mean. To stop unprompted replies in every thread, turn off follow-ups in `!config`.
+   signs: none
+ ada says in the channel #2:
+     <@lumi> STUB_REPLY one
+   lumi posts #2.1 in the thread of #2:
+     text and markdown: one
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ben says #3:
+     <@lumi> !mute
+   lumi posts #3.1 in the thread of #2:
+     text: :mute: Muted in this thread by <@ben>. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them.
+   signs: none
+ ben says #4:
+     <@lumi> !mute
+   lumi tells ben alone in the thread of #2:
+     text: Already muted.
+   signs: none
+ ada says #5:
+     Anybody? STUB_REPLY never
+   signs: none
+ ada says #6:
+     <@lumi> STUB_REPLY two
+   lumi posts #6.1 in the thread of #2:
+     text and markdown: two
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     Still quiet? STUB_REPLY never
+   lumi posts #7.1 in the thread of #2:
+     text and markdown: never
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ ada says #8:
+     <@lumi> !unmute
+   lumi tells ada alone in the thread of #2:
+     text: Not muted.
+   signs: none
+ ada says #9:
+     <@lumi> !unmute
+   lumi tells ada alone in the thread of #2:
+     text: Not muted.
+   signs: none
+ ada says #10:
+     And now? STUB_REPLY three
+   lumi posts #10.1 in the thread of #2:
+     text and markdown: three
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #10
+ ada says #11:
+     <@lumi> !mute please
+@ CMD-3: an unknown command is explained to its sender alone
+-  lumi posts #11.1 in the thread of #2:
+-    text: Channel command receipt.
+-    section (plain_text): Commands: !help; !config (channel settings, including automatic thread replies); !mute and !unmute (in a thread: stop or resume my unprompted replies there); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork <prompt> (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember <text>; !memory replace <#id> <text>; !memory delete <#id>. Memory is saved only by these explicit commands. Changes apply to newly pinned runs. Deletion does not erase Slack history, earlier runs or backups.
++  lumi tells ada alone in the thread of #2:
++    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+   signs: none
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY one
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     one
+   user:
+     Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY two
+ 
+     (below: the messages posted since the previous request)
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-    {"messages":[{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> !mute"},{"ts":"#4","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> !mute"},{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"Anybody? STUB_REPLY never"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
++    {"messages":[{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"Anybody? STUB_REPLY never"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+   the conversation before, then
+   assistant:
+     two
+   user:
+     Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     Still quiet? STUB_REPLY never
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     never
+   user:
+     Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     And now? STUB_REPLY three
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-
+-    (below: the messages posted since the previous request)
+-    {"messages":[{"ts":"#8","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> !unmute"},{"ts":"#9","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> !unmute"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+ decision by claude-sonnet-5-5 with the effort low:
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-  Thread, oldest first (the last 8 messages before the newest):
++  Thread, oldest first (the last 5 messages before the newest):
+   [Writer] @Assistant STUB_REPLY one
+   [Assistant] one
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-  [Colleague A] @Assistant !mute
+-  [Assistant] :mute: Muted in this thread by @Colleague A. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them.
+-  [Colleague A] @Assistant !mute
+   [Writer] Anybody? STUB_REPLY never
+   [Writer] @Assistant STUB_REPLY two
+   [Assistant] two
+ 
+   Newest message, from Writer:
+   Still quiet? STUB_REPLY never
+ decision by claude-sonnet-5-5 with the effort low:
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-  Thread, oldest first (the last 8 messages before the newest):
+-  [Colleague A] @Assistant !mute
++  Thread, oldest first (the last 7 messages before the newest):
++  [Writer] @Assistant STUB_REPLY one
++  [Assistant] one
+   [Writer] Anybody? STUB_REPLY never
+   [Writer] @Assistant STUB_REPLY two
+   [Assistant] two
+   [Writer] Still quiet? STUB_REPLY never
+   [Assistant] never
+@ CMD-10: commands and their answers are no part of the thread that the model reads
+-  [Writer] @Assistant !unmute
+-  [Writer] @Assistant !unmute
+ 
+   Newest message, from Writer:
+   And now? STUB_REPLY three

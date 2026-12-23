@@ -12,6 +12,15 @@ import (
 
 func Names() []string { return slices.Sorted(maps.Keys(Conversations())) }
 
+func Record(t testing.TB, name string) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("parity", "recorded", name+".txt"))
+	if err != nil {
+		t.Error(err)
+	}
+	return string(text)
+}
+
 func (s *Stage) Perform(t testing.TB, name string) string {
 	t.Helper()
 	p := s.cast(t, slices.Index(Names(), name), name)

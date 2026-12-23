@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,9 +9,11 @@ import (
 	"lumi/e2e/parity"
 )
 
+const records = "e2e/parity/recorded"
+
 func main() {
-	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: merge <transcripts of the baseline> <transcripts of this version> <records>")
+	if len(os.Args) < 2 || len(os.Args) > 3 {
+		fmt.Fprintln(os.Stderr, "usage, at the root of the repository: go run ./e2e/parity/merge <transcripts of this version> [<transcripts of the TypeScript version>]")
 		os.Exit(2)
 	}
 	for _, name := range parity.Names() {
@@ -21,8 +24,13 @@ func main() {
 			}
 			return string(text)
 		}
-		record, open := parity.Merge(parity.Decided(read(os.Args[1])), read(os.Args[2]), read(os.Args[3]))
-		if err := os.WriteFile(filepath.Join(os.Args[3], name+".txt"), []byte(record), 0o644); err != nil {
+		earlier := read(records)
+		was := parity.Baseline(earlier)
+		if len(os.Args) == 3 {
+			was = cmp.Or(parity.Decided(read(os.Args[2])), was)
+		}
+		record, open := parity.Merge(was, cmp.Or(read(os.Args[1]), parity.Now(earlier)), earlier)
+		if err := os.WriteFile(filepath.Join(records, name+".txt"), []byte(record), 0o644); err != nil {
 			panic(err)
 		}
 		if open > 0 {

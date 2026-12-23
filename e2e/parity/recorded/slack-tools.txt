@@ -1,0 +1,199 @@
+ ada says in the channel #1:
+     <@lumi> The word is quince. STUB_REPLY noted
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: noted
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> STUB_TOOL slack_read_message {"permalink":"https://example.slack.com/archives/CHANNEL/p#1"}
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"channelId":"CHANNEL","messages":[{"botName":null,"date":"TIME","linked":true,"text":"<@lumi> The word is quince. STUB_REPLY noted","ts":"#1","userId":"ada"},{"botName":"lumi","date":"TIME","text":"noted\n✅ Done · *sonnet*","ts":"#1.1","userId":"lumi"},{"botName":null,"date":"TIME","text":"<@lumi> STUB_TOOL slack_read_message {\"permalink\":\"https://example.slack.com/archives/CHANNEL/p#1\"}","ts":"#2","userId":"ada"},{"botName":"lumi","date":"TIME","text":"Thinking…","ts":"#?","userId":"lumi"}],"names":{"ada":"ada","lumi":"lumi"},"omitted":0,"threadTs":"#1","truncated":false}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada says #3:
+     <@lumi> STUB_TOOL slack_read_message {"permalink":"https://example.com/"}
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT permalink must be a Slack message link such as https://<workspace>.slack.com/archives/C0123456789/p#?
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada says #4:
+     <@lumi> STUB_TOOL slack_channel_threads {}
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"omitted":0,"threads":[]}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     <@lumi> STUB_TOOL slack_channel_threads {"hours":1,"query":"quince"}
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"omitted":0,"threads":[]}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ ada says #6:
+     <@lumi> STUB_TOOL slack_get_user {"user":"ben"}
+   lumi posts #6.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"user":{"displayName":"ben","email":"ben41@example.com","id":"ben","isAdmin":false,"isBot":false,"isDeleted":false,"isRestricted":false,"name":"ben","realName":"ben","timeZone":"Europe/Berlin"}}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     <@lumi> STUB_TOOL slack_get_user {"user":"U0NOBODY01"}
+   lumi posts #7.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No Slack user matches in this workspace.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ ada says #8:
+     <@lumi> STUB_TOOL slack_lookup_user_by_email {"email":"nobody@example.com"}
+   lumi posts #8.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT No Slack user matches in this workspace.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #8
+ ada says #9:
+     <@lumi> STUB_TOOL slack_search_messages {"query":"quince"}
+   lumi posts #9.1 in the thread of #1:
+@ SLT-7: the search finds the answers of this version
+-    text and markdown: STUB_TOOL_RESULT {"messages":[{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#9?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_search_messages {\"query\":\"quince\"}"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#5?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_channel_threads {\"hours\":1,\"query\":\"quince\"}"},{"author":"Lumi","authorId":"lumi","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","fromThisAssistant":true,"isAuthorBot":true,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#2.1?thread_ts=#1&cid=CHANNEL","text":"STUB_TOOL_RESULT ok (native-slack-read):\n{\"channelId\":\"CHANNEL\",\"threadTs\":\"#1\",\"messages\":[{\"ts\":\"#1\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"linked\":true,\"text\":\"<@lumi> The word is quince. STUB_REPLY noted\"},{\"ts\":\"#1.1\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"noted\\n✅ Done · *sonnet*\"},{\"ts\":\"#2\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> STUB_TOOL slack_read_message {\\\"permalink\\\":\\\"https://example.slack.com/archives/CHANNEL/p#1\\\"}\"},{\"ts\":\"#?\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"Thinking…\"}],\"omitted\":0,\"truncated\":false,\"names\":{\"ada\":\"ada\",\"lumi\":\"lumi\"}}\n✅ Done · *sonnet*"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#1","text":"<@lumi> The word is quince. STUB_REPLY noted"}],"nextPage":null,"page":1,"truncated":false}
++    text and markdown: STUB_TOOL_RESULT {"messages":[{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#9?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_search_messages {\"query\":\"quince\"}"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#5?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_channel_threads {\"hours\":1,\"query\":\"quince\"}"},{"author":"Lumi","authorId":"lumi","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","fromThisAssistant":true,"isAuthorBot":true,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#2.1?thread_ts=#1&cid=CHANNEL","text":"STUB_TOOL_RESULT {\"channelId\":\"CHANNEL\",\"threadTs\":\"#1\",\"messages\":[{\"ts\":\"#1\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> The word is quince. STUB_REPLY noted\",\"linked\":true},{\"ts\":\"#1.1\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"noted\\n✅ Done · *sonnet*\"},{\"ts\":\"#2\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> STUB_TOOL slack_read_message {\\\"permalink\\\":\\\"https://example.slack.com/archives/CHANNEL/p#1\\\"}\"},{\"ts\":\"#?\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"Thinking…\"}],\"omitted\":0,\"truncated\":false,\"names\":{\"lumi\":\"lumi\",\"ada\":\"ada\"}}\n✅ Done · *sonnet*"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#1","text":"<@lumi> The word is quince. STUB_REPLY noted"}],"page":1,"truncated":false}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #9
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> The word is quince. STUB_REPLY noted
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     noted
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_read_message {"permalink":"https://example.slack.com/archives/CHANNEL/p#1"}
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_channel_threads slack_cross_post slack_read_message slack_search_messages update_steps
+   the conversation before, then
+   assistant:
+     [calls search_tools {"query":"slack_read_message"}]
+   user:
+     [gets {"loaded":["slack_read_message","slack_channel_threads","slack_search_messages"],"message":"Found and loaded 3 tool(s): slack_read_message, slack_channel_threads, slack_search_messages. Call them now.","results":[{"description":"Read the Slack message a message link points at, with its thread, for example an alert the user link (and so on)","name":"slack_read_message"},{"description":"List the recent threads of the channel this conversation is in, newest first, to find an earlier ale (and so on)","name":"slack_channel_threads"},{"description":"Search messages in this workspace's public channels with the asking user's permissions (Slack's Real (and so on)","name":"slack_search_messages"}]}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_read_message {"permalink":"https://example.slack.com/archives/CHANNEL/p#1"}]
+   user:
+     [gets {"channelId":"CHANNEL","messages":[{"botName":null,"date":"TIME","linked":true,"text":"<@lumi> The word is quince. STUB_REPLY noted","ts":"#1","userId":"ada"},{"botName":"lumi","date":"TIME","text":"noted\n✅ Done · *sonnet*","ts":"#1.1","userId":"lumi"},{"botName":null,"date":"TIME","text":"<@lumi> STUB_TOOL slack_read_message {\"permalink\":\"https://example.slack.com/archives/CHANNEL/p#1\"}","ts":"#2","userId":"ada"},{"botName":"lumi","date":"TIME","text":"Thinking…","ts":"#?","userId":"lumi"}],"names":{"ada":"ada","lumi":"lumi"},"omitted":0,"threadTs":"#1","truncated":false}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"channelId":"CHANNEL","messages":[{"botName":null,"date":"TIME","linked":true,"text":"<@lumi> The word is quince. STUB_REPLY noted","ts":"#1","userId":"ada"},{"botName":"lumi","date":"TIME","text":"noted\n✅ Done · *sonnet*","ts":"#1.1","userId":"lumi"},{"botName":null,"date":"TIME","text":"<@lumi> STUB_TOOL slack_read_message {\"permalink\":\"https://example.slack.com/archives/CHANNEL/p#1\"}","ts":"#2","userId":"ada"},{"botName":"lumi","date":"TIME","text":"Thinking…","ts":"#?","userId":"lumi"}],"names":{"ada":"ada","lumi":"lumi"},"omitted":0,"threadTs":"#1","truncated":false}
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_read_message {"permalink":"https://example.com/"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_read_message {"permalink":"https://example.com/"}]
+   user:
+     [gets permalink must be a Slack message link such as https://<workspace>.slack.com/archives/C0123456789/p#?]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT permalink must be a Slack message link such as https://<workspace>.slack.com/archives/C0123456789/p#?
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_channel_threads {}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_channel_threads {}]
+   user:
+     [gets {"omitted":0,"threads":[]}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"omitted":0,"threads":[]}
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_channel_threads {"hours":1,"query":"quince"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_channel_threads {"hours":1,"query":"quince"}]
+   user:
+     [gets {"omitted":0,"threads":[]}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"omitted":0,"threads":[]}
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_get_user {"user":"ben"}
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_channel_threads slack_cross_post slack_get_user slack_lookup_user_by_email slack_read_message slack_search_messages update_steps
+   the conversation before, then
+   assistant:
+     [calls search_tools {"query":"slack_get_user"}]
+   user:
+     [gets {"loaded":["slack_get_user","slack_lookup_user_by_email","slack_read_message"],"message":"Found and loaded 3 tool(s): slack_get_user, slack_lookup_user_by_email, slack_read_message. Call them now. Some were already loaded.","results":[{"description":"Look up one Slack user of this workspace by user ID (e.g. U0123456789) or raw mention (e.g. <@U01234 (and so on)","name":"slack_get_user"},{"description":"Find the Slack user of this workspace with an e-mail address: returns the same profile as slack_get_ (and so on)","name":"slack_lookup_user_by_email"},{"description":"Read the Slack message a message link points at, with its thread, for example an alert the user link (and so on)","name":"slack_read_message"}]}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_get_user {"user":"ben"}]
+   user:
+     [gets {"user":{"displayName":"ben","email":"ben41@example.com","id":"ben","isAdmin":false,"isBot":false,"isDeleted":false,"isRestricted":false,"name":"ben","realName":"ben","timeZone":"Europe/Berlin"}}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"user":{"displayName":"ben","email":"ben41@example.com","id":"ben","isAdmin":false,"isBot":false,"isDeleted":false,"isRestricted":false,"name":"ben","realName":"ben","timeZone":"Europe/Berlin"}}
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_get_user {"user":"U0NOBODY01"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_get_user {"user":"U0NOBODY01"}]
+   user:
+     [gets No Slack user matches in this workspace.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No Slack user matches in this workspace.
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_lookup_user_by_email {"email":"nobody@example.com"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_lookup_user_by_email {"email":"nobody@example.com"}]
+   user:
+     [gets No Slack user matches in this workspace.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT No Slack user matches in this workspace.
+   user:
+     Slack channel: #slack-tools. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL slack_search_messages {"query":"quince"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls slack_search_messages {"query":"quince"}]
+   user:
+@ SLT-7: the search finds the answers of this version
+-    [gets {"messages":[{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#9?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_search_messages {\"query\":\"quince\"}"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#5?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_channel_threads {\"hours\":1,\"query\":\"quince\"}"},{"author":"Lumi","authorId":"lumi","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","fromThisAssistant":true,"isAuthorBot":true,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#2.1?thread_ts=#1&cid=CHANNEL","text":"STUB_TOOL_RESULT ok (native-slack-read):\n{\"channelId\":\"CHANNEL\",\"threadTs\":\"#1\",\"messages\":[{\"ts\":\"#1\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"linked\":true,\"text\":\"<@lumi> The word is quince. STUB_REPLY noted\"},{\"ts\":\"#1.1\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"noted\\n✅ Done · *sonnet*\"},{\"ts\":\"#2\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> STUB_TOOL slack_read_message {\\\"permalink\\\":\\\"https://example.slack.com/archives/CHANNEL/p#1\\\"}\"},{\"ts\":\"#?\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"Thinking…\"}],\"omitted\":0,\"truncated\":false,\"names\":{\"ada\":\"ada\",\"lumi\":\"lumi\"}}\n✅ Done · *sonnet*"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#1","text":"<@lumi> The word is quince. STUB_REPLY noted"}],"nextPage":null,"page":1,"truncated":false}]
++    [gets {"messages":[{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#9?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_search_messages {\"query\":\"quince\"}"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#5?thread_ts=#1&cid=CHANNEL","text":"<@lumi> STUB_TOOL slack_channel_threads {\"hours\":1,\"query\":\"quince\"}"},{"author":"Lumi","authorId":"lumi","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","fromThisAssistant":true,"isAuthorBot":true,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#2.1?thread_ts=#1&cid=CHANNEL","text":"STUB_TOOL_RESULT {\"channelId\":\"CHANNEL\",\"threadTs\":\"#1\",\"messages\":[{\"ts\":\"#1\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> The word is quince. STUB_REPLY noted\",\"linked\":true},{\"ts\":\"#1.1\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"noted\\n✅ Done · *sonnet*\"},{\"ts\":\"#2\",\"date\":\"TIME\",\"userId\":\"ada\",\"botName\":null,\"text\":\"<@lumi> STUB_TOOL slack_read_message {\\\"permalink\\\":\\\"https://example.slack.com/archives/CHANNEL/p#1\\\"}\"},{\"ts\":\"#?\",\"date\":\"TIME\",\"userId\":\"lumi\",\"botName\":\"lumi\",\"text\":\"Thinking…\"}],\"omitted\":0,\"truncated\":false,\"names\":{\"lumi\":\"lumi\",\"ada\":\"ada\"}}\n✅ Done · *sonnet*"},{"author":"ada","authorId":"ada","channel":"slack-tools","channelId":"CHANNEL","date":"TIME","isAuthorBot":false,"permalink":"https://e2e.slack.com/archives/CHANNEL/p#1","text":"<@lumi> The word is quince. STUB_REPLY noted"}],"page":1,"truncated":false}]

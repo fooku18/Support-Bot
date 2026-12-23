@@ -1,0 +1,86 @@
+ ada says in the channel #1:
+     <@lumi> STUB_REPLY one
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: one
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> stop
+@ CTL-42: when nothing works, stop and cancel are answered privately
+-  lumi posts #2.1 in the thread of #1:
+-    text and markdown: Stopped by <@ada>.
++  lumi tells ada alone in the thread of #1:
++    text: There’s nothing here to stop.
+   signs: none
+ ben says #3:
+     stop
+@ CTL-42: a stop that ends nothing is not for the thread
+-  lumi posts #3.1 in the thread of #1:
+-    text and markdown: Stopped by <@ben>.
+   signs: none
+ ada says #4:
+     cancel
+@ CTL-42: when nothing works, stop and cancel are answered privately
+-  lumi posts #4.1 in the thread of #1:
+-    text and markdown: Stopped.
++  lumi tells ada alone in the thread of #1:
++    text: There’s nothing here to stop.
+   signs: none
+ ada says #5:
+     <@lumi> cancel
+@ CTL-42: when nothing works, stop and cancel are answered privately
++  lumi tells ada alone in the thread of #1:
++    text: There’s nothing here to stop.
+   signs: none
+ ada says #6:
+     status
+@ CTL-4: everybody can ask for the status
++  lumi tells ada alone in the thread of #1:
++    text: I’m not working in this thread right now.
+   signs: none
+ ada says #7:
+     <@lumi> continue
+@ controls: with nothing to go on with, continue is an ordinary message
+-  lumi tells ada alone in the thread of #1:
+-    text: There’s nothing here to try again.
+-  signs: none
++  lumi posts #7.1 in the thread of #1:
++    text and markdown: STUB_OK
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
++  signs: none; came and went: :hourglass_flowing_sand: on #7
+ ben says in the channel #8:
+     <@lumi> status
+@ CTL-1: outside a thread status is an ordinary message
+-  lumi tells ben alone in the thread of #8:
+-    text: I can’t take this request right now.
+-  signs: none
++  lumi posts #8.1 in the thread of #8:
++    text and markdown: STUB_OK
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
++  signs: none; came and went: :hourglass_flowing_sand: on #8
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #nothing-to-stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY one
+@ controls: with nothing to go on with, continue is an ordinary message
++request to claude-sonnet-5-5:
++  the conversation before, then
++  assistant:
++    one
++  user:
++    Slack channel: #nothing-to-stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
++
++    <@lumi> continue
++
++    (below: the messages posted since the previous request)
++    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> stop"},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"stop"},{"ts":"#4","date":"TIME","userId":"ada","botName":null,"text":"cancel"},{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> cancel"},{"ts":"#6","date":"TIME","userId":"ada","botName":null,"text":"status"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
++request to claude-sonnet-5-5:
++  user:
++    Slack channel: #nothing-to-stop. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
++
++    <@lumi> status

@@ -1,0 +1,77 @@
+ ada says in the channel #1:
+     <@lumi> How many orders today? STUB_REPLY 42
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: 42
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ an administrator sets:
+     no replies without a mention
+   signs: none
+ ada says #2:
+     And the day before yesterday? STUB_REPLY never
+   signs: none
+ ada says #3:
+     stop
+@ CTL-42: when nothing works, stop and cancel are answered privately
+-  lumi posts #3.1 in the thread of #1:
+-    text and markdown: Stopped by <@ada>.
++  lumi tells ada alone in the thread of #1:
++    text: There’s nothing here to stop.
+   signs: none
+ ada says #4:
+     <@lumi> STUB_ASK Which day?
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: Which day?
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     Monday
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: STUB_ASK_RESULT User answered: Monday Current time: TIME.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+@ SLK-4: the hourglass stands on the request
+-  signs: none; came and went: :hourglass_flowing_sand: on #5
++  signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #6:
+     <@lumi> STUB_RECALL yesterday
+   lumi posts #6.1 in the thread of #1:
+     text and markdown: STUB_RECALL yesterday
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #replies-off. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> How many orders today? STUB_REPLY 42
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     42
+   user:
+     Slack channel: #replies-off. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_ASK Which day?
+ 
+     (below: the messages posted since the previous request)
+     {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"And the day before yesterday? STUB_REPLY never"},{"ts":"#3","date":"TIME","userId":"ada","botName":null,"text":"stop"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls ask_user {"question":"Which day?"}]
+   user:
+     [gets User answered: Monday
+     Current time: TIME.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_ASK_RESULT User answered: Monday Current time: TIME.
+   user:
+     Slack channel: #replies-off. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_RECALL yesterday
+ 
+     (below: the messages posted since the previous request)
+     {"messages":[{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"Monday"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}

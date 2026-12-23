@@ -48,7 +48,9 @@ func TestConversations(t *testing.T) {
 		for _, name := range parity.Names() {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				stage.Perform(t, name)
+				if diff := parity.Differs(parity.Now(parity.Record(t, name)), stage.Perform(t, name)); diff != "" {
+					t.Errorf("not as recorded; AGENTS.md says how to record a decided change (- recorded, + now):\n%s", diff)
+				}
 			})
 		}
 	})
