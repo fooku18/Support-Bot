@@ -58,17 +58,17 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | CFL | [cloudflare](cloudflare.md) | Cloudflare reads | done |
 | OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
 | OPT | [optimizely](optimizely.md) | Optimizely reads | done |
-| SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
+| SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | done |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
 | JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
 | FBK | [feedback](feedback.md) | votes and answering again | done |
-| FUP | [follow-ups](follow-ups.md) | something later in the same thread | todo |
-| HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
-| SCH | [schedules](schedules.md) | posts at fixed times | todo |
-| XPO | [cross-post](cross-post.md) | a summary in another channel | todo |
+| FUP | [follow-ups](follow-ups.md) | something later in the same thread | done |
+| HOK | [webhooks](webhooks.md) | another system wakes the bot | done |
+| SCH | [schedules](schedules.md) | posts at fixed times | done |
+| XPO | [cross-post](cross-post.md) | a summary in another channel | done |
 | SKL | [skills](skills.md) | reusable instructions | todo |
 | ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger | done |
 | BUD | [budgets](budgets.md) | monthly limits of workspaces and channels | done |

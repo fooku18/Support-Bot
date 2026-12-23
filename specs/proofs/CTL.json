@@ -176,8 +176,8 @@
   "CTL-30": {
     "break": "a word counts although Slack does not say who may use the bot",
     "file": "internal/bot/requests.go",
-    "old": "if unsure != nil && m.endsOthers(t) {",
-    "new": "if unsure != nil && m.endsOthers(t) && false {"
+    "old": "others || err != nil {\n\t\t\t\t\treturn Then{}, cmp.Or(err, unsure)",
+    "new": "others && err != nil {\n\t\t\t\t\treturn Then{}, cmp.Or(err, unsure)"
   },
   "CTL-31": {
     "break": "a question can be longer than Slack shows",

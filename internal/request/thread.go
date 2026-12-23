@@ -57,11 +57,14 @@ func (rd reader) leavesOut(m slackapi.Message) bool {
 }
 
 func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, error) {
-	oldest, latest := after, cmp.Or(r.ReadTo, r.SourceTS)
-	if r.ThreadTS == r.SourceTS || after >= r.SourceTS {
+	oldest, to, asked := after, r.ReadTo(), r.SourceTS
+	if r.Unattended() {
+		asked = ""
+	}
+	if r.ThreadTS == r.SourceTS && after == "" || after >= to || asked != "" && after >= asked {
 		oldest = r.SourceTS
 	}
-	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, latest, mostPages)
+	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, to, mostPages)
 	if err != nil {
 		return thread{}, err
 	}
@@ -70,14 +73,14 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	var request *slackapi.Message
 	for _, m := range all {
 		switch {
-		case m.TS == r.SourceTS:
+		case m.TS == asked:
 			request = &m
-		case m.TS > latest || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot && !slices.Contains(rd.forgotten, m.TS)) || rd.leavesOut(m):
+		case m.TS > to || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot && !slices.Contains(rd.forgotten, m.TS)) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}
 	}
-	if request == nil {
+	if request == nil && asked != "" {
 		m, _, err := rd.slack.Message(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
 		if err != nil {
 			return thread{}, err
@@ -85,7 +88,9 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 		request = &m
 	}
 	t.choose(earlier, rd.bot)
-	t.files = attachedTo(*request)
+	if request != nil {
+		t.files = attachedTo(*request)
+	}
 	t.files = append(t.files, rd.filesOf(earlier, r.ThreadTS)...)
 	return t, nil
 }

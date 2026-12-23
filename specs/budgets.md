@@ -13,8 +13,9 @@ workspace, for a channel or for both. The amounts are the estimates of
 - **BUD-6** **Analytics** starts with the budgets of the month: spent, budget, share, and whether it is used up. The first page of the settings lists the ones that are used up.
 
 ## When it is used up
-- **BUD-7** Once the spend has reached a budget, no new run starts in its workspace or channel: not from a mention, a reply or a new message without one, trying again, answering again or `!fork`. A run needs room in both budgets.
+- **BUD-7** Once the spend has reached a budget, no new run starts in its workspace or channel: not from a mention, a reply or a new message without one, trying again, answering again or `!fork`, and not from a follow-up, a schedule or a webhook. A run needs room in both budgets.
 - **BUD-8** Whoever wrote a message that would have been answered gets one message in the thread: "This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget." It says "This workspace" when only that budget is used up. Whoever pressed a button or sent `!fork` gets the same privately. A message the bot would not have answered stays without a word.
+- **BUD-16** Nobody is told when a follow-up, a schedule or a webhook finds the budget used up; the log names it. A single follow-up is gone, a repeated one and a schedule go on to their next time, and a delivery is answered with 202 and dropped.
 - **BUD-9** A refusal changes nothing. A request that stopped can still be tried again, an open question stays open, a muted thread stays muted, and `!fork` posts nothing in the channel.
 - **BUD-10** What has started goes on: a run that works, waits for its turn or waits for an answer finishes, with corrections, answers to its questions and controls. So the month can end above the budget.
 - **BUD-11** A higher budget, none or a new month lets the next request start. Nothing that was refused starts later. A budget of `0` stops new work at once.

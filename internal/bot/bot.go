@@ -1,11 +1,13 @@
 package bot
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,6 +37,7 @@ type Config struct {
 	People    *slackapi.People
 	Kinds     []settings.Kind
 	PublicURL string
+	MaySearch func(by access.Subject, token string)
 	Log       *slog.Logger
 	Now       func() time.Time
 }
@@ -94,6 +97,9 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 	if kind == kindNew {
 		lane = id
 	}
+	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
+		b.MaySearch(s, d.Event.ActionToken)
+	}
 	return b.store(ctx, id, lane, payload)
 }
 
@@ -124,6 +130,38 @@ func (b *Bot) concerns(ctx context.Context, kind string, d delivery, s access.Su
 
 func laneOf(s access.Subject) string { return strings.Join([]string{s.Team, s.Channel, s.Thread}, ":") }
 
+const actionToken = "action_token"
+
+var tokenShape = regexp.MustCompile(`^[\x21-\x7e]+$`)
+
+func withoutTokens(payload []byte) ([]byte, error) {
+	if !bytes.Contains(payload, []byte(actionToken)) {
+		return payload, nil
+	}
+	var all any
+	from := json.NewDecoder(bytes.NewReader(payload))
+	from.UseNumber()
+	if err := from.Decode(&all); err != nil {
+		return nil, err
+	}
+	dropTokens(all)
+	return json.Marshal(all)
+}
+
+func dropTokens(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		delete(v, actionToken)
+		for _, inner := range v {
+			dropTokens(inner)
+		}
+	case []any:
+		for _, inner := range v {
+			dropTokens(inner)
+		}
+	}
+}
+
 func (b *Bot) takesPart(ctx context.Context, s access.Subject) (known bool, err error) {
 	err = b.DB.QueryRow(ctx, `select exists (select 1 from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3)
 		or exists (select 1 from slack_events where (lane = $4 or id = $5) and handled_at is null)`, s.Team, s.Channel, s.Thread, laneOf(s), startOf(s)).Scan(&known)
@@ -131,6 +169,10 @@ func (b *Bot) takesPart(ctx context.Context, s access.Subject) (known bool, err 
 }
 
 func (b *Bot) store(ctx context.Context, id, lane string, payload []byte) error {
+	payload, err := withoutTokens(payload)
+	if err != nil {
+		return err
+	}
 	if _, err := b.DB.Exec(ctx, "insert into slack_events (id, lane, payload) values ($1, $2, $3) on conflict do nothing", id, lane, payload); err != nil {
 		return err
 	}

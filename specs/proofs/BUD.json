@@ -88,5 +88,11 @@
     "file": "internal/bot/unasked.go",
     "old": "\tyes, reason, err := b.verdict(ctx, m)\n",
     "new": "\tif err := settings.WithinBudget(ctx, b.DB, m.Team, m.Channel); err != nil {\n\t\treturn nothing, nil\n\t}\n\tyes, reason, err := b.verdict(ctx, m)\n"
+  },
+  "BUD-16": {
+    "break": "a schedule runs although the monthly budget is used up",
+    "file": "internal/trigger/schedule.go",
+    "old": "late || !d.ChannelOn || !affords {",
+    "new": "late || !d.ChannelOn {"
   }
 }

@@ -13,6 +13,8 @@ import (
 	"lumi/internal/tool"
 )
 
+const Checklist = "update_steps"
+
 const (
 	fewestSteps  = 2
 	mostSteps    = 8
@@ -31,7 +33,7 @@ type Step struct {
 func (b *Board) Tool() tool.Tool {
 	type input struct{ Steps []Step }
 	return tool.New(tool.Spec{
-		Name:        "update_steps",
+		Name:        Checklist,
 		Description: fmt.Sprintf("Show or update a compact live progress checklist on the Slack status message for multi-step work (2+ distinct phases or 3+ tool steps). Skip it for simple lookups, routes or quick answers. Always batch update_steps in the same step alongside your next tool call — never spend a standalone turn on it, and never call it alone just to check off the last step before answering. Call only when a step changes status (at most %d updates per segment). Step titles are visible to everyone in the Slack thread: keep them short, plain, and free of secrets, customer PII or raw untrusted text. If a question (ask_user or propose_plan) pauses the run, the checklist clears; call update_steps again after the answer if multiple steps remain.", mostUpdates),
 		Input: schema.Object(schema.Need("steps", schema.List(fmt.Sprintf("Ordered list of %d to %d steps replacing the current checklist.", fewestSteps, mostSteps), schema.Object(
 			schema.Need("title", schema.String(fmt.Sprintf("Short plain step title (%d chars max, no formatting characters, secrets, customer PII or raw untrusted text).", longestTitle))),

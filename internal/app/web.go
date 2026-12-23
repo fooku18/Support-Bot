@@ -102,7 +102,7 @@ func (h *health) answer(w http.ResponseWriter, usable bool, body any) {
 	json.NewEncoder(w).Encode(body)
 }
 
-func (h *health) routes(pages http.Handler) http.Handler {
+func (h *health) routes(served map[string]http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -113,8 +113,8 @@ func (h *health) routes(pages http.Handler) http.Handler {
 		usable := h.reachable(r)
 		h.answer(w, usable, map[string]bool{"database": usable, "working": h.working.Load(), "slack": h.connected.Load() || !h.slack})
 	})
-	if pages != nil {
-		mux.Handle("/", pages)
+	for under, handler := range served {
+		mux.Handle(under, handler)
 	}
 	return mux
 }

@@ -27,7 +27,10 @@ type Limits struct {
 
 var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
 
-const lastStepNeeds = 45 * time.Second
+const (
+	lastStepNeeds = 45 * time.Second
+	mostTimed     = 4
+)
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
@@ -83,6 +86,7 @@ type Engine struct {
 	store   store
 	slots   chan struct{}
 	unasked chan struct{}
+	timed   chan struct{}
 	group   *keyed.Group
 	ask     tool.Tool
 	mu      sync.Mutex
@@ -95,7 +99,7 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), unasked: make(chan struct{}, c.Limits.Unasked), ask: AskUser(c.Now), active: map[string]*active{}}
+	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), unasked: make(chan struct{}, c.Limits.Unasked), timed: make(chan struct{}, mostTimed), ask: AskUser(c.Now), active: map[string]*active{}}
 	e.group = keyed.New(ctx, e.serve)
 	return e
 }
@@ -111,7 +115,7 @@ func (e *Engine) Interrupt(ctx context.Context, r Run) {
 	}
 	e.mu.Unlock()
 	if r.State == stateDone {
-		e.Observer.Ended(ctx, r)
+		e.observer(r).Ended(ctx, r)
 	}
 	e.Wake(r.ConversationID)
 }
@@ -159,7 +163,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	}
 	if ended, _ := e.store.ended(ctx, r.ID); ended {
 		e.Log.Info("run withdrawn", "run", r.ID)
-		e.Observer.Ended(ctx, r)
+		e.observer(r).Ended(ctx, r)
 	}
 	return true
 }
@@ -168,19 +172,30 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 	if r.State == stateAnswered || r.State == stateAsking {
 		return e.deliver(ctx, r)
 	}
-	pools := []chan struct{}{e.slots}
-	if !r.kind().Asked {
-		pools = []chan struct{}{e.unasked, e.slots}
+	var places []chan struct{}
+	if r.InChannel() {
+		places = append(places, e.timed)
 	}
-	for _, pool := range pools {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case pool <- struct{}{}:
+	if !r.kind().Asked {
+		places = append(places, e.unasked)
+	}
+	for _, slots := range append(places, e.slots) {
+		leave, err := enter(ctx, slots)
+		if err != nil {
+			return err
 		}
-		defer func() { <-pool }()
+		defer leave()
 	}
 	return e.work(ctx, r)
+}
+
+func enter(ctx context.Context, slots chan struct{}) (leave func(), err error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	}
 }
 
 type job struct {
@@ -237,7 +252,7 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	e.Observer.Working(ctx, j.Run)
+	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
 		if err = e.choose(ctx, j); err != nil {
@@ -359,6 +374,12 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
+	if j.kind().Quiet {
+		e.Log.Error("run ended without an answer; nothing is posted", "run", j.ID, "trigger", j.Origin, "why", notice)
+		r := j.Run
+		r.Outcome, j.State = outcome, stateDone
+		return e.close(ctx, r)
+	}
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
 	}
@@ -379,6 +400,6 @@ func (e *Engine) close(ctx context.Context, r Run) error {
 		return err
 	}
 	r.State = stateDone
-	e.Observer.Ended(ctx, r)
+	e.observer(r).Ended(ctx, r)
 	return nil
 }

@@ -37,8 +37,11 @@ type Run struct {
 	Retry          bool          `db:"retry"`
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
-	ReadTo         string        `db:"read_to"`
+	UpTo           string        `db:"up_to"`
 	CreatedAt      time.Time     `db:"created_at"`
+	Origin         string        `db:"origin"`
+	OriginName     string        `db:"origin_name"`
+	Instructions   string        `db:"instructions"`
 	worked         time.Duration `db:"-"`
 	declined       bool          `db:"-"`
 }
@@ -61,7 +64,7 @@ const (
 	outcomeReplaced = "replaced"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, read_to, created_at`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, up_to, created_at, origin, origin_name, instructions`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -74,15 +77,18 @@ type Start struct {
 	Text     string
 	Model    string
 	Effort   string
-	ReadTo   string
+	UpTo     string
+	Trigger  settings.Trigger
 	InBudget bool
 }
 
 func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, created bool, err error) {
-	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, s.Thread); err != nil {
+	place := s.Subject
+	place.Thread = cmp.Or(s.Thread, s.EventKey)
+	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, place.Thread); err != nil {
 		return "", false, err
 	}
-	c, err := lockThread(ctx, tx, s.Subject)
+	c, err := lockThread(ctx, tx, place)
 	if err != nil {
 		return "", false, err
 	}
@@ -100,9 +106,9 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 			return conversation, false, err
 		}
 	}
-	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, read_to)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (event_key) do nothing`,
-		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text, s.Model, s.Effort, s.ReadTo)
+	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, up_to, origin, origin_name, instructions)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) on conflict (event_key) do nothing`,
+		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text, s.Model, s.Effort, s.UpTo, s.Trigger.ID, s.Trigger.Name, s.Trigger.Instructions)
 	if err != nil || tag.RowsAffected() == 0 {
 		return conversation, false, err
 	}
@@ -236,7 +242,10 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 
 func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err error) {
 	var retry bool
-	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1
+	if r.Unattended() {
+		return "", nil
+	}
+	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1 and kind <> 'followup'
 		and created_at < (select min(created_at) from runs where conversation_id = $1 and (id = $2 or source_ts = nullif($3, '')))
 		order by created_at desc, id desc limit 1`, r.ConversationID, r.ID, r.SourceTS).Scan(&notice, &retry)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && !retry) {

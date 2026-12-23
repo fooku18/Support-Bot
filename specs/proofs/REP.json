@@ -92,8 +92,8 @@
   "REP-16": {
     "break": "runs that nobody asked for take all places",
     "file": "internal/run/engine.go",
-    "old": "pools = []chan struct{}{e.unasked, e.slots}",
-    "new": "pools = []chan struct{}{e.slots}"
+    "old": "\tif !r.kind().Asked {\n\t\tplaces",
+    "new": "\tif !r.kind().Asked && false {\n\t\tplaces"
   },
   "REP-17": {
     "break": "a failed run for an alert posts its notice",

@@ -104,10 +104,10 @@ func (t *Thread) Approves(ctx context.Context, r *Run) (yes bool, err error) {
 	return yes, err
 }
 
-func (r Run) Read(ts string) bool { return max(r.SourceTS, r.ReadTo) >= ts }
+func (r Run) Read(ts string) bool { return max(r.SourceTS, r.ReadTo()) >= ts }
 
 func (t *Thread) Read(ctx context.Context, ts string) (yes bool, err error) {
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and greatest(source_ts, read_to) >= $2 and outcome <> 'canceled')", t.conversation, ts).Scan(&yes)
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and greatest(source_ts, up_to) >= $2 and outcome <> 'canceled')", t.conversation, ts).Scan(&yes)
 	return yes, err
 }
 
@@ -209,8 +209,8 @@ func (t *Thread) Again(ctx context.Context, r *Run) error {
 	if r.Kind == Again || r.Kind == AgainReads {
 		model, effort = r.Model, r.Effort
 	}
-	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, read_to)
-		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4, read_to from runs where id = $1`,
+	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort, up_to)
+		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4, up_to from runs where id = $1`,
 		r.ID, retryPrefix+strings.TrimPrefix(r.Request, retryPrefix), model, effort)
 	return err
 }

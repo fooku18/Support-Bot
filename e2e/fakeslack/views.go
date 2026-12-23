@@ -11,8 +11,8 @@ import (
 func userView(u *User) reply {
 	view := reply{
 		"id": u.ID, "team_id": u.Team, "name": u.Name, "real_name": u.RealName, "deleted": u.Deleted, "is_bot": u.Bot,
-		"is_restricted": u.Guest, "is_ultra_restricted": false, "tz": "Europe/Berlin", "tz_label": "Central European Time", "tz_offset": 3600,
-		"profile": reply{"display_name": u.Name, "real_name": u.RealName, "email": u.Email},
+		"is_restricted": u.Guest, "is_ultra_restricted": false, "is_admin": u.Admin, "is_owner": false, "tz": "Europe/Berlin", "tz_label": "Central European Time", "tz_offset": 3600,
+		"profile": reply{"display_name": u.Name, "real_name": u.RealName, "title": u.Title, "email": u.Email},
 	}
 	if len(u.Grid) > 0 {
 		view["enterprise_user"] = reply{"id": u.ID, "enterprise_id": "E0E2EGRID1", "teams": u.Grid}
@@ -22,12 +22,15 @@ func userView(u *User) reply {
 
 func channelView(c *Channel) reply {
 	member := slices.Contains(c.Members, BotUser)
-	return reply{
+	view := reply{
 		"id": c.ID, "name": c.Name, "name_normalized": c.Name, "is_channel": !c.Private, "is_group": c.Private, "is_im": false, "is_mpim": false,
 		"is_private": c.Private, "is_archived": c.Archived, "is_member": member, "is_general": false, "is_shared": c.Shared, "is_ext_shared": c.Shared,
 		"is_org_shared": false, "is_pending_ext_shared": false, "is_read_only": false, "context_team_id": TeamID, "shared_team_ids": []string{TeamID},
 		"num_members": len(c.Members), "topic": reply{"value": c.Topic}, "purpose": reply{"value": ""},
 	}
+	maps.Copy(view, c.Flags)
+	maps.DeleteFunc(view, func(_ string, v any) bool { return v == nil })
+	return view
 }
 
 func (s *Slack) fileView(f *File) reply {

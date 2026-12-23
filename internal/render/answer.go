@@ -13,6 +13,7 @@ const (
 	AnswerFile       = "answer.md"
 	AnswerAttached   = "This answer is longer than one Slack message. The full answer is attached above as `" + AnswerFile + "`. A preview follows."
 	AnswerNotShown   = "This answer is longer than one Slack message, and the file with the full answer could not be attached. A preview follows. Ask in this thread for the rest."
+	answerCut        = "This answer is longer than one Slack message. Its end is cut off.\n\n"
 )
 
 var (
@@ -206,12 +207,23 @@ func Beginning(answer string) (string, bool) {
 	if size(answer) <= mostMarkdown {
 		return answer, false
 	}
+	return beginning(answer, mostBeginning), true
+}
+
+func Shorten(answer string) string {
+	if size(answer) <= mostMarkdown {
+		return answer
+	}
+	return answerCut + beginning(answer, mostMarkdown-size(answerCut))
+}
+
+func beginning(answer string, most int) string {
 	var fence, reopened string
 	var paragraph, line, inside, now mark
 	for text := range strings.Lines(answer) {
 		body := strings.TrimSuffix(text, "\n")
 		end := mark{now.at + len(body), now.size + size(body)}
-		if end.size > mostBeginning {
+		if end.size > most {
 			break
 		}
 		if m := opening.FindStringSubmatch(body); m != nil {
@@ -226,26 +238,26 @@ func Beginning(answer string) (string, bool) {
 				paragraph = now
 			}
 			line = end
-		} else if end.size+len(fence)+1 <= mostBeginning {
+		} else if end.size+len(fence)+1 <= most {
 			inside, reopened = end, fence
 		}
 		now = mark{now.at + len(text), now.size + size(text)}
 	}
 	cut := func(m mark) string { return strings.TrimRight(answer[:m.at], " \t\n") }
-	const half = mostBeginning / 2
+	half := most / 2
 	switch {
 	case paragraph.size >= half:
-		return cut(paragraph), true
+		return cut(paragraph)
 	case line.size >= half:
-		return cut(line), true
+		return cut(line)
 	case inside.size >= half:
-		return cut(inside) + "\n" + reopened, true
+		return cut(inside) + "\n" + reopened
 	case max(paragraph.at, line.at) > 0:
-		return cut(mark{at: max(paragraph.at, line.at)}), true
+		return cut(mark{at: max(paragraph.at, line.at)})
 	}
 	if fence != "" {
 		end := "\n" + fence
-		return Head(answer, mostBeginning-size(end)) + end, true
+		return Head(answer, most-size(end)) + end
 	}
-	return Head(answer, mostBeginning), true
+	return Head(answer, most)
 }

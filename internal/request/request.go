@@ -35,6 +35,9 @@ const (
 )
 
 func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
+	if r.InChannel() {
+		return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
+	}
 	workspace, err := c.Settings.Workspace(ctx, r.TeamID)
 	if err != nil {
 		return nil, err
@@ -88,23 +91,27 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 }
 
 func (c *Composer) remember(ctx context.Context, r run.Run, read bool) error {
-	_, err := c.DB.Exec(ctx, "update runs set thread_read = $2 where id = $1", r.ID, read)
+	to := ""
+	if read {
+		to = r.ReadTo()
+	}
+	_, err := c.DB.Exec(ctx, "update runs set read_to = $2 where id = $1", r.ID, to)
 	return err
 }
 
 func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
 	var ts string
-	err := c.DB.QueryRow(ctx, `select coalesce(max(greatest(source_ts, read_to)), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
+	err := c.DB.QueryRow(ctx, `select coalesce(max(read_to), '') from runs r where conversation_id = $1 and id <> $2
 		and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
 	return ts, err
 }
 
 func (c *Composer) known(ctx context.Context, r run.Run, thread string) ([]string, error) {
 	rows, err := c.DB.Query(ctx, `with asked as (
-			select r.id, r.source_ts, r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id) as declined,
+			select r.id, r.source_ts, r.kind, r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id) as declined,
 				r.thread_ts = $4 and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id) as held
 			from runs r where r.team_id = $1 and r.channel_id = $2 and r.thread_ts = $3)
-		select source_ts from asked where declined
+		select source_ts from asked where declined and kind <> 'followup'
 		union select c.source_ts from corrections c join asked a on a.id = c.run_id where c.read and (a.declined or a.held)`, r.TeamID, r.ChannelID, thread, r.ThreadTS)
 	if err != nil {
 		return nil, err

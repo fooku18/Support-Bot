@@ -1,6 +1,9 @@
 package run
 
-import "lumi/internal/access"
+import (
+	"lumi/internal/access"
+	"lumi/internal/settings"
+)
 
 const (
 	Mention    = "mention"
@@ -11,18 +14,22 @@ const (
 	Again      = "again"
 	AgainReads = "again_reads"
 	AgainApp   = "again_app"
+	FollowUp   = "followup"
+	Schedule   = settings.Schedule
+	Webhook    = settings.Webhook
 )
 
 type Kind struct {
-	Asked   bool
-	Retry   bool
-	Asks    bool
-	Correct bool
-	Changes bool
-	Ends    bool
-	Yields  bool
-	Quiet   bool
-	Again   bool
+	Asked      bool
+	Retry      bool
+	Asks       bool
+	Correct    bool
+	Changes    bool
+	Ends       bool
+	Yields     bool
+	Unattended bool
+	Quiet      bool
+	Again      bool
 }
 
 var kinds = map[string]Kind{
@@ -34,6 +41,9 @@ var kinds = map[string]Kind{
 	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true},
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true},
 	AgainApp:   {Asked: true, Again: true},
+	FollowUp:   {Correct: true, Unattended: true},
+	Schedule:   {Unattended: true},
+	Webhook:    {Unattended: true, Quiet: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
@@ -47,3 +57,7 @@ func (r Run) againFor(user string) string {
 	}
 	return AgainReads
 }
+
+func (r Run) Unattended() bool { return r.kind().Unattended }
+
+func (r Run) InChannel() bool { return r.ThreadTS == "" }

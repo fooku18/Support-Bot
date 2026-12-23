@@ -122,7 +122,7 @@ func (b *bench) offer(loaded ...string) tool.Offered {
 	for _, name := range loaded {
 		history = append(history, llm.Message{Role: llm.Assistant, Blocks: []llm.Block{{Kind: llm.Call, Name: name}}})
 	}
-	all, err := b.box.Offer(context.Background(), b.subject.Team, b.subject.Channel, b.run)
+	all, err := b.box.Offer(context.Background(), b.subject.Team, b.subject.Channel, b.run, nil)
 	b.Must(err)
 	offered := tool.Discover(all.Tools, history)
 	offered.System = append(offered.System, all.System...)

@@ -8,5 +8,5 @@ create table votes (
 );
 create index votes_at on votes (voted_at);
 
-alter table runs add column read_to text not null default '';
+alter table runs add column up_to text not null default '';
 alter table conversations add column model text not null default '';

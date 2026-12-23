@@ -43,6 +43,10 @@ const (
 	setDefaultsClause = "instructions = $1, model = $2, planning_model = $3, coding_model = $4, effort = $5"
 )
 
+func (w Workspace) Allows(scope string) bool {
+	return w.Scopes == "" || slices.Contains(strings.Split(w.Scopes, ","), scope)
+}
+
 func (d Defaults) values() []any {
 	return []any{d.Instructions, d.Model, d.PlanningModel, d.CodingModel, d.Effort}
 }

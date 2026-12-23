@@ -1,6 +1,7 @@
 package render
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf16"
 )
@@ -41,6 +42,22 @@ func Footer(model, effort string, stopped bool) string {
 		return "⚠️ Stopped · *" + name + "*"
 	}
 	return "✅ Done · *" + name + "*"
+}
+
+func Triggered(kind, name, creator string) string {
+	label := map[string]string{"schedule": "⏰ Schedule", "webhook": "⚡ Webhook"}[kind]
+	return label + " *" + Escape(name) + "* · added by <@" + creator + ">"
+}
+
+var ticked = regexp.MustCompile("`+")
+
+func Verbatim(text string) string {
+	longest := 2
+	for _, run := range ticked.FindAllString(text, -1) {
+		longest = max(longest, len(run))
+	}
+	fence := strings.Repeat("`", longest+1)
+	return fence + "\n" + text + "\n" + fence
 }
 
 var escapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")

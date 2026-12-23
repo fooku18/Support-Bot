@@ -37,13 +37,13 @@ enforces it from [boundaries.json](boundaries.json).
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
 | 7 | `coding/...` | plans, sandboxes, publication |
-| 6 | `progress`, `request`, `decide` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; whether a message is meant for the bot |
+| 6 | `progress`, `request`, `decide`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; whether a message is meant for the bot; runs that start without a message |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
 | 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -149,6 +149,15 @@ connection for other packages too. What changes something in GitLab gets a
 package of its own, `gitlabapi/write`, that `boundaries.json` opens only to those
 who may, as with Slack.
 
+**Slack as a source.** Which channel a person may read through the bot is decided in
+one place, `Guard.Readable`, before and after a read. `integrations/slacktool` calls it
+for every link; its list of threads takes no channel, and its search asks Slack for
+public channels only, with the rights of the requester. The token for that comes with
+a mention: `bot` takes it out of the event before the event is stored and gives it to
+`slacktool.Actions`, which lives in memory. `leftOut` in `app` says which of these
+tools a run does not get; `Request.InReach` tells a tool which others the model can
+find.
+
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was
@@ -166,7 +175,7 @@ stateDiagram-v2
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
     waiting --> done: a new request took its place
-    working --> done: withdrawn, no access, or a mention took its place
+    working --> done: withdrawn, no access, nothing to say, or a mention took its place
     queued --> done: stopped while another run was ahead
 ```
 
@@ -185,23 +194,27 @@ stateDiagram-v2
 - **Waiting for a person.** A tool built with `tool.Asking` returns a question
   instead of a result. The engine stores it, posts it once and gives up its slot
   and goroutine. The answer makes the run `working` again, and the tool's second
-  function gets it. `ask_user` is the first such tool; an approval is another. A
+  function gets it. What the question showed and the second function needs stands in
+  `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
+  what the person read. `ask_user` is the first such tool; an approval is another. A
   mention ends an open question; a run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes: true`, end an open question, start in a muted
   thread, give way to a mention, end without a post, be answered again after a
-  vote. A kind that is not in the table gets none of it. `Engine.offer` leaves the
-  writing tools out before the model or `search_tools` sees them, and a call of one
-  of them finds no tool. It does the same for the first turn after a run that
-  stopped.
+  vote. An unattended run shows no progress and may end with nothing to say
+  (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer`
+  leaves the writing tools out before the model or `search_tools` sees them, and a
+  call of one of them finds no tool. It does the same for the first turn after a run
+  that stopped.
 - **Who asked and who pressed.** A run of the kind `again_reads` or `again_app` has
   the requester of the first run as its `Subject`, but somebody else started it. So a
   tool that uses more than the requester's place in the channel, such as their search
   token, must be left out for these kinds.
 - **Asked or not.** `Asked` in that table means that a person asked for this run.
   The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
-  of alerts leaves places for mentions.
+  of alerts leaves places for mentions. At most four runs of schedules and webhooks
+  work at the same time.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
   is closed with `Engine.close`, as one without access is today.
@@ -209,8 +222,10 @@ stateDiagram-v2
   `Thread.Improve` return `*settings.UsedUp`, whose text is for people. Whoever
   starts runs has to handle it: roll back, so that nothing of the request is
   consumed, and tell the person who waits, or drop what nobody waits for. In `bot`,
-  `within` does both for messages and clicks. Work that posts before it starts its
-  run asks `settings.WithinBudget` first and sets `InBudget`, as `!fork` does.
+  `within` does both for messages and clicks. Work that has to go on when it is
+  refused, or that posts before it starts its run, asks `settings.WithinBudget`
+  first and sets `InBudget`: `!fork`, and `trigger`, which skips the time that is
+  due or drops the delivery.
 - **Calls** are known by the message they stand in and the provider's ID
   (`job.key`), because a provider may use an ID twice. Results, questions and
   effects use that key, and a tool gets it as `Request.Call`.
@@ -223,7 +238,53 @@ question, each once, in simpler forms when Slack refuses one. The metadata names
 the run, and the call of a question. Below an answer stand its footer, **Try
 again** when it can be repeated, and what `Buttons` of `run.Config` adds. A post
 outside the thread of a run, such as the greeting in a channel, goes through
-`Guard.Announce` and `effect`.
+`Guard.Announce` and `effect`. A post in another channel goes through
+`Guard.PostAcross`, which checks both channels, the switch and the person again;
+`Guard.Across` makes the same checks for the card. A writing tool with text for the
+model about an outcome nobody knows sets `Spec.Unsure`.
+
+## Runs without a message
+
+`trigger.Scheduler` starts everything that happens at a time. There is one loop
+in the process and no timer per entry: `Pass` starts what is due in the
+database and says when the next look is worth it. So it does not matter whether
+an entry came due while the bot worked, was stopped or was busy. `Poke` ends the
+wait when something new is stored.
+
+An entry is moved on in the transaction that accepts its run, and the event key
+of the run names the entry and its time. A crash before the commit leaves both
+undone, one after it leaves neither to do again. What is more than an hour late
+is moved on without a run.
+
+`followups` belong to the run that planned them; the thread, the person and the
+message whose access counts are those of that run. A follow-up that is due waits
+while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
+the source message for a request and the start of the run for an unattended one.
+
+`triggers` belong to a channel, and `settings` owns them: `AddTrigger`,
+`EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
+limits and the audit log for the settings page and for the tool in a thread
+alike. An `Editor` with a `Member` is a person of the channel, one without is an
+administrator. Whoever calls them has checked with `Guard.DuringRun` that the
+member is in the channel; for the tool the dispatcher has. `Store.Timed` wakes the
+scheduler after a change.
+
+The run of a trigger has no thread and no source message (`Run.InChannel`). Its
+conversation is named by its event key, it keeps the name and the instructions the
+trigger had when it started, and its answer is a new message in the channel. At
+most four of them work at a time, besides the limit for all runs.
+
+`Scheduler.Hooks` is the HTTP handler for everything under `/hooks/`. It stores a
+delivery as a queued run and answers; `Pass` wakes what is queued, so a delivery
+may also reach a process that waits for its turn to work. Only `AddTrigger` returns
+the secret of a webhook (`Trigger.Path`), the database has its hash, and `redact`
+knows the shape of the address.
+
+A tool that changes something only after a click compares `Answer.Pressed`: a
+typed answer has the same text, but the model could have been told to expect it.
+
+`cron` has the times. It turns each time on the wall into the moments at which
+the clock of the zone shows it: none, one or two around a change of the clock.
 
 ## Messages and clicks
 

@@ -18,7 +18,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	if err := c.DB.QueryRow(ctx, "select forked_thread, forked_ts from conversations where id = $1", r.ConversationID).Scan(&root, &before); err != nil {
 		return "", nil, false, err
 	}
-	startsLate := r.SourceTS == r.ThreadTS && after > r.SourceTS
+	startsLate := !r.Unattended() && r.SourceTS == r.ThreadTS && after > r.SourceTS
 	if root == "" || (after != "" && !startsLate) {
 		return "", nil, true, nil
 	}
