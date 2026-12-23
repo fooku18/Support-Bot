@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"html"
@@ -12,6 +13,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -183,7 +186,9 @@ func (b *browser) send(method, path string, form url.Values, header ...string) p
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
 	b.Must(err)
-	return page_{req.URL.RequestURI(), res.StatusCode, res.Header, string(body)}
+	p := page_{req.URL.RequestURI(), res.StatusCode, res.Header, string(body)}
+	b.keep(method, p)
+	return p
 }
 
 func (b *browser) follow(p page_) page_ {
@@ -205,6 +210,24 @@ func (b *browser) follow(p page_) page_ {
 func (b *browser) open(path string) page_ {
 	b.T.Helper()
 	return b.follow(b.send(http.MethodGet, path, nil))
+}
+
+func (b *browser) keep(method string, p page_) {
+	b.T.Helper()
+	folder := os.Getenv("LUMI_TEST_PAGES")
+	if folder == "" || !strings.HasPrefix(p.Header.Get("Content-Type"), "text/html") {
+		return
+	}
+	name := strings.Trim(regexp.MustCompile(`[^A-Za-z0-9_-]+`).ReplaceAllString(p.Path, "."), ".")
+	name = cmp.Or(name, "overview")
+	if method != http.MethodGet {
+		name += ".after"
+	}
+	sheet, err := files.ReadFile("style.css")
+	b.Must(err)
+	b.Must(os.WriteFile(filepath.Join(folder, "style.css"), sheet, 0o644))
+	page := strings.ReplaceAll(p.Body, `href="/style.css`, `href="style.css`)
+	b.Must(os.WriteFile(filepath.Join(folder, name+".html"), []byte(page), 0o644))
 }
 
 func (b *browser) shown(path string) string {

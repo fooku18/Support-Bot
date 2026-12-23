@@ -16,7 +16,7 @@
 <span class="help">At most 4,000 characters.{{if and .ID (not $.Admin)}} When you change them, it runs as you from then on.{{end}}</span></label>
 {{- if eq .Kind "schedule"}}
 <label class="field">Times <input name="cron" value="{{.Cron}}" maxlength="100" placeholder="0 9 * * 1-5" autocomplete="off" spellcheck="false" required>
-<span class="help">Five cron fields: minute, hour, day, month, weekday. <code>0 9 * * 1-5</code> is every weekday at 9:00.</span></label>
+<span class="help"><code>0 9 * * 1-5</code> is every weekday at 9:00. The five cron fields are minute, hour, day, month and weekday.</span></label>
 <label class="field">Time zone <input name="timezone" value="{{.Zone}}" maxlength="64" placeholder="Europe/Berlin" autocomplete="off" spellcheck="false" required></label>
 {{- end}}
 {{- if and $.Admin (not .ID)}}

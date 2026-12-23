@@ -112,5 +112,11 @@
     "file": "internal/integrations/slacktool/search.go",
     "old": "mostPerHit   = 2000",
     "new": "mostPerHit   = 20000"
+  },
+  "SLT-20": {
+    "break": "the connection counts as working although the app may not search",
+    "file": "internal/integrations/slacktool/integration.go",
+    "old": "if !workspace.Allows(one.scope) {",
+    "new": "if one.scope != searchScope && !workspace.Allows(one.scope) {"
   }
 }

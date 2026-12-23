@@ -51,7 +51,7 @@ func (s *site) furnish() {
 	s.planned(settings.Schedule, "nightly "+hostile, "</textarea>"+hostile)
 	s.planned(settings.Webhook, "builds "+hostile, hostile)
 	s.note(hostile)
-	_, err :=s.Settings.SaveDefaults(ctx, "somebody "+hostile, team, func(d *settings.Defaults) { d.Instructions = "</textarea>" + hostile })
+	_, err := s.Settings.SaveDefaults(ctx, "somebody "+hostile, team, func(d *settings.Defaults) { d.Instructions = "</textarea>" + hostile })
 	s.Must(err)
 	_, err = s.Settings.SaveTrustedBots(ctx, "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{rig.Channel, "C0E2EC0009"}}, {BotID: "B0123456780", Everywhere: true}})
 	s.Must(err)

@@ -29,7 +29,7 @@ func (s *site) colleague() *browser {
 func (s *site) failing(broken string) {
 	s.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == broken {
-			return &fakeslack.Fault{Error: "fatal_error"}
+			return &fakeslack.Fault{Error: "missing_scope"}
 		}
 		return nil
 	})
@@ -233,19 +233,19 @@ func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
 	s.Slack.AddUser(fakeslack.User{Name: "nobody", Email: "colleague@example.com"})
 	refused("somebody for whom Slack leaves the ID out", b, http.StatusForbidden, noAccount)
 	s.failing("users.lookupByEmail")
-	refused("while Slack finds nobody", b, http.StatusBadGateway, "Slack does not say whether you are one (fatal_error). Try again later.")
+	refused("while Slack finds nobody", b, http.StatusBadGateway, "Slack does not say whether you are one (missing_scope). Try again later.")
 	s.Slack.AddUser(fakeslack.User{ID: rig.Colleague, Name: "colleague", Email: "colleague@example.com"})
 	s.failing("conversations.members")
-	has(t, "turning it off", b.submit(edited, "Turn off").text(), "Slack does not say whether you are one (fatal_error). Try again later.")
+	has(t, "turning it off", b.submit(edited, "Turn off").text(), "Slack does not say whether you are one (missing_scope). Try again later.")
 	p = b.submit(edited, "Save changes", "name", "Typed", "cron", "0 7 * * *")
-	has(t, "saving it", p.text(), "Slack does not say whether you are one (fatal_error). Try again later.")
+	has(t, "saving it", p.text(), "Slack does not say whether you are one (missing_scope). Try again later.")
 	_, shown, err := p.form("Save changes")
 	s.Must(err)
 	if p.Status != http.StatusBadGateway || shown.Get("name") != "Typed" || shown.Get("cron") != "0 7 * * *" {
 		t.Errorf("a save while Slack fails answers %d with %v", p.Status, shown)
 	}
 	p = chief.submit(chief.open(alerts+"/webhooks/new"), "Add webhook", "name", "Typed", "instructions", "x", "creator", rig.Requester)
-	has(t, "the page", p.text(), "Slack does not say whether "+rig.Requester+" is in this channel (fatal_error). Try again later.")
+	has(t, "the page", p.text(), "Slack does not say whether "+rig.Requester+" is in this channel (missing_scope). Try again later.")
 	if _, shown, err := p.form("Add webhook"); err != nil || p.Status != http.StatusBadGateway || shown.Get("name") != "Typed" || shown.Get("creator") != rig.Requester {
 		t.Errorf("an administrator while Slack fails reads %d with %v %v", p.Status, shown, err)
 	}

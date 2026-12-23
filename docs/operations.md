@@ -460,6 +460,10 @@ The server needs HTTPS to `api.optimizely.com`.
 
 A webhook lets another system wake the bot in a channel. It needs the same
 `ADMIN_PUBLIC_URL` and the same proxy as the [settings pages](#settings-pages).
+Webhooks and schedules are added on the pages of a channel, by administrators and by
+members of the channel who use single sign-on, or by asking the bot in a thread. The
+pages find a member by e-mail address, for which the Slack app needs the scope
+`users:read.email`.
 
 - The systems that send deliveries must reach `/hooks/` through the proxy, also when
   the pages are open to your own network only.

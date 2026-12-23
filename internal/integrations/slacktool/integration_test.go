@@ -21,7 +21,7 @@ func TestAScopeTheSlackAppLacks(t *testing.T) {
 	r.Must(err)
 	for scopes, want := range map[string]string{
 		"users:read,users:read.email,search:read.public": "",
-		"": "",
+		"":                            "",
 		"users:read,users:read.email": "The Slack app lacks the scope search:read.public for searching messages. Add it to the app and install the app again with Add to Slack.",
 		"users:read":                  "The Slack app lacks the scope search:read.public for searching messages and users:read.email for finding people by e-mail address. Add it to the app and install the app again with Add to Slack.",
 	} {

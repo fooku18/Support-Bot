@@ -122,13 +122,30 @@ name, like `trustedbots.go` and `trustedbots.html`. An `add…` function, called
 `channel-settings`, …) and `u.link` a page into a menu. `f` gets a `visit` with the
 session, the workspace of the address and the parsed form. It ends with `v.show`
 for a page, `v.done` after a change, or `v.again(err, page)`, which shows the page
-with the reason; there the template fills its fields with `.Typed`. A form that
-changes what a colleague may have changed too carries a fingerprint of what the
-person saw (`saveDefaults`). Use the parts in `parts.html`, `confirm` for whatever
-loses something, and no script or inline style: the browser refuses both. The same
-change for scripts is a route in `api.go`. Test with `signedIn(t, …)`, `open` and
-`submit` in `internal/ui/browser_test.go`; `TestWhatAMemberMayDo` lists every
-address that changes something.
+with the reason; there the template fills its fields with `.Typed`. Use the parts in
+`parts.html`, `confirm` for whatever loses something, and no script or inline style:
+the browser refuses both. The same change for scripts is a route in `api.go`.
+
+- A tab of a channel is `u.link(ofChannel, …)`, a handler that ends with
+  `u.showChannel(v, "notes", fill)`, and the template `channel-notes.html`; `notes.go`
+  is the shortest one. `showChannel` takes its data from a field of `channelPage`.
+- A new name in a path, like `{id}`, also goes into `pathNames` in `visit.go`, so that
+  text that cannot be an ID answers 404 before the handler sees it.
+- What only people of the channel may change has the role `member` and calls
+  `v.editor` or `v.mustBeInChannel` before every change (`triggers.go`). Both ask Slack
+  each time, and administrators pass.
+- A form that changes what a colleague may have changed too carries a fingerprint of
+  what the person saw (`saveDefaults`; `retyped` when a refused save keeps the text).
+- People are shown with `u.people`, which asks Slack for all names at once.
+- A secret that is shown once is part of the answer to the form, without a redirect
+  and never in `v.done`, whose text goes into a cookie (`addTrigger`).
+
+Test with `signedIn(t, …)`, `open` and `submit` in `internal/ui/browser_test.go`.
+`TestWhatAMemberMayDo` lists every address that changes something. Add an entry with
+`hostile` text to `furnish`: the tests that follow every link then check the page.
+Look at each page once, on a phone's width and in dark mode too. With
+`LUMI_TEST_PAGES=<an empty folder> go test ./internal/ui -run TestName`, every page
+the test opens is a file there, and `….after.html` the answer to a form.
 
 **Add a migration.** A new file in `internal/db/migrations` with the next number.
 It runs inside a transaction, before the new version starts.
