@@ -154,6 +154,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	var beside sync.WaitGroup
 	beside.Go(func() { tools.Watch(ctx, tool.CheckEvery) })
 	beside.Go(func() { timer.Run(ctx) })
+	beside.Go(func() { lookAgain(ctx, log, board.Recover, counted(engine.Recover), counted(intake.Recover)) })
 	if work != nil {
 		beside.Go(func() { work.Tend(ctx) })
 		defer work.Wait()

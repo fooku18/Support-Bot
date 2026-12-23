@@ -70,11 +70,30 @@ func (b *Bot) Wait() { b.lanes.Wait() }
 func (b *Bot) Receive(ctx context.Context, e slackapi.Envelope) (any, error) {
 	switch e.Type {
 	case "events_api":
-		return nil, b.receiveEvent(ctx, e.Payload)
+		return nil, patiently(ctx, func() error { return b.receiveEvent(ctx, e.Payload) })
 	case "interactive":
 		return b.receiveInteraction(ctx, e.Payload)
 	}
 	return nil, nil
+}
+
+const (
+	storeWithin = 10 * time.Second
+	storeAgain  = 250 * time.Millisecond
+)
+
+func patiently(ctx context.Context, store func() error) error {
+	for end := time.Now().Add(storeWithin); ; {
+		err := store()
+		if err == nil || db.Refuses(err) || time.Now().After(end) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(storeAgain):
+		}
+	}
 }
 
 func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
@@ -343,6 +362,7 @@ func nothing(context.Context, pgx.Tx) (Then, error) { return Then{}, nil }
 
 func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) error {
 	var then Then
+	note := Reply{Subject: s, Private: true, Notice: true}
 	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
 		then = Then{}
 		var open bool
@@ -352,6 +372,11 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 		var err error
 		if then, err = do(ctx, tx); err != nil {
 			return err
+		}
+		if note.Text = then.Tell; note.Text != "" && !s.IsBot() {
+			if err := note.queue(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if then.Say != nil {
 			return then.Say.keep(ctx, tx, id)
@@ -383,9 +408,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 		}
 	}
 	if then.Tell != "" {
-		if err := b.Guard.Tell(ctx, s, then.Tell); err != nil {
-			b.Log.Warn("private note not sent", "event", id, "error", err)
-		}
+		b.lanes.Wake(note.lane())
 	}
 	if then.Do != nil {
 		then.Do(ctx)

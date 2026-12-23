@@ -23,6 +23,8 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-13** A run that cannot finish says so in its thread and offers to try again: "Something went wrong and I couldn’t finish this."
 - **RUN-14** A run that ends without an answer says why and offers to try again: all steps used, out of time, the model's output limit, or no text.
 - **RUN-15** Unfinished text of a step that was cut off or ended in a tool call is never posted as the answer.
+- **RUN-19** Nothing open waits for a restart. When the connection to the database breaks while it confirms a change, the bot cannot know that there is something to do. So every 15 seconds it looks for open runs, messages, clicks and status messages nobody works on, and goes on with them.
+- **RUN-20** A run whose step or answer the database refuses to store ends as in RUN-13, because trying again would bring the same refusal for ever. A character that no text in the database can hold becomes "�".
 
 ## Limits
 - **RUN-16** A run takes at most 25 model steps and 300 seconds of work. The last step offers no tools, so the model has to answer. Waiting for a restart or for a person does not count.

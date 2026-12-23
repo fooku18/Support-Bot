@@ -478,3 +478,32 @@ func TestRefusingDatabaseIsNotHammered(t *testing.T) {
 	b.Must(err)
 	b.posted(root, "fine")
 }
+
+func TestAPrivateNoteIsNotLost(t *testing.T) {
+	spec.Covers(t, "CTL-40")
+	b := newBench(t)
+	root := b.mention(rig.Requester, "", "STUB_REPLY first")
+	b.posted(root, "first")
+	b.until(root, "done")
+	var tried atomic.Int32
+	answers := func(fault fakeslack.Fault) {
+		b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+			if method != "chat.postEphemeral" {
+				return nil
+			}
+			tried.Add(1)
+			return &fault
+		})
+	}
+	answers(fakeslack.Fault{RetryAfter: 1})
+	b.mention(rig.Requester, root, "status")
+	rig.Eventually(t, "the refused note", func() bool { return tried.Load() > 0 })
+	b.stop()
+	answers(fakeslack.Fault{Status: 503, AfterEffect: true})
+	b.start(run.Standard)
+	b.told(rig.Requester, "I’m not working in this thread right now.")
+	b.handled()
+	if n := len(b.Slack.Ephemerals(rig.Requester)); n != 1 {
+		t.Fatalf("the note was sent %d times", n)
+	}
+}

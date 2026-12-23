@@ -8,10 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
+	"lumi/internal/access"
+	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -201,4 +205,40 @@ func TestStopIsQuick(t *testing.T) {
 	if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, "after the update") {
 		t.Fatalf("answer: %s", text)
 	}
+}
+
+func TestNothingOpenWaitsForARestart(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "RUN-19", "SLK-31")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	p := w.Start()
+	answered := w.Say(channel, user, "", "STUB_REPLY heard")
+	left := w.Await(channel, answered, 1)[0]
+	p.Until("the end of the run", func() bool {
+		var ended bool
+		w.DB.QueryRow(t.Context(), "select state = 'done' from runs").Scan(&ended)
+		return ended
+	})
+	if _, err := w.DB.Exec(t.Context(), "insert into progress (run_id, message_ts) select id, answer_ts from runs"); err != nil {
+		t.Fatal(err)
+	}
+	unheard := w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Text: "hello"})
+	payload := fmt.Sprintf(`{"team_id":%q,"event":{"type":"app_mention","channel":%q,"user":%q,"ts":%q,"text":"STUB_REPLY stored and forgotten"}}`, fakeslack.TeamID, channel, user, unheard)
+	if _, err := w.DB.Exec(t.Context(), "insert into slack_events (id, lane, payload) values ($1, 'x', $2)", strings.Join([]string{"mention", fakeslack.TeamID, channel, unheard}, ":"), payload); err != nil {
+		t.Fatal(err)
+	}
+	forgotten := w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Text: "hello again"})
+	if err := w.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		_, _, err := run.Accept(t.Context(), tx, run.Start{Subject: access.Subject{Team: fakeslack.TeamID, Channel: channel, Thread: forgotten, User: user, Source: forgotten}, EventKey: "forgotten", Text: "STUB_REPLY nobody was told"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.Await(channel, unheard, 1)
+	w.Await(channel, forgotten, 1)
+	p.Until("the removal of what was left", func() bool {
+		m, _ := w.Slack.Message(channel, left.TS)
+		return m.Deleted
+	})
 }

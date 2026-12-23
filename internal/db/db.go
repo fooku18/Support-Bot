@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,6 +22,17 @@ type Querier interface {
 }
 
 var ErrNotFound = pgx.ErrNoRows
+
+const (
+	badData     = "22"
+	brokenCheck = "23514"
+	beyondLimit = "54"
+)
+
+func Refuses(err error) bool {
+	e, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && (e.Code == brokenCheck || strings.HasPrefix(e.Code, badData) || strings.HasPrefix(e.Code, beyondLimit))
+}
 
 func Open(ctx context.Context, url string) (*DB, error) {
 	config, err := pgxpool.ParseConfig(url)

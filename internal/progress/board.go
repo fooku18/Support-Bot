@@ -54,17 +54,27 @@ func New(ctx context.Context, d *db.DB, guard *access.Guard, log *slog.Logger) *
 func (b *Board) Wait() { b.group.Wait() }
 
 func (b *Board) Recover(ctx context.Context) error {
-	rows, err := b.db.Query(ctx, `select r.id, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts from progress p join runs r on r.id = p.run_id
+	rows, err := b.db.Query(ctx, `select r.id, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, r.state = 'done' from progress p join runs r on r.id = p.run_id
 		where r.state not in ('queued', 'working', 'answered')`)
 	if err != nil {
 		return err
 	}
 	var r run.Run
-	_, err = pgx.ForEachRow(rows, []any{&r.ID, &r.TeamID, &r.ChannelID, &r.ThreadTS, &r.UserID, &r.SourceTS}, func() error {
-		b.Ended(ctx, r)
+	var over bool
+	_, err = pgx.ForEachRow(rows, []any{&r.ID, &r.TeamID, &r.ChannelID, &r.ThreadTS, &r.UserID, &r.SourceTS, &over}, func() error {
+		if b.unaware(r.ID, over) {
+			b.Ended(ctx, r)
+		}
 		return nil
 	})
 	return err
+}
+
+func (b *Board) unaware(id string, over bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v := b.views[id]
+	return v == nil || over && v.working
 }
 
 func (b *Board) Working(_ context.Context, r run.Run) {
