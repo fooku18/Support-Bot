@@ -471,7 +471,7 @@ func TestOneTimeOneRun(t *testing.T) {
 
 func TestWhatCannotBePlanned(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FUP-1", "FUP-12", "FUP-14")
+	spec.Covers(t, "FUP-1", "FUP-12", "FUP-14", "FUP-18")
 	h := house.New(t)
 	toNextHour(h)
 	now := h.Clock.Now()
@@ -505,6 +505,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 		"no zone":          {wish{"cron": "0 9 * * *", "instruction": "x"}, "Give the `timezone`"},
 		"no such zone":     {cron("0 9 * * *", "Mars/Base", ""), fields},
 		"six fields":       {cron("0 0 9 * * *", "UTC", ""), fields},
+		"a wrong field":    {cron("0 25 * * *", "UTC", ""), "In `cron`, the hour \"25\" is wrong; it takes 0-23, and a range goes upwards."},
 		"question mark":    {cron("0 9 ? * MON", "UTC", ""), "Use * instead of ? in `cron`."},
 		"never":            {cron("0 9 30 2 *", "UTC", ""), "The schedule has no run before it ends."},
 		"ends before":      {cron("0 9 * * *", "UTC", iso(now.Add(-time.Minute))), "The schedule has no run before it ends."},

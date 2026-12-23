@@ -2,6 +2,7 @@ package cron
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,23 @@ var (
 	ErrFields       = errors.New("not five cron fields: minute hour day month weekday")
 	ErrQuestionMark = errors.New("a question mark instead of *")
 	ErrZone         = errors.New("not the IANA name of a time zone")
+)
+
+type WrongField struct{ Name, Text string }
+
+func (w WrongField) Error() string {
+	return fmt.Sprintf("the %s %q is wrong; it takes %s, and a range goes upwards", w.Name, w.Text, takes[w.Name])
+}
+
+var (
+	fieldNames = []string{"minute", "hour", "day", "month", "weekday"}
+	takes      = map[string]string{
+		"minute":  "0-59",
+		"hour":    "0-23",
+		"day":     "1-31 or L for the last one",
+		"month":   "1-12 or JAN-DEC",
+		"weekday": "0-7 or SUN-SAT, with #1 to #5 or #L for one week of the month",
+	}
 )
 
 type Schedule struct {
@@ -56,8 +74,8 @@ func Parse(pattern, zone string) (Schedule, error) {
 	s.days, ok[2] = s.monthDays(fields[2])
 	s.months, ok[3] = set(fields[3], 1, 12, monthNames)
 	ok[4] = s.weekDays(fields[4])
-	if slices.Contains(ok[:], false) {
-		return Schedule{}, ErrFields
+	if wrong := slices.Index(ok[:], false); wrong >= 0 {
+		return Schedule{}, WrongField{fieldNames[wrong], fields[wrong]}
 	}
 	return s, nil
 }
@@ -138,6 +156,9 @@ func set(field string, least, most int, names []string) (uint64, bool) {
 			case ranged:
 				if to, ok = number(last, names); !ok {
 					return 0, false
+				}
+				if to < from && strings.EqualFold(last, "SUN") {
+					to = most
 				}
 			case !stepped:
 				to = from

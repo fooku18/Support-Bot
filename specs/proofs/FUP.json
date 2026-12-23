@@ -94,5 +94,17 @@
     "file": "internal/run/thread.go",
     "old": "(r.kind().Changes || !mentioned)",
     "new": "(r.kind().Changes || !mentioned || r.Unattended())"
+  },
+  "FUP-17": {
+    "break": "a range of weekdays that ends with SUN goes backwards",
+    "file": "internal/cron/cron.go",
+    "old": "if to < from && strings.EqualFold(last, \"SUN\") {",
+    "new": "if to < from && last == \"\" {"
+  },
+  "FUP-18": {
+    "break": "every wrong field is reported as if their number was wrong",
+    "file": "internal/cron/cron.go",
+    "old": "return Schedule{}, WrongField{fieldNames[wrong], fields[wrong]}",
+    "new": "return Schedule{}, ErrFields"
   }
 }

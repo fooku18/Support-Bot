@@ -18,11 +18,13 @@ time has come.
 - **FUP-9** A due follow-up waits while the bot works in the thread or a question is open there.
 - **FUP-16** While a follow-up works, a reply of its requester that is meant for the bot (REP-1) is added to it. A mention is a request of its own, which may change something, and waits until the follow-up has ended.
 - **FUP-15** Cron times follow the clock of their zone. A time that the change to summer time skips comes the same number of minutes after the change; a time that the change back repeats comes once, unless the pattern runs every hour.
+- **FUP-17** A range of weekdays can end with Sunday by its name, such as `SAT-SUN` or `MON-SUN`.
 
 ## Failures
 - **FUP-10** After a restart, a follow-up that was due within the last hour runs once. One that is later is skipped, and a repeated one goes on to its next time: missed runs are not made up for.
 - **FUP-11** One time gives at most one run and one answer, also when the bot stops in between, and one call plans one follow-up.
 - **FUP-12** When a time, a pattern, a zone or an end cannot be used, nothing is planned and the model reads why.
+- **FUP-18** When a pattern has five fields and one of them means nothing, the reason names that field and what it takes.
 - **FUP-13** When Slack cannot say whether the requester still has access, the bot asks again until an hour has passed.
 
 ## Limits
