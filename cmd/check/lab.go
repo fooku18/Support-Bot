@@ -58,7 +58,10 @@ find . -type d -exec touch -d @0 {} +
 go build -o /tmp/check ./cmd/check
 exec /tmp/check inside "$2"`
 
-const keepNewest40GB = `find /root/.cache/go-build -type f -printf '%T@ %s %p\n' | sort -rn | awk '(size += $2) > 40e9 { print $3 }' | xargs -r rm -f`
+const goNotesAUseOncePerHour = "4200"
+
+const keepNewest40GB = `find /root/.cache/go-build -type f -printf '%T@ %s %p\n' | sort -rn |
+awk '(size += $2) > 40e9 && systime() - $1 > ` + goNotesAUseOncePerHour + ` { print $3 }' | xargs -r rm -f`
 
 var sources = sync.OnceValues(pack)
 
@@ -207,9 +210,11 @@ func sandboxImage() (string, error) {
 	if _, err := command("docker", "image", "inspect", image); err == nil {
 		return image, nil
 	}
-	fmt.Println("     building the image of the sandbox once, which takes some minutes")
-	if out, err := command("docker", "build", "--quiet", "-f", sandboxFile, "--target", "tools", "-t", image, "."); err != nil {
-		return "", fmt.Errorf("the image of the sandbox does not build; repair %s:\n%s", sandboxFile, tail(out, 40))
+	fmt.Println("     building the images once, which takes some minutes")
+	for _, target := range [][]string{{"lumi", "--label", labLabel}, {"tools", "--tag", image}} {
+		if out, err := command("docker", append([]string{"build", "--quiet", "-f", sandboxFile, "--target"}, append(target, ".")...)...); err != nil {
+			return "", fmt.Errorf("the image %s does not build; repair %s:\n%s", target[0], sandboxFile, tail(out, 40))
+		}
 	}
 	return image, nil
 }
