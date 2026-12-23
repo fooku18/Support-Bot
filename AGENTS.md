@@ -9,8 +9,9 @@ good.
 
 1. Find the capability in [specs/README.md](specs/README.md) and read its spec.
 2. Change the spec first. Every requirement has an ID such as `RUN-7`.
-3. Write the test that names the ID, and see it fail. Then write the code, and
-   [prove the requirement](#how-to).
+3. Write the test that names the ID, and see it fail. Then write the code,
+   [prove the requirement](#how-to) and, when people or the model see something
+   else than before, record the conversations again.
 4. Run `go run ./cmd/check` in the background. It needs only Go and Docker. After a
    change in one package it takes about a minute, the first time and on a busy
    machine up to 15. When it passes, the change is good; when it fails, the message
@@ -69,7 +70,8 @@ gate counts a skipped one as failed.
 that need no container also run with plain `go test` once the gate has started
 its database.
 
-**Change what people or the model see.** `e2e/conversations` plays conversations and
+**Change what people or the model see.** Search for the old text first: the code, a
+test, a proof and a record can each hold it. `e2e/conversations` plays conversations and
 writes down all of it: messages, buttons, signs, private notes, and every request to
 the model. `recorded/<name>.txt` is the record of one, and `TestConversations` fails on
 any difference from it. After a change you meant to make, write the records again and
@@ -110,7 +112,8 @@ and the first 150 characters of the description, so say there what it is for, or
 it in `Short`. Return data with `tool.JSON`,
 or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
 much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
-write certainly did not happen. A tool of a service belongs to the `Tools` of its
+write certainly did not happen. What the model should do or say after a refusal
+stands in the text of the refusal: "Tell the requester …". A tool of a service belongs to the `Tools` of its
 integration, one of the bot itself to `own` in `internal/app/tools.go`. Scripts of
 Code Mode can call every read of a connection that is not `Public`;
 `Request.Script` tells a tool about it.

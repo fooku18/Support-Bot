@@ -24,8 +24,8 @@ One or two sentences: who uses it and for what.
 ```
 
 - A fact that can break on its own gets an ID of its own: the next free number of
-  the file, on a line beside its topic. More detail to a fact keeps the ID. An ID
-  is never reused.
+  the file, on a line beside its topic. More detail to a fact keeps the ID, if the
+  proof of that ID would notice its loss. An ID is never reused.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
 - A test proves something only if somebody saw it fail. `specs/proofs/ABC.json`
