@@ -116,6 +116,15 @@ func (b *Bot) unwanted(ctx context.Context, m message) (reason string, err error
 	if judged >= mostJudged {
 		return "too_many_decisions", nil
 	}
+	if m.isNew() && judged >= mostNewRuns {
+		err := settings.WithinBudget(ctx, b.DB, m.Team, m.Channel)
+		if used, over := errors.AsType[*settings.UsedUp](err); over {
+			return used.Scope() + "_budget_used_up", nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
 	return b.denied(ctx, m)
 }
 

@@ -7,9 +7,9 @@ each request to a model, see [models](models.md#usage).
 
 ## What the figures count
 - **ANA-1** The page **Analytics** covers a range of days in UTC, all channels or one: today, the last 7 days, the last 30 days (also when nothing is chosen) or two dates. The choice stands in the address, so a link shows somebody else the same.
-- **ANA-2** Channels marked as test channels are left out of every figure, unless **Include test channels** is on or the channel itself is chosen.
+- **ANA-2** Channels marked as test channels are left out of every figure, unless **Include test channels** is on or the channel itself is chosen. The mark goes with a reset of the channel or the removal of its workspace; what was done there then counts until the channel is on and marked again.
 - **ANA-3** A run counts once, on the day of its first model request in the range, however many requests it makes. A thread counts when it has a run in the range, and a run without a thread counts for its channel only. Requesters are the people and bots the runs belong to.
-- **ANA-4** Model requests are all requests to a provider, with repeated ones and those that only decide whether a message was meant for the bot. The page says how many of them did not complete.
+- **ANA-4** Model requests are all requests to a provider, with repeated ones and those that only decide whether a message was meant for the bot. The page reader, which describes videos, is not among them, so it is in no figure and no budget. The page says how many of them did not complete.
 - **ANA-5** The estimated cost is the sum of the prices in the ledger. When a request used tokens and has no known price, the page says how many requests are priced. An unknown cost is never shown as zero.
 - **ANA-6** The cost per run is the median of the runs whose requests all have a price. The page says how many runs it leaves out.
 

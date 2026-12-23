@@ -104,10 +104,12 @@ Without it the buttons offer the same model again and more effort.
   export what you need longer.
 - **A budget** ([spec](../specs/budgets.md)) stops new work, not work that runs, so a
   month can end above it. The log line `request refused` with the reason
-  `channel_budget_used_up` or `workspace_budget_used_up` says that one was. Follow-ups,
-  schedules and webhook deliveries that are due meanwhile are skipped, and only the
-  log says so. An administrator raises the budget on the page the overview links to,
-  and the next message is answered; a refused one has to be sent again.
+  `channel_budget_used_up` or `workspace_budget_used_up` says that one was;
+  `automatic reply skipped` with the same reason is a new message in a busy channel
+  that nobody was told about. Follow-ups, schedules and
+  webhook deliveries that are due meanwhile are skipped, and only the log says so. An
+  administrator raises the budget on the page the overview links to, and the next
+  message is answered; a refused one has to be sent again.
 - **Coming from the TypeScript version.** The month starts with nothing spent,
   because the old ledger is not taken over.
 

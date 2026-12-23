@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,6 +166,11 @@ func TestABudgetGoesWithItsPlace(t *testing.T) {
 	b.set(channel, "2")
 	b.set(second, "3")
 	b.must(b.ResetChannel(t.Context(), admin, team, channel))
+	list, err := b.Changes(t.Context(), 1)
+	b.must(err)
+	if list[0].Action != "channel.delete" || !strings.Contains(string(list[0].Detail), `"budget": "2.00"`) {
+		t.Errorf("the record of the reset does not name the budget: %s %s", list[0].Action, list[0].Detail)
+	}
 	b.must(b.TurnOn(t.Context(), admin, settings.Place{TeamID: team, ChannelID: channel}))
 	left, err := b.Budgets(t.Context())
 	b.must(err)

@@ -8,8 +8,8 @@
   "BUD-2": {
     "break": "a channel is charged for its whole workspace",
     "file": "internal/settings/budget.go",
-    "old": "(b.channel_id is null or m.channel_id = b.channel_id) and m.at",
-    "new": "true and m.at"
+    "old": "team_id = b.team_id and channel_id = b.channel_id and at",
+    "new": "team_id = b.team_id and b.channel_id is not null and at"
   },
   "BUD-3": {
     "break": "a save on an old amount overwrites the new one",

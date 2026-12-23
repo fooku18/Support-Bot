@@ -127,6 +127,20 @@ func TestTheNextRunOfASchedule(t *testing.T) {
 	}
 }
 
+func TestRunNowWithoutBudget(t *testing.T) {
+	spec.Covers(t, "BUD-8", "SCH-9")
+	b, _, _ := timed(t)
+	one, err := b.AddTrigger(t.Context(), page, team, channel, settings.Schedule, schedule("Alerts", "List the alerts.", "0 9 * * *", "UTC"))
+	b.must(err)
+	b.set("", "0")
+	_, err = b.RunNow(t.Context(), page, team, channel, one.ID)
+	b.refused(err, "This workspace has used its monthly budget.")
+	b.equal("a refused run", b.next(one.ID), "Mon 09:00")
+	b.set("", "")
+	_, err = b.RunNow(t.Context(), page, team, channel, one.ID)
+	b.must(err)
+}
+
 func TestChangesOfSchedulesAreRecorded(t *testing.T) {
 	spec.Covers(t, "SCH-10")
 	b, _, _ := timed(t)

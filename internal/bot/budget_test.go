@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -198,6 +199,33 @@ func TestWhatIsMeantForTheBotIsStillDecided(t *testing.T) {
 	if n := b.count("select count(*) from model_requests where purpose = 'decide' and channel_id = $1", rig.Channel); n != 1 {
 		t.Errorf("%d decisions in the ledger", n)
 	}
+}
+
+func TestAFloodOfAlertsWithoutBudget(t *testing.T) {
+	spec.Covers(t, "BUD-15")
+	b := newBench(t)
+	b.trust(alerts)
+	b.answersNewMessages("")
+	root := b.finished("one")
+	b.judged(28, 59*time.Minute)
+	b.budget(rig.Channel, "0")
+	first, second := b.app(alerts, "", "Checkout is down"), b.app(alerts, "", "Search is down")
+	b.refusedIn(first, channelSpent, 1, 1)
+	b.refusedIn(second, channelSpent, 1, 1)
+	for _, ts := range []string{b.app(alerts, "", "Login is down"), b.say(rig.Colleague, "", "STUB_REPLY is it down?")} {
+		b.startsNothing(ts, "a new message after 30 decisions")
+		if own := b.Own(ts); len(own) != 0 {
+			t.Errorf("the thread of the 31st says %s", own[0].Plain())
+		}
+	}
+	if n := len(b.decisions(2)); n != 2 {
+		t.Errorf("%d decisions", n)
+	}
+	b.say(rig.Requester, root, "STUB_REPLY two")
+	b.refusedIn(root, channelSpent, 1, 1)
+	b.refusedIn(b.mention(rig.Colleague, "", "STUB_REPLY three"), channelSpent, 1, 1)
+	b.budget(rig.Channel, "")
+	b.posted(b.app(alerts, "", "STUB_REPLY four"), "four")
 }
 
 func TestOnlyWhatWouldStartIsRefused(t *testing.T) {
