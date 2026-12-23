@@ -1330,6 +1330,18 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               ).then((read) => withNames(installation, read, read.messages));
         if (!sameInstallation(resolve(identity), installation))
           throw new Error('installation replaced');
+      } else if (req.url === '/native-messages/topic') {
+        // Only the request's own channel. The step check's short window is
+        // shared with the run's own step checks, so one Slack read serves both.
+        const identity = body.identity;
+        if (typeof identity?.messageTs !== 'string') throw new Error('topic read origin refused');
+        await stepAuthority(identity);
+        const installation = resolve(identity);
+        result = (await installation.slack.channelTopic?.(identity.channelId)) ?? {
+          status: 'unavailable',
+        };
+        if (!sameInstallation(resolve(identity), installation))
+          throw new Error('installation replaced');
       } else if (req.url === '/native-status') {
         const identity = parseTaskKey(body.taskKey);
         if (

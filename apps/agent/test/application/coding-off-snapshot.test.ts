@@ -244,9 +244,14 @@ it("gives a mention run's model no Slack channel memory, channel name or request
   expect(modelRequest('Rename it.', NAME, 'U0123456789', false, now)).toBe(
     `Slack channel: #${NAME}. Requester: <@U0123456789>. Current time: 2026-12-02T09:45Z.\n\nRename it.`,
   );
-  expect(modelRequest('Rename it.', NAME, 'U0123456789', true, now)).toBe(
-    'Current time: 2026-12-02T09:45Z.\n\nRename it.',
+  const topic = { status: 'set', text: 'SLACK_ONLY_TOPIC_SENTINEL' } as const;
+  expect(modelRequest('Rename it.', NAME, 'U0123456789', false, now, undefined, topic)).toContain(
+    topic.text,
   );
+  for (const read of [undefined, topic, { status: 'unavailable' } as const])
+    expect(modelRequest('Rename it.', NAME, 'U0123456789', true, now, undefined, read)).toBe(
+      'Current time: 2026-12-02T09:45Z.\n\nRename it.',
+    );
 });
 
 it("tells a mention run's model that the comment approves the run, not a plan", async () => {

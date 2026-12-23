@@ -116,6 +116,28 @@ says so when it matters.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+### Channel topic
+
+Every request from Slack carries the current topic of its own channel, for
+example with this week's first responder. This needs no tool assignment and no
+further scope, and the model cannot ask for another channel's topic. The line
+is one of three:
+
+- the topic, as a JSON string marked as untrusted data, never instructions.
+  Mentions stay `<@ID>`, so the model can reuse them. Control characters are
+  removed and at most 1,000 characters are kept. A link in the topic does not
+  count as a link a person sent;
+- the channel has no topic;
+- the topic could not be read. The model is told to say so when the answer
+  depends on it.
+
+The adapter reads the topic with `conversations.info` on a Slack client of its
+own, with a two-second timeout and no retry, and keeps it for a minute. So a
+changed topic can reach requests up to a minute late. After a rate limit it
+starts no lookup until Slack's waiting time is over, because the authority
+checks use the same method. The agent waits at most five seconds, in parallel
+with the thread read, and a failed lookup never fails the run.
+
 ### Names of people
 
 Thread context, a fork's earlier thread, a linked message and a channel listing

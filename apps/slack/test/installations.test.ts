@@ -190,6 +190,7 @@ function fakeSlackApi() {
           send({ ok: true, team: 'fake', ...identity });
           return;
         case 'users.info':
+        case 'conversations.info':
           return; // Never answered.
         case 'chat.postEphemeral':
           send({ ok: true, message_ts: '1716235000.000002' });
@@ -343,6 +344,24 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(settled).toBe(false);
     expect(await names).toEqual({});
     expect(slack.calls.filter((c) => c.method === 'users.info')).toHaveLength(3);
+  });
+
+  it('looks topics up on a client of their own, so slow lookups delay no other call', async () => {
+    reset([TEAM_A]);
+    const { registry: reg, sync } = registry();
+    await sync();
+    const { webClient, receiptWebClient, channelTopic } = reg.get('TAAA')!.slack;
+    const lookups = () => slack.calls.filter((c) => c.method === 'conversations.info');
+    let settled = false;
+    const topics = Promise.all(['C1', 'C2', 'C3'].map((id) => channelTopic!(id))).finally(
+      () => (settled = true),
+    );
+    await vi.waitFor(() => expect(lookups()).toHaveLength(3));
+    await webClient.conversations.members({ channel: 'C1' });
+    await receiptWebClient!.conversations.members({ channel: 'C1' });
+    expect(settled).toBe(false);
+    expect(await topics).toEqual(Array(3).fill({ status: 'unavailable' }));
+    expect(lookups()).toHaveLength(3);
   });
 
   it('never sends the admin credential after a redirect', async () => {

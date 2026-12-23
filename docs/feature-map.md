@@ -306,6 +306,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The answer names the routing rules, escalation steps, enabled alert policy names and on-call logins, or the alert's status and who acknowledged it, and names people without mentioning them.
 - **Boundaries.** Unit and T3 tests use synthetic fixtures. Whether the model follows the Datadog handle and the deployment's conventions needs a live T5 check on the test instance.
 
+### Ask for the person the channel topic names
+
+- **Ask.** Ping this week's first responder, who is named in the channel topic. The bot says it can't see the topic.
+- **Variants.** A new top-level request, a thread reply, a follow-up or scheduled run; a topic, no topic, and a topic that could not be read.
+- **Entry point.** Mention the assistant in a channel whose topic mentions a person.
+- **Source of truth.** [Channel topic](slack-tool.md#channel-topic).
+- **Prerequisites.** An authorized channel request. No tool assignment.
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/channel-topics.test.ts test/native-message-reads.test.ts` covers the three cases, cleaning and bounds, the one-minute cache, rate limits, a server that does not answer, and the route's authority. T1 `npm test --workspace @support-agent/agent -- test/integrations/slack-message-reads.test.ts test/application/coding-off-snapshot.test.ts` covers the request line, a topic with instructions, and a mention run without a topic. T3 `application` checks the topic in the model's request for a top-level request, a reply and a follow-up, a changed topic, and a failed lookup that still answers; T3 `sandbox` checks that a GitLab mention run reads none.
+
+  **Live acceptance.** No live scenario covers the topic yet.
+
+- **Observable success.** The answer mentions the person from the topic. When the topic could not be read, the answer says so.
+- **Boundaries.** Only the request's own channel, and only its topic. A change can take a minute to arrive.
+
 ### Have the bot read a link or search the web
 
 - **Ask.** "What does <https://example.com/page> say about X?", "Search the web for the release notes of Y", or a question after the bot already read private tools in the thread.

@@ -46,6 +46,16 @@ export const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
 export const SLACK_NAMES_MAX = 30;
 export const SLACK_NAME_CHARS = 80;
 
+/**
+ * The current topic of the request's own channel: a text people wrote
+ * (untrusted), none set, or not readable right now. The three never stand in
+ * for each other.
+ */
+export type SlackChannelTopic =
+  { status: 'set'; text: string } | { status: 'none' } | { status: 'unavailable' };
+/** Length of a topic (UTF-16 units): more than Slack's own limit, because mentions and links are longer in raw text. */
+export const SLACK_TOPIC_CHARS = 1_000;
+
 export type SlackListedMessage = SlackThreadMessage & { link: string };
 
 export interface SlackChannelThread {

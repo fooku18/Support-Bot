@@ -20,6 +20,7 @@ import type { Dispatcher } from 'undici';
 import type { BotIdentity } from './intake.js';
 import type { StageLogger } from './logger.js';
 import { createSlackClient, type SlackDeps } from './slackclient.js';
+import { createChannelTopics, TOPIC_TIMEOUT_MS } from './channel-topics.js';
 import { createUserNames, NAME_TIMEOUT_MS } from './user-names.js';
 import type { TrustedBotSender } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 import {
@@ -338,6 +339,13 @@ export class InstallationRegistry implements InstallationLookup {
                   slackApiUrl: this.options.slackApiUrl,
                   dispatcher: this.options.dispatcher,
                   timeoutMs: NAME_TIMEOUT_MS,
+                }),
+              ),
+              channelTopic: createChannelTopics(
+                createSlackClient(token, {
+                  slackApiUrl: this.options.slackApiUrl,
+                  dispatcher: this.options.dispatcher,
+                  timeoutMs: TOPIC_TIMEOUT_MS,
                 }),
               ),
             },
