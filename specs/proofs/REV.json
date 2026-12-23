@@ -1,0 +1,122 @@
+{
+  "REV-1": {
+    "break": "the card does not say that a comment can block the merge",
+    "file": "internal/coding/review/review.go",
+    "old": "\"A comment on a code line can block the merge until someone resolves it.\", ",
+    "new": ""
+  },
+  "REV-2": {
+    "break": "a typed Start review starts the review",
+    "file": "internal/coding/review/review.go",
+    "old": "r.Answer == nil || !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != start",
+    "new": "r.Answer == nil || r.Answer.By != r.User || r.Answer.Text != start"
+  },
+  "REV-3": {
+    "break": "the answer of the model has no links to its comments",
+    "file": "internal/coding/review/review.go",
+    "old": "Outcome: posted, Link: fmt.Sprintf(\"%s#note_%d\", j.m.WebURL, note)}",
+    "new": "Outcome: posted, Reason: strconv.FormatInt(note, 10)}"
+  },
+  "REV-4": {
+    "break": "a line counts only at exactly the number the model gives",
+    "file": "internal/coding/review/line.go",
+    "old": "\t\tfar = reach\n",
+    "new": "\t\tfar = 0\n"
+  },
+  "REV-5": {
+    "break": "a comment without a place is left out and the others are posted",
+    "file": "internal/coding/review/review.go",
+    "old": "\tif len(refused) > 0 {\n",
+    "new": "\tif len(refused) == len(points) {\n"
+  },
+  "REV-6": {
+    "break": "a merge request that was not on the card gets comments",
+    "file": "internal/coding/review/review.go",
+    "old": "\tif !confirmed {\n\t\treturn",
+    "new": "\tif !confirmed && in.MergeRequest == \"\" {\n\t\treturn"
+  },
+  "REV-7": {
+    "break": "every request may comment on a commit",
+    "file": "internal/coding/review/review.go",
+    "old": "\tif !first {\n",
+    "new": "\tif !first && r.Run == \"\" {\n"
+  },
+  "REV-8": {
+    "break": "the bot does not look for a comment GitLab did not confirm",
+    "file": "internal/coding/review/review.go",
+    "old": "\t\t\t\treturn effect.Found, n.ID, nil\n",
+    "new": "\t\t\t\treturn effect.Unknown, nil, nil\n"
+  },
+  "REV-9": {
+    "break": "the text of a comment is sent as the model wrote it",
+    "file": "internal/coding/review/review.go",
+    "old": "publish.Quiet(p.Body, 2*mostBody)",
+    "new": "p.Body"
+  },
+  "REV-10": {
+    "break": "a token that can only read is not noticed",
+    "file": "internal/coding/review/review.go",
+    "old": "\t\t} else if !may {\n",
+    "new": "\t\t} else if !may && one.project == \"\" {\n"
+  },
+  "REV-11": {
+    "break": "the notice names every merge request on the card",
+    "file": "internal/coding/review/review.go",
+    "old": "from reviews join reviewed_commits using (run_id, project_id, iid) where",
+    "new": "from reviews where"
+  },
+  "REV-12": {
+    "break": "Create MR can start a review",
+    "file": "internal/coding/review/review.go",
+    "old": "\tif r.Kind != run.Mention {\n",
+    "new": "\tif r.Kind != run.Mention && r.Kind != run.Change {\n"
+  },
+  "REV-13": {
+    "break": "a comment starts in the time that is kept for the answer",
+    "file": "internal/coding/review/review.go",
+    "old": "j.deadline.Sub(j.Now()) < publish.LongestComment",
+    "new": "j.deadline.Sub(j.Now()) < 0"
+  },
+  "REV-14": {
+    "break": "the start of a review marks the merge request as ready",
+    "file": "internal/coding/review/review.go",
+    "old": "\t\tif may, err := desk.MayWrite(ctx); err != nil {\n",
+    "new": "\t\tif m, err := desk.Read(ctx, one.number); err == nil && m != nil {\n\t\t\tdesk.MarkReady(ctx, m)\n\t\t}\n\t\tif may, err := desk.MayWrite(ctx); err != nil {\n"
+  },
+  "REV-15": {
+    "break": "the reviewer gets every tool of the sandbox",
+    "file": "internal/coding/reviewing.go",
+    "old": "\t\t\tif t.Name == name {\n",
+    "new": "\t\t\tif t.Name == name || name == forReview[0] {\n"
+  },
+  "REV-16": {
+    "break": "a finding is not escaped",
+    "file": "internal/coding/review/second.go",
+    "old": "\ttext = escape.Replace(publish.Quiet(strings.Join(strings.Fields(text), \" \"), 2*mostReason))\n",
+    "new": "\ttext = publish.Quiet(strings.Join(strings.Fields(text), \" \"), 2*mostReason)\n"
+  },
+  "REV-17": {
+    "break": "the merge request does not say why there is no review",
+    "file": "internal/coding/review/second.go",
+    "old": "\"## Independent review\\n\\nReview: unavailable (\" + inline(r.Unavailable) + \").\"",
+    "new": "\"\""
+  },
+  "REV-18": {
+    "break": "the model that wrote the change reads it",
+    "file": "internal/coding/reviewing.go",
+    "old": "\t\t\tout.Model = m\n",
+    "new": "\t\t\tout.Model.Label = m.Label\n"
+  },
+  "REV-19": {
+    "break": "every publication is reviewed again",
+    "file": "internal/coding/reviewing.go",
+    "old": "\tif err == nil {\n\t\treturn report, json.Unmarshal(past, &report)\n\t}\n\tif !errors.Is(err, db.ErrNotFound) {",
+    "new": "\tif err != nil && !errors.Is(err, db.ErrNotFound) {"
+  },
+  "REV-20": {
+    "break": "the reviewer of a comment reads what was asked in Slack",
+    "file": "internal/coding/reviewing.go",
+    "old": "parts = append(parts, plan.Text(checked), fromGitLab+fence(\"text\", request))",
+    "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+fence(\"text\", request))"
+  }
+}

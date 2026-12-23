@@ -32,6 +32,7 @@ type followed struct {
 
 func newFollowed(t *testing.T) *followed {
 	t.Helper()
+	t.Parallel()
 	b := newBench(t)
 	b.free = false
 	b.exec("delete from conversations")

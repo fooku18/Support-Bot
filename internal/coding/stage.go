@@ -71,9 +71,9 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 		exists (select 1 from publications where conversation_id = $1)`, r.ConversationID).Scan(&now.routed, &now.published); err != nil {
 		return now, err
 	}
-	answers := s.Model(channel.Model)
-	plans := s.Model(cmp.Or(channel.PlanningModel, channel.CodingModel, channel.Model))
-	codes := s.Model(cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model))
+	answers := s.Models.Model(channel.Model).Key
+	plans := s.Models.Model(cmp.Or(channel.PlanningModel, channel.CodingModel, channel.Model)).Key
+	codes := s.Models.Model(cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model)).Key
 	switch {
 	case now.plan != nil:
 		now.Stage, now.model = Changing, codes

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -118,8 +117,7 @@ func (f *flow) serve() {
 	if f.halt != nil {
 		f.halt()
 	}
-	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m"},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet", map[string]llm.Provider{"fake": f}, func(llm.Model, int, *llm.Failure, time.Duration) {})
-	f.Must(err)
+	models := models(f.bench, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	board := progress.New(ctx, f.DB, f.Guard, f.Log)
 	f.board = board
@@ -161,7 +159,7 @@ func (f *flow) serve() {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})
 	f.Must(board.Recover(ctx))
-	_, err = engine.Recover(ctx)
+	_, err := engine.Recover(ctx)
 	f.Must(err)
 	_, err = intake.Recover(ctx)
 	f.Must(err)

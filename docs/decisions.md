@@ -251,6 +251,50 @@ that is open from one branch into another. So there is no journal of steps: `pub
 always begins with what is on GitLab and does what is missing, after a crash as after an
 answer that never came.
 
+## D60: GitLab is asked, it does not call
+
+What becomes of a merge request, and what people write on it, is read from GitLab: every
+minute while a pipeline runs, every five minutes otherwise, and once an hour after a week.
+A webhook would be faster by half a minute. It would need an address GitLab can reach,
+a secret in every project or group, an administrator there who sets it up, and the
+reading as well, for whatever was missed while the server was away.
+
+So nothing has to be set up. Merge requests are followed because the bot opened them. To
+find comments that name it, the bot reads the To-Dos of its own GitLab user, which cost
+one request for a channel instead of one for each merge request.
+
+The bot repairs a failed pipeline three times at most until a person asks for something
+again. Three was the usual setting of the TypeScript version, and somebody has to look at
+a change that three attempts did not put right. Merge requests begin as drafts,
+always, because a reviewer should not be called to a change whose pipeline is red. Whom
+to ask is the one thing the bot cannot know, so the connection has a field for it.
+
+## D61: A comment on GitLab is asked for by nobody in Slack
+
+A request from a comment has the access of the person whose request opened the merge
+request, because a run needs somebody whose access can be checked and taken away. The
+author of the comment only decides that it happens, and needs write access to the
+project for that. The answer is readable for everyone in the project. That is why the
+run gets nothing of the thread, no notes of the channel and no other service: what it
+does not know it cannot tell. The confirmed plan is the exception, because the change
+it belongs to is on GitLab already. For the same reason the reviewer of such a change
+does not get what was asked in Slack.
+
+It needs a plan somebody confirmed in the thread. A comment is approval for one narrow
+change to work that was agreed on, not for new work.
+
+## D62: Another model reads a change before it is published
+
+The model that wrote a change is a poor judge of it. So before every publication a
+request without its conversation reads the difference, the plan and the checks, looks
+into the checkout and lists what it finds. If the channel has a second model, that one
+reads.
+
+It advises and stops nothing. A gate would send the author back for findings that are
+wrong, and every round costs minutes. The findings stand in the merge request, where a
+reviewer sees them, and the author reads them too. It is always on: it was on
+wherever the TypeScript version published, and it takes 5 minutes of an hour at most.
+
 ## D40: Webhooks need an address, not a switch
 
 `ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server

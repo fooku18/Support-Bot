@@ -71,6 +71,9 @@ func with[In any](s *Service, t tool.Spec, do func(ctx context.Context, r tool.R
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
+		if r.Nested {
+			return out, err
+		}
 		news, failed := s.news(ctx, r)
 		switch {
 		case failed != nil || news == "":

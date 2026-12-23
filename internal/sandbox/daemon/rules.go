@@ -31,14 +31,15 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var out sandbox.Rules
-	total := 0
+	total, counts := 0, len(in.Files) == 0
 	for _, file := range c.rules {
 		scope := path.Dir(file)
 		if at := strings.Index("/"+file, "/.claude/rules/"); at >= 0 {
 			scope = path.Clean(file[:at])
 		}
+		near := slices.DeleteFunc(append([]string{rel}, in.Files...), func(f string) bool { return scope != "." && !strings.HasPrefix(f+"/", scope+"/") })
 		once := shown{file, in.Epoch}
-		if c.shown[once] || scope != "." && !strings.HasPrefix(rel+"/", scope+"/") {
+		if counts && c.shown[once] || len(near) == 0 {
 			continue
 		}
 		raw, err := d.git(ctx, c, nil, "cat-file", "blob", c.base+":"+file)
@@ -46,10 +47,12 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 			continue
 		}
 		text := string(raw)
-		if strings.Contains(file, ".claude/rules/") && !applies(text, strings.TrimPrefix(strings.TrimPrefix(rel, scope), "/")) {
+		if strings.Contains(file, ".claude/rules/") && !slices.ContainsFunc(near, func(f string) bool { return applies(text, strings.TrimPrefix(strings.TrimPrefix(f, scope), "/")) }) {
 			continue
 		}
-		c.shown[once] = true
+		if counts {
+			c.shown[once] = true
+		}
 		if len(text) > longestRule {
 			text = strings.ToValidUTF8(text[:longestRule], "") + fmt.Sprintf("\n[cut: read the rest with read_file %s/%s]", c.name, file)
 		}

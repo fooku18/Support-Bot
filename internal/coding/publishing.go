@@ -65,7 +65,7 @@ func (s *Service) publishTools() []staged {
 	return []staged{
 		{inside(s, tool.Spec{
 			Name:        "publish",
-			Description: "Publish a repository's current state in this thread to the thread's branch and open its merge request, or update it on later calls. A check that failed when it last ran with verify holds it back until it passes, unless it failed before the change too or you say why in failures. It adds the merge request's verification section itself.",
+			Description: "Publish a repository's current state in this thread to the thread's branch and open its merge request, or update it on later calls. A check that failed when it last ran with verify holds it back until it passes, unless it failed before the change too or you say why in failures. It adds the merge request's verification section itself. Before that another reader reviews the change, which can take some minutes; the findings stand in the merge request as advice and come back to you.",
 			Changes:     true,
 			Input: schema.Object(
 				schema.May("project", schema.String("The cloned project (path, ID or checkout name); optional with one checkout.")),
@@ -110,6 +110,7 @@ func (s *Service) publish(ctx context.Context, r tool.Request, one *session, in 
 }
 
 func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, c checkout, in publishInput) (string, error) {
+	began := s.Now()
 	row, err := s.inForce(ctx, r.Conversation)
 	if err != nil {
 		return "", err
@@ -155,9 +156,14 @@ func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, 
 	if err != nil {
 		return "", err
 	}
+	r.Left -= s.Now().Sub(began)
+	reviewed, err := one.review(ctx, r, c, work, row, checks)
+	if err != nil {
+		return "", err
+	}
 	done, err := s.Publisher.Publish(ctx, publish.Order{
 		Caller: caller(r), Conversation: r.Conversation, Permitted: r.Permitted, Plan: row.ID, ProjectID: c.ProjectID, Target: c.Branch, Work: work, Title: one.hide(in.Title),
-		Report: publish.Report{What: one.hide(in.Description), Media: media, Checks: checks, Beyond: beyond, Secrets: secrets},
+		Report: publish.Report{What: one.hide(in.Description), Media: media, Checks: checks, Beyond: beyond, Secrets: secrets, Review: one.hide(reviewed.Section())},
 	})
 	if err != nil {
 		return "", err
@@ -170,7 +176,7 @@ func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, 
 	if len(missing) == 0 {
 		s.pin(ctx, r.Run, row, published)
 	}
-	return told(done, c.Branch, left, checks, beyond, missing), nil
+	return told(done, c.Branch, left, checks, beyond, missing) + "\n\n" + reviewed.Told(), nil
 }
 
 func (one *session) pictures(ctx context.Context, in publishInput) (out []publish.Media, err error) {

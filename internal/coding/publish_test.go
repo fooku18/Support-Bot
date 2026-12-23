@@ -46,7 +46,13 @@ type shop struct {
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
-	s := &shop{bench: newBench(t), log: &said{}}
+	t.Parallel()
+	return openShop(t)
+}
+
+func openShop(t *testing.T) *shop {
+	t.Helper()
+	s :=&shop{bench: newBench(t), log: &said{}}
 	s.Log = slog.New(slog.NewTextHandler(s.log, nil))
 	s.join()
 	s.project("group/app", map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
@@ -303,7 +309,7 @@ func TestANewSecretHoldsThePublicationBack(t *testing.T) {
 	s.stopped(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "made up"}, {"file": "web/conf/other.env", "reason": "made up"}}}), "conf/other.env holds a secret of another project (api/app.env holds it too)")
 	s.sh2("web", "rm conf/other.env")
 	s.use("publish", change(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "Made up <!-- for\nthe test."}}})))
-	s.contains(s.described(), "## Values that look like secrets\n\n- `conf/test.env`: Made up < !-- for the test.\n\nTask: ")
+	s.contains(s.described(), "## Values that look like secrets\n\n- `conf/test.env`: Made up < !-- for the test.\n\n## Independent review\n\n")
 	s.sh2("web", "sed -i /TOKEN/d conf/test.env")
 	s.use("publish", change(of(nil)))
 	if strings.Contains(s.described(), "look like secrets") {
@@ -368,7 +374,7 @@ func TestTheModelHidesNothingBelowItsText(t *testing.T) {
 	} {
 		s.write("a.txt", fmt.Sprintf("changed %d\n", i))
 		s.publish(object{"description": c[0], "planDeviations": []object{{"file": "app/a.txt", "reason": "<details>"}}})
-		s.contains(s.described(), c[1], "## Changes beyond the plan\n\n- `a.txt` (not in the plan): <details>\n\n</details>\n\nTask: ")
+		s.contains(s.described(), c[1], "## Changes beyond the plan\n\n- `a.txt` (not in the plan): <details>\n\n</details>\n\n## Independent review\n\n")
 	}
 }
 
@@ -739,8 +745,9 @@ func TestWhatIsTooLargeIsNamed(t *testing.T) {
 
 func TestACutPublicationIsFinished(t *testing.T) {
 	spec.Covers(t, "PUB-21")
+	t.Parallel()
 	for moment := 1; ; moment++ {
-		s := newShop(t)
+		s := openShop(t)
 		s.write("a.txt", "changed\n")
 		in, key := change(object{"media": []object{{"name": s.picture("screenshot-1.png", still), "caption": "After"}}}), s.key()
 		ctx, crash := context.WithCancel(t.Context())

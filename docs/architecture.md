@@ -35,7 +35,7 @@ enforces it from [boundaries.json](boundaries.json).
 | --- | --- | --- |
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
-| 7 | `coding/...` | plans, sandboxes, publication |
+| 7 | `coding/...` | plans, sandboxes, publication, what becomes of a merge request, reviews |
 | 6 | `progress`, `request`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
@@ -201,7 +201,9 @@ stateDiagram-v2
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in a
   muted thread. A `Late` one reads the thread up to its start instead of up to its
-  source message, and a `Narrow` one has only the tools of the sandbox. An unattended
+  source message, and a `Narrow` one has only the tools of the sandbox. An `Apart` one
+  is no part of its thread: it reads only what its own `Compose` gives it, shows nothing
+  in Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
   run shows no progress and may end with nothing to say (`stay_silent`). A kind that is
   not in the table gets none of it. `Engine.offer` leaves the writing tools
   out before the model or `search_tools` sees them, and a call of one of them
@@ -361,6 +363,8 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
+| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, its comments in Slack, requests from a comment |
+| `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
 | `sandbox` | the messages between server and sandbox, and the client |
@@ -412,23 +416,40 @@ flowchart LR
 - **What the thread shows** of a change comes from `Service.Calling`, which observes
   the calls of a run and pins the steps on its status message.
 
-The pipeline watch, repairs, comments and reviews do not exist yet. What they can use:
-
-| For | Use |
-| --- | --- |
-| which merge requests to watch | `publications`: `project_id` is `host:number`, `iid`, `commit` is the newest commit of the bot and `commits` are all of them, `target`, and the run and plan of the last publication. `sending` false and `iid` not 0 mean that it is done |
-| the thread of a merge request | `publications` by `project_id` and `iid` |
-| a run that repairs | a kind of its own in `internal/run/kinds.go` with `Changes`, started with `run.Accept` and an event key that names the pipeline. The plan in force lets it change and publish into the same merge request; without one it can only plan |
-| a draft and its end, reviewers | `write.Change`, which is the body of the update, and `job.create`. `job.change` keeps the draft mark it finds |
-| comments and replies | new functions in `gitlabapi/write`. `boundaries.json` names who may call them |
-| a review before publishing | in `Service.publishOne` between `evidence` and `Publisher.Publish`: there the work is a checked tree, and nothing is at GitLab yet |
-| the result of a pipeline as evidence | `publish.Check`, which the description lists |
-| keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |
+- **Following** (D60). `Follower.Pass` runs every 30 seconds and asks the database which
+  merge requests are due. Nothing is subscribed or kept in memory: a merge request is
+  followed because it stands in `publications`, and `followed` says what the thread was
+  told, when to look again and how often the bot repaired. `look` reads GitLab without
+  a lock, `judge` turns what it read into a verdict, and only then is the
+  conversation locked (`run.Lock`), looked at once more and the state stored together
+  with what follows from it: a message (`bot.News`, which stores it as an event of the
+  thread) or a run. So a crash repeats a look and never a message.
+- **Repairs** are runs of the kind `Repair` with the pipeline in their event key.
+  `bound` names the one project such a run may publish; `Service.bound` asks it.
+- **The end of the draft** and everything else the bot writes on a merge request that is
+  no publication goes through `publish.Desk`, which holds the access of one channel to
+  one project. A write that may have arrived is looked up, never sent again blindly.
+- **A comment that asks for a change** waits as a row in `gitlab_comments` until its
+  thread is free, then becomes a run of the kind `Comment` (`Apart`). `Follower.Compose`
+  gives that run its whole prompt and checks everything again that let the comment in;
+  `Service.Adopt` takes on what somebody pushed meanwhile. The reply is stored
+  before it is sent, and a note on GitLab is looked for before it is sent twice.
+- **Comments of a review** are effects of their own, one for each text and place, under
+  a key with the project, the merge request and the commit. `reviewed_commits` lets one
+  run comment on a commit. The tools need no sandbox.
+- **The review before publishing** (D62) runs in `Service.publishOne` on the checked
+  tree. `review.Reviewer` is a small loop of its own over `llm.Catalog.Send`; its calls
+  go through the dispatcher as `Request.Use`, which marks them as `Nested`, so that they
+  take nothing the author has yet to be told. The report is kept in `change_reviews`.
 
 **Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
 in `e2e/fakegit` that also takes pushes. `e2e/fakegitlab` reads its branches and can
-lose an answer before or after it did what was asked. `e2e/coding_test.go` goes from
-the message in Slack to the merge request and kills the server on the way.
+lose an answer before or after it did what was asked. It has pipelines, comments,
+To-Dos and members too, and tells what GitLab would have taken for a command or sent
+as a notification. `e2e/coding_test.go` goes from the message in Slack to the merge
+request and the reply to a comment on it, and kills the server on the way. The model of
+the author and the one of the reviewer are apart in `internal/coding`: `bench.second`
+answers what `publish` asks.
 `internal/coding/docker_test.go` uses containers of the engine the gate runs in,
 `e2e/fakekube` is the API of a cluster. No test covers gVisor, a real cluster or a
 real GitLab.

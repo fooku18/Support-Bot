@@ -11,7 +11,9 @@ import (
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/publish"
+	"lumi/internal/coding/review"
 	"lumi/internal/db"
+	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 )
@@ -30,7 +32,7 @@ type Config struct {
 	Find      func(ctx context.Context, for_ Caller, project string) (Repository, error)
 	Reach     func(ctx context.Context, for_ Caller) (bool, error)
 	Unfit     func(ctx context.Context, for_ Caller, project string) (reason string, err error)
-	Model     func(key string) string
+	Models    *llm.Catalog
 	Publisher *publish.Publisher
 	Pin       func(ctx context.Context, run string, steps []progress.Step) error
 	Key       func(name string) string
@@ -65,10 +67,12 @@ type Service struct {
 	making  sync.Mutex
 	pending sync.WaitGroup
 	tools   []staged
+
+	reviewer *review.Reviewer
 }
 
 func New(ctx context.Context, c Config) *Service {
-	s := &Service{Config: c, ctx: ctx, places: map[string]*place{}}
+	s := &Service{Config: c, ctx: ctx, places: map[string]*place{}, reviewer: &review.Reviewer{Send: c.Models.Send, Log: c.Log}}
 	for _, t := range s.allTools() {
 		in := always
 		if t.Changes {

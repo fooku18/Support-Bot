@@ -3,7 +3,6 @@
 package coding_test
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +31,7 @@ import (
 	"lumi/internal/coding/publish"
 	"lumi/internal/effect"
 	"lumi/internal/integrations/gitlabtool"
+	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -82,6 +83,7 @@ type bench struct {
 	run    run.Run
 	calls  int
 	left   time.Duration
+	second *reader
 }
 
 func newBench(t *testing.T) *bench {
@@ -94,7 +96,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour, second: &reader{}}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })
@@ -112,9 +114,9 @@ func (b *bench) start() {
 	config := coding.Config{
 		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
 		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
-		Reach: func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
-		Unfit: func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
-		Model: func(key string) string { return cmp.Or(key, "sonnet") },
+		Reach:  func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
+		Unfit:  func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
+		Models: models(b, b.second),
 		Pin: func(ctx context.Context, run string, steps []progress.Step) error {
 			if b.board == nil {
 				return nil
@@ -128,6 +130,63 @@ func (b *bench) start() {
 	}
 	b.svc = coding.New(ctx, config)
 }
+
+func models(b *bench, provider llm.Provider) *llm.Catalog {
+	all, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m"},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet",
+		map[string]llm.Provider{"fake": provider}, func(llm.Model, int, *llm.Failure, time.Duration) {})
+	b.Must(err)
+	return all
+}
+
+type reading struct {
+	model string
+	llm.Request
+}
+
+type reader struct {
+	mu   sync.Mutex
+	seen []reading
+	do   func(ctx context.Context, asked llm.Request, step int) (llm.Reply, error)
+}
+
+func (r *reader) Send(ctx context.Context, m llm.Model, asked llm.Request) (llm.Reply, error) {
+	r.mu.Lock()
+	r.seen = append(r.seen, reading{m.Key, asked})
+	do := r.do
+	r.mu.Unlock()
+	if do == nil {
+		return reports(object{"findings": []object{}, "summary": ""}), nil
+	}
+	return do(ctx, asked, (len(asked.Messages)+1)/2)
+}
+
+func (r *reader) does(do func(ctx context.Context, asked llm.Request, step int) (llm.Reply, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.do = do
+}
+
+func (r *reader) finds(findings ...object) {
+	r.does(func(context.Context, llm.Request, int) (llm.Reply, error) {
+		return reports(object{"findings": findings, "summary": "Prices are rounded."}), nil
+	})
+}
+
+func (r *reader) all() []reading {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.seen)
+}
+
+func calls(name string, in object) llm.Reply {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		panic(err)
+	}
+	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Call, ID: "toolu", Name: name, Input: raw}}, Stop: llm.StopCalls}
+}
+
+func reports(in object) llm.Reply { return calls("report_review", in) }
 
 func soon(ctx context.Context, d time.Duration) {
 	select {

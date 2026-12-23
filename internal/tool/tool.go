@@ -36,8 +36,14 @@ type Request struct {
 	Frozen       json.RawMessage
 	Left         time.Duration
 	Script       bool
+	Nested       bool
 	InReach      []string
 	dispatcher   *Dispatcher
+}
+
+func (r Request) Use(ctx context.Context, tools []Tool, call, name string, input json.RawMessage) (Result, error) {
+	r.Call, r.Input, r.Answer, r.Frozen, r.Nested = r.Call+"/"+call, input, nil, nil, true
+	return r.dispatcher.Call(ctx, tools, name, r)
 }
 
 func (r Request) Permitted(ctx context.Context) error {

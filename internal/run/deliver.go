@@ -69,6 +69,7 @@ type post struct {
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
 	if r.Apart() {
+		e.Log.Info("answer kept for GitLab", "run", r.ID, "outcome", r.Outcome)
 		return e.close(ctx, r)
 	}
 	wait, since := 5*time.Second, e.Now()

@@ -17,6 +17,8 @@ import (
 	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/coding/follow"
+	"lumi/internal/coding/publish"
+	"lumi/internal/coding/review"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/integrations/crosspost"
@@ -120,6 +122,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Offer:      offer(tools, board, searches, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
 	}
+	reviews := review.New(review.Config{DB: d, GitLab: &publish.GitLab{Settings: store, Web: httpClient()}, Effects: effects, Log: log, Now: time.Now, Sleep: pause})
+	config.Offer, config.Aside = offers(config.Offer, reviews.Offer), reviews.Aside
 	var work *coding.Service
 	var follower *follow.Follower
 	if c.Sandboxes.Image != "" {
@@ -127,7 +131,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 			return err
 		}
 		config.Offer, config.Stage, config.Observer, config.Buttons = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}, work.Buttons
-		config.Aside = work.Aside
+		config.Aside = func(ctx context.Context, r run.Run) string {
+			return strings.TrimSpace(work.Aside(ctx, r) + "\n\n" + reviews.Aside(ctx, r))
+		}
 		fromSlack := config.Compose
 		config.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			if r.Apart() {

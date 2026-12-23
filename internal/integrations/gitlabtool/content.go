@@ -22,7 +22,7 @@ var (
 	templates  = []string{".env.example", ".env.sample", ".env.template"}
 )
 
-func sensitive(file string) bool {
+func Sensitive(file string) bool {
 	name := strings.ToLower(path.Base(file))
 	return secretFile.MatchString(name) && !slices.Contains(templates, name)
 }
@@ -37,7 +37,7 @@ type fileAnswer struct {
 }
 
 func file(ctx context.Context, g *gitlabapi.Client, in args) (answer, error) {
-	if sensitive(in.text("file_path")) {
+	if Sensitive(in.text("file_path")) {
 		return answer{}, errors.New("get_repository_file refused: " + sensitiveNote)
 	}
 	at, err := in.fill("projects/:project/repository/files/:file_path")
@@ -105,7 +105,7 @@ func diffs(ctx context.Context, g *gitlabapi.Client, in args) (answer, error) {
 	var withheld, missing int
 	a, err := list(ctx, g, in, "projects/:project/merge_requests/:merge_request_iid/diffs", url.Values{}, func(d *gitlabapi.Diff) {
 		switch {
-		case sensitive(d.OldPath) || sensitive(d.NewPath):
+		case Sensitive(d.OldPath) || Sensitive(d.NewPath):
 			d.Diff = nil
 			withheld++
 		case d.Diff == nil || *d.Diff == "":
@@ -161,7 +161,7 @@ func blobs(ctx context.Context, g *gitlabapi.Client, in args, path string, query
 	withheld, seen := 0, 0
 	a, err := list(ctx, g, in, path, query, func(b *blobAnswer) {
 		seen++
-		if sensitive(b.Path) || sensitive(b.Filename) {
+		if Sensitive(b.Path) || Sensitive(b.Filename) {
 			b.Data, b.StartLine, b.Withheld = "", 0, sensitiveNote
 			withheld++
 		}

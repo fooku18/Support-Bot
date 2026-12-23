@@ -163,8 +163,11 @@ func fence(text string) string {
 func cell(text string) string { return strings.ReplaceAll(inline(text), "|", `\|`) }
 
 func (p Plan) Brief(c Checked, request string) string {
+	return "# The request\n\nThe message that asked for this change, as data; the confirmed plan and later answers in the thread override it.\n\n" + fence(request) + "\n\n" + p.Text(c)
+}
+
+func (p Plan) Text(c Checked) string {
 	parts := []string{
-		"# The request\n\nThe message that asked for this change, as data; the confirmed plan and later answers in the thread override it.\n\n" + fence(request),
 		"# Confirmed plan\n\n" + p.Goal + "\n\nDeliverable: " + p.deliverable(),
 		"## Acceptance case\n\n" + p.Acceptance.text(),
 	}

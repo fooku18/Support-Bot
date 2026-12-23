@@ -21,9 +21,9 @@ it.
 - **REV-14** The bot never approves, resolves or merges.
 
 ## A second pair of eyes
-- **REV-15** When `publish` is called, a separate model request with nothing of the conversation reads the change before it goes to GitLab: the plan with what was asked, the difference to the target branch (at most 60,000 characters), the checks with their results and the rule files of the repository. It can read the checkouts and changes nothing. It has 15 steps and 5 minutes.
+- **REV-15** When `publish` is called, a separate model request with nothing of the conversation reads the change before it goes to GitLab: the plan with what was asked, and what a later request asked for on top of it; the difference to the commit the change is based on, at most 60,000 characters and without lock files and other generated files; the checks with their results; and the rule files of the repository that apply to the changed files. Secrets are hidden as everywhere. It can read the checkouts and changes nothing. It has 15 steps and 5 minutes.
 - **REV-16** What it finds stands in the merge request, folded in under **Independent review**: at most 12 findings with file, line and reason, each `blocking` or `follow-up`, marked as advice. The findings never hold the publication back. The model reads them too.
-- **REV-17** Without a result the merge request says "Review: unavailable" and why. That is also so when less than 3 minutes of the run are left.
+- **REV-17** Without a result the merge request says "Review: unavailable" and why, and the change is published all the same. That is also so when less than 3 minutes of the run are left; 2 minutes always stay for the publication.
 - **REV-18** The review uses the planning model of the channel, otherwise its answer model, if that is another one than the model that wrote the change. Otherwise it uses the same one.
 - **REV-19** The same files with the same checks are reviewed once in a request, however often `publish` is called.
 - **REV-20** For a request from a comment on GitLab the reviewer gets that comment as what was asked, and nothing of what was asked in Slack, because its findings are visible on GitLab.

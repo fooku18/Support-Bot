@@ -113,6 +113,9 @@ func total(m masked, lines []string) int {
 }
 
 func (one *session) rules(ctx context.Context, r tool.Request, file string) (string, error) {
+	if r.Nested {
+		return "", nil
+	}
 	found, err := sandbox.Call[sandbox.Rules](ctx, one.client, "rules", sandbox.RulesFor{Call: commandID(r) + ":rules", Path: file, Epoch: one.row.Epoch})
 	if err != nil || len(found.Rules) == 0 {
 		return "", one.lost(err)

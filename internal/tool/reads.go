@@ -37,8 +37,8 @@ func (s Reads) Call(ctx context.Context, by Request, call, name string, input js
 	if err != nil {
 		return Result{}, err
 	}
-	by.Call, by.Input, by.Answer, by.Script = by.Call+"/"+call, input, nil, true
-	return by.dispatcher.Call(ctx, tools, name, by)
+	by.Script = true
+	return by.Use(ctx, tools, call, name, input)
 }
 
 func (s Reads) permitted(ctx context.Context, by Request) error {
