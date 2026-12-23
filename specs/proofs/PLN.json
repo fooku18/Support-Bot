@@ -172,5 +172,41 @@
     "file": "internal/coding/stage.go",
     "old": "now.asked, now.person = !r.Unprompted(),",
     "new": "now.asked, now.person = true,"
+  },
+  "PLN-31": {
+    "break": "a plan is posted again without a word on the message about it",
+    "file": "internal/coding/plans.go",
+    "old": "case in.Reply == \"\" && last != nil:",
+    "new": "case in.Reply == \"\" && last != nil && false:"
+  },
+  "PLN-32": {
+    "break": "a plan whose post never arrived counts as seen",
+    "file": "internal/coding/plan/text.go",
+    "old": "a != nil && a.Seen && a",
+    "new": "a != nil && a"
+  },
+  "PLN-33": {
+    "break": "an unchanged plan is posted with gaps nobody could close",
+    "file": "internal/coding/plans.go",
+    "old": "known := in.Plan.unchanged && slices.Equal(last.Checked.Gaps, checked.Gaps)",
+    "new": "known := in.Plan.unchanged && slices.Equal(checked.Gaps, checked.Gaps)"
+  },
+  "PLN-34": {
+    "break": "a check for CI stands among those of the sandbox",
+    "file": "internal/coding/plan/text.go",
+    "old": "if c.CIOnly == ciOnly {",
+    "new": "if !ciOnly {"
+  },
+  "PLN-35": {
+    "break": "the model is not told to ask which way to follow",
+    "file": "internal/coding/prompts/plan.md",
+    "old": " When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
+    "new": ""
+  },
+  "PLN-36": {
+    "break": "a message confirms a plan that Slack has not taken yet",
+    "file": "internal/coding/plans.go",
+    "old": "p.call_id = $2 and `+questionSeen+`",
+    "new": "p.call_id = $2"
   }
 }

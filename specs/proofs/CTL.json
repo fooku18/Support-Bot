@@ -244,5 +244,11 @@
     "file": "internal/run/store.go",
     "old": "q.answer->>'by' <> runs.user_id",
     "new": "q.answer->>'by' = ''"
+  },
+  "CTL-42": {
+    "break": "a run that waits for a plan loses the tool for it when the models of the channel change",
+    "file": "internal/coding/stage.go",
+    "old": "case plans == answers || now.proposed:",
+    "new": "case plans == answers:"
   }
 }
