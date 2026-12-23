@@ -192,11 +192,26 @@ guards Slack runs and Studio:
 - **Hosted search.** Once latched, `web_search` leaves the steps, including
   a coding run's, and the model transport refuses any request that still
   carries it, on every dispatch and retry. A request without hosted search
-  also leaves out the conversation's earlier hosted searches, their results
-  and their errors (Anthropic refuses them without the tool) and keeps the
-  answers' text. If the model calls `web_search` anyway, nothing runs: the
+  also leaves out the conversation's earlier hosted search blocks and their
+  encrypted data, also in citations (Anthropic refuses the blocks without the
+  tool), and keeps the answers' text. In place of each finished or failed
+  search it holds an ordinary call `earlier_search` with the query, and a
+  result: the search ran or failed, and search is not available now. A
+  finished search lists title, page age and URL of at most five results, as
+  untrusted web data and cut to fixed lengths; a URL that is too long, holds
+  credentials or isn't http(s) is left out. Page contents exist only
+  encrypted, so a constant instruction where search is assigned asks the model
+  to call search alone and to write down what it needs before the next tool.
+  `earlier_search` is history, not a tool, and its URLs open nothing to
+  `web_fetch`. [`search-history.ts`](../apps/agent/src/mastra/runtime/search-history.ts)
+  builds it from its own search only, so later requests repeat it unchanged.
+  An interrupted search without a result leaves nothing. If the model calls
+  `web_search` anyway, nothing runs: the
   next request holds the call and one fixed error, which tells the model to
-  say so and answer the rest. The same holds without a search assignment.
+  say so and answer the rest. The same holds without a search assignment, and
+  for a search that Claude called together with a private tool: the provider
+  would run it only in the next request, so the latch cuts it off. A result
+  that arrives in a response without hosted search is dropped.
   A later request that offers search leaves that failed call out.
   The answer still completes.
 - **Page reads.** `web_fetch` reads only a public URL exactly as a person
