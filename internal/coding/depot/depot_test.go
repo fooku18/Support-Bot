@@ -121,7 +121,7 @@ func TestOnlyTheChangeIsSent(t *testing.T) {
 		files[fmt.Sprintf("dir%d/file%d", i%20, i)] = strings.Repeat(rand.Text(), 40)
 	}
 	git.Project("group/app", files)
-	for i := range 8 {
+	for i := range 20 {
 		git.Commit("group/app", "main", map[string]string{fmt.Sprintf("dir%d/old", i): strings.Repeat(rand.Text(), 40)})
 	}
 	f := &forge{t: t, git: git, depot: &depot.Depot{Dir: t.TempDir()}, remote: depot.Remote{URL: git.Address("group/app"), Login: login}}
