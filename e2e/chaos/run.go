@@ -30,13 +30,24 @@ func Run(t testing.TB, plan Plan) {
 	address.Host = s.wire.address()
 	w.Env["DATABASE_URL"], w.Env["ADMIN_PUBLIC_URL"], w.Env["GOTRACEBACK"] = address.String(), "https://lumi.example.com", "all"
 	w.Env["REANSWER_LADDER"] = `{"claude":["sonnet","opus"]}`
+	if !plan.Kills {
+		w.Env["GODEBUG"] = "gctrace=1"
+	}
 	if _, err := w.Settings.SetCrossPost(t.Context(), rig.Actor, fakeslack.TeamID, true); err != nil {
 		t.Fatal(err)
+	}
+	if plan.Coding && openWorkshop != nil {
+		s.shop = openWorkshop(t.Context(), s)
 	}
 	lives := s.settle(t)
 	w.Slack.SetFault(s.onSlack)
 	w.Slack.Disorder(s.scatter)
-	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return s.onModel("answer") })
+	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if broken := s.onModel("answer"); broken != nil || s.shop == nil {
+			return broken
+		}
+		return s.shop.model(r)
+	})
 	w.Model.Judge(func(fakemodel.Request) *fakemodel.Reply { return s.onModel("decide") })
 	storm, end := context.WithTimeout(t.Context(), plan.Storm)
 	defer end()
@@ -53,10 +64,14 @@ func Run(t testing.TB, plan Plan) {
 		busy.Go(func() { s.clock(storm, clock) })
 	}
 	busy.Go(func() { s.hurry(storm) })
+	if s.shop != nil {
+		one := s.person(len(lives))
+		busy.Go(func() { s.shop.live(t.Context(), storm, one) })
+	}
 	s.weather(storm)
-	busy.Wait()
 	s.calm()
 	calm, still := time.Now(), ""
+	busy.Wait()
 	for ; time.Since(calm) < plan.Calm; time.Sleep(100 * time.Millisecond) {
 		s.revive()
 		if still = s.open(t.Context()); still == "" {
@@ -65,6 +80,7 @@ func Run(t testing.TB, plan Plan) {
 	}
 	s.note("settled after %s: %s", time.Since(calm), still)
 	verdict := s.judge(t.Context())
+	verdict.ofTheProcess()
 	if still != "" {
 		verdict.wrong("weather", "after %s %s", plan.Calm, still)
 	}
@@ -83,21 +99,29 @@ func (s *Storm) settle(t testing.TB) []*life {
 		channel, _ := s.w.Channel(fmt.Sprintf("alerts-%d", i))
 		s.channels = append(s.channels, channel)
 	}
-	members := map[string][]string{}
 	var out []*life
 	for i := range s.Lives {
-		one := &life{Storm: s, number: i, roll: s.dice.Roll(fmt.Sprint("life ", i)), channel: s.channels[i%len(s.channels)], other: s.channels[(i+1)%len(s.channels)]}
-		for j := range one.people {
-			one.people[j] = fmt.Sprintf("U0E2EL%02d%02d", i, j)
-			s.w.Slack.AddUser(fakeslack.User{ID: one.people[j], Name: fmt.Sprintf("person %d %d", i, j)})
-		}
-		members[one.channel] = append(members[one.channel], one.people[:]...)
-		out = append(out, one)
+		out = append(out, s.person(i))
 	}
-	for channel, people := range members {
-		s.w.Slack.SetMembers(channel, append([]string{fakeslack.BotUser}, people...)...)
+	for i, channel := range s.channels {
+		people := []string{fakeslack.BotUser}
+		for j := i; j <= s.Lives; j += len(s.channels) {
+			people = append(people, member(j, 0), member(j, 1))
+		}
+		s.w.Slack.SetMembers(channel, people...)
 	}
 	return out
+}
+
+func member(life, n int) string { return fmt.Sprintf("U0E2EL%02d%02d", life, n) }
+
+func (s *Storm) person(i int) *life {
+	one := &life{Storm: s, number: i, roll: s.dice.Roll(fmt.Sprint("life ", i)), channel: s.channels[i%len(s.channels)], other: s.channels[(i+1)%len(s.channels)]}
+	for j := range one.people {
+		one.people[j] = member(i, j)
+		s.w.Slack.AddUser(fakeslack.User{ID: one.people[j], Name: fmt.Sprintf("person %d %d", i, j)})
+	}
+	return one
 }
 
 func (s *Storm) keep(v *verdict) {

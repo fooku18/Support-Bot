@@ -35,6 +35,14 @@ type strike struct {
 
 func (s *strike) String() string { return fmt.Sprintf("%s %s after=%v", s.site, s.detail, s.after) }
 
+type coder interface {
+	live(ctx, storm context.Context, l *life)
+	model(r fakemodel.Request) *fakemodel.Reply
+	judge(v *verdict)
+}
+
+var openWorkshop func(ctx context.Context, s *Storm) coder
+
 type Storm struct {
 	Plan
 	w        *world.World
@@ -49,6 +57,7 @@ type Storm struct {
 	ledger   ledger
 	channels []string
 	began    time.Time
+	shop     coder
 }
 
 const (
@@ -232,8 +241,14 @@ func (s *Storm) hit(ctx context.Context, one *strike, d time.Duration) bool {
 
 var posts = []string{"chat.postMessage", "chat.postMessage", "chat.postMessage", "files.completeUploadExternal", "chat.update", "chat.delete", "reactions.add", "reactions.remove", "chat.postEphemeral", "conversations.replies", "views.open", ""}
 
+var moments = []string{"push false", "push true", "POST false", "POST true"}
+
 func (s *Storm) aim(roll *rand.Rand, do func()) *strike {
 	one := &strike{after: roll.IntN(2) == 0, do: do}
+	if s.shop != nil && roll.IntN(3) == 0 {
+		one.site, one.detail = "gitlab", moments[roll.IntN(len(moments))]
+		return one
+	}
 	switch roll.IntN(5) {
 	case 0, 1:
 		one.site, one.detail = "slack", posts[roll.IntN(len(posts))]

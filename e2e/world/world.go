@@ -226,6 +226,12 @@ func (p *Process) Stop() { p.end(syscall.SIGTERM) }
 
 func (p *Process) Kill() { p.end(syscall.SIGKILL) }
 
+func (p *Process) Dump() string {
+	before := len(p.Log())
+	p.end(syscall.SIGQUIT)
+	return p.Log()[before:]
+}
+
 func (p *Process) Running() bool {
 	select {
 	case <-p.done:

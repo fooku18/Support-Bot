@@ -9,7 +9,7 @@ import (
 )
 
 func TestManyThreadsInAStorm(t *testing.T) {
-	plan := Plan{Seed: 1, Lives: 10, Storm: 15 * time.Second, Calm: 5 * time.Minute, Kills: true}
+	plan := Plan{Seed: 1, Lives: 10, Storm: 15 * time.Second, Calm: 5 * time.Minute, Kills: true, Coding: true}
 	if text := os.Getenv("LUMI_CHAOS"); text != "" {
 		for part := range strings.FieldsSeq(text) {
 			name, value, _ := strings.Cut(part, "=")
@@ -21,6 +21,8 @@ func TestManyThreadsInAStorm(t *testing.T) {
 				plan.Lives = number
 			case "storm":
 				plan.Storm, _ = time.ParseDuration(value)
+			case "coding":
+				plan.Coding = value == "on"
 			case "kills":
 				plan.Kills = value == "on"
 			}

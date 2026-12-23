@@ -95,6 +95,9 @@ func (s *Storm) judge(ctx context.Context) *verdict {
 	v.ofQuestions()
 	v.ofTriggers()
 	v.ofWrites()
+	if s.shop != nil {
+		s.shop.judge(v)
+	}
 	return v
 }
 
