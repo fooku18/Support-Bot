@@ -21,6 +21,7 @@ what the channel and the requester may see.
 - **SLT-20** With the time zone comes the person's local time at the moment of the call and its offset from UTC, by the rules of the zone, so it is right to the second before and after a change of the clock. Without a time zone, or with one the bot does not know, there is no local time.
 - **SLT-11** The names of the authors and of the people a text mentions come with links and lists, within the limits of CTX-7 and CTX-9.
 - **SLT-12** The runs of schedules and webhooks read no messages of Slack with these tools.
+- **SLT-21** When the Slack app lacks the scope for the search or for e-mail addresses, the connection works partly, and its page names the scope and what is missing without it.
 
 ## Failures
 - **SLT-13** When Slack refuses the search token, the bot forgets it, and the model asks the requester to mention the bot again. The log says how old the token was, because Slack does not say how long one lasts.

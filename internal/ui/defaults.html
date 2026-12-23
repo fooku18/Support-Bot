@@ -22,7 +22,10 @@
 </form>
 <section class="card rows">
 <div class="row"><div class="grow"><h2>Cross-posting</h2> {{if .Workspace.CrossPost}}<span class="state good">On</span>{{else}}<span class="state idle">Off</span>{{end}}
-<p class="help">When asked in a thread of a public channel, the assistant can post a summary to another public channel of the workspace, after the person who asked presses Post. Turning it off stops that everywhere at once, also for cards already shown.</p></div>
+<p class="help">When asked in a thread of a public channel, the assistant can post a summary to another public channel of the workspace, after the person who asked presses Post. Turning it off stops that everywhere at once, also for cards already shown.</p>
+{{- if not .Data.PostsAnywhere}}
+<p class="trouble warn">The Slack app lacks the scope chat:write.public, so the assistant posts only in channels it was invited to. For every public channel, add the scope to the app and install the app again with Add to Slack.</p>
+{{- end}}</div>
 {{- if .Admin}}
 <form method="post" action="{{$base}}/cross-post"><button class="quiet" name="on" value="{{not .Workspace.CrossPost}}">{{if .Workspace.CrossPost}}Turn off{{else}}Turn on{{end}}</button></form>
 {{- end}}</div>

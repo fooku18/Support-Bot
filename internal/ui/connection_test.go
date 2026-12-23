@@ -213,6 +213,11 @@ func TestTheAuditLog(t *testing.T) {
 		}
 	}
 	has(t, "the change", got[1], "· boss", "model nothing → opus", "newThreads no → yes")
+	one := s.planned(settings.Schedule, "Alerts", "List them.")
+	b.submit(b.open(alerts+"/schedules/"+one.ID), "Save changes", "name", "Open alerts")
+	got = b.rows("/audit")
+	has(t, "a changed schedule", got[0], "schedule.update #alerts in E2E 20", "· boss", "instructions List them.", "name Alerts → Open alerts")
+	lacks(t, "a changed schedule", got[0], "previous", "List them. →")
 	for i := range 210 {
 		_, err := s.Settings.SetCrossPost(t.Context(), "test", team, i%2 == 0)
 		s.Must(err)

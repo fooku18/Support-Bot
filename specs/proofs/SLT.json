@@ -118,5 +118,11 @@
     "file": "internal/integrations/slacktool/user.go",
     "old": "now.In(zone)",
     "new": "now.In(time.FixedZone(now.AddDate(0, 0, -1).In(zone).Zone()))"
+  },
+  "SLT-21": {
+    "break": "the connection counts as working although the app may not search",
+    "file": "internal/integrations/slacktool/integration.go",
+    "old": "if !workspace.Allows(one.scope) {",
+    "new": "if one.scope != searchScope && !workspace.Allows(one.scope) {"
   }
 }

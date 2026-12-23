@@ -354,6 +354,19 @@ func TestTheDefaults(t *testing.T) {
 	}
 }
 
+func TestTheScopeForCrossPosts(t *testing.T) {
+	spec.Covers(t, "UIX-50")
+	s := open(t)
+	b := s.signedIn(worker)
+	const lacking = "The Slack app lacks the scope chat:write.public, so the assistant posts only in channels it was invited to."
+	for scopes, lacks := range map[string]bool{"": false, "chat:write,chat:write.public": false, "chat:write,users:read": true} {
+		s.Must(s.Settings.Pair(t.Context(), "test", settings.Workspace{TeamID: team, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: scopes}, fakeslack.BotToken))
+		if says := strings.Contains(b.shown(base+"/defaults"), lacking); says != lacks {
+			t.Errorf("with the scopes %q the page says so: %v", scopes, says)
+		}
+	}
+}
+
 func TestTheNamesOfBotsAreKept(t *testing.T) {
 	spec.Covers(t, "UIX-41")
 	s := open(t)

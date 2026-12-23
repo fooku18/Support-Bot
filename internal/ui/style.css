@@ -191,6 +191,7 @@ nav > a:hover, .who a:hover { background: var(--hover); }
 nav > a[aria-current] { background: var(--hover); font-weight: 600; }
 .who { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .who a { min-width: 0; padding: 4px; }
+.who form { flex: none; }
 .main { max-width: 860px; margin: 0 auto; padding: 16px 16px 64px; }
 .back { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; color: var(--quiet); font-size: 13px; text-decoration: none; }
 .back .icon { transform: rotate(180deg); }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -75,10 +76,16 @@ func (n names) facts(action string, detail map[string]any) []fact {
 	if was, now, ok := pair(detail); ok {
 		return []fact{{action[strings.LastIndex(action, ".")+1:], n.words(was), n.words(now)}}
 	}
+	previous, whole := detail["previous"].(map[string]any)
+	if whole {
+		delete(detail, "previous")
+	}
 	var out []fact
 	for _, name := range slices.Sorted(maps.Keys(detail)) {
 		if was, now, ok := pair(detail[name]); ok {
 			out = append(out, fact{n.of(name), n.words(was), n.words(now)})
+		} else if whole && !reflect.DeepEqual(previous[name], detail[name]) {
+			out = append(out, fact{n.of(name), n.words(previous[name]), n.words(detail[name])})
 		} else {
 			out = append(out, fact{n.of(name), "", n.words(detail[name])})
 		}

@@ -57,6 +57,8 @@ func (s *site) furnish() {
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0005", Name: "new " + hostile, Members: []string{fakeslack.BotUser}})
 	s.Slack.AddChannel(fakeslack.Channel{ID: "C0E2EC0006", Name: "new and shared", Shared: true, Members: []string{fakeslack.BotUser}})
 	s.Must(rig.Choose(ctx, s.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = hostile }))
+	s.planned(settings.Schedule, "nightly "+hostile, "</textarea>"+hostile)
+	s.planned(settings.Webhook, "builds "+hostile, hostile)
 	_, err = s.Settings.SaveDefaults(ctx, "somebody "+hostile, team, func(d *settings.Defaults) { d.Instructions = "</textarea>" + hostile })
 	s.Must(err)
 	_, err = s.Settings.SaveTrustedBots(ctx, "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{rig.Channel, "C0E2EC0009"}}, {BotID: "B0123456780", Everywhere: true}})
@@ -127,9 +129,13 @@ func TestWhatAMemberMayDo(t *testing.T) {
 	free := []string{
 		"POST /account/password", "POST /account/sign-out-everywhere", "POST /login", "POST /logout",
 		"POST /workspaces/{team}/channels/refresh", "POST /workspaces/{team}/channels/{channel}",
+		"POST /workspaces/{team}/channels/{channel}/schedules", "POST /workspaces/{team}/channels/{channel}/schedules/{id}", "POST /workspaces/{team}/channels/{channel}/schedules/{id}/delete",
+		"POST /workspaces/{team}/channels/{channel}/schedules/{id}/enabled", "POST /workspaces/{team}/channels/{channel}/schedules/{id}/run",
 		"POST /workspaces/{team}/channels/{channel}/settings",
 		"POST /workspaces/{team}/channels/{channel}/skills", "POST /workspaces/{team}/channels/{channel}/skills/{id}", "POST /workspaces/{team}/channels/{channel}/skills/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/test", "POST /workspaces/{team}/channels/{channel}/tools", "POST /workspaces/{team}/channels/{channel}/tools/skills",
+		"POST /workspaces/{team}/channels/{channel}/webhooks", "POST /workspaces/{team}/channels/{channel}/webhooks/{id}", "POST /workspaces/{team}/channels/{channel}/webhooks/{id}/delete",
+		"POST /workspaces/{team}/channels/{channel}/webhooks/{id}/enabled",
 	}
 	b := s.signedIn(worker)
 	before := s.latest().ID

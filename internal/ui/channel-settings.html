@@ -38,7 +38,7 @@
 {{- if .Admin}}
 <div class="row"><div class="grow"><h2>Reset this channel</h2>
 <p class="help">Starts it from the workspace defaults, turned off.</p></div>
-{{template "confirm" (list (printf "%s/delete" $base) "Reset channel" "Turns the channel off and deletes its instructions, models, tools and everything else kept for it here. This cannot be undone. The Slack channel is unchanged.")}}</div>
+{{template "confirm" (list (printf "%s/delete" $base) "Reset channel" "Turns the channel off and deletes its instructions, models, tools, skills, schedules, webhooks, notes and everything else kept for it here. This cannot be undone. The Slack channel is unchanged.")}}</div>
 {{- end}}
 </section>
 {{end}}
