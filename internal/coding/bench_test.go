@@ -110,7 +110,7 @@ func (b *bench) start() {
 	ctx, stop := context.WithCancel(context.Background())
 	b.stop = stop
 	config := coding.Config{
-		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
+		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Log: b.Log, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
 		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
 		Reach: func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
 		Unfit: func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },

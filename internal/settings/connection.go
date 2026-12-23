@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -368,9 +369,10 @@ func (s *Store) recordCheck(ctx context.Context, c Connection, problem, warning 
 	return err
 }
 
-func (s *Store) Used(ctx context.Context, id, channel string) error {
-	_, err := s.db.Exec(ctx, "update connections set used_at = $3, used_in = $2 where id = $1 and (used_at is distinct from $3 or used_in <> $2)", id, channel, s.Now().Truncate(time.Minute))
-	return err
+func (s *Store) NoteUse(ctx context.Context, log *slog.Logger, connection, channel string) {
+	if _, err := s.db.Exec(ctx, "update connections set used_at = $3, used_in = $2 where id = $1 and (used_at is distinct from $3 or used_in <> $2)", connection, channel, s.Now().Truncate(time.Minute)); err != nil {
+		log.Warn("use of a connection not stored", "connection", connection, "error", err)
+	}
 }
 
 func shown(problem string) string {

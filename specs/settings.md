@@ -30,7 +30,10 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-18** A connection that a channel uses cannot be deleted; the message names the channels.
 - **SET-19** A connection shows whether its service accepted it, and why not. A changed setting or credential makes that unknown again, and so does pairing the workspace again for a connection that uses its bot token. A check that began before the change does not count.
 - **SET-26** A connection whose credential is lost or no longer opens can still be turned off and renamed. It works again after its credential is entered again.
-- **SET-28** A connection remembers, also after a restart, when it was last used and in which channel. A call of one of its tools counts, also one that fails or that a script makes, and so do a web search of the model and work on code. A check (SET-19) does not. When the use cannot be stored, the tool runs all the same and the log says so.
+- **SET-28** A connection remembers, also after a restart, when it was last used and in which channel. A call of one of its tools counts, also one that fails or that a script makes. A check (SET-19) does not. When the use cannot be stored, the tool runs all the same and the log says so.
+- **SET-30** A web search of the model counts as a use of the connection that allows it.
+- **SET-31** Work on code counts as a use of the channel's GitLab connection.
+- **SET-32** A call to a remote MCP server counts for this server. One that is refused before it is sent does not.
 
 ## Changes
 - **SET-20** Every change is recorded with who made it, what changed from what to what, and when, together with the change itself. A save that changes nothing records nothing.
@@ -41,7 +44,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-23** Instructions have at most 4,000 characters, a label 64, a note 500, and a workspace trusts at most 100 bots.
 - **SET-24** A model has to be one the deployment offers, and an effort one of `low`, `medium`, `high`, `xhigh` and `max`.
 - **SET-25** A mention in a channel that is off waits at most 3 seconds for the invitation to arrive.
-- **SET-29** The last use of a connection is stored to the minute, and at most once a minute for the same channel, so that a script with many reads does not wait for the database at each.
+- **SET-29** The last use of a connection is stored to the minute, and written only when the minute or the channel is another one, so that a script with many reads does not write at each.
 
 ## Dropped
 - The numbered, compiled configuration and its history. Every request reads the settings themselves; the record of changes says who changed what.

@@ -169,11 +169,11 @@ func TestThePageShowsTheLastUse(t *testing.T) {
 	b := s.signedIn(worker)
 	page := base + "/tools/" + c.ID
 	has(t, "the page of a new connection", b.shown(page), "No use recorded yet.")
-	s.Must(s.Settings.Used(t.Context(), c.ID, rig.Channel))
+	s.Settings.NoteUse(t.Context(), s.Log, c.ID, rig.Channel)
 	c, err := s.Settings.Connection(t.Context(), team, c.ID)
 	s.Must(err)
 	has(t, "the page", b.shown(page), "Last used "+c.UsedAt.UTC().Format("2006-01-02 15:04 UTC")+" in #alerts.")
-	s.Must(s.Settings.Used(t.Context(), c.ID, "C0E2EC0009"))
+	s.Settings.NoteUse(t.Context(), s.Log, c.ID, "C0E2EC0009")
 	has(t, "the page after a use in a channel nobody knows any more", b.shown(page), "UTC in C0E2EC0009.")
 }
 

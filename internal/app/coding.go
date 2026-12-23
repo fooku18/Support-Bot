@@ -112,7 +112,7 @@ func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service,
 	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 		return nil, fmt.Errorf("the server needs a directory for the projects it clones: %w", err)
 	}
-	gitlab := &publish.GitLab{Settings: n.settings, Web: httpClient()}
+	gitlab := &publish.GitLab{Settings: n.settings, Web: httpClient(), Log: log}
 	return coding.New(ctx, coding.Config{
 		DB: d, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Reach: gitlab.Reach, Find: gitlab.Find, Unfit: gitlab.Unfit, Most: s.most, Pin: n.board.Pin,
 		HTTP: &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}, Log: log, Now: time.Now, Sleep: pause,

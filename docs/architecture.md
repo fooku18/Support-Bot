@@ -120,15 +120,19 @@ asks their integrations for tools; no setting is cached, so a change counts at
 once. What an integration remembers of its service is in `tool.Kept`, which
 forgets it when the connection changes. An integration whose connections share their
 tools, such as the MCP servers of a channel, has `Together` instead of `Tools`.
-The toolbox notes each call in the row of its connection (`Store.Used`). Whatever uses
-one without a tool of its own notes that itself: `Together`, a search of the model
-(`Offered.Searched`) and work on code.
 `run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may
 not have. The model then sees a list of names and loads the tools it needs with
 `search_tools`; which ones are loaded follows from the stored conversation, not
 from a state of its own.
+
+A tool does not know its connection, only the toolbox does. So what holds for every
+call of a connection, such as noting when it was last used, is in `Toolbox.toolsOf`.
+Whatever uses a connection without such a tool calls `Store.NoteUse` itself: the tools
+that MCP servers share, a search of the model (`Offered.Searched`) and work on code.
+Which tools were called stands only in the conversation; `usage` holds the requests to
+the model.
 
 **What leaves through the web.** A read of a page and a provider's own search carry words
 of the model out of the company, so both depend on the conversation, not on the run.
@@ -210,7 +214,8 @@ stateDiagram-v2
   conversation first, then the run: people through `run.Lock`, the engine
   through `store.locked`. In front of them come the Slack event that is handled,
   other events, and the settings of the channel (`settings.LockChannel`). Another
-  order deadlocks. In the settings a workspace is locked before its channel. A new row
+  order deadlocks. In the settings a workspace is locked before its channel, and a
+  connection before what belongs to it, such as its row in `mcp_servers`. A new row
   that refers to `workspaces` locks the workspace too, so nothing that holds only a
   channel may write one.
 - **People** act through `run.Lock` in the transaction that also closes the

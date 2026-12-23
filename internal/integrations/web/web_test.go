@@ -231,7 +231,7 @@ func TestLinksOfATrustedBot(t *testing.T) {
 }
 
 func TestASearchUsesItsConnection(t *testing.T) {
-	spec.Covers(t, "SET-28")
+	spec.Covers(t, "SET-30")
 	h := newHome(t)
 	h.mention("", "Hello.")
 	if got := h.UsedIn("Web search"); got != "" {

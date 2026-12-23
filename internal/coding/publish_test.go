@@ -125,7 +125,7 @@ func (s *shop) writes() (out []string) {
 }
 
 func TestWorkOnCodeUsesTheConnection(t *testing.T) {
-	spec.Covers(t, "SET-28")
+	spec.Covers(t, "SET-31")
 	if got := newShop(t).UsedIn("GitLab"); got != rig.Channel {
 		t.Errorf("after a clone it was used in %q", got)
 	}

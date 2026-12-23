@@ -30,13 +30,13 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 	offered := Offered{Tools: append(slices.Clone(without.from(b.Own)), now.tools...), System: now.system}
 	if now.searching != nil {
 		offered.Searches = 1
-		offered.Searched = func(ctx context.Context) { b.used(ctx, *now.searching, channel) }
+		offered.Searched = func(ctx context.Context) { b.Settings.NoteUse(ctx, b.Log, now.searching.ID, channel) }
 	}
 	for _, one := range now.combining {
 		reads := b.reads(now, team, channel, run, without, one)
 		if len(reads.Tools) > 0 {
 			kind, _ := b.kind(one.Kind)
-			offered.Tools = append(offered.Tools, b.recorded(one, noted(one, kind.Combine(reads)))...)
+			offered.Tools = append(offered.Tools, b.toolsOf(one, kind.Combine(reads))...)
 		}
 	}
 	var missing []string
@@ -82,7 +82,7 @@ func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, witho
 		case kind.Together != nil:
 			together[kind.Name] = append(together[kind.Name], Opened{one, credential})
 		default:
-			now.tools = append(now.tools, b.recorded(one, noted(one, without.from(its)...))...)
+			now.tools = append(now.tools, b.toolsOf(one, without.from(its)...)...)
 			if kind.Searches {
 				now.searching = &one
 			}
@@ -120,33 +120,19 @@ func (b *Toolbox) ready(one settings.Connection) (Integration, settings.Credenti
 	return kind, credential, err
 }
 
-func (b *Toolbox) recorded(one settings.Connection, tools []Tool) []Tool {
+func (b *Toolbox) toolsOf(one settings.Connection, tools ...Tool) []Tool {
 	out := slices.Clone(tools)
-	for i, t := range out {
-		out[i].run = func(ctx context.Context, r Request) (Result, error) {
-			b.used(ctx, one, r.Channel)
-			return t.run(ctx, r)
+	for i, t := range tools {
+		if one.Note != "" {
+			note := "\n\nWorkspace admin note: " + one.Note
+			out[i].Description += note
+			if t.Short != "" {
+				out[i].Short += note
+			}
 		}
-	}
-	return out
-}
-
-func (b *Toolbox) used(ctx context.Context, one settings.Connection, channel string) {
-	if err := b.Settings.Used(ctx, one.ID, channel); err != nil {
-		b.Log.Warn("use of a connection not stored", "connection", one.ID, "kind", one.Kind, "error", err)
-	}
-}
-
-func noted(one settings.Connection, tools ...Tool) []Tool {
-	if one.Note == "" {
-		return tools
-	}
-	out := slices.Clone(tools)
-	for i := range out {
-		note := "\n\nWorkspace admin note: " + one.Note
-		out[i].Description += note
-		if out[i].Short != "" {
-			out[i].Short += note
+		out[i].run = func(ctx context.Context, r Request) (Result, error) {
+			b.Settings.NoteUse(ctx, b.Log, one.ID, r.Channel)
+			return t.run(ctx, r)
 		}
 	}
 	return out

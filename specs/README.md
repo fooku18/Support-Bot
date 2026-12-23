@@ -48,8 +48,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | done |
 | SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
-| SET | [settings](settings.md) | workspaces, channels, connections and the record of changes | done |
-| UIX | [ui](ui.md) | the settings pages, signing in, accounts, installation, API | done |
+| SET | [settings](settings.md) | workspaces, channels, connections and the record of changes: what is stored and counted | done |
+| UIX | [ui](ui.md) | the settings pages: what they show and take; signing in, accounts, installation, API | done |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
 | REP | [replies](replies.md) | messages without a mention, trusted bots | done |
 | GLB | [gitlab](gitlab.md) | GitLab reads | done |

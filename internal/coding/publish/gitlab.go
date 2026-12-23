@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -34,6 +35,7 @@ var ErrUnreadable = errors.New("this channel's GitLab access does not reach the 
 type GitLab struct {
 	Settings *settings.Store
 	Web      *http.Client
+	Log      *slog.Logger
 	Address  func(host, path string) string
 }
 
@@ -82,9 +84,7 @@ func (g *GitLab) open(ctx context.Context, by Caller) (access, error) {
 	if err != nil {
 		return access{}, err
 	}
-	if err := g.Settings.Used(ctx, c.ID, by.Channel); err != nil {
-		return access{}, err
-	}
+	g.Settings.NoteUse(ctx, g.Log, c.ID, by.Channel)
 	return access{host, credential["token"], gitlabapi.New(g.Web, host, credential["token"])}, nil
 }
 

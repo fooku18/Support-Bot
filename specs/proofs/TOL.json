@@ -20,8 +20,8 @@
   "TOL-4": {
     "break": "the note of the administrator is left out",
     "file": "internal/tool/offer.go",
-    "old": "if one.Note == \"\" {",
-    "new": "if one.Note == \"\" || true {"
+    "old": "if one.Note != \"\" {",
+    "new": "if one.Note != \"\" && false {"
   },
   "TOL-5": {
     "break": "the model does not see which tools it can find",

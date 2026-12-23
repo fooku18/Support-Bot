@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -220,7 +221,7 @@ func TestTheLastUseOfAConnection(t *testing.T) {
 		t.Fatalf("a check counts as a use at %v", unused.UsedAt)
 	}
 	use := func(where string) string {
-		b.must(b.Used(t.Context(), c.ID, where))
+		b.NoteUse(t.Context(), slog.Default(), c.ID, where)
 		restarted := settings.New(b.db, box(t, "0a"))
 		c, err := restarted.Connection(t.Context(), team, c.ID)
 		b.must(err)

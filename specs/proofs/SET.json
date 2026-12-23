@@ -164,7 +164,25 @@
   "SET-28": {
     "break": "a call of a tool does not count as a use of its connection",
     "file": "internal/tool/offer.go",
-    "old": "b.used(ctx, one, r.Channel)",
+    "old": "b.Settings.NoteUse(ctx, b.Log, one.ID, r.Channel)",
+    "new": ""
+  },
+  "SET-30": {
+    "break": "a web search of the model does not count as a use",
+    "file": "internal/run/step.go",
+    "old": "j.searched(ctx)",
+    "new": ""
+  },
+  "SET-31": {
+    "break": "work on code does not count as a use of the GitLab connection",
+    "file": "internal/coding/publish/gitlab.go",
+    "old": "g.Settings.NoteUse(ctx, g.Log, c.ID, by.Channel)",
+    "new": ""
+  },
+  "SET-32": {
+    "break": "a call to an MCP server does not count as a use of this server",
+    "file": "internal/integrations/remotemcp/call.go",
+    "old": "m.store.NoteUse(ctx, m.log, s.ID, channel)",
     "new": ""
   },
   "SET-29": {

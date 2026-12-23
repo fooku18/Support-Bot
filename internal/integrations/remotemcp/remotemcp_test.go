@@ -1,7 +1,6 @@
 package remotemcp_test
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -251,7 +250,7 @@ func TestWhatTheModelReadsOfAServer(t *testing.T) {
 }
 
 func TestACallUsesItsServer(t *testing.T) {
-	spec.Covers(t, "SET-28")
+	spec.Covers(t, "SET-32")
 	d := desk(t, fakehost.New(t, fakemcp.New(token, offers("read_page", reads, plain))))
 	d.Check()
 	permit(d.Rig, d.Connection, true)
@@ -378,10 +377,6 @@ func TestTheListForTheModel(t *testing.T) {
 
 func newRun(r *rig.Rig) (id string) {
 	r.T.Helper()
-	s := r.Ask(rig.Requester, "", "go")
-	var conversation string
-	r.Must(r.DB.QueryRow(context.Background(), "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) returning id", s.Team, s.Channel, s.Thread).Scan(&conversation))
-	r.Must(r.DB.QueryRow(context.Background(), "insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request) values ($1, 'mention', $2, $3, $4, $5, $6, $1, 'go') returning id",
-		s.Source, conversation, s.Team, s.Channel, s.Thread, s.User).Scan(&id))
+	_, id = r.Begin(r.Ask(rig.Requester, "", "go"))
 	return id
 }
