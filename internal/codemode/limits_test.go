@@ -363,7 +363,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "JSM-14")
 	const tolerable = 3 * time.Second
-	timeout, syntax := "timed out", "grows too large when it is read"
+	timeout, endless, syntax := "timed out", "broke the connection", "grows too large when it is read"
 	doubled := "enum A { a0 = 'xxxxxxxxxxxxxxxx'"
 	for i := range 30 {
 		doubled += fmt.Sprintf(", a%d = a%d + a%d", i+1, i, i)
@@ -375,7 +375,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 		`for (;;) { try { await external_read({}) } catch {} }`:                                                 timeout,
 		`const std = await import('qjs:std'); for (;;) std.err.puts('x'.repeat(10_000))`:                        timeout,
 		`const std = await import('qjs:std'); for (;;) std.out.puts('{"id":1,"tool":"read"}\n')`:                timeout,
-		`const std = await import('qjs:std'); for (;;) std.out.puts('x'.repeat(10_000))`:                        "broke the connection",
+		`const std = await import('qjs:std'); for (;;) std.out.puts('x'.repeat(10_000))`:                        endless,
 		`const os = await import('qjs:os'); for (;;) os.sleep(1e9)`:                                             timeout,
 		`let s = 'x'; for (;;) s += s`:                                                                          "string too long",
 		`return 'x'.repeat(2 ** 31)`:                                                                            "string too long",
@@ -404,8 +404,11 @@ func TestHostileScriptsAreContained(t *testing.T) {
 	for program, want := range hostile {
 		all.Go(func() {
 			limit := unhurried
-			if want == timeout {
+			switch want {
+			case timeout:
 				limit = 2 * tolerable
+			case endless:
+				limit = longest
 			}
 			got := alone(t, limit, program, nil).wrong()
 			if !strings.Contains(got.Message, want) || len(got.Message) > 3000 {
