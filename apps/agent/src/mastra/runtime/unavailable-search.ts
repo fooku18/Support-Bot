@@ -14,6 +14,7 @@ export const SHORT_NOT_FOUND = `${NOT_FOUND} ${SEARCH_UNAVAILABLE}`;
 type SearchPart = {
   type: 'tool-call' | 'tool-result';
   toolCallId: string;
+  input?: unknown;
   output?: { type?: unknown; value?: unknown };
 };
 
@@ -24,7 +25,8 @@ export function searchPart(part: unknown): part is SearchPart {
 
 /**
  * The IDs of the `web_search` calls that never ran: Mastra found no such tool
- * in the step and wrote this error itself. No provider writes it: a hosted
+ * in the step and wrote this error itself, or the web access latch stored it
+ * for a search it cut off. No provider writes it: a hosted
  * search fails with an object that holds an error code. Mastra also marks the
  * call `providerExecuted`, so that flag tells nothing. A call or a result
  * without its counterpart does not count.

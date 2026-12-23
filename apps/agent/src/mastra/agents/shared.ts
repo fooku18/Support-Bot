@@ -7,8 +7,10 @@ import { askUserTool, createTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
+import { searchTraces, withoutSearchCitations } from '../runtime/search-history.js';
 import {
   SEARCH_UNAVAILABLE,
+  SHORT_NOT_FOUND,
   searchPart,
   unavailableSearches,
 } from '../runtime/unavailable-search.js';
@@ -99,6 +101,10 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 type StepArgs = Parameters<NonNullable<InputProcessor['processInputStep']>>[0];
+
+/** Constant while search is assigned, also behind the latch: a change would alter the prefix. */
+const WEB_SEARCH =
+  'When web_search is available, call it alone, never in the same step as another tool. Before the next tool call, write down in a few sentences what you need from its results, with their URLs: web search and its page contents are gone once a tool has read internal data.';
 
 const LAST_STEP =
   'This is the last step of this run and no more tool calls are possible. Answer now with the bottom line from what you have found.';
@@ -273,12 +279,27 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   };
   // Runs after the model chose its tool calls and before any of them
   // executes: a private call commits the latch first, for every call of the step.
+  // Claude runs a hosted search that it calls together with another tool only in
+  // the next request. If the latch takes the search away before that, it never
+  // runs, and is stored as unavailable.
   const webLatchProcessor: OutputProcessor = {
     id: 'web-lookup-latch',
     async processOutputStep({ toolCalls, messageList, requestContext }) {
       if (toolCalls?.length) {
         const access = webAccess!(stepIdentity(messageList, frameworkRunId(requestContext)));
+        const waiting = waitingSearches(messageList, toolCalls);
+        const offered = waiting.length > 0 && (await access.searchAllowed());
         for (const call of toolCalls) await access.beforeTool(call.toolName);
+        if (offered && !(await access.searchAllowed()))
+          for (const part of waiting)
+            messageList.updateToolInvocation({
+              ...part,
+              toolInvocation: {
+                ...part.toolInvocation,
+                state: 'output-error',
+                errorText: SHORT_NOT_FOUND,
+              },
+            });
       }
       return messageList;
     },
@@ -323,8 +344,11 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
         },
       }
     : model;
+  const searchAssigned = options.webSearch && options.model.selection.webSearch;
   return {
-    instructions: options.instructions,
+    instructions: searchAssigned
+      ? `${options.instructions}\n\n${WEB_SEARCH}`
+      : options.instructions,
     model: boundModel,
     ...(options.model.selection.route === 'openai' ? { toolSchemaCompat: false } : {}),
     memory: new Memory({
@@ -339,7 +363,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     }),
     tools: {
       ...(options.questions === false ? {} : { ask_user: askUserAtCurrentTime }),
-      ...(options.webSearch && options.model.selection.webSearch
+      ...(searchAssigned
         ? {
             web_search:
               options.model.selection.route === 'openai'
@@ -411,6 +435,19 @@ function stepIdentity(messageList: MessageList, runId?: string): WebAccessIdenti
   };
 }
 
+/** The step's hosted searches that have no result yet. */
+function waitingSearches(messageList: MessageList, toolCalls: { toolCallId: string }[]) {
+  const ids = new Set(toolCalls.map((call) => call.toolCallId));
+  return messageList.get.response
+    .db()
+    .flatMap((message) => message.content.parts)
+    .filter((part) => part.type === 'tool-invocation')
+    .filter(
+      ({ toolInvocation: { toolName, toolCallId, state } }) =>
+        toolName === 'web_search' && state === 'call' && ids.has(toolCallId),
+    );
+}
+
 /** The text of every user message the step's prompt holds, remembered ones included. */
 function userTexts(messageList: MessageList): string[] {
   return messageList.get.all
@@ -445,7 +482,10 @@ function offersSearch(tools: ReadonlyArray<{ type: string; id?: string }> | unde
  * the answers' text. Anthropic and Vertex Claude refuse hosted search blocks
  * in a request that no longer offers the tool, as after the web access latch.
  *
- * - Hosted searches stay only while the request offers search.
+ * - Hosted searches stay only while the request offers search. Otherwise a
+ *   finished or failed one becomes an ordinary call and result at its place
+ *   (`search-history.ts`), so the model still knows of it, and one without a
+ *   result goes. Citations of search results go too.
  * - A call that never ran becomes an ordinary call with an error result, so
  *   the model learns of it and the prompt does not end on the assistant's
  *   message, which Claude refuses. Once search is offered (again), the pair
@@ -457,47 +497,69 @@ function withSearchHistory<P extends ReadonlyArray<{ role: string; content: unkn
 ): P {
   const unavailable = unavailableSearches(prompt);
   if (offered && !unavailable.size) return prompt;
+  const traces = searchTraces(prompt);
   return prompt.flatMap((message) => {
     if (message.role !== 'assistant' && message.role !== 'tool') return [message];
-    if (!Array.isArray(message.content) || !message.content.some(searchPart)) return [message];
-    const content: unknown[] = [];
+    if (!Array.isArray(message.content)) return [message];
+    const messages: unknown[] = [];
+    let content: unknown[] = [];
     // Results inside an assistant message move to a tool message after it.
-    const results: unknown[] = [];
+    let results: unknown[] = [];
+    const flush = () => {
+      if (content.length) messages.push({ ...message, content });
+      if (results.length) messages.push({ role: 'tool', content: results });
+      content = [];
+      results = [];
+    };
+    // An ordinary call's result comes after the whole message: no split behind one.
+    let called = false;
     for (const part of message.content as unknown[]) {
-      if (!searchPart(part)) content.push(part);
-      else if (!unavailable.has(part.toolCallId)) {
+      if (!searchPart(part)) {
+        called ||= (part as { type?: unknown }).type === 'tool-call';
+        content.push(offered ? part : withoutSearchCitations(part));
+      } else if (!unavailable.has(part.toolCallId)) {
+        const trace = traces.get(part.toolCallId);
         if (offered) content.push(part);
+        else if (part.type === 'tool-call' && trace) {
+          content.push(trace.call);
+          results.push(trace.result);
+          // What the model wrote from the results follows them.
+          if (!called) flush();
+        }
       } else if (!offered) {
-        if (part.type === 'tool-call') content.push({ ...part, providerExecuted: undefined });
-        else
+        if (part.type === 'tool-call') {
+          called = true;
+          content.push({ ...part, providerExecuted: undefined });
+        } else
           (message.role === 'tool' ? content : results).push({
             ...part,
             output: { type: 'error-text', value: SEARCH_UNAVAILABLE },
           });
       }
     }
-    return [
-      ...(content.length ? [{ ...message, content }] : []),
-      ...(results.length ? [{ role: 'tool', content: results }] : []),
-    ];
+    flush();
+    return messages;
   }) as unknown as P;
 }
 
 /**
  * The answer model as the web access policy needs it. A request that does
- * not offer hosted search carries no earlier hosted search. With a
+ * not offer hosted search carries earlier ones as ordinary history only. With a
  * policy, it notes the URLs of hosted search results as the provider
  * streams them, before the model can restate them: only those count as this
- * run's search results for `web_fetch`.
+ * run's search results for `web_fetch`. A result that a request without
+ * hosted search gets anyway, as for a search the latch cut off, is dropped.
  */
 function webLookupModel<M extends ReturnType<typeof createAnswerModel>>(
   model: M,
   access: WebAccess | undefined,
 ): M {
   type Call = Parameters<M['doStream']>[0];
-  const note = (part: { type: string; toolName?: string; result?: unknown }) => {
-    if (access && part.type === 'tool-result' && part.toolName === 'web_search')
-      access.noteSearchResults(searchResultUrls(part.result));
+  /** Whether the run keeps `part` of the response; notes the URLs of a search result. */
+  const keep = (part: { type: string; toolName?: string; result?: unknown }, offered: boolean) => {
+    if (part.type !== 'tool-result' || part.toolName !== 'web_search') return true;
+    if (offered) access?.noteSearchResults(searchResultUrls(part.result));
+    return offered;
   };
   const prepared = (request: Call): Call => ({
     ...request,
@@ -510,15 +572,14 @@ function webLookupModel<M extends ReturnType<typeof createAnswerModel>>(
     supportedUrls: model.supportedUrls,
     async doStream(request: Call) {
       const result = await model.doStream(prepared(request));
-      if (!access) return result;
+      const offered = offersSearch(request.tools);
       type Part = typeof result.stream extends ReadableStream<infer T> ? T : never;
       return {
         ...result,
         stream: result.stream.pipeThrough(
           new TransformStream<Part, Part>({
             transform(part, controller) {
-              note(part as Parameters<typeof note>[0]);
-              controller.enqueue(part);
+              if (keep(part as Parameters<typeof keep>[0], offered)) controller.enqueue(part);
             },
           }),
         ),
@@ -526,8 +587,11 @@ function webLookupModel<M extends ReturnType<typeof createAnswerModel>>(
     },
     async doGenerate(request: Call) {
       const result = await model.doGenerate(prepared(request));
-      for (const part of result.content) note(part as Parameters<typeof note>[0]);
-      return result;
+      const offered = offersSearch(request.tools);
+      return {
+        ...result,
+        content: result.content.filter((part) => keep(part as Parameters<typeof keep>[0], offered)),
+      };
     },
   } as unknown as M;
 }
