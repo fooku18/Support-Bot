@@ -352,6 +352,34 @@ func TestARestartRepeatsNoComment(t *testing.T) {
 	d.holds(7, 3)
 }
 
+func TestAfterARestartNobodyHearsThatNothingWasPosted(t *testing.T) {
+	spec.Covers(t, "REV-21")
+	d := newDesk(t)
+	reached := make(chan struct{})
+	stopped := make(chan struct{})
+	d.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
+		if c.Method == "POST" && done {
+			close(reached)
+			<-stopped
+			return true
+		}
+		return false
+	})
+	root := d.review(comment(address, head, general(3)...))
+	<-reached
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(stopped)
+	}()
+	d.Stop()
+	d.gitlab.SetLost(nil)
+	d.gitlab.Edit(d.project, 7, object{"sha": other, "diff_refs": object{"base_sha": head, "start_sha": head, "head_sha": other}})
+	d.Start()
+	d.Posted(root, "nothing more was posted: the merge request has another head commit than the reviewed one. Points of this call may already be on the merge request")
+	d.holds(7, 1)
+	d.Posted(d.review(comment(address, head, general(3)...)), "nothing was posted: the merge request has another head commit than the reviewed one. For these points, put the points in your Slack answer")
+}
+
 func TestWhatIsNotPostedStaysInSlack(t *testing.T) {
 	spec.Covers(t, "REV-10")
 	d := newDesk(t)

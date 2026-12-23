@@ -242,19 +242,28 @@ type job struct {
 	m        *publish.MergeRequest
 	self     gitlabapi.User
 	deadline time.Time
+	begun    bool
+}
+
+func (j *job) nothing(why string) error {
+	why = strings.TrimSuffix(why, ".")
+	if j.begun {
+		return fmt.Errorf("nothing more was posted: %s. Points of this call may already be on the merge request, because a restart can interrupt a call. Read its comments. For each point that is not there, %s; if you can't read them, say there that the points may be on the merge request", why, inSlack)
+	}
+	return fmt.Errorf("nothing was posted: %s. For these points, %s", why, inSlack)
 }
 
 func (s *Reviews) comment(ctx context.Context, r tool.Request, in commentInput) (tool.Result, error) {
 	j := &job{Reviews: s, r: r, deadline: s.Now().Add(r.Left - run.LastStepNeeds)}
-	nothing := func(why string) error {
-		return fmt.Errorf("nothing was posted: %s. For these points, %s", strings.TrimSuffix(why, "."), inSlack)
+	if err := s.DB.QueryRow(ctx, "select exists (select 1 from reviewed_commits where run_id = $1)", r.Run).Scan(&j.begun); err != nil {
+		return tool.Result{}, err
 	}
 	all, err := s.targets(ctx, r, confirmInput{[]string{in.MergeRequest}})
 	if err != nil {
-		return tool.Result{}, nothing(err.Error())
+		return tool.Result{}, j.nothing(err.Error())
 	}
 	if j.desk, err = s.GitLab.Desk(ctx, caller(r), all[0].project); err != nil {
-		return tool.Result{}, nothing(err.Error())
+		return tool.Result{}, j.nothing(err.Error())
 	}
 	var confirmed bool
 	if err := s.DB.QueryRow(ctx, "select exists (select 1 from reviews where run_id = $1 and project_id = $2 and iid = $3)", r.Run, j.desk.ID(), all[0].number).Scan(&confirmed); err != nil {
@@ -264,10 +273,10 @@ func (s *Reviews) comment(ctx context.Context, r tool.Request, in commentInput) 
 		return tool.Result{}, fmt.Errorf("nothing was posted: the requester did not start a review of %s in this run. Only merge requests on a confirmed card get comments", all[0].url)
 	}
 	if j.late() {
-		return tool.Result{}, nothing(noTime)
+		return tool.Result{}, j.nothing(noTime)
 	}
 	if err := j.open(ctx, all[0].number, in.Head); err != nil {
-		return tool.Result{}, nothing(err.Error())
+		return tool.Result{}, j.nothing(err.Error())
 	}
 	places, err := j.places(ctx, in.Comments)
 	if err != nil {
@@ -324,7 +333,7 @@ func (j *job) places(ctx context.Context, points []point) ([]*gitlabapi.Position
 	for page := 1; page > 0 && left > 0; {
 		some, next, err := j.desk.Diffs(ctx, j.m.IID, page)
 		if err != nil {
-			return nil, fmt.Errorf("nothing was posted: the diff could not be read: %w", err)
+			return nil, j.nothing("the diff could not be read: " + err.Error())
 		}
 		for i := range points {
 			for k := range some {

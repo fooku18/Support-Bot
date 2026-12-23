@@ -118,5 +118,11 @@
     "file": "internal/coding/reviewing.go",
     "old": "parts = append(parts, plan.Text(checked), fromGitLab+fence(\"text\", request))",
     "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+fence(\"text\", request))"
+  },
+  "REV-21": {
+    "break": "a call that a restart interrupted says that nothing was posted",
+    "file": "internal/coding/review/review.go",
+    "old": "if j.begun {",
+    "new": "if false {"
   }
 }
