@@ -31,7 +31,7 @@ data from outside.
 
 ## Using them
 - **MCP-19** The model has two tools for all servers of a channel together. `mcp_describe_tools` lists servers and tool names and gives the inputs of one tool. `mcp_call` runs one. Neither shows a description of the server, also not inside the inputs, because the server could steer the model with it.
-- **MCP-20** Under **When to use** an administrator writes one sentence per tool. The model reads with every request which servers the channel has, by slug and label, and these sentences. A tool without one is only found with `mcp_describe_tools`.
+- **MCP-20** Under **When to use** an administrator writes one sentence per tool. The model reads with every request which servers the channel has, by slug and label, with the administrator's note on each and these sentences. A tool without one is only found with `mcp_describe_tools`. A server without a tool it may offer is named as such.
 - **MCP-21** A sentence stays when its tool is not offered any more, marked as such on the page, but the model does not get it.
 - **MCP-22** What the bot shows of a server comes from its last list, which is read when somebody saves or checks the connection and every 5 minutes. Listing and describing tools, a script or a restart does not ask the server.
 - **MCP-23** A script can call the tools too, except those that can run a query: one selected in spite of its name and one with an argument `confirmed`.
@@ -45,8 +45,8 @@ data from outside.
 - **MCP-29** When the bot stops or the connection breaks after an approved call was sent, its end is unknown. The requester learns that, and the call is never repeated by itself.
 
 ## Daily limits
-- **MCP-30** An administrator limits how often a tool is called per day (UTC): for the workspace on the page of the server, for one channel on its Tools page. A call has to be under both. `0` blocks the tool, no number means no limit. It counts from the next call on.
-- **MCP-31** Every call that is sent counts, also one that fails and one of a script. One the bot refuses itself does not, and neither does an answer that only asks for a confirmation. Two calls at the same moment cannot share the last free one.
+- **MCP-30** An administrator limits how often a tool is called per day (UTC): for the workspace on the page of the server, for one channel on its Tools page. A call has to be under both. `0` blocks the tool, no number means no limit. It counts from the next call on, with the calls made earlier that day.
+- **MCP-31** Every call that is sent counts, also one that fails and one of a script. One the bot refuses itself does not, and neither does an answer that only asks for a confirmation. Two calls at the same moment cannot share the last free one. A call that cannot be counted is not sent.
 - **MCP-32** At the limit the call is not sent. The model learns whose limit it was, the channel's first, and that it ends at midnight UTC, or that an administrator blocked the tool.
 - **MCP-33** The page shows the limits and the calls of today. Resetting a channel removes its limits, but its calls still count for the workspace. Taking a server out of a channel keeps them.
 
@@ -56,7 +56,7 @@ data from outside.
 - **MCP-36** Everything about a server is an administrator's: adding, changing, permissions, texts, limits, checking, deleting. Members read it.
 
 ## API
-- **MCP-37** A script manages servers, their permissions, texts and limits and the servers of a channel with the paths and names of the TypeScript version. A change of permissions or of the servers of a channel names what it was made on, and is refused with 409 when that is no longer so.
+- **MCP-37** A script manages servers, their permissions, sentences and limits and the servers of a channel with the paths and names of the TypeScript version. A change of a server names the `configRevision` it was made on, one of the servers of a channel its `fingerprint`, and is refused with 409 when that is no longer so. The revision changes with everything but the sentences and **Give to new channels**. A change counts as a whole or not at all.
 
 ## Failures
 - **MCP-38** A failed call tells the model what happened: signing in, refusal, too many requests, no answer in time, too large, or the tool's own error.
@@ -64,8 +64,8 @@ data from outside.
 
 ## Limits
 - **MCP-40** A call takes 20 seconds, an approved one 50. A server lists at most 1,000 tools. A sentence has 300 characters, and the list of them in a request 6,000: past that the last sentences are left out, never a server.
-- **MCP-41** A card holds 8,000 characters. A longer call is refused, never cut, and the model is asked for a shorter query.
-- **MCP-42** The numbers of calls are kept for 30 days.
+- **MCP-41** A card holds 8,000 characters. A longer call is refused, never cut, and the model is asked for a shorter query. A call with something in it that looks like a credential gets no card either.
+- **MCP-42** The numbers of calls are kept for 30 days. Whether a call was approved is in the log, with server, tool and requester but without arguments.
 
 ## Dropped
 - The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and gives it to a channel; turning a connection off stops one.

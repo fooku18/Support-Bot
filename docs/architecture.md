@@ -117,12 +117,24 @@ run that pauses for a person counts as ended until it goes on.
 model step and every call it reads the connections assigned to the channel and
 asks their integrations for tools; no setting is cached, so a change counts at
 once. What an integration remembers of its service is in `tool.Kept`, which
-forgets it when the connection changes. `run_connections` keeps the connection a run first used for each
+forgets it when the connection changes. An integration whose connections share their
+tools, such as the MCP servers of a channel, has `Together` instead of `Tools`.
+`run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may
 not have. The model then sees a list of names and loads the tools it needs with
 `search_tools`; which ones are loaded follows from the stored conversation, not
 from a state of its own.
+
+**What leaves through the web.** A read of a page and a provider's own search carry words
+of the model out of the company, so both depend on the conversation, not on the run.
+`weblink` keeps the hash of every address a person sent: `request` hands it the thread
+and the request, `run` the corrections and typed answers. `web_fetch` compares the whole
+address with those. The dispatcher marks the conversation as private before any tool
+that is not `Public` runs, and from then on `run` offers no search and `weblink.Known`
+knows no search result. `request.seen` sets the same mark when the thread shows an
+answer that the database cannot place. A post of the bot in a new kind of place should
+therefore carry `run_id` in its metadata.
 
 **What the model reads.** `request` builds the user message once, when a run
 begins, and it is stored with its files, so later requests and a restart read

@@ -8,7 +8,7 @@ itself. This spec holds for every tool, whatever it reads.
 - **TOL-1** A run has the tools of the connections assigned to its channel and the bot's own tools, no others.
 - **TOL-2** That is worked out again before every model step and every call, from the settings of that moment: a connection assigned during a run is there from the next step.
 - **TOL-3** After a connection is turned off, taken from the channel, replaced by another one or given other settings, such as another host, during a run, the next call of its tools is refused and the run goes on without them. The replacement and the new settings serve later runs. A renewed credential serves the run at once.
-- **TOL-4** The administrator's note on a connection stands in the description of each of its tools.
+- **TOL-4** The administrator's note on a connection stands in the description of each of its tools. That of an MCP server stands in the list of servers (MCP-20).
 
 ## Finding tools
 - **TOL-5** The model sees the name and the start of the description of every tool it can find, but not its inputs. It gets those by searching with `search_tools`.
@@ -31,7 +31,7 @@ itself. This spec holds for every tool, whatever it reads.
 ## Failures
 - **TOL-15** A tool that fails, or crashes, tells the model why. The run goes on.
 - **TOL-21** A write that was started and whose end is not recorded is reported to the model as unknown, also when its connection is gone by then, its inputs have changed with a new version, or the database failed right after it. It is never reported as not made.
-- **TOL-16** A connection that cannot work, because its credential is missing, cannot be decrypted or was refused by the service, is left out. The model is told which one is missing, so that it can say so.
+- **TOL-16** A connection that cannot work, because its credential is missing, cannot be decrypted or was refused by the service, is left out. The model is told which one is missing, an MCP server by its label, so that it can say so.
 - **TOL-17** Every connection is checked against its service when the program starts and every 5 minutes. A service that only fails to answer changes nothing; one that refuses the credential does.
 
 ## Limits

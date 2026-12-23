@@ -249,6 +249,20 @@ func TestWhatTheModelReadsOfAServer(t *testing.T) {
 	}
 }
 
+func TestACallThatCannotBeCountedIsNotSent(t *testing.T) {
+	spec.Covers(t, "MCP-31")
+	server := fakemcp.New(token, offers("read_page", reads, plain))
+	d := desk(t, fakehost.New(t, server))
+	d.Check()
+	permit(d.Rig, d.Connection, true)
+	_, err := d.DB.Exec(t.Context(), "alter table mcp_calls rename to gone")
+	d.Must(err)
+	got := d.Call("mcp_call", `{"server":"docs","tool":"read_page","arguments":{}}`)
+	if !got.Error || !strings.Contains(got.Text, "its daily limits could not be checked") || len(server.Calls()) != 0 {
+		t.Errorf("%+v after %d calls", got, len(server.Calls()))
+	}
+}
+
 func TestAServerThatIssuesTokens(t *testing.T) {
 	spec.Covers(t, "MCP-6", "MCP-8", "MCP-11")
 	server := fakemcp.New("synthetic-access-token-1", offers("read_page", reads, plain))
@@ -300,6 +314,9 @@ func TestTheListForTheModel(t *testing.T) {
 		return c
 	}
 	first, broken := add("alpha"), add("broken")
+	note := "Ask it <first>."
+	_, err := r.Settings.SaveConnection(t.Context(), rig.Actor, fakeslack.TeamID, first.ID, kind.Kind, settings.Edit{Note: &note})
+	r.Must(err)
 	add("zeta")
 	permit(r, first, true)
 	r.Must(r.Settings.SaveHints(t.Context(), rig.Actor, fakeslack.TeamID, first.ID, hints))
@@ -321,7 +338,7 @@ func TestTheListForTheModel(t *testing.T) {
 		t.Fatalf("%d parts: %q", len(offered.System), offered.System)
 	}
 	list := offered.System[0]
-	for _, want := range []string{"<mcp_tools>\nTools of the remote MCP servers in this channel.", "\n- alpha (The &lt;alpha&gt;)\n  - read_00: Finds &lt;pages&gt; &amp; more.\n  - read_03: hhh", "\n- zeta (The &lt;zeta&gt;): an administrator has not allowed any of its tools\n</mcp_tools>"} {
+	for _, want := range []string{"<mcp_tools>\nTools of the remote MCP servers in this channel.", "\n- alpha (The &lt;alpha&gt;)\n  Workspace admin note: Ask it &lt;first&gt;.\n  - read_00: Finds &lt;pages&gt; &amp; more.\n  - read_03: hhh", "\n- zeta (The &lt;zeta&gt;): an administrator has not allowed any of its tools\n</mcp_tools>"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("the list lacks %q:\n%s", want, list)
 		}

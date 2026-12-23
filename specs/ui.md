@@ -32,7 +32,7 @@ show.
 ## Channels
 - **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart.
 - **UIX-20** A save that a colleague's change overtook changes nothing. The page then shows the current settings and keeps the instructions the person had edited.
-- **UIX-21** Each kind with a connection is one choice. A save writes only the tools the person changed, so one that somebody assigned meanwhile stays, and so does one whose connection is off.
+- **UIX-21** Each kind with a connection is one choice, except MCP servers, which have a list of their own (MCP-34). A save writes only the tools the person changed, so one that somebody assigned meanwhile stays, and so does one whose connection is off.
 - **UIX-22** A stored model that the deployment no longer offers is shown as such and stays until somebody chooses another.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
 - **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find.
@@ -48,7 +48,7 @@ show.
 
 ## API
 - **UIX-29** A script uses `/api/` with a token that an administrator or `lumi token <name>` creates. It is shown once and stored as a hash, has the rights of an administrator, is named in the record and ends when it is deleted. A session of a browser is no token.
-- **UIX-30** The API lists workspaces, changes trusted bots, cross-posting, defaults, connections, channels, their settings and tools, creates installation links and reads the record, with the paths and names of the TypeScript version. A connection has the fields its integration describes.
+- **UIX-30** The API lists workspaces, changes trusted bots, cross-posting, defaults, connections, channels, their settings and tools, creates installation links and reads the record, with the paths and names of the TypeScript version. A connection has the fields its integration describes. For MCP servers there is more (MCP-37).
 - **UIX-31** An answer of the API that is not a success is JSON with the reason. A field it does not know is refused, never ignored.
 
 ## All pages
