@@ -43,6 +43,13 @@ type connectionRow struct {
 
 func (c Connection) Read(into any) error { return json.Unmarshal(c.Settings, into) }
 
+func (c Connection) Called(title string) string {
+	if c.Kind == Remote {
+		return title + " " + c.Label
+	}
+	return title
+}
+
 func (c Connection) HasCredential() bool { return len(c.sealed) > 0 }
 
 const connectionColumns = `c.id, c.team_id, c.kind, c.label, c.note, c.settings, c.version, c.enabled, c.problem, c.warning, c.checked_at, c.created_at, c.credential,

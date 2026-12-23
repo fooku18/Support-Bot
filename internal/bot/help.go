@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"lumi/internal/render"
+	"lumi/internal/settings"
 )
 
 const (
@@ -34,7 +35,7 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	blocks := []any{markup(intro), markup("*Tools here*\n" + here)}
 	var missing []string
 	for _, k := range b.Kinds {
-		if !slices.ContainsFunc(o.tools, func(t Tool) bool { return t.Kind == k.Name && t.Works }) {
+		if k.Name != settings.Remote && !slices.ContainsFunc(o.tools, func(t Tool) bool { return t.Kind == k.Name && t.Works }) {
 			missing = append(missing, k.Title)
 		}
 	}
@@ -47,7 +48,7 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	}
 	var examples []string
 	for _, t := range o.tools {
-		if t.Works && t.Ask != "" {
+		if t.Works && t.Ask != "" && !slices.Contains(examples, t.Ask) {
 			examples = append(examples, t.Ask)
 		}
 	}

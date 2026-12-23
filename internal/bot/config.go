@@ -41,7 +41,7 @@ func (b *Bot) connections(ctx context.Context, c settings.Channel) (Part, error)
 	for _, a := range assigned {
 		t := Tool{Kind: a.Kind, Name: a.Kind, Works: a.Enabled && a.Problem == ""}
 		if i := slices.IndexFunc(b.Kinds, func(k settings.Kind) bool { return k.Name == a.Kind }); i >= 0 {
-			t.Name, t.Ask = b.Kinds[i].Title, b.Kinds[i].Ask
+			t.Name, t.Ask = a.Called(b.Kinds[i].Title), b.Kinds[i].Ask
 		}
 		p.Tools = append(p.Tools, t)
 	}

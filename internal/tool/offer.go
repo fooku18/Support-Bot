@@ -40,7 +40,7 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, without 
 	var missing []string
 	for _, m := range now.missing {
 		b.Log.Warn("connection left out", "run", run, "connection", m.one.ID, "kind", m.kind.Name, "error", m.why)
-		missing = append(missing, m.name())
+		missing = append(missing, m.one.Called(m.kind.Title))
 	}
 	if len(missing) > 0 {
 		offered.System = append(offered.System, fmt.Sprintf(unavailable, strings.Join(missing, ", ")))
@@ -60,13 +60,6 @@ type missing struct {
 	one  settings.Connection
 	kind Integration
 	why  error
-}
-
-func (m missing) name() string {
-	if m.kind.Together == nil {
-		return m.kind.Title
-	}
-	return m.kind.Title + " " + m.one.Label
 }
 
 func (b *Toolbox) assigned(ctx context.Context, team, channel, run string, without Without) (assigned, error) {
