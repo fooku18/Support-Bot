@@ -66,6 +66,9 @@ function unmentionedRequest(event: MentionEvent, identity: BotIdentity): Mention
 /** A resume's refusal for a question that no answer can continue any more. */
 export const QUESTION_EXPIRED = 'execution_policy_changed_start_fresh';
 
+/** A resume's refusal for a cross-post card that shows other channels than the stored ones. */
+export const CARD_CHANGED = 'cross_post_card_changed';
+
 /** A mention inside a forwarded message never raises an `app_mention`. */
 function withoutForwards(event: MentionEvent): MentionEvent {
   if (!Array.isArray(event.attachments)) return event;
@@ -105,7 +108,9 @@ export function createNativeAgentAdapter(options: {
             ? refusal.error === 'native_agent_fenced'
             : // These expose only the codes named here: their other refusals keep the generic notice.
               operation === 'resume'
-              ? ['thread_muted', QUESTION_EXPIRED, INPUT_RECORD_UNCONFIRMED].includes(refusal.error)
+              ? ['thread_muted', QUESTION_EXPIRED, INPUT_RECORD_UNCONFIRMED, CARD_CHANGED].includes(
+                  refusal.error,
+                )
               : operation === 'inspect'
                 ? refusal.error === INPUT_RECORD_UNCONFIRMED
                 : /^[a-z_]{1,64}$/.test(refusal.error))
@@ -168,6 +173,8 @@ export function createNativeAgentAdapter(options: {
       via?: 'button' | 'reply';
       /** An unmentioned thread reply: refused with `thread_muted` while the thread is muted. */
       unprompted?: true;
+      /** The digest of the channels the pressed cross-post card shows. */
+      channels?: string;
     }) {
       return call('resume', input);
     },

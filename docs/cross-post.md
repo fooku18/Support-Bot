@@ -1,11 +1,11 @@
-# Cross-post a summary to another channel
+# Cross-post a summary to other channels
 
 In a thread of a public channel, a requester can ask the assistant to share a
-summary in another public channel of the workspace, for example to tell
-another team about an issue found here. The assistant writes the summary and
-shows it on a card in the thread. It posts the summary as a new message in the
-other channel only after the requester presses **Post**. The tool is
-`slack_cross_post`.
+summary in one or more other public channels of the workspace, for example to
+tell other teams about an issue found here. The assistant writes the summary
+and shows it on a card in the thread, with every destination. It posts the
+summary as a new message in each of them only after the requester presses
+**Post**, once for all. The tool is `slack_cross_post`.
 
 ## Turn it on
 
@@ -49,23 +49,55 @@ an unjoined channel without the scope is refused with these instructions.
 
 1. In a thread of an enabled public channel of a workspace with
    cross-posting on, mention the assistant and name the
-   destination with Slack's `#channel` autocomplete, for example
-   "@Support Agent post a short summary of this in #incidents". The channel
-   has to appear as a channel reference somewhere in the thread. For a
+   destinations with Slack's `#channel` autocomplete, for example
+   "@Support Agent post a short summary of this in #incidents and #builds".
+   Every channel has to appear as a channel reference somewhere in the
+   thread; one that does not refuses the whole request. One request takes at
+   most 20 channels; more are refused with the number, never cut. For a
    channel named only in words ("cross-post this to incident updates") the
    assistant offers [matching channels](#name-the-channel-in-words) to choose
    from; it never picks one itself.
-2. The assistant shows a card with the destination, the exact message, the
+2. The assistant shows a card with the destinations, the exact message, the
    attribution line, the requester and a link to the source thread. The
    message is shown as preformatted text, character for character: a code
    block, a table or a mention in it looks on the card as it is sent.
-3. The requester presses **Post**. The message goes out once, as a new
-   top-level message in the destination, and the assistant replies in the
-   thread with a link to it. **Cancel**, a typed reply (also `continue Post`)
+3. The requester presses **Post**. The message goes out once in each channel
+   the card shows, as a new top-level message, and the assistant replies in
+   the thread with a link to each and the reason for every channel that got
+   nothing. **Cancel**, a typed reply (also `continue Post`)
    or another person's click posts nothing, and neither does the card of an
    earlier request in the thread: each button carries the ID of its run.
 
 `@Support Agent help` names the feature in a channel where it is on.
+
+### Several channels
+
+A request that names one channel gets a card without the parts below. With
+several, the card also says:
+
+- how many channels get the message, and which;
+- under **Not possible in**, the named channels that are not allowed, each
+  group with its reason. Private, unknown, archived and read-only channels
+  share one text and appear only as the reference the requester used. With no
+  channel allowed there is no card, only the reasons;
+- how to change it: **Change channels** removes channels, a reply in the
+  thread adds one or changes the text and leads to a new card.
+
+**Change channels** is on a card that started with at least two channels. It
+opens a window with one checkbox per channel, saved channels ticked. **Save**
+stores the ticked ones and updates the card; a removed channel can be ticked
+again as long as the card waits. The window needs at least one tick and can't
+add a channel. Only the requester can open and save it.
+
+The stored list counts, and **Post** carries a digest of the channels its card
+shows. If that is not the stored list, for example because Slack could not
+update the card, nothing is posted: the assistant shows the stored list on the
+card and asks the requester to check it and press **Post** again. A save and
+an answer exclude each other under the run's task lock.
+
+A press on a card that no longer waits (posted, cancelled, answered by a reply
+or of an earlier request) gets a private notice that its buttons no longer
+work. This holds for the buttons of every question.
 
 ### Name the channel in words
 
@@ -74,7 +106,10 @@ which one is meant, with a button for each of up to three channels, also when
 only one matches. Its question names the channels as references, so the choice
 counts as named in the thread. Pressing a button posts nothing: the
 assistant then prepares the card of step 2 for the chosen channel, and the
-requester checks the destination on it before pressing **Post**.
+requester checks the destination on it before pressing **Post**. The other
+channels of the request can be references: the card then shows all of them.
+With two or more channels named in words there is no search; the assistant
+asks for `#` references.
 
 - The search needs a Slack instance assigned to the channel and the same
   `search:read.public` scope and `action_token` as
@@ -122,7 +157,7 @@ channels for a name, except that none has to be named in the thread yet):
   source channel. Guests, deactivated accounts and bots are refused. The tool
   is offered only in a person's own request, not to a bot sender, a webhook
   or schedule run, a fix run or the read-only turn after a stop.
-- **The destination.** A public channel of this workspace that is named in
+- **Each destination.** A public channel of this workspace that is named in
   the thread, is not the source channel, is not archived, is not read-only,
   is not shared with another organization (Slack Connect, organization-wide
   or a pending invitation) and is not the workspace's general channel.
@@ -137,20 +172,49 @@ as an admin's posting permissions or a thread-only channel, are not on
 and the requester gets the same refusal as for an unavailable channel.
 Nothing is posted in either case.
 
+A card runs the checks of the switch, the source and the requester once and
+reads the thread once, then checks each destination. Between two sends of one
+request, the adapter may reuse the checks of the source and the requester for
+at most 10 seconds, never those of the card. The switch, the installation and
+the destination are checked before every send.
+
+## The sends
+
+The channels get the message one after the other. Before each send the agent
+checks the run's authority and the workspace switch again. It starts a send
+only with at least 90 seconds left before the time it keeps for its answer. A
+channel that fails or that Slack does not confirm does not stop the others.
+When the switch goes off, the authority is lost or the time is over, the
+remaining channels get nothing, and the reply names them with that reason.
+
+When Slack limits the rate and asks to wait at most 20 seconds, the agent
+waits once per channel, repeats every check, also those of the adapter, and
+sends again. Otherwise the channel is reported as not posted. Slack took
+nothing in this case; a send it did not confirm is never repeated.
+
+When the run is stopped or interrupted during the sends, its notice names
+every channel that may already have the message. Nothing sends the remaining
+ones later: the requester asks again for them, with a new card.
+
 ## Exactly once
 
-The agent stores each card in `native_agents.cross_posts`, keyed by its run
-and tool call, with the frozen text, a SHA-256 digest of it and an operation
-ID. Before it calls Slack, it claims the row from `prepared` to `claimed` in
-one statement. A second click, a replay or a restart finds the claim and
+The agent stores one row per destination in `native_agents.cross_posts`, with
+the frozen text, a SHA-256 digest of it and an operation ID. The key is the
+run and the tool call; for a card of several requested channels it is
+`<tool call>:<channel>`. All rows of a card are stored in one transaction and
+only once. The same call prepared again shows the same card; with other
+channels or another text it is refused, and the first card posts nothing any
+more. A row whose key has another form is from a newer version: nothing of
+its card is posted. Before the agent calls Slack, it claims the row from
+`prepared` to `claimed` in one statement. A second click, a replay or a restart finds the claim and
 returns the stored outcome:
 
 | Outcome     | Meaning                                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------------------------- |
-| `prepared`  | The card waits for the requester.                                                                        |
+| `prepared`  | The card waits for the requester and shows this channel.                                                 |
 | `claimed`   | The send started. A crash here is never retried: the message may or may not be posted.                   |
 | `sent`      | Slack confirmed the message; the row keeps its timestamp, also when its link lookup fails or is slow.    |
-| `failed`    | Nothing was posted: the requester declined, or a check or Slack refused it definitely.                   |
+| `failed`    | Nothing was posted: declined, removed from the card (`deselected`), or a check or Slack refused it.      |
 | `uncertain` | Slack did not confirm the send (a timeout or a server error). The assistant asks the requester to check. |
 
 The message carries the operation ID in its Slack metadata
@@ -160,7 +224,7 @@ at most 5 seconds; without it the outcome is still `sent`, never resent.
 
 ## Logs
 
-Each step writes one line without the message text:
+Each step writes one line per channel without the message text:
 
 ```text
 cross_post outcome=sent run_id=… tool_call_id=… source=C0123456789 destination=C0123456789 requester=U0123456789 ts=…
@@ -169,6 +233,8 @@ cross_post outcome=sent run_id=… tool_call_id=… source=C0123456789 destinati
 The outcomes are `suggested` (channels offered for a name, without a
 destination), `prepared`, `declined`, `refused` (before the card),
 `failed`, `sent` and `uncertain`, with a `reason` code where one applies. A
+refusal of a whole request has no destination. A saved window writes
+`outcome=channels_saved` with the number of channels left. A
 search for channels also writes the `native slack search` line of
 [message search](slack-tool.md#message-search).
 
@@ -191,16 +257,23 @@ there. Only the cross-post destination waives membership, and only with
   that changed visibility, restricted and uncertain sends, a slow link
   lookup after a confirmed send, the channels offered for a name (one round of
   shared checks, at most 10 checked and three returned, a private, archived,
-  shared or general one never named), and the bot-removal refusals of other
-  posting paths. `test/channel-commands.test.ts` and
+  shared or general one never named), several destinations (one round of
+  shared checks and one thread read, a code for each refused one, checks
+  reused between sends for 10 seconds, a rate limit), and the bot-removal
+  refusals of other posting paths. `test/cross-post-window.test.ts` covers the
+  window for 2, 11 and 80 channels and its submissions. `test/channel-commands.test.ts` and
   `test/native-channel-commands.test.ts` cover the receipts, thread command
-  confirmations and welcomes in a channel the bot left.
+  confirmations and welcomes in a channel the bot left; the latter also the
+  **Change channels** window from its button to the card, an outdated card's
+  **Post**, late and failed card updates and the notice of a closed card.
 - T1 `npm test --workspace @support-agent/agent -- test/application/slack-cross-post.test.ts`
   covers the card (a fenced code block shown verbatim), the send of the
   frozen text once, a duplicate click,
   a typed reply, a foreign or stale click, Cancel, the switch turned off
   after the card, a lost authority, a crash after the claim, uncertain
-  sends, and a channel named in words: the labels, each fallback to the `#`
+  sends, several channels (their keys, the saved list, a repeated call, a
+  partial failure, the time limit, rate limits, a crash in the middle), and a
+  channel named in words: the labels, each fallback to the `#`
   hint and no search with the switch off. `test/integrations/slack-search.test.ts`
   and `test/integrations/slack-runtime.test.ts` cover the channel search, the
   permalinks it trusts and the redaction of the action token.
@@ -215,13 +288,17 @@ there. Only the cross-post destination waives membership, and only with
 - T3 `application` applies migration `0017-cross-posts`, checks the grants
   of the runtime role and runs a channel named in words up to the send: the
   buttons, the card after one press, nothing sent before **Post** and no
-  stored or logged action token. T3 `tools` searches channels through the CLI
+  stored or logged action token. For several channels it covers the rows on
+  PostgreSQL from the window to the sends, a save against a **Post**, a
+  repeated call, one claim per channel, the longest card and the notices
+  after a stop and a restart. T3 `tools` searches channels through the CLI
   runtime and the egress proxy against a synthetic Slack.
-- The model stub's `STUB_CROSS_POST <#C…> <text>` directive calls the tool.
+- The model stub's `STUB_CROSS_POST <#C…>… <text>` directive calls the tool.
   No stub or gateway scenario cross-posts: it would post outside the
   registered test channel. The [live test rules](live-test-rules.md) allow
-  one manual check instead, from the test channel to the operator-designated
-  `E2E_SLACK_CROSS_POST_CHANNEL_ID`, after a person's own **Post** click.
+  a manual check instead, from the test channel to the operator-designated
+  `E2E_SLACK_CROSS_POST_CHANNEL_ID` and `E2E_SLACK_CROSS_POST_CHANNEL_ID_2`,
+  after a person's own **Post** click.
   That check passed on 2026-12-17 with the per-channel switch of the time.
-  Live acceptance of the workspace switch and of the channels offered for a
-  name is BLOCKED until it passes again.
+  Live acceptance of the workspace switch, of the channels offered for a
+  name and of several channels is BLOCKED until it passes again.

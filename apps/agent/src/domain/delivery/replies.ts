@@ -47,6 +47,30 @@ export function reviewCommentsNotice(actions: readonly { action: string }[]): st
   return `Comments may already be on ${merges.slice(0, NOTICE_MERGE_REQUESTS).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
 }
 
+/** Prefix of the action a run records right before it sends a cross-post to a channel. */
+export const CROSS_POST_SENT = 'cross-post:';
+
+/** What a run's notice adds when its cross-post may already be in some channels: all of them. */
+function crossPostsNotice(actions: readonly { action: string }[]): string {
+  const channels = [
+    ...new Set(
+      actions.flatMap(({ action }) =>
+        action.startsWith(CROSS_POST_SENT)
+          ? (/^C[A-Z0-9]+$/.exec(action.slice(CROSS_POST_SENT.length))?.[0] ?? [])
+          : [],
+      ),
+    ),
+  ];
+  return channels.length
+    ? `The message may already be in ${channels.map((id) => `<#${id}>`).join(', ')}.`
+    : '';
+}
+
+/** What a run's notice says about its effects outside the thread. */
+export function effectsNotice(actions: readonly { action: string }[]): string {
+  return [reviewCommentsNotice(actions), crossPostsNotice(actions)].filter(Boolean).join(' ');
+}
+
 /** The action that marks a run whose answer is the no-answer notice (stopped footer). */
 export const STOPPED_NO_ANSWER = 'stopped:no-answer';
 
@@ -69,7 +93,7 @@ export function noAnswerNotice({
 }: {
   reason: 'none' | 'step_limit' | 'deadline' | 'length';
   publications?: string[];
-  /** That the run may have left review comments in GitLab. */
+  /** What the run may already have left elsewhere ({@link effectsNotice}). */
   comments?: string;
   maxSteps: number;
 }): string {

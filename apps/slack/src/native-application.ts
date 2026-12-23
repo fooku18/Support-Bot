@@ -15,6 +15,7 @@ import {
   nativeThreadReply,
   NativeAgentRefusal,
   QUESTION_EXPIRED,
+  CARD_CHANGED,
 } from './native-agents.js';
 import { nativeInputHandler } from './native-inputs.js';
 import { sendAnswerFile } from './long-answer.js';
@@ -29,13 +30,21 @@ import {
   checkSource,
   CROSS_POST_FOUND,
   CROSS_POST_OFFERED,
+  CROSS_POST_TARGETS,
   CrossPostRefused,
+  channelsNotNamed,
   frozenPayloadValid,
   prepareCrossPost,
   sendCrossPost,
-  threadNamesChannel,
   type CrossPostRefusal,
 } from './cross-post.js';
+import {
+  channelsModal,
+  readTicks,
+  windowError,
+  windowSubmission,
+  type ChannelWindow,
+} from './cross-post-window.js';
 import { isChannelMember } from './membership.js';
 import {
   cleanNote,
@@ -65,6 +74,9 @@ import {
   postEphemeral,
   addReaction,
   markQuestionAnswered,
+  updateQuestion,
+  shownChannels,
+  CHANGE_CHANNELS_ACTION,
   questionButton,
   QUESTION_ACTION,
   FEEDBACK_ACTION,
@@ -423,6 +435,33 @@ const RUN_ID = /^[a-f0-9-]{36}$/;
 const OLD_QUESTION =
   'These buttons no longer work. If a question is still open, answer it in this thread, or ask again.';
 
+const QUESTION_OWNER = 'Only the person who asked can answer this question.';
+const WINDOW_NOT_OPENED = 'I couldn’t open the window in time. Press Change channels again.';
+const CARD_OUTDATED =
+  'The card showed other channels than the saved ones, so nothing was posted. Check the channels on the card and press Post again.';
+const CARD_NOT_UPDATED =
+  'The channels are saved, but I couldn’t update the card. Check the channels it shows before you press Post.';
+const CARD_STILL_OUTDATED =
+  'The card shows other channels than the saved ones, so nothing was posted, and I couldn’t update it. Press Change channels, check the list and save it again.';
+/** Slack waits 3 s for the answer to a submitted window. */
+const WINDOW_ACK_MS = 2_400;
+const WINDOW_ERRORS = {
+  nothing_ticked: 'Select at least one channel.',
+  unreadable:
+    'I couldn’t read the whole selection, so nothing was saved. Close this window and open it again.',
+  closed: 'This card is closed, so nothing was saved.',
+  busy: 'I’m busy right now. Save again in a moment.',
+  owner: 'Only the person who asked can change the channels.',
+};
+
+/** A cross-post card for several channels as the agent has it saved. */
+type CardView = {
+  text: string;
+  options: string[];
+  buttons: { digest: string; change: boolean };
+  channels: Array<{ id: string; selected: boolean }>;
+};
+
 type AcceptedRequest = Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'];
 
 type ThreadState = {
@@ -519,6 +558,25 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   /** The running presentations; `notify` is the person to tell when one shows nothing. */
   const presentations = new Map<string, { work: Promise<unknown>; notify?: string }>();
   const answering = new Set<string>();
+  const cards = new Map<string, Promise<unknown>>();
+  /**
+   * One save or answer per card at a time, with the card's update: a late
+   * update never brings back the buttons of an answered card.
+   */
+  async function onCard<T>(
+    card: { runId: string; toolCallId: string },
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const key = `${card.runId}:${card.toolCallId}`;
+    const turn = (cards.get(key) ?? Promise.resolve()).then(task);
+    const settled = turn.catch(() => undefined);
+    cards.set(key, settled);
+    try {
+      return await turn;
+    } finally {
+      if (cards.get(key) === settled) cards.delete(key);
+    }
+  }
   const statuses = createRunStatuses();
   const startedAt = Date.now() / 1000;
   let stopping = false;
@@ -695,19 +753,54 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
     }
   }
+  /**
+   * One round of shared checks and one read of the thread for all targets,
+   * then each destination's own check. A failed shared check, or a target the
+   * thread does not name, refuses the whole request; a destination that is not
+   * allowed is refused with its own code beside the allowed ones.
+   */
   async function crossPostPrepare(body: Record<string, unknown>) {
-    const { target, text } = body;
-    if (typeof target !== 'string' || typeof text !== 'string' || text.length > 20000)
+    const { targets, text } = body;
+    if (
+      !Array.isArray(targets) ||
+      !targets.length ||
+      targets.length > CROSS_POST_TARGETS ||
+      !targets.every((id): id is string => typeof id === 'string') ||
+      new Set(targets).size !== targets.length ||
+      typeof text !== 'string' ||
+      text.length > 20000
+    )
       throw new Error('cross-post request refused');
     try {
       const identity = crossPostIdentity(body.identity);
       const { installation, destination } = await crossPostChecks(identity);
-      // Only a channel the thread names: no channel list is read.
-      if (
-        !(await threadNamesChannel(installation.slack, identity.channelId, identity.rootTs, target))
-      )
-        throw new CrossPostRefused('channel_not_in_thread');
-      await destination(target);
+      // Only channels the thread names: no channel list is read.
+      const missing = await channelsNotNamed(
+        installation.slack,
+        identity.channelId,
+        identity.rootTs,
+        targets,
+      );
+      if (missing.length)
+        return {
+          outcome: 'refused' as const,
+          code: 'channel_not_in_thread' as const,
+          refused: missing.map((channel) => ({
+            channel,
+            code: 'channel_not_in_thread' as const,
+          })),
+        };
+      const channels: string[] = [];
+      const refused: Array<{ channel: string; code: CrossPostRefusal }> = [];
+      for (const channel of targets)
+        try {
+          await destination(channel);
+          channels.push(channel);
+        } catch (error) {
+          if (!(error instanceof CrossPostRefused)) throw error;
+          refused.push({ channel, code: error.code });
+        }
+      if (!channels.length) return { outcome: 'refused' as const, code: refused[0]!.code, refused };
       const prepared = await prepareCrossPost(installation.slack, {
         source: identity.channelId,
         rootTs: identity.rootTs,
@@ -716,10 +809,42 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       });
       if (!sameInstallation(resolve(identity), installation))
         throw new Error('installation replaced');
-      return { outcome: 'prepared' as const, ...prepared };
+      return { outcome: 'prepared' as const, ...prepared, channels, refused };
     } catch (error) {
       return { outcome: 'refused' as const, code: refusal(error) };
     }
+  }
+  /** The shared checks a send confirmed, for the next sends of the same request only. */
+  const sendChecks = new Map<string, { until: number; installation: Installation }>();
+  /**
+   * The checks of one send. The switch, the installation and the destination
+   * are checked anew each time; the source, its message and the requester's
+   * membership may come from an earlier send of the same request, for
+   * `STEP_AUTHORITY_MS` from the start of that check. `fresh` reuses nothing.
+   */
+  async function crossPostSendChecks(identity: CrossPostIdentity, target: string, fresh: boolean) {
+    const key = JSON.stringify([
+      identity.teamId,
+      identity.installationId,
+      identity.channelId,
+      identity.rootTs,
+      identity.messageTs,
+      identity.userId,
+    ]);
+    const now = Date.now();
+    for (const [k, entry] of sendChecks) if (entry.until <= now) sendChecks.delete(k);
+    const confirmed = fresh ? undefined : sendChecks.get(key);
+    if (confirmed && sameInstallation(resolve(identity), confirmed.installation)) {
+      if (!installations.crossPosts(identity.teamId, identity.channelId))
+        throw new CrossPostRefused('cross_post_disabled');
+      await checkDestination(confirmed.installation.slack, identity.channelId, target);
+      return confirmed.installation;
+    }
+    sendChecks.delete(key);
+    const { installation, destination } = await crossPostChecks(identity);
+    sendChecks.set(key, { until: now + STEP_AUTHORITY_MS, installation });
+    await destination(target);
+    return installation;
   }
   async function crossPostSend(body: Record<string, unknown>) {
     const { target, operationId } = body;
@@ -739,8 +864,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     let installation: Installation;
     try {
       const identity = crossPostIdentity(body.identity);
-      const checked = await crossPostChecks(identity);
-      await checked.destination(target);
+      installation = await crossPostSendChecks(identity, target, body.fresh === true);
       // Exactly the frozen text of the card, its footer naming this requester.
       if (
         !frozenPayloadValid({
@@ -752,9 +876,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         })
       )
         throw new CrossPostRefused('payload_changed');
-      if (!sameInstallation(resolve(identity), checked.installation))
+      if (!sameInstallation(resolve(identity), installation))
         throw new Error('installation replaced');
-      installation = checked.installation;
+      // Turned off while the checks ran: the switch has the last word.
+      if (!installations.crossPosts(identity.teamId, identity.channelId))
+        throw new CrossPostRefused('cross_post_disabled');
     } catch (error) {
       // Nothing was posted: a failed check is a definite refusal.
       return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
@@ -1446,6 +1572,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               if (await feedbackClick(envelope, installation)) return;
               if (await feedbackReasonSubmit(envelope, installation)) return;
               if (await reanswerClick(envelope, installation)) return;
+              if (await changeChannelsClick(envelope, installation)) return;
+              if (await channelsSubmit(envelope, installation)) return;
               if (!(await questionClick(envelope, installation))) await envelope.ack();
             })(),
           ),
@@ -1717,6 +1845,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     unprompted = false,
     /** The person whose mention answers: see `present`. */
     notify?: string,
+    /** A pressed cross-post card: the digest it shows, and what to do when it is outdated. */
+    card?: { channels: string | undefined; outdated: () => Promise<void> },
   ) {
     const adapter = createNativeAgentAdapter({
       baseUrl,
@@ -1732,6 +1862,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         answer,
         via,
         ...(unprompted ? { unprompted } : {}),
+        ...(card?.channels ? { channels: card.channels } : {}),
       });
     } catch (error) {
       log.info(
@@ -1740,6 +1871,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       // Muted after the reply's thread check: the reply stays silent.
       if (error instanceof NativeAgentRefusal && error.code === 'thread_muted') return false;
       if (unprompted && inputRecordRefusal(error)) return false;
+      if (card && error instanceof NativeAgentRefusal && error.code === CARD_CHANGED) {
+        await card.outdated();
+        return false;
+      }
       // The agent posts why, once, and ends the question.
       if (questionExpired(error))
         void present(current, who.actor, { event, installation }, { fresh: true, notify });
@@ -2159,93 +2294,304 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
-  async function questionClick(envelope: EnvelopeArgs, installation: Installation) {
+  /** The card of a pressed button and its requester-to-be; null when the payload is unusable. */
+  function pressedCard(
+    envelope: EnvelopeArgs,
+    installation: Installation,
+    isAction: (id: string) => boolean,
+  ) {
     const b = envelope.body as {
       team?: { id?: string };
       user?: { id?: string };
       channel?: { id?: string };
       container?: { message_ts?: string; thread_ts?: string };
       message?: { text?: string; thread_ts?: string; blocks?: unknown[] };
+      trigger_id?: string;
       actions?: Array<{ action_id?: string; block_id?: string; value?: string }>;
     };
-    const action = b.actions?.find((a) => a.action_id?.startsWith(`${QUESTION_ACTION}:`));
-    if (!action) return false;
-    await envelope.ack();
+    const action = b.actions?.find((a) => a.action_id && isAction(a.action_id));
+    if (!action) return undefined;
     const channel = b.channel?.id;
     const ts = b.container?.message_ts;
     const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
     const user = b.user?.id;
-    const value = action.value;
     if (
       b.team?.id !== installation.identity.teamId ||
       !channel ||
       !ts ||
       !rootTs ||
       !user ||
-      !value ||
+      !action.value ||
       !action.block_id
     )
-      return true;
-    const button = questionButton(value);
-    const answer = button?.answer ?? value;
-    const event: MentionEvent = {
-      type: 'app_mention',
-      user,
+      return null;
+    return {
       channel,
       ts,
-      thread_ts: rootTs,
-      text: answer,
+      rootTs,
+      user,
+      actionId: action.action_id!,
+      value: action.value,
+      toolCallId: action.block_id,
+      message: b.message ?? {},
+      triggerId: b.trigger_id,
+      notice: (text: string) =>
+        postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(() =>
+          log.warn('question notice unconfirmed'),
+        ),
+    };
+  }
+
+  /** The event and agent request of a person acting on a card. */
+  function cardRequest(
+    card: { channel: string; ts: string; rootTs: string; user: string },
+    text: string,
+    installation: Installation,
+  ) {
+    const event: MentionEvent = {
+      type: 'app_mention',
+      user: card.user,
+      channel: card.channel,
+      ts: card.ts,
+      thread_ts: card.rootTs,
+      text,
     };
     const decision = decideMention(event, installation.identity);
-    if (decision.kind !== 'accept') return true;
-    let current: ThreadState;
+    return decision.kind === 'accept' ? { event, request: decision.request } : undefined;
+  }
+
+  function showCard(
+    installation: Installation,
+    at: { channel: string; ts: string; runId: string; toolCallId: string },
+    view: CardView,
+  ) {
+    return updateQuestion(installation.slack, {
+      channel: at.channel,
+      ts: at.ts,
+      text: view.text,
+      choices: {
+        runId: at.runId,
+        toolCallId: at.toolCallId,
+        options: view.options,
+        channels: view.buttons,
+      },
+    });
+  }
+
+  /** Opens the Change channels window of a card, for its requester while the card waits. */
+  async function changeChannelsClick(envelope: EnvelopeArgs, installation: Installation) {
+    const press = pressedCard(envelope, installation, (id) => id === CHANGE_CHANNELS_ACTION);
+    if (press === undefined) return false;
+    await envelope.ack();
+    if (!press || !RUN_ID.test(press.value)) return true;
+    const { value: runId, toolCallId, channel, rootTs, ts } = press;
+    const who = cardRequest(press, 'Change channels', installation);
+    if (!who) return true;
+    const key = `${CHANGE_CHANNELS_ACTION}:${runId}:${toolCallId}:${press.user}`;
+    if (answering.has(key)) return true;
+    answering.add(key);
     try {
-      current = (await transport('/agents/thread', decision.request)) as ThreadState;
+      const view = (await transport('/agents/cross-post/channels', {
+        ...who.request,
+        pressed: { runId, toolCallId },
+      })) as CardView;
+      if (!press.triggerId) throw new Error('trigger missing');
+      await openView(
+        installation.slack,
+        press.triggerId,
+        channelsModal({ runId, toolCallId, channel, rootTs, ts }, view.channels),
+      );
     } catch (error) {
       const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
-      log.info(`question click ignored reason=${code} message_ts=${ts}`);
-      if (code === 'thread_owner_required')
-        await postEphemeral(installation.slack, {
-          channel,
-          user,
-          thread_ts: rootTs,
-          text: 'Only the person who asked can answer this question.',
-        }).catch(() => log.warn('question owner notice unconfirmed'));
+      log.info(`channel window not opened reason=${code} run_id=${runId}`);
+      await press.notice(
+        code === 'question_closed'
+          ? OLD_QUESTION
+          : code === 'thread_owner_required'
+            ? QUESTION_OWNER
+            : WINDOW_NOT_OPENED,
+      );
+    } finally {
+      answering.delete(key);
+    }
+    return true;
+  }
+
+  /** Saves the ticked channels of a submitted window and shows them on the card. */
+  async function channelsSubmit(envelope: EnvelopeArgs, installation: Installation) {
+    const submission = windowSubmission(envelope.body);
+    if (!submission) return false;
+    let answered = false;
+    const answer = async (error?: string) => {
+      if (answered) return;
+      answered = true;
+      await (error ? envelope.ack(windowError(error)) : envelope.ack());
+    };
+    const { card } = submission;
+    const b = envelope.body as { team?: { id?: string }; user?: { id?: string } };
+    const user = b.user?.id;
+    const who =
+      card && user && b.team?.id === installation.identity.teamId
+        ? cardRequest({ ...card, user }, 'Change channels', installation)
+        : undefined;
+    if (!card || !user || !who) {
+      await answer(WINDOW_ERRORS.unreadable);
       return true;
     }
-    if (!current.requester) return true;
-    // The card of another run answers nothing here, even with the same tool-call
-    // ID, and neither does a card from before the buttons carried their run.
-    if (button?.runId !== current.runId) {
-      log.info(`question click ignored reason=other_run message_ts=${ts}`);
-      await postEphemeral(installation.slack, {
-        channel,
-        user,
-        thread_ts: rootTs,
-        text: OLD_QUESTION,
-      }).catch(() => log.warn('old question notice unconfirmed'));
+    const ticks = readTicks(submission.values, card.channels);
+    if ('refused' in ticks) {
+      log.info(`channel window refused reason=${ticks.refused} run_id=${card.runId}`);
+      await answer(
+        ticks.refused === 'nothing_ticked'
+          ? WINDOW_ERRORS.nothing_ticked
+          : WINDOW_ERRORS.unreadable,
+      );
       return true;
     }
-    const key = `${current.runId}:${action.block_id}`;
-    if (current.question !== action.block_id || answering.has(key)) return true;
-    answering.add(key);
-    const accepted = await answerQuestion(
-      { ...current, question: action.block_id },
-      answer,
-      rootTs,
-      event,
-      installation,
-      'button',
+    // A save that takes longer still updates the card once it is done.
+    const timer = setTimeout(
+      () =>
+        void answer(WINDOW_ERRORS.busy).catch(() =>
+          log.warn(`channel window answer unconfirmed run_id=${card.runId}`),
+        ),
+      WINDOW_ACK_MS,
     );
-    // A refused answer changes nothing: the buttons stay and take another click.
-    if (!accepted) answering.delete(key);
-    else
-      void markQuestionAnswered(installation.slack, {
-        channel,
-        ts,
-        message: b.message ?? {},
-        answer,
-      }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
+    try {
+      await onCard(card, () =>
+        saveChannels(card, user, ticks.ticked, who.request, installation, answer),
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+    return true;
+  }
+
+  async function saveChannels(
+    card: ChannelWindow,
+    user: string,
+    selected: string[],
+    request: AcceptedRequest,
+    installation: Installation,
+    answer: (error?: string) => Promise<void>,
+  ) {
+    let view: CardView;
+    try {
+      view = (await transport('/agents/cross-post/save', {
+        ...request,
+        pressed: { runId: card.runId, toolCallId: card.toolCallId },
+        selected,
+      })) as CardView;
+    } catch (error) {
+      const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
+      log.info(`channel window not saved reason=${code} run_id=${card.runId}`);
+      await answer(
+        code === 'question_closed'
+          ? WINDOW_ERRORS.closed
+          : code === 'thread_owner_required'
+            ? WINDOW_ERRORS.owner
+            : code === 'invalid_channels'
+              ? WINDOW_ERRORS.unreadable
+              : WINDOW_ERRORS.busy,
+      );
+      return;
+    }
+    await answer();
+    try {
+      await showCard(installation, card, view);
+    } catch (error) {
+      log.warn(
+        `cross-post card not updated run_id=${card.runId} reason=${safeErrorSummary(error)}`,
+      );
+      await refuse(installation, card.channel, user, card.rootTs, CARD_NOT_UPDATED);
+    }
+  }
+
+  async function questionClick(envelope: EnvelopeArgs, installation: Installation) {
+    const press = pressedCard(envelope, installation, (id) => id.startsWith(`${QUESTION_ACTION}:`));
+    if (press === undefined) return false;
+    await envelope.ack();
+    if (!press) return true;
+    const { channel, ts, rootTs, toolCallId } = press;
+    const button = questionButton(press.value);
+    const answer = button?.answer ?? press.value;
+    const who = cardRequest(press, answer, installation);
+    if (!who) return true;
+    // A card from before the buttons carried their run answers nothing.
+    if (!button) {
+      log.info(`question click ignored reason=no_run message_ts=${ts}`);
+      await press.notice(OLD_QUESTION);
+      return true;
+    }
+    const card = { runId: button.runId, toolCallId };
+    // Only a second press while the first is handled stays without a notice.
+    const key = `${QUESTION_ACTION}:${card.runId}:${toolCallId}:${press.user}`;
+    if (answering.has(key)) return true;
+    answering.add(key);
+    try {
+      let current: ThreadState;
+      try {
+        current = (await transport('/agents/thread', {
+          ...who.request,
+          pressed: card,
+        })) as ThreadState;
+      } catch (error) {
+        const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
+        log.info(`question click ignored reason=${code} message_ts=${ts}`);
+        if (code === 'question_closed') await press.notice(OLD_QUESTION);
+        else if (code === 'thread_owner_required') await press.notice(QUESTION_OWNER);
+        return true;
+      }
+      if (!current.requester) return true;
+      // The card of another run answers nothing here, even with the same
+      // tool-call ID, and neither does one whose question no longer waits.
+      if (card.runId !== current.runId || current.question !== toolCallId) {
+        log.info(`question click ignored reason=not_waiting message_ts=${ts}`);
+        await press.notice(OLD_QUESTION);
+        return true;
+      }
+      await onCard(card, async () => {
+        const accepted = await answerQuestion(
+          { ...current, question: toolCallId },
+          answer,
+          rootTs,
+          who.event,
+          installation,
+          'button',
+          false,
+          undefined,
+          {
+            channels: shownChannels(press.actionId),
+            outdated: async () => {
+              try {
+                const view = (await transport('/agents/cross-post/channels', {
+                  ...who.request,
+                  pressed: card,
+                })) as CardView;
+                await showCard(installation, { ...card, channel, ts }, view);
+                await press.notice(CARD_OUTDATED);
+              } catch (error) {
+                log.warn(`cross-post card not updated run_id=${card.runId}`);
+                await press.notice(
+                  error instanceof NativeTransportRefusal && error.code === 'question_closed'
+                    ? OLD_QUESTION
+                    : CARD_STILL_OUTDATED,
+                );
+              }
+            },
+          },
+        );
+        // A refused answer changes nothing: the buttons stay and take another click.
+        if (accepted)
+          await markQuestionAnswered(installation.slack, {
+            channel,
+            ts,
+            message: press.message,
+            answer,
+          }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
+      });
+    } finally {
+      answering.delete(key);
+    }
     return true;
   }
 

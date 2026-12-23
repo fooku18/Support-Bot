@@ -405,7 +405,7 @@ function recovering(
     duplicate?: boolean;
     budget?: () => Promise<void>;
     storageDir?: string;
-    reviewActions?: string[];
+    effectActions?: string[];
   } = {},
 ) {
   const statements: Statement[] = [];
@@ -424,7 +424,7 @@ function recovering(
       query(sql, values) {
         statements.push([sql, values]);
         if (sql.includes("p.action='preempted'"))
-          return { rows: [{ ...row, review_actions: state.reviewActions ?? [] }], rowCount: 1 };
+          return { rows: [{ ...row, effect_actions: state.effectActions ?? [] }], rowCount: 1 };
         if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id'))
           return state.duplicate
             ? { rows: [{ ...row, run_id: 'continued', owner: 'next' }], rowCount: 1 }
@@ -492,7 +492,7 @@ it('continues a cut run in its thread as the same request, once, and says so in 
 it('says that comments of the cut run may already be on a merge request', async () => {
   const t = recovering(
     {},
-    { reviewActions: [`review-comments:ti_1:group/app!7:${'c'.repeat(40)}`] },
+    { effectActions: [`review-comments:ti_1:group/app!7:${'c'.repeat(40)}`] },
   );
   await t.s.service.recoverInterrupted();
   await t.s.service.close();

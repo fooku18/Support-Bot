@@ -200,4 +200,4 @@ export interface CommandReceiptHelp {
 
 /** The help line of a channel with cross-posting on. */
 export const CROSS_POST_HELP =
-  'Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview.';
+  'Ask me to share a summary in other public channels: pick each channel with #, and I post it after you press Post on the preview.';

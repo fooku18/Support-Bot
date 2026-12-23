@@ -13,18 +13,18 @@ acceptance of model or tool behavior.
   fixed synthetic key defined by `STUB_KEY` in `src/directives.ts`.
 - `src/index.ts`: entry point on `MODEL_STUB_PORT` (default 9877).
 
-| Directive                          | Reply                                                                               |
-| ---------------------------------- | ----------------------------------------------------------------------------------- |
-| `STUB_REPLY <text>`                | Text `<text>`                                                                       |
-| `STUB_RECALL <pattern>`            | `STUB_RECALL <match>; …` over the rest of the request, or `STUB_NONE`               |
-| `STUB_ASK <question>`              | An `ask_user` call; after the answer, `STUB_ASK_RESULT <answer text>`               |
-| `STUB_CROSS_POST <channel> <text>` | A `slack_cross_post` call; after its result, `STUB_CROSS_POST_RESULT <result text>` |
-| `STUB_HOLD <seconds>`              | Waits (at most 120 seconds), then `STUB_HELD <seconds>`                             |
-| `STUB_LONG <characters>`           | Exactly that many characters (100 to 20000), ending in `STUB_LONG_END <n>`          |
-| `STUB_MODEL`                       | `STUB_MODEL <model ID>` of the request (shows the channel's model)                  |
-| `STUB_SYSTEM <pattern>`            | `STUB_SYSTEM <matches>` in the system prompt, or `STUB_NONE`                        |
-| `STUB_SILENT`                      | A final reply without content; a `STUB_ASK` before it still asks first              |
-| none                               | `STUB_OK <request digest>`                                                          |
+| Directive                           | Reply                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `STUB_REPLY <text>`                 | Text `<text>`                                                                                          |
+| `STUB_RECALL <pattern>`             | `STUB_RECALL <match>; …` over the rest of the request, or `STUB_NONE`                                  |
+| `STUB_ASK <question>`               | An `ask_user` call; after the answer, `STUB_ASK_RESULT <answer text>`                                  |
+| `STUB_CROSS_POST <channel>… <text>` | One `slack_cross_post` call for all channels; after its result, `STUB_CROSS_POST_RESULT <result text>` |
+| `STUB_HOLD <seconds>`               | Waits (at most 120 seconds), then `STUB_HELD <seconds>`                                                |
+| `STUB_LONG <characters>`            | Exactly that many characters (100 to 20000), ending in `STUB_LONG_END <n>`                             |
+| `STUB_MODEL`                        | `STUB_MODEL <model ID>` of the request (shows the channel's model)                                     |
+| `STUB_SYSTEM <pattern>`             | `STUB_SYSTEM <matches>` in the system prompt, or `STUB_NONE`                                           |
+| `STUB_SILENT`                       | A final reply without content; a `STUB_ASK` before it still asks first                                 |
+| none                                | `STUB_OK <request digest>`                                                                             |
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -55,7 +55,7 @@ out, or another request is using the matcher, the stub replies with `STUB_ERROR`
 
 `STUB_ASK` needs `ask_user` in the request's `tools`; without it the stub
 answers `STUB_ASK_ERROR`, never a guessed call. `STUB_CROSS_POST` likewise needs
-`slack_cross_post` (`STUB_CROSS_POST_ERROR` without it); `<channel>` is a
+`slack_cross_post` (`STUB_CROSS_POST_ERROR` without it); each `<channel>` is a
 `<#C…>` reference or a channel ID. The stub calls no other tool:
 tool paths are tested in the T3 `tools` suite. The stub logs request counts, model IDs and
 directive names only.

@@ -152,13 +152,20 @@ describe('respond', () => {
   it('calls slack_cross_post with STUB_CROSS_POST and echoes its result', async () => {
     const crossPost = [
       ...tools,
-      { name: 'slack_cross_post', input_schema: { type: 'object', required: ['channel', 'text'] } },
+      {
+        name: 'slack_cross_post',
+        input_schema: { type: 'object', required: ['channels', 'text'] },
+      },
     ];
     const prompt = user('STUB_CROSS_POST <#C0123456789|incidents> Builds fail since 10:00 UTC.');
     const call = toolUse(await respond({ messages: [prompt], tools: crossPost }));
     expect(call).toMatchObject({
       name: 'slack_cross_post',
-      input: { channel: '<#C0123456789|incidents>', text: 'Builds fail since 10:00 UTC.' },
+      input: { channels: ['<#C0123456789|incidents>'], text: 'Builds fail since 10:00 UTC.' },
+    });
+    const two = user('STUB_CROSS_POST <#C0123456789|all incidents> C0123456780 CI is back.');
+    expect(toolUse(await respond({ messages: [two], tools: crossPost }))).toMatchObject({
+      input: { channels: ['<#C0123456789|all incidents>', 'C0123456780'], text: 'CI is back.' },
     });
     const resumed = await respond({
       messages: [

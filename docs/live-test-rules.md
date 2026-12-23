@@ -40,19 +40,21 @@ same rules, except where a rule says "stub suite only".
   channel (`E2E_SLACK_CHANNEL_ID`), within `E2E_SLACK_TEAM_ID`.
 - **Cross-posts (the one Slack exception, manual check only):** the test
   app may post an approved [cross-post](cross-post.md) from the registered
-  test channel (`E2E_SLACK_CHANNEL_ID`) to one more channel:
-  `E2E_SLACK_CROSS_POST_CHANNEL_ID` in `.env.e2e`. The operator designates
-  it: a public channel of `E2E_SLACK_TEAM_ID` that is not shared outside the
-  workspace, is not the workspace's general channel, and that the test app
-  has not joined. For this check the test workspace's **Cross-posting**
-  switch may be on; turn it on only through the test settings service and
-  off again right after the check. Each post
-  needs a person's own **Post** click in the test channel (the harness
-  sender is a bot and is never offered the tool), and posts one top-level
-  message. Never post anywhere else, never join, leave, edit or delete in
-  that channel, and keep its messages as evidence. No stub or gateway
-  scenario cross-posts; a private destination where the bot is a member
-  stays covered by unit tests only.
+  test channel (`E2E_SLACK_CHANNEL_ID`) to two more channels:
+  `E2E_SLACK_CROSS_POST_CHANNEL_ID` and `E2E_SLACK_CROSS_POST_CHANNEL_ID_2`
+  in `.env.e2e`. The operator designates them: public channels of
+  `E2E_SLACK_TEAM_ID` that are not shared outside the workspace and are not
+  the workspace's general channel. The test app has not joined the first and
+  is a member of the second, which the operator invites it to. For this check
+  the test workspace's **Cross-posting** switch may be on; turn it on only
+  through the test settings service and off again right after the check. Each
+  post needs a person's own **Post** click in the test channel (the harness
+  sender is a bot and is never offered the tool), and one click posts one
+  top-level message in each channel the card shows. Before the click, the
+  person checks that the card shows no other channel. Never post anywhere
+  else, never join, leave, edit or delete in those channels, and keep their
+  messages as evidence. No stub or gateway scenario cross-posts; a private
+  destination where the bot is a member stays covered by unit tests only.
 - **Own messages (stub suite only):** a scenario may edit or delete a message
   the test sender posted in the same run, to test edit and delete handling.
   Record the message's timestamp and content hash in the report before

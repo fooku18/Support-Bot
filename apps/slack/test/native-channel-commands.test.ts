@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Installation } from '../src/installations.js';
 import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
@@ -11,6 +11,7 @@ import {
   SEND_FEEDBACK_ACTION,
 } from '../src/channel-commands.js';
 import {
+  CHANGE_CHANNELS_ACTION,
   CREATE_CHANGE_ACTION,
   FEEDBACK_ACTION,
   FEEDBACK_REASON_CALLBACK,
@@ -2210,14 +2211,25 @@ describe('native startup command routing at the Socket Mode call site', () => {
         { type: 'context', elements: [{ type: 'plain_text', text: '✓ PL' }] },
       ],
     });
+    expect(postEphemeral).not.toHaveBeenCalled();
+    // Answered: the agent refuses the card, and every further press is told so.
+    responses.set('/agents/thread', () =>
+      Response.json({ error: 'question_closed' }, { status: 409 }),
+    );
     await click();
+    expect(calls.findLast((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      pressed: { runId: QUESTION_RUN, toolCallId: 'tool-1' },
+    });
+    thread(true, 'tool-1');
     await click('tool-0');
-    thread(false, 'tool-1');
-    await click();
     thread(true);
     await click();
+    expect(postEphemeral).toHaveBeenCalledTimes(3);
+    for (const [notice] of postEphemeral.mock.calls)
+      expect(notice).toMatchObject({ user: 'U1', text: expect.stringMatching(/no longer work/) });
+    thread(false, 'tool-1');
+    await click();
     expect(resumes()).toHaveLength(1);
-    expect(postEphemeral).not.toHaveBeenCalled();
     responses.set('/agents/thread', () =>
       Response.json({ error: 'thread_owner_required' }, { status: 409 }),
     );
@@ -2235,7 +2247,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await click('tool-2');
     await click('tool-2');
     expect(resumes()).toHaveLength(3);
-    expect(postEphemeral).toHaveBeenCalledTimes(3);
+    expect(postEphemeral).toHaveBeenCalledTimes(6);
     expect(update).toHaveBeenCalledTimes(1);
   });
 
@@ -2358,9 +2370,17 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(update).not.toHaveBeenCalled();
     accept();
     await first;
-    await click();
     expect(resumes()).toBe(2);
     expect(postEphemeral).toHaveBeenCalledOnce();
+    // Handled: a later press is no double press and gets the notice.
+    responses.set('/agents/thread', () =>
+      Response.json({ error: 'question_closed' }, { status: 409 }),
+    );
+    await click();
+    expect(resumes()).toBe(2);
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: expect.stringMatching(/no longer work/) }),
+    );
     expect(update).toHaveBeenCalledOnce();
     expect(JSON.stringify(update.mock.calls[0])).toContain('✓ Run');
   });
@@ -3943,5 +3963,321 @@ describe('thread replies decided by the agent model', () => {
       { thread: 'checkout is down', newIn: { teamId: 'T1', channelId: 'C1' } },
     ]);
     expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
+  });
+});
+
+describe('a cross-post card for several channels', () => {
+  const CARD = { runId: QUESTION_RUN, toolCallId: 'call-1' };
+  const TS = '1792940000.000002';
+  const ROOT_TS = '1792940000.000001';
+  const NO_LONGER = expect.stringMatching(/no longer work/);
+
+  /** The agent's side of one card: its saved channels, and whether it still waits. */
+  async function cardSetup() {
+    const base = await setup();
+    const { responses, calls, interact, update } = base;
+    const agent = { saved: ['C0A', 'C0B', 'C0C'], open: true };
+    const all = [...agent.saved];
+    const digest = (ids: string[]) =>
+      Buffer.from(ids.join()).toString('hex').padEnd(16, '0').slice(0, 16);
+    const view = () => ({
+      text: `**Post this as a new message in ${agent.saved.length} channels?** ${agent.saved.map((id) => `<#${id}>`).join(', ')}.\nThe message.`,
+      options: ['Post', 'Cancel'],
+      buttons: { digest: digest(agent.saved), change: true },
+      channels: all.map((id) => ({ id, selected: agent.saved.includes(id) })),
+    });
+    const closed = () => Response.json({ error: 'question_closed' }, { status: 409 });
+    const last = (path: string) =>
+      calls.findLast((c) => c.path === path)?.body as Record<string, unknown>;
+    const gate = (path: string, answer: () => Response) =>
+      responses.set(path, () =>
+        !agent.open
+          ? closed()
+          : last(path).userId === 'U1'
+            ? answer()
+            : Response.json({ error: 'thread_owner_required' }, { status: 409 }),
+      );
+    gate('/agents/thread', () =>
+      Response.json({
+        runId: QUESTION_RUN,
+        owner: 'owner',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'call-1',
+      }),
+    );
+    gate('/agents/cross-post/channels', () => Response.json(view()));
+    gate('/agents/cross-post/save', () => {
+      agent.saved = all.filter((id) =>
+        (last('/agents/cross-post/save').selected as string[]).includes(id),
+      );
+      return Response.json(view());
+    });
+    responses.set('/agents/resume', () => {
+      if (!agent.open) return closed();
+      const { answer, channels } = last('/agents/resume');
+      if (answer === 'Post' && channels !== digest(agent.saved))
+        return Response.json({ error: 'cross_post_card_changed' }, { status: 409 });
+      agent.open = false;
+      return Response.json({ ok: true });
+    });
+    const press = (action: { action_id: string; value: string }, user = 'U1', ack = vi.fn()) =>
+      interact(
+        {
+          type: 'block_actions',
+          team: { id: 'T1' },
+          user: { id: user },
+          channel: { id: 'C1' },
+          container: { message_ts: TS, thread_ts: ROOT_TS },
+          trigger_id: 'trigger',
+          message: {
+            thread_ts: ROOT_TS,
+            text: 'card',
+            blocks: [
+              { type: 'markdown', text: 'card' },
+              { type: 'actions', block_id: 'call-1', elements: [] },
+            ],
+          },
+          actions: [{ ...action, block_id: 'call-1' }],
+        },
+        ack,
+      );
+    const change = (user?: string) =>
+      press({ action_id: CHANGE_CHANNELS_ACTION, value: QUESTION_RUN }, user);
+    const answer = (label: string, shown: string[] | undefined = agent.saved, user?: string) =>
+      press(
+        {
+          action_id: `${QUESTION_ACTION}:0${shown.length ? `:${digest(shown)}` : ''}`,
+          value: `${QUESTION_RUN}:${label}`,
+        },
+        user,
+      );
+    /** Submits the window with a selection per group, as Slack sends it. */
+    const submit = async (
+      selected: string[],
+      { user = 'U1', values, ack = vi.fn() }: { user?: string; values?: unknown; ack?: Mock } = {},
+    ) => {
+      await interact(
+        {
+          type: 'view_submission',
+          team: { id: 'T1' },
+          user: { id: user },
+          view: {
+            callback_id: 'cross_post_channels_window',
+            private_metadata: JSON.stringify({
+              ...CARD,
+              channel: 'C1',
+              rootTs: ROOT_TS,
+              ts: TS,
+              channels: all,
+            }),
+            state: {
+              values: values ?? {
+                channels_0: {
+                  value: {
+                    type: 'checkboxes',
+                    selected_options: selected.map((value) => ({
+                      text: { type: 'mrkdwn', text: `<#${value}>`, verbatim: false },
+                      value,
+                    })),
+                  },
+                },
+              },
+            },
+          },
+        },
+        ack,
+      );
+      return ack;
+    };
+    const count = (path: string) => calls.filter((c) => c.path === path).length;
+    const buttons = () =>
+      (
+        update.mock.lastCall![0].blocks as Array<{
+          type: string;
+          elements: Array<{ action_id: string; text: { text: string } }>;
+        }>
+      ).find((block) => block.type === 'actions')?.elements;
+    return { ...base, agent, digest, change, answer, submit, count, buttons };
+  }
+  const error = (text: RegExp) => ({
+    response_action: 'errors',
+    errors: { channels_0: expect.stringMatching(text) },
+  });
+
+  it('opens the window with the saved channels ticked, for the requester only', async () => {
+    const { agent, change, open, postEphemeral, calls } = await cardSetup();
+    agent.saved = ['C0A', 'C0C'];
+    await change('U2');
+    expect(open).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user: 'U2',
+        text: 'Only the person who asked can answer this question.',
+      }),
+    );
+    await change();
+    expect(open).toHaveBeenCalledOnce();
+    const { trigger_id, view } = open.mock.calls[0]![0];
+    expect(trigger_id).toBe('trigger');
+    const [{ element }] = view.blocks;
+    expect(element.options.map((o: { value: string }) => o.value)).toEqual(['C0A', 'C0B', 'C0C']);
+    expect(element.initial_options.map((o: { value: string }) => o.value)).toEqual(['C0A', 'C0C']);
+    // Opening, and closing without a save, answers nothing.
+    expect(calls.some((c) => c.path === '/agents/resume')).toBe(false);
+  });
+
+  it('asks to press again when Slack no longer opens the window', async () => {
+    const { change, open, postEphemeral } = await cardSetup();
+    open.mockRejectedValueOnce(new Error('expired_trigger_id'));
+    await change();
+    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: 'U1', text: expect.stringMatching(/Press Change channels/) }),
+    );
+  });
+
+  it('saves the ticked channels, updates the card and then posts from its new button', async () => {
+    const { submit, answer, update, buttons, digest, agent, calls } = await cardSetup();
+    const ack = await submit(['C0A', 'C0C']);
+    expect(ack).toHaveBeenCalledExactlyOnceWith();
+    expect(calls.find((c) => c.path === '/agents/cross-post/save')?.body).toMatchObject({
+      userId: 'U1',
+      rootTs: ROOT_TS,
+      pressed: CARD,
+      selected: ['C0A', 'C0C'],
+    });
+    expect(update).toHaveBeenCalledOnce();
+    expect(update.mock.calls[0]![0]).toMatchObject({ channel: 'C1', ts: TS });
+    expect(JSON.stringify(update.mock.calls[0])).toContain('in 2 channels?** <#C0A>, <#C0C>');
+    expect(buttons()!.map((b) => [b.text.text, b.action_id])).toEqual([
+      ['Post', `${QUESTION_ACTION}:0:${digest(['C0A', 'C0C'])}`],
+      ['Change channels', CHANGE_CHANNELS_ACTION],
+      ['Cancel', `${QUESTION_ACTION}:1:${digest(['C0A', 'C0C'])}`],
+    ]);
+    await answer('Post');
+    expect(agent.open).toBe(false);
+    expect(buttons()).toBeUndefined();
+    expect(JSON.stringify(update.mock.lastCall)).toContain('✓ Post');
+  });
+
+  it('keeps the window open and saves nothing without a tick or with an incomplete selection', async () => {
+    const { submit, count, update } = await cardSetup();
+    expect(await submit([])).toHaveBeenCalledExactlyOnceWith(error(/at least one channel/));
+    for (const values of [
+      {},
+      { channels_0: {} },
+      { channels_0: { value: { selected_options: [{ value: 'C0FOREIGN' }] } } },
+    ])
+      expect(await submit([], { values })).toHaveBeenCalledExactlyOnceWith(
+        error(/nothing was saved/),
+      );
+    expect(count('/agents/cross-post/save')).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('says in the window that the card is closed, someone else’s, or the bot is busy', async () => {
+    const { submit, agent, responses, update } = await cardSetup();
+    expect(await submit(['C0A'], { user: 'U2' })).toHaveBeenCalledExactlyOnceWith(
+      error(/Only the person/),
+    );
+    responses.set('/agents/cross-post/save', () =>
+      Response.json({ error: 'task_busy' }, { status: 409 }),
+    );
+    expect(await submit(['C0A'])).toHaveBeenCalledExactlyOnceWith(error(/busy/));
+    agent.open = false;
+    responses.set('/agents/cross-post/save', () =>
+      Response.json({ error: 'question_closed' }, { status: 409 }),
+    );
+    expect(await submit(['C0A'])).toHaveBeenCalledExactlyOnceWith(error(/closed/));
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('answers the window in time when a save takes long, and still updates the card', async () => {
+    const { submit, responses, update } = await cardSetup();
+    const save = responses.get('/agents/cross-post/save')!;
+    const held = deferred<void>();
+    responses.set('/agents/cross-post/save', async () => {
+      await held.promise;
+      return save();
+    });
+    const ack = vi.fn();
+    const saving = submit(['C0A'], { ack });
+    await vi.waitFor(() => expect(ack).toHaveBeenCalledOnce(), { timeout: 2900 });
+    expect(ack).toHaveBeenCalledWith(error(/busy/));
+    expect(update).not.toHaveBeenCalled();
+    held.resolve();
+    await saving;
+    expect(ack).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it('tells the requester when the card could not be updated; its old Post then posts nothing', async () => {
+    const { submit, answer, agent, update, postEphemeral, buttons, digest } = await cardSetup();
+    update.mockRejectedValueOnce(new Error('msg_too_long'));
+    expect(await submit(['C0B'])).toHaveBeenCalledExactlyOnceWith();
+    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: 'U1', text: expect.stringMatching(/couldn’t update/) }),
+    );
+    for (const shown of [['C0A', 'C0B', 'C0C'], []]) {
+      await answer('Post', shown);
+      expect(agent.open).toBe(true);
+      expect(buttons()![0]!.action_id).toBe(`${QUESTION_ACTION}:0:${digest(['C0B'])}`);
+      expect(postEphemeral).toHaveBeenLastCalledWith(
+        expect.objectContaining({ user: 'U1', text: expect.stringMatching(/press Post again/) }),
+      );
+    }
+    await answer('Post');
+    expect(agent.open).toBe(false);
+  });
+
+  it('gives every press on a closed card the notice, whichever button and person', async () => {
+    const { change, answer, agent, postEphemeral, open, count } = await cardSetup();
+    agent.open = false;
+    await change();
+    await answer('Post');
+    await answer('Cancel');
+    await answer('Post', agent.saved, 'U2');
+    await change('U2');
+    expect(postEphemeral.mock.calls.map(([notice]) => notice.user)).toEqual([
+      'U1',
+      'U1',
+      'U1',
+      'U2',
+      'U2',
+    ]);
+    for (const [notice] of postEphemeral.mock.calls) expect(notice.text).toEqual(NO_LONGER);
+    expect(open).not.toHaveBeenCalled();
+    expect(count('/agents/resume')).toBe(0);
+  });
+
+  it('never brings the buttons back: a late card update comes before the answer’s', async () => {
+    const { submit, answer, update, buttons, agent } = await cardSetup();
+    const held = deferred<void>();
+    update.mockImplementationOnce(async () => {
+      await held.promise;
+      return { ok: true };
+    });
+    const saving = submit(['C0A']);
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+    const answering = answer('Cancel');
+    await new Promise((done) => setTimeout(done, 50));
+    const second = submit(['C0B']);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(update).toHaveBeenCalledOnce();
+    expect(agent.open).toBe(true);
+    held.resolve();
+    await Promise.all([saving, answering]);
+    expect(await second).toHaveBeenCalledExactlyOnceWith(error(/closed/));
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(buttons()).toBeUndefined();
+  });
+
+  it('shows the last of two saves in a row', async () => {
+    const { submit, update, agent } = await cardSetup();
+    await Promise.all([submit(['C0A']), submit(['C0A', 'C0B'])]);
+    expect(agent.saved).toEqual(['C0A', 'C0B']);
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(update.mock.lastCall)).toContain('<#C0A>, <#C0B>');
   });
 });

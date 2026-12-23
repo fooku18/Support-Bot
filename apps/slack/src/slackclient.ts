@@ -192,19 +192,45 @@ export interface QuestionChoices {
   runId: string;
   toolCallId: string;
   options: string[];
+  /** A cross-post card for several channels: what it shows and whether channels can be removed. */
+  channels?: { digest: string; change: boolean };
 }
 
+/** Opens the Change channels window of a cross-post card. It never answers the question. */
+export const CHANGE_CHANNELS_ACTION = 'cross_post_channels';
+
 function choiceBlock(choices: QuestionChoices) {
+  const { channels } = choices;
+  const [first, ...rest] = choices.options.map((option, i) => ({
+    type: 'button',
+    // The digest of the channels travels beside the answer, which stays the label.
+    action_id: `${QUESTION_ACTION}:${i}${channels ? `:${channels.digest}` : ''}`,
+    text: { type: 'plain_text', text: option },
+    value: `${choices.runId}:${option}`,
+  }));
   return {
     type: 'actions',
     block_id: choices.toolCallId,
-    elements: choices.options.map((option, i) => ({
-      type: 'button',
-      action_id: `${QUESTION_ACTION}:${i}`,
-      text: { type: 'plain_text', text: option },
-      value: `${choices.runId}:${option}`,
-    })),
+    elements: [
+      first,
+      ...(channels?.change
+        ? [
+            {
+              type: 'button',
+              action_id: CHANGE_CHANNELS_ACTION,
+              text: { type: 'plain_text', text: 'Change channels' },
+              value: choices.runId,
+            },
+          ]
+        : []),
+      ...rest,
+    ],
   };
+}
+
+/** The digest of the channels a clicked button's card shows; undefined on every other card. */
+export function shownChannels(actionId: string): string | undefined {
+  return /^[a-z_]+:\d+:([0-9a-f]{16})$/.exec(actionId)?.[1];
 }
 
 /** The run and the answer of a clicked question button; undefined for a button without a run. */
@@ -356,6 +382,24 @@ export async function markQuestionAnswered(
         ...(kept.length ? kept : replyBlocks(args.message.text ?? '')),
         { type: 'context', elements: [{ type: 'plain_text', text: `✓ ${args.answer}` }] },
       ] as never,
+    });
+  } catch (err) {
+    throw asSlackPostError(err);
+  }
+}
+
+/** Shows a waiting question's current text and buttons on its card. */
+export async function updateQuestion(
+  deps: SlackDeps,
+  args: { channel: string; ts: string; text: string; choices: QuestionChoices },
+): Promise<void> {
+  const parts = replyParts(args.text);
+  try {
+    await deps.webClient.chat.update({
+      channel: args.channel,
+      ts: args.ts,
+      text: previewText(replyFallback(parts)),
+      blocks: [...partBlocks(parts), choiceBlock(args.choices)] as never,
     });
   } catch (err) {
     throw asSlackPostError(err);

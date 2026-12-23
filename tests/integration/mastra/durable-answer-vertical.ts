@@ -1160,15 +1160,17 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
             outcome: 'checked' as const,
             channels: channels.map((id) => ({ id, name: `name-${id.toLowerCase()}` })),
           }),
-          prepare: async ({ text }) => ({
+          prepare: async ({ text, targets }) => ({
             outcome: 'prepared' as const,
             body: text,
             footer: 'Shared from a thread.',
             permalink: 'https://example.com/thread',
+            channels: targets,
+            refused: [],
           }),
           send: async ({ target }) => {
             reviewFixture.crossPosts.push(target);
-            return { outcome: 'uncertain' as const };
+            return (await reviewFixture.onCrossPost?.(target)) ?? { outcome: 'uncertain' as const };
           },
         },
       }
@@ -1451,7 +1453,7 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
     : phase.startsWith('review')
-      ? { outputTokens: 256, maxSteps: 8, timeoutMs: 180000 }
+      ? { outputTokens: 256, maxSteps: 8, timeoutMs: 300000 }
       : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
 };
 /**

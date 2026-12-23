@@ -75,7 +75,7 @@ async function setup() {
     [SOURCE]: publicChannel(),
     [TARGET]: publicChannel({ is_member: false }),
   };
-  const reads = { channels: [] as string[], users: 0 };
+  const reads = { channels: [] as string[], users: 0, replies: 0 };
   const state = {
     channels,
     reads,
@@ -115,7 +115,10 @@ async function setup() {
             response_metadata: state.scopes ? { scopes: state.scopes } : {},
           };
         },
-        replies: async () => ({ ok: true, messages: state.thread, response_metadata: {} }),
+        replies: async () => {
+          reads.replies++;
+          return { ok: true, messages: state.thread, response_metadata: {} };
+        },
       },
       users: {
         info: async () => {
@@ -175,7 +178,7 @@ async function setup() {
     (
       await call('/native-cross-post/prepare', {
         identity,
-        target: TARGET,
+        targets: [TARGET],
         text: 'The checkout outage is fixed.',
         ...changes,
       })
@@ -277,6 +280,8 @@ describe('cross-post routes', () => {
       body: 'Fixed.  ping U0PERSON',
       footer,
       permalink: LINK,
+      channels: [TARGET],
+      refused: [],
     });
   });
 
@@ -291,7 +296,11 @@ describe('cross-post routes', () => {
   it('refuses a channel the thread does not name, and reads no channel list', async () => {
     const { prepare, state } = await setup();
     state.thread = [{ ts: rootTs, user: 'U1', text: 'please share this in #alerts' }];
-    expect(await prepare()).toEqual({ outcome: 'refused', code: 'channel_not_in_thread' });
+    expect(await prepare()).toEqual({
+      outcome: 'refused',
+      code: 'channel_not_in_thread',
+      refused: [{ channel: TARGET, code: 'channel_not_in_thread' }],
+    });
     // A rich-text channel element anywhere in the thread names it too.
     state.thread = [
       { ts: rootTs, user: 'U1', text: 'share it' },
@@ -324,7 +333,11 @@ describe('cross-post routes', () => {
   ])('refuses a destination that is %s', async (_, flags, code) => {
     const { prepare, send, state } = await setup();
     state.channels[TARGET] = publicChannel({ is_member: false, ...flags });
-    expect(await prepare()).toEqual({ outcome: 'refused', code });
+    expect(await prepare()).toEqual({
+      outcome: 'refused',
+      code,
+      refused: [{ channel: TARGET, code }],
+    });
     expect(await send()).toEqual({ outcome: 'refused', code });
     expect(state.posts).toHaveLength(0);
   });
@@ -332,9 +345,12 @@ describe('cross-post routes', () => {
   it('refuses an unknown destination and the source itself', async () => {
     const { prepare, state } = await setup();
     state.channels[TARGET] = undefined;
-    expect(await prepare()).toEqual({ outcome: 'refused', code: 'channel_unavailable' });
+    expect(await prepare()).toMatchObject({ outcome: 'refused', code: 'channel_unavailable' });
     state.thread = [{ ts: rootTs, user: 'U1', text: `post in <#${SOURCE}>` }];
-    expect(await prepare({ target: SOURCE })).toEqual({ outcome: 'refused', code: 'same_channel' });
+    expect(await prepare({ targets: [SOURCE] })).toMatchObject({
+      outcome: 'refused',
+      code: 'same_channel',
+    });
   });
 
   it.each([
@@ -390,7 +406,7 @@ describe('cross-post routes', () => {
     it('refuses an unjoined channel at prepare when Slack names the scopes', async () => {
       const { prepare, send, state } = await setup();
       state.scopes = ['chat:write', 'channels:read'];
-      expect(await prepare()).toEqual({ outcome: 'refused', code: 'missing_scope' });
+      expect(await prepare()).toMatchObject({ outcome: 'refused', code: 'missing_scope' });
       expect(await send()).toEqual({ outcome: 'refused', code: 'missing_scope' });
       expect(state.posts).toHaveLength(0);
     });
@@ -495,6 +511,164 @@ describe('cross-post routes', () => {
     const client = (fixtures.installation as { slack: { webClient: Record<string, unknown> } })
       .slack.webClient;
     expect((client.conversations as Record<string, unknown>).join).toBeUndefined();
+  });
+});
+
+describe('a cross-post to several channels', () => {
+  const ids = ['C0ONE', 'C0TWO', 'C0THREE'];
+  const several = async () => {
+    const f = await setup();
+    for (const id of ids) f.state.channels[id] = publicChannel({ is_member: false });
+    f.state.thread = [
+      { ts: rootTs, user: 'U1', text: `share in ${ids.map((id) => `<#${id}>`).join(', ')}` },
+    ];
+    const { reads } = f.state;
+    const count = async (work: () => Promise<unknown>) => {
+      Object.assign(reads, { users: 0, replies: 0 });
+      reads.channels.length = 0;
+      const result = await work();
+      return {
+        result,
+        source: reads.channels.filter((id) => id === SOURCE).length,
+        targets: reads.channels.filter((id) => id !== SOURCE),
+        users: reads.users,
+        replies: reads.replies,
+      };
+    };
+    return { ...f, count };
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('prepares with one round of shared checks and one read of the thread', async () => {
+    const { prepare, count } = await several();
+    const one = await count(() => prepare({ targets: ids.slice(0, 1) }));
+    const all = await count(() => prepare({ targets: ids }));
+    expect(all.result).toMatchObject({ outcome: 'prepared', channels: ids, refused: [] });
+    expect(all.targets).toEqual(ids);
+    expect([all.source, all.users, all.replies]).toEqual([one.source, one.users, one.replies]);
+  });
+
+  it('gives each refused destination its own code beside the allowed ones', async () => {
+    const { prepare, state } = await several();
+    state.channels.C0ONE = publicChannel({ is_private: true });
+    state.channels.C0TWO = undefined;
+    expect(await prepare({ targets: ids })).toMatchObject({
+      outcome: 'prepared',
+      channels: ['C0THREE'],
+      refused: [
+        { channel: 'C0ONE', code: 'channel_unavailable' },
+        { channel: 'C0TWO', code: 'channel_unavailable' },
+      ],
+    });
+    state.channels.C0THREE = publicChannel({ is_shared: true });
+    expect(await prepare({ targets: ids })).toEqual({
+      outcome: 'refused',
+      code: 'channel_unavailable',
+      refused: [
+        { channel: 'C0ONE', code: 'channel_unavailable' },
+        { channel: 'C0TWO', code: 'channel_unavailable' },
+        { channel: 'C0THREE', code: 'channel_shared' },
+      ],
+    });
+  });
+
+  it('refuses the whole call for one channel the thread does not name, and reads no destination', async () => {
+    const { prepare, count } = await several();
+    const { result, targets } = await count(() => prepare({ targets: [...ids, TARGET] }));
+    expect(result).toEqual({
+      outcome: 'refused',
+      code: 'channel_not_in_thread',
+      refused: [{ channel: TARGET, code: 'channel_not_in_thread' }],
+    });
+    expect(targets).toEqual([]);
+  });
+
+  it('takes one to twenty different channels', async () => {
+    const { call, identity } = await several();
+    const status = async (targets: unknown) =>
+      (await call('/native-cross-post/prepare', { identity, targets, text: 'Done.' })).status;
+    const many = Array.from({ length: 21 }, (_, i) => `C0N${i}`);
+    for (const targets of [[], many, ['C0ONE', 'C0ONE'], [5], 'C0ONE', undefined])
+      expect(await status(targets)).not.toBe(200);
+    expect(await status(many.slice(1))).toBe(200);
+  });
+
+  it('reuses the shared checks between sends for ten seconds, never from prepare', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const { prepare, send, count, state } = await several();
+    await prepare({ targets: ids });
+    const first = await count(() => send({ target: 'C0ONE' }));
+    expect(first).toMatchObject({ result: { outcome: 'sent' }, targets: ['C0ONE'], users: 1 });
+    expect(first.source).toBeGreaterThan(0);
+    const next = await count(() => send({ target: 'C0TWO' }));
+    expect(next).toMatchObject({
+      result: { outcome: 'sent' },
+      source: 0,
+      targets: ['C0TWO'],
+      users: 0,
+      replies: 0,
+    });
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(await count(() => send({ target: 'C0THREE' }))).toMatchObject({
+      source: first.source,
+      users: 1,
+    });
+    // Another request of the same thread confirms its own message.
+    const other = await count(() =>
+      send({
+        target: 'C0ONE',
+        identity: {
+          installationId: 'UBOT',
+          teamId: 'T1',
+          channelId: SOURCE,
+          rootTs,
+          messageTs: `${second}.200002`,
+          userId: 'U1',
+          authorBotId: null,
+        },
+      }),
+    );
+    expect(other.source).toBeGreaterThan(0);
+    expect(state.posts).toHaveLength(3);
+  });
+
+  it('checks the switch and the destination anew for every send', async () => {
+    const { send, state } = await several();
+    expect((await send({ target: 'C0ONE' })).outcome).toBe('sent');
+    state.channels.C0TWO = publicChannel({ is_archived: true });
+    expect(await send({ target: 'C0TWO' })).toEqual({
+      outcome: 'refused',
+      code: 'channel_unavailable',
+    });
+    fixtures.crossPosts.clear();
+    expect(await send({ target: 'C0THREE' })).toEqual({
+      outcome: 'refused',
+      code: 'cross_post_disabled',
+    });
+    expect(state.posts).toHaveLength(1);
+  });
+
+  it('returns a rate limit with its time, and reuses no check for the fresh send after it', async () => {
+    const { send, state } = await several();
+    state.postError = Object.assign(new Error('A rate-limit has been reached'), {
+      code: 'slack_webapi_rate_limited_error',
+      retryAfter: 7,
+    });
+    expect(await send({ target: 'C0ONE' })).toEqual({
+      outcome: 'refused',
+      code: 'rate_limited',
+      retryAfterMs: 7000,
+    });
+    state.postError = undefined;
+    // The requester left the source while the agent waited.
+    state.members[SOURCE] = [];
+    expect(await send({ target: 'C0ONE', fresh: true })).toEqual({
+      outcome: 'refused',
+      code: 'requester_not_allowed',
+    });
+    // The refused check left nothing to reuse either.
+    expect((await send({ target: 'C0TWO' })).outcome).toBe('refused');
+    expect(state.posts).toHaveLength(0);
   });
 });
 

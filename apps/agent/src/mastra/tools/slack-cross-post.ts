@@ -1,13 +1,25 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTool } from '@mastra/core/tools';
+import type { Pool } from 'pg';
 import { z } from 'zod';
 import {
+  cardChannels,
+  channelsDigest,
   claimCrossPost,
-  prepareCrossPostRecord,
-  readCrossPost,
+  crossPostKey,
+  crossPostKeyFits,
+  crossPostKind,
+  DESELECTED,
+  payloadDigest,
+  prepareCrossPostCard,
+  readCrossPosts,
+  rowKey,
   settleCrossPost,
   type CrossPostKey,
   type CrossPostRow,
 } from '../../infrastructure/storage/cross-posts.js';
+import { recordAction } from '../../infrastructure/storage/agent-storage.js';
+import { CROSS_POST_SENT } from '../../domain/delivery/replies.js';
 import { normalizeSlackQuery } from '../../integrations/slack/slack-api-adapter.js';
 import { verbatimFence } from '../../domain/delivery/slack-charts.js';
 import {
@@ -19,6 +31,12 @@ import {
 export const CROSS_POST_TOOL = 'slack_cross_post';
 export const POST = 'Post';
 const CANCEL = 'Cancel';
+/** The most channels of one request. More are refused, never cut. */
+export const CROSS_POST_CHANNELS = 20;
+/** One adapter call: no send starts with less time left before the final answer's. */
+export const SEND_MS = 90_000;
+/** The longest wait Slack may ask for that is waited out, once per channel. */
+export const RATE_LIMIT_WAIT_MS = 20_000;
 
 /** The request a cross-post comes from: the requester's own message in a thread of the source. */
 export interface CrossPostIdentity {
@@ -32,6 +50,10 @@ export interface CrossPostIdentity {
 }
 
 type Refused = { outcome: 'refused'; code: string };
+interface RefusedChannel {
+  channel: string;
+  code: string;
+}
 
 /** The Slack adapter's cross-post routes. */
 export interface CrossPostClient {
@@ -40,11 +62,18 @@ export interface CrossPostClient {
     identity: CrossPostIdentity;
     channels: string[];
   }): Promise<{ outcome: 'checked'; channels: Array<{ id: string; name: string }> } | Refused>;
-  prepare(value: {
-    identity: CrossPostIdentity;
-    target: string;
-    text: string;
-  }): Promise<{ outcome: 'prepared'; body: string; footer: string; permalink: string } | Refused>;
+  /** `channels`: the allowed destinations; `refused`: the others, each with its own code. */
+  prepare(value: { identity: CrossPostIdentity; targets: string[]; text: string }): Promise<
+    | {
+        outcome: 'prepared';
+        body: string;
+        footer: string;
+        permalink: string;
+        channels: string[];
+        refused: RefusedChannel[];
+      }
+    | (Refused & { refused?: RefusedChannel[] })
+  >;
   send(value: {
     identity: CrossPostIdentity;
     target: string;
@@ -52,13 +81,19 @@ export interface CrossPostClient {
     footer: string;
     permalink: string;
     operationId: string;
-  }): Promise<{ outcome: 'sent'; ts: string; link?: string } | { outcome: 'uncertain' } | Refused>;
+    /** The adapter reuses no earlier check for this send. */
+    fresh?: true;
+  }): Promise<
+    | { outcome: 'sent'; ts: string; link?: string }
+    | { outcome: 'uncertain' }
+    | (Refused & { retryAfterMs?: number })
+  >;
 }
 
 export interface CrossPostOptions {
   runId: string;
   identity: CrossPostIdentity;
-  db: Parameters<typeof readCrossPost>[0];
+  db: Pick<Pool, 'query' | 'connect'>;
   client: CrossPostClient;
   /** The run's authority check, before each step. */
   authorize(): Promise<void>;
@@ -67,6 +102,11 @@ export interface CrossPostOptions {
   /** IDs of public channels matching the words of a name; absent when the run has no Slack search. */
   search?(query: string): Promise<string[]>;
   clicked?: RequesterClick;
+  /** The time the run keeps for its final answer starts here. */
+  deadlineAt(): number;
+  signal: AbortSignal;
+  /** Waits out a rate limit; rejects when the run is stopped. */
+  wait?(ms: number, signal: AbortSignal): Promise<unknown>;
   log(line: string): void;
 }
 
@@ -97,6 +137,14 @@ const REFUSALS: Record<string, string> = {
     'The summary is too long: the message may have at most 2,000 characters, the attribution line included. Shorten it and call the tool again.',
   payload_changed: 'The prepared message no longer matches. Ask the requester to request it again.',
   slack_refused: 'Slack refused the post.',
+  rate_limited: 'Slack’s rate limit, try again later.',
+  no_time: 'My time for this request ran out before I reached it.',
+  authority_lost: 'I could no longer confirm that this request may post there.',
+  card_changed:
+    'This request was already prepared with other channels or another text, so nothing of it is posted. Call the tool again in a new step.',
+  card_unknown:
+    'This card was made by a newer version of me. Ask the requester to ask again for a new card.',
+  request_too_long: 'I cannot store this request. Ask the requester to ask again.',
   temporarily_unavailable:
     'I could not check the channels right now. Ask the requester to try again in a moment.',
 };
@@ -120,27 +168,82 @@ function candidates(channels: ReadonlyArray<{ id: string; name: string }>) {
   return [...labels].map(([label, channel]) => ({ channel, label }));
 }
 
-/**
- * The confirmation card: the destination, the complete frozen text and the
- * attribution. The text is shown verbatim (a fenced code block in it too),
- * exactly as it is posted.
- */
-export function crossPostCard(
-  row: Pick<CrossPostRow, 'target_channel' | 'body' | 'footer' | 'requester' | 'permalink'>,
-) {
-  return [
-    `**Post this as a new message in <#${row.target_channel}>?** Everyone who can see that public channel can read it.`,
-    verbatimFence(`${row.body}\n\n${row.footer}`),
-    `Requested by <@${row.requester}>. Source thread: ${row.permalink}`,
-    `Press *${POST}* to post it once, or *${CANCEL}*.`,
-  ].join('\n');
+const references = (channels: readonly string[]) => channels.map((id) => `<#${id}>`).join(', ');
+
+/** `<text>` with the channels it holds for, one line per text. */
+function grouped(entries: ReadonlyArray<{ channel: string; text: string }>): string[] {
+  const channels = new Map<string, string[]>();
+  for (const { channel, text } of entries)
+    channels.set(text, [...(channels.get(text) ?? []), channel]);
+  return [...channels].map(([text, ids]) => `- ${references(ids)}: ${text}`);
+}
+
+/** The first line of a card for several channels: the one part that saving a list changes. */
+function severalHead(channels: readonly string[]) {
+  return channels.length === 1
+    ? `**Post this as a new message in 1 channel?** ${references(channels)}. Everyone who can see that public channel can read it.`
+    : `**Post this as a new message in ${channels.length} channels?** ${references(channels)}. Everyone who can see these public channels can read it.`;
+}
+
+/** The card's text for its current channels; the rest of it stays as it was asked. */
+export function withCardChannels(question: string, channels: readonly string[]): string {
+  const end = question.indexOf('\n');
+  return `${severalHead(channels)}${end < 0 ? '' : question.slice(end)}`;
 }
 
 /**
- * `slack_cross_post`: prepares a summary for another public channel, shows
- * the requester the exact text, and posts it once after their own Post
- * click on this very call. The frozen text, not the resumed arguments, is
- * what is sent. Every outcome writes one content-free audit log line.
+ * The confirmation card: the destinations, the complete frozen text and the
+ * attribution. The text is shown verbatim (a fenced code block in it too),
+ * exactly as it is posted. A card for one named channel has no list and no
+ * refusals; on one for several, a channel that is not allowed appears only as
+ * its reference, with its refusal's text.
+ */
+export function crossPostCard(
+  rows: readonly CrossPostRow[],
+  several: boolean,
+  refused: readonly RefusedChannel[] = [],
+) {
+  const row = rows[0]!;
+  const message = [
+    verbatimFence(`${row.body}\n\n${row.footer}`),
+    `Requested by <@${row.requester}>. Source thread: ${row.permalink}`,
+  ];
+  if (!several)
+    return [
+      `**Post this as a new message in <#${row.target_channel}>?** Everyone who can see that public channel can read it.`,
+      ...message,
+      `Press *${POST}* to post it once, or *${CANCEL}*.`,
+    ].join('\n');
+  return [
+    severalHead(cardChannels(rows)),
+    ...(refused.length
+      ? [
+          '**Not possible in**',
+          ...grouped(refused.map(({ channel, code }) => ({ channel, text: refusal(code) }))),
+        ]
+      : []),
+    ...message,
+    changeable(rows)
+      ? 'To remove a channel, press *Change channels*. To add one or change the text, reply here.'
+      : 'To add a channel or change the text, reply here.',
+  ].join('\n');
+}
+
+/** Whether the card has the Change channels button: it started with at least two channels. */
+export const changeable = (rows: readonly CrossPostRow[]) => rows.length > 1;
+
+/** What the buttons of a card for several channels carry. */
+export const cardButtons = (rows: readonly CrossPostRow[]) => ({
+  digest: channelsDigest(cardChannels(rows)),
+  change: changeable(rows),
+});
+
+/**
+ * `slack_cross_post`: prepares a summary for other public channels, shows
+ * the requester the exact text and all destinations, and posts it once in each
+ * after their own Post click on this very call. The frozen rows, not the
+ * resumed arguments, are what is sent. Every outcome of every channel writes
+ * one content-free audit log line.
  */
 export function slackCrossPostTool(options: CrossPostOptions) {
   const audit = (
@@ -163,167 +266,389 @@ export function slackCrossPostTool(options: CrossPostOptions) {
       .destinations({ identity: options.identity, channels })
       .catch(() => ({ outcome: 'refused' as const, code: 'temporarily_unavailable' }));
   };
-  const settled = (row: CrossPostRow) => {
+  const waiting = (row: CrossPostRow) => row.outcome === 'prepared';
+  const why = (row: CrossPostRow) =>
+    waiting(row)
+      ? 'I was interrupted before I reached it.'
+      : row.failure === 'declined'
+        ? 'the requester did not press Post.'
+        : row.failure === DESELECTED
+          ? 'the requester removed it from the card.'
+          : refusal(row.failure ?? '');
+  /** What a stored card came to; nothing is posted again. */
+  const settled = (rows: CrossPostRow[]) => {
+    if (rows.length > 1) return report(rows, new Map());
+    const row = rows[0]!;
     const where = `<#${row.target_channel}>`;
     switch (row.outcome) {
       case 'sent':
         return `Already posted in ${where} (ts ${row.slack_ts}). It is not posted again.`;
       case 'failed':
-        return `Not posted: ${row.failure === 'declined' ? 'the requester did not press Post.' : refusal(row.failure ?? '')}`;
+        return `Not posted: ${why(row)}`;
       default:
         return `Slack did not confirm whether the message was posted in ${where}. It is never posted again on its own: ask the requester to check ${where} before asking again.`;
     }
   };
+  /** The outcome of every channel, ready to repeat. The requester's own removals are left out. */
+  const report = (rows: CrossPostRow[], links: ReadonlyMap<string, string>) => {
+    const sent = rows.filter((row) => row.outcome === 'sent');
+    // A row still `prepared` here was not reached before a crash. Nothing sends it later.
+    const failed = rows.filter(
+      (row) => waiting(row) || (row.outcome === 'failed' && row.failure !== DESELECTED),
+    );
+    const unconfirmed = rows.filter(
+      (row) => row.outcome === 'claimed' || row.outcome === 'uncertain',
+    );
+    const lines = [
+      ...(sent.length
+        ? [
+            'Posted in:',
+            ...sent.map(({ target_channel: channel }) => {
+              const link = links.get(channel);
+              return `- <#${channel}>${link ? `: ${link}` : ''}`;
+            }),
+          ]
+        : []),
+      ...(failed.length
+        ? [
+            'Not posted in:',
+            ...grouped(failed.map((row) => ({ channel: row.target_channel, text: why(row) }))),
+          ]
+        : []),
+      ...(unconfirmed.length
+        ? [
+            'Not confirmed by Slack, so the message may or may not be there. Check these channels before you ask again:',
+            `- ${references(unconfirmed.map((row) => row.target_channel))}`,
+          ]
+        : []),
+    ];
+    return {
+      result: lines.join('\n'),
+      tell: 'Repeat this result to the requester completely, with every channel, link and reason. Nothing of it is posted again on its own.',
+    };
+  };
+
+  /** The channels of a call, without duplicates, or the answer that ends it here. */
+  const destinationsOf = async (values: string[], toolCallId: string) => {
+    const entries = values.map((value) => ({ value, id: channelReference(value) }));
+    const targets = [...new Set(entries.flatMap(({ id }) => (id ? [id] : [])))];
+    const names = [
+      ...new Set(entries.flatMap(({ value, id }) => (id ? [] : [value.trim().replace(/^#/, '')]))),
+    ];
+    const requested = targets.length + names.length;
+    if (requested > CROSS_POST_CHANNELS) {
+      audit('refused', '', { reason: 'too_many_channels', toolCallId });
+      return {
+        answer: {
+          error: `This request names ${requested} channels, and I can post to at most ${CROSS_POST_CHANNELS} at once. Nothing is prepared or posted. Tell the requester both numbers and ask for fewer channels, or for several requests, each with its own card. Never shorten the list yourself.`,
+        },
+      };
+    }
+    if (!names.length) return { targets };
+    const again = targets.length
+      ? `all channels: ${references(targets)} and the reference of the channel they chose`
+      : 'the reference of the channel they chose';
+    if (names.length === 1) {
+      const found = await destinations(names[0]!);
+      if (found?.outcome === 'refused') {
+        audit('refused', '', { reason: found.code, toolCallId });
+        return { answer: { error: refusal(found.code) } };
+      }
+      if (found?.channels.length) {
+        audit('suggested', '', { toolCallId });
+        return {
+          answer: {
+            candidates: candidates(found.channels),
+            tell: `Nothing is posted yet. Ask the requester with one ask_user question which channel they mean, also when there is only one candidate: name every candidate in the question as its reference (<#C…>) and use exactly the labels as the options. Then call ${CROSS_POST_TOOL} again with ${again}. If none is right, ask them to pick the channel with Slack’s #channel autocomplete.`,
+          },
+        };
+      }
+    }
+    audit('refused', '', { reason: 'channel_not_in_thread', toolCallId });
+    return {
+      answer: {
+        error:
+          'Name every destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.',
+      },
+    };
+  };
+
+  /** The first execution: freezes the card and asks, or says why there is none. */
+  const prepare = async (
+    value: { channels: string[]; text: string },
+    context: unknown,
+    toolCallId: string,
+  ) => {
+    await options.authorize();
+    if (!(await options.enabled())) {
+      const only = value.channels.length === 1 ? channelReference(value.channels[0]!) : undefined;
+      audit('refused', only ?? '', { reason: 'cross_post_disabled', toolCallId });
+      return { error: refusal('cross_post_disabled') };
+    }
+    const requested = await destinationsOf(value.channels, toolCallId);
+    if ('answer' in requested) return requested.answer;
+    const { targets } = requested;
+    // The number that was asked for, not the number that is allowed.
+    const several = targets.length > 1;
+    if (!targets.every((channel) => crossPostKeyFits(crossPostKey(toolCallId, channel, several)))) {
+      audit('refused', several ? '' : targets[0]!, { reason: 'request_too_long', toolCallId });
+      return { error: refusal('request_too_long') };
+    }
+    const prepared = await options.client.prepare({
+      identity: options.identity,
+      targets,
+      text: value.text,
+    });
+    const refused = prepared.refused ?? [];
+    for (const { channel, code } of refused)
+      audit('refused', channel, { reason: code, toolCallId });
+    if (prepared.outcome !== 'prepared') {
+      if (!refused.length) {
+        audit('refused', several ? '' : targets[0]!, { reason: prepared.code, toolCallId });
+        return { error: refusal(prepared.code) };
+      }
+      if (!several) return { error: refusal(refused[0]!.code) };
+      return {
+        error: [
+          'Nothing is prepared or posted. Tell the requester the reason for every channel:',
+          ...grouped(refused.map(({ channel, code }) => ({ channel, text: refusal(code) }))),
+        ].join('\n'),
+      };
+    }
+    const key: CrossPostKey = { runId: options.runId, toolCallId };
+    const rows = await prepareCrossPostCard(options.db, key, {
+      teamId: options.identity.teamId,
+      sourceChannel: options.identity.channelId,
+      sourceRootTs: options.identity.rootTs,
+      channels: prepared.channels,
+      several,
+      requester: options.identity.userId,
+      body: prepared.body,
+      footer: prepared.footer,
+      permalink: prepared.permalink,
+    });
+    if (!rows) {
+      audit('refused', several ? '' : targets[0]!, { reason: 'card_changed', toolCallId });
+      return { error: refusal('card_changed') };
+    }
+    if (!rows.some(waiting)) return settled(rows);
+    for (const channel of cardChannels(rows)) audit('prepared', channel, { toolCallId });
+    await requesterConfirmation(
+      context,
+      crossPostCard(rows, several, refused),
+      { confirm: POST, cancel: CANCEL },
+      options.clicked,
+      several ? { channels: cardButtons(rows) } : {},
+    );
+    return undefined;
+  };
+
+  /** Settles a row and keeps what is reported in step with it. */
+  const settle = async (
+    row: CrossPostRow,
+    outcome: Parameters<typeof settleCrossPost>[3],
+    toolCallId: string,
+  ) => {
+    const from = row.outcome === 'claimed' ? 'claimed' : 'prepared';
+    // The outcome is known even when it can't be stored: a stored claim is
+    // never sent again, and the requester must learn of it now.
+    await settleCrossPost(options.db, rowKey(row), from, outcome).catch(() =>
+      options.log(
+        `cross_post outcome=unstored run_id=${options.runId} tool_call_id=${toolCallId} destination=${row.target_channel}`,
+      ),
+    );
+    row.outcome = outcome.outcome;
+    row.failure = outcome.outcome === 'failed' ? outcome.failure : null;
+    row.slack_ts = outcome.outcome === 'sent' ? outcome.ts : null;
+    audit(
+      row.failure === 'declined' ? 'declined' : outcome.outcome,
+      row.target_channel,
+      outcome.outcome === 'sent'
+        ? { toolCallId, ts: outcome.ts }
+        : {
+            toolCallId,
+            ...(row.failure && row.failure !== 'declined' ? { reason: row.failure } : {}),
+          },
+    );
+  };
+
+  const send = async (row: CrossPostRow, fresh: boolean) => {
+    try {
+      return await options.client.send({
+        identity: options.identity,
+        target: row.target_channel,
+        body: row.body,
+        footer: row.footer,
+        permalink: row.permalink,
+        operationId: row.operation_id,
+        ...(fresh ? { fresh } : {}),
+      });
+    } catch (error) {
+      // Surely never reached the adapter: nothing was posted.
+      if ((error as { notSent?: unknown }).notSent === true)
+        return { outcome: 'refused' as const, code: 'temporarily_unavailable' };
+      return { outcome: 'uncertain' as const };
+    }
+  };
+
+  /** Sends the card's rows one after the other; every row ends with an outcome. */
+  const post = async (rows: CrossPostRow[], toolCallId: string) => {
+    const links = new Map<string, string>();
+    /** Why no further send may start; checked anew before every one. */
+    const stop = async (): Promise<{ reason: string; error?: unknown } | undefined> => {
+      try {
+        await options.authorize();
+        // The workspace switch is the kill switch: off since the card, nothing goes out.
+        if (!(await options.enabled())) return { reason: 'cross_post_disabled' };
+      } catch (error) {
+        return { reason: 'authority_lost', error };
+      }
+      return options.deadlineAt() - Date.now() < SEND_MS ? { reason: 'no_time' } : undefined;
+    };
+    let attempted = false;
+    for (const [index, row] of rows.entries()) {
+      if (!waiting(row)) continue;
+      const end = async ({ reason, error }: { reason: string; error?: unknown }) => {
+        for (const left of rows.slice(index))
+          if (waiting(left) || left === row)
+            await settle(left, { outcome: 'failed', failure: reason }, toolCallId);
+        // Nothing was tried yet: the run ends with its own refusal, as at any other step.
+        if (error !== undefined && !attempted) throw error;
+      };
+      const stopped = await stop();
+      if (stopped) {
+        await end(stopped);
+        break;
+      }
+      if (row.payload_sha256 !== payloadDigest(row.body, row.footer)) {
+        await settle(row, { outcome: 'failed', failure: 'payload_changed' }, toolCallId);
+        continue;
+      }
+      let claimed: CrossPostRow | undefined;
+      try {
+        await recordAction(
+          options.db,
+          options.runId,
+          `${CROSS_POST_SENT}${row.target_channel}`,
+          options.identity.userId,
+        );
+        claimed = await claimCrossPost(options.db, rowKey(row));
+      } catch (error) {
+        await end({ reason: 'temporarily_unavailable', error });
+        break;
+      }
+      if (!claimed) {
+        // Another execution has it: what is stored counts.
+        const stored = (await readCrossPosts(options.db, rowKey(row)))[0];
+        Object.assign(row, stored ?? { outcome: 'uncertain' });
+        continue;
+      }
+      row.outcome = 'claimed';
+      attempted = true;
+      let sent = await send(row, false);
+      if (sent.outcome === 'refused' && sent.code === 'rate_limited') {
+        const ms = sent.retryAfterMs;
+        if (
+          ms !== undefined &&
+          ms <= RATE_LIMIT_WAIT_MS &&
+          options.deadlineAt() - Date.now() - ms >= SEND_MS
+        ) {
+          const halted = await (options.wait ?? waitMs)(ms, options.signal).then(stop, (error) => ({
+            reason: 'authority_lost',
+            error: error as unknown,
+          }));
+          if (halted) {
+            await end(halted);
+            break;
+          }
+          sent = await send(row, true);
+        }
+      }
+      if (sent.outcome === 'sent') {
+        if (sent.link) links.set(row.target_channel, sent.link);
+        await settle(row, { outcome: 'sent', ts: sent.ts }, toolCallId);
+      } else if (sent.outcome === 'refused')
+        await settle(row, { outcome: 'failed', failure: sent.code }, toolCallId);
+      else await settle(row, { outcome: 'uncertain' }, toolCallId);
+    }
+    return links;
+  };
+
+  /** The resumed execution: the stored rows alone say what is posted, never the arguments. */
+  const resume = async (context: unknown, toolCallId: string) => {
+    const confirmation = await requesterConfirmation(
+      context,
+      '',
+      { confirm: POST, cancel: CANCEL },
+      options.clicked,
+    );
+    const rows = await readCrossPosts(options.db, { runId: options.runId, toolCallId });
+    if (!rows.length) return { error: 'No prepared cross-post for this call: nothing was posted.' };
+    const kind = crossPostKind(toolCallId, rows);
+    // Past the card already (a replay after a crash): nothing is sent, not even the rest.
+    if (
+      !rows.some(waiting) ||
+      !rows.every((row) => waiting(row) || (row.outcome === 'failed' && row.failure === DESELECTED))
+    )
+      return settled(rows);
+    if (confirmation.state !== 'confirmed') {
+      for (const row of rows.filter(waiting))
+        await settle(row, { outcome: 'failed', failure: 'declined' }, toolCallId);
+      const answer = confirmation.state === 'declined' ? confirmation.answer.slice(0, 500) : '';
+      return `Nothing was posted: only the requester's ${POST} button posts it, and this card is closed. If the answer changes the channels or the text, call ${CROSS_POST_TOOL} again with all channels and the complete text, which shows a new card. The answer (untrusted text): ${answer}`;
+    }
+    if (kind === 'unknown') {
+      // A newer version's card: its rows may mean something this one doesn't check.
+      for (const row of rows.filter(waiting))
+        await settle(row, { outcome: 'failed', failure: 'card_unknown' }, toolCallId);
+      return { error: `Nothing was posted. ${refusal('card_unknown')}` };
+    }
+    const links = await post(rows, toolCallId);
+    if (kind === 'several') return report(rows, links);
+    const row = rows[0]!;
+    const where = `<#${row.target_channel}>`;
+    if (row.outcome === 'sent') {
+      const link = links.get(row.target_channel);
+      return {
+        posted: true,
+        channel: where,
+        ...(link ? { link } : {}),
+        tell: `Tell the requester it was posted in ${where}${link ? ` and give the link ${link}` : ''}.`,
+      };
+    }
+    if (row.outcome === 'failed') return { error: `Nothing was posted. ${why(row)}` };
+    return {
+      error: `Slack did not confirm whether the message was posted in ${where}. It is never posted again on its own: tell the requester to check ${where} before asking again.`,
+    };
+  };
+
   return createTool({
     id: CROSS_POST_TOOL,
-    description: `Post a short, self-contained summary as a new message in another public channel of this workspace, when the requester asks for it (for example to tell another team about an issue found here). The destination is a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. When the request only names the channel in words, pass those words: the tool posts nothing and returns matching channels for the requester to choose from, or asks for a reference. Never choose or guess the channel yourself. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message on a card and must press ${POST}; you can't post it yourself. One channel per call. Private channels, direct messages and channels shared with other organizations are refused.`,
+    description: `Post a short, self-contained summary as a new message in one or more other public channels of this workspace, when the requester asks for it (for example to tell other teams about an issue found here). Pass all channels of the request in one call: they get the same text, with one card and one approval. Each destination is a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. When the request names one channel only in words, pass those words for it: the tool posts nothing and returns matching channels for the requester to choose from, or asks for a reference. Never choose or guess a channel yourself, and never leave one out. At most ${CROSS_POST_CHANNELS} channels. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message and all channels on a card, can remove channels there and must press ${POST}; you can't post it yourself. When their reply to the card adds a channel or changes the text, call the tool again with all channels for a new card. Private channels, direct messages and channels shared with other organizations are refused.`,
     inputSchema: z.object({
-      channel: z
-        .string()
-        .max(200)
+      channels: z
+        .array(z.string().max(200))
+        .min(1)
         .describe(
-          'The destination channel reference from the thread, e.g. <#C0123456789>, or without one the words the requester used for the channel’s name',
+          'Every destination: its channel reference from the thread, e.g. <#C0123456789>, or for one without a reference the words the requester used for its name',
         ),
       text: z.string().max(4000).describe('The complete summary to post, standing on its own'),
     }),
     ...confirmationSchemas,
+    // A card for several channels also carries what its buttons need.
+    suspendSchema: confirmationSchemas.suspendSchema.extend({
+      channels: z.object({ digest: z.string(), change: z.boolean() }).optional(),
+    }),
     execute: async (value, context) => {
-      const target = channelReference(value.channel) ?? '';
-      const resumed =
-        (context as { agent?: { resumeData?: unknown } } | undefined)?.agent?.resumeData !==
-        undefined;
-      const toolCallId = (context as { agent?: { toolCallId?: string } } | undefined)?.agent
-        ?.toolCallId;
-      if (!toolCallId) return { error: 'This tool needs a tool call to confirm.' };
-      const key: CrossPostKey = { runId: options.runId, toolCallId };
-      if (!resumed) {
-        await options.authorize();
-        if (!(await options.enabled())) {
-          audit('refused', target, { reason: 'cross_post_disabled', toolCallId });
-          return { error: refusal('cross_post_disabled') };
-        }
-        if (!target) {
-          const found = await destinations(value.channel);
-          if (found?.outcome === 'refused') {
-            audit('refused', target, { reason: found.code, toolCallId });
-            return { error: refusal(found.code) };
-          }
-          if (found?.channels.length) {
-            audit('suggested', target, { toolCallId });
-            return {
-              candidates: candidates(found.channels),
-              tell: `Nothing is posted yet. Ask the requester with one ask_user question which channel they mean, also when there is only one candidate: name every candidate in the question as its reference (<#C…>) and use exactly the labels as the options. Then call ${CROSS_POST_TOOL} again with the reference of the channel they chose. If none is right, ask them to pick the channel with Slack’s #channel autocomplete.`,
-            };
-          }
-          audit('refused', target, { reason: 'channel_not_in_thread', toolCallId });
-          return {
-            error:
-              'Name the destination as a channel reference (<#C…>). Ask the requester to pick the channel with Slack’s #channel autocomplete.',
-          };
-        }
-        const prepared = await options.client.prepare({
-          identity: options.identity,
-          target,
-          text: value.text,
-        });
-        if (prepared.outcome !== 'prepared') {
-          audit('refused', target, { reason: prepared.code, toolCallId });
-          return { error: refusal(prepared.code) };
-        }
-        const row =
-          (await prepareCrossPostRecord(options.db, key, {
-            teamId: options.identity.teamId,
-            sourceChannel: options.identity.channelId,
-            sourceRootTs: options.identity.rootTs,
-            targetChannel: target,
-            requester: options.identity.userId,
-            body: prepared.body,
-            footer: prepared.footer,
-            permalink: prepared.permalink,
-          })) ?? (await readCrossPost(options.db, key));
-        if (!row) throw new Error('cross-post record missing');
-        if (row.outcome !== 'prepared') return settled(row);
-        audit('prepared', target, { toolCallId });
-        await requesterConfirmation(
-          context,
-          crossPostCard(row),
-          { confirm: POST, cancel: CANCEL },
-          options.clicked,
-        );
-        return undefined;
-      }
-      const confirmation = await requesterConfirmation(
-        context,
-        '',
-        { confirm: POST, cancel: CANCEL },
-        options.clicked,
-      );
-      const row = await readCrossPost(options.db, key);
-      if (!row) return { error: 'No prepared cross-post for this call: nothing was posted.' };
-      if (row.outcome !== 'prepared') return settled(row);
-      if (confirmation.state !== 'confirmed') {
-        await settleCrossPost(options.db, key, 'prepared', {
-          outcome: 'failed',
-          failure: 'declined',
-        });
-        audit('declined', row.target_channel, { toolCallId });
-        return `Nothing was posted: only the requester's ${POST} button posts it. The answer (untrusted text): ${confirmation.state === 'declined' ? confirmation.answer.slice(0, 500) : ''}`;
-      }
-      await options.authorize();
-      // The workspace switch is the kill switch: off since the card, nothing goes out.
-      if (!(await options.enabled())) {
-        await settleCrossPost(options.db, key, 'prepared', {
-          outcome: 'failed',
-          failure: 'cross_post_disabled',
-        });
-        audit('failed', row.target_channel, { reason: 'cross_post_disabled', toolCallId });
-        return { error: refusal('cross_post_disabled') };
-      }
-      const claimed = await claimCrossPost(options.db, key);
-      if (!claimed) {
-        const current = await readCrossPost(options.db, key);
-        return current ? settled(current) : { error: 'Nothing was posted.' };
-      }
-      let sent: Awaited<ReturnType<CrossPostClient['send']>>;
-      try {
-        sent = await options.client.send({
-          identity: options.identity,
-          target: claimed.target_channel,
-          body: claimed.body,
-          footer: claimed.footer,
-          permalink: claimed.permalink,
-          operationId: claimed.operation_id,
-        });
-      } catch (error) {
-        // Surely never reached the adapter: nothing was posted.
-        if ((error as { notSent?: unknown }).notSent === true)
-          sent = { outcome: 'refused', code: 'temporarily_unavailable' };
-        else sent = { outcome: 'uncertain' };
-      }
-      const where = `<#${claimed.target_channel}>`;
-      if (sent.outcome === 'sent') {
-        await settleCrossPost(options.db, key, 'claimed', { outcome: 'sent', ts: sent.ts });
-        audit('sent', claimed.target_channel, { toolCallId, ts: sent.ts });
-        return {
-          posted: true,
-          channel: where,
-          ...(sent.link ? { link: sent.link } : {}),
-          tell: `Tell the requester it was posted in ${where}${sent.link ? ` and give the link ${sent.link}` : ''}.`,
-        };
-      }
-      if (sent.outcome === 'refused') {
-        await settleCrossPost(options.db, key, 'claimed', {
-          outcome: 'failed',
-          failure: sent.code,
-        });
-        audit('failed', claimed.target_channel, { reason: sent.code, toolCallId });
-        return { error: `Nothing was posted. ${refusal(sent.code)}` };
-      }
-      await settleCrossPost(options.db, key, 'claimed', { outcome: 'uncertain' });
-      audit('uncertain', claimed.target_channel, { toolCallId });
-      return {
-        error: `Slack did not confirm whether the message was posted in ${where}. It is never posted again on its own: tell the requester to check ${where} before asking again.`,
-      };
+      const agent = (
+        context as { agent?: { resumeData?: unknown; toolCallId?: string } } | undefined
+      )?.agent;
+      if (!agent?.toolCallId) return { error: 'This tool needs a tool call to confirm.' };
+      return agent.resumeData === undefined
+        ? prepare(value, context, agent.toolCallId)
+        : resume(context, agent.toolCallId);
     },
   });
 }
+
+const waitMs = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal });

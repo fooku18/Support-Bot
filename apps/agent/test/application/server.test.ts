@@ -487,3 +487,61 @@ it('answers a failed reply decision with 503 and logs only its reason', async ()
   expect(warnings).toEqual(['reply decision failed reason=http_503']);
   expect(errors).toEqual([]);
 });
+
+it('passes a pressed card, its digest and the saved channels on, and refuses malformed ones', async () => {
+  const seen: unknown[][] = [];
+  const record =
+    (name: string) =>
+    async (...args: unknown[]) => {
+      seen.push([name, ...args]);
+      return {};
+    };
+  const app = startNativeAgentServer({
+    agents: {
+      thread: record('thread'),
+      resume: record('resume'),
+      crossPostChannels: record('channels'),
+      saveCrossPostChannels: record('save'),
+      preempt: async () => undefined,
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const post = async (path: string, body: object) =>
+    (
+      await fetch(`http://127.0.0.1:${app.port}/agents/${path}`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).status;
+  const pressed = { runId: '00000000-0000-4000-8000-000000000435', toolCallId: 'call-1' };
+  const selected = ['C0TARGET01', 'C0TARGET02'];
+  expect(await post('thread', { pressed })).toBe(200);
+  expect(await post('cross-post/channels', { pressed })).toBe(200);
+  expect(await post('cross-post/save', { pressed, selected })).toBe(200);
+  expect(seen).toEqual([
+    ['thread', { pressed }, false, undefined, pressed],
+    ['channels', { pressed }, pressed],
+    ['save', { pressed, selected }, pressed, selected],
+  ]);
+  seen.length = 0;
+  await post('resume', { answer: 'Post', via: 'button', channels: '0123456789abcdef' });
+  expect(seen[0]!.at(-1)).toBe('0123456789abcdef');
+  seen.length = 0;
+  for (const [path, body] of [
+    ['thread', { pressed: { runId: 'x' } }],
+    ['cross-post/channels', {}],
+    ['cross-post/save', { pressed }],
+    ['cross-post/save', { pressed, selected: 'C0TARGET01' }],
+    ['cross-post/save', { pressed, selected: ['#alerts'] }],
+  ] as const)
+    expect(await post(path, body)).toBe(400);
+  expect(seen).toEqual([]);
+});

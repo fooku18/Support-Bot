@@ -1,6 +1,6 @@
 /**
  * `slack_cross_post`: a requester-approved summary posted as a new top-level
- * message in another public channel of the workspace. The agent prepares the
+ * message in other public channels of the workspace. The agent prepares the
  * frozen text here, shows it on a Post / Cancel card and, after the
  * requester's own Post click, sends exactly that text once. Both steps check
  * the workspace's cross-posting switch, the source channel, the requester and the destination
@@ -22,6 +22,8 @@ import { withoutBroadcasts } from './webhook-post.js';
 export const CROSS_POST_TYPE = 'support_agent_cross_post';
 /** The longest outgoing text, footer included. Longer text is refused, never cut. */
 export const CROSS_POST_MAX_CHARS = 2000;
+/** The most destinations one request may name; the agent refuses more with the number. */
+export const CROSS_POST_TARGETS = 20;
 /** The found channels one request may check, and the allowed ones it returns. */
 export const CROSS_POST_FOUND = 10;
 export const CROSS_POST_OFFERED = 3;
@@ -54,6 +56,7 @@ export type CrossPostRefusal =
   | 'text_too_long'
   | 'payload_changed'
   | 'slack_refused'
+  | 'rate_limited'
   | 'temporarily_unavailable';
 
 export class CrossPostRefused extends Error {
@@ -195,34 +198,39 @@ export async function checkFullMember(
 }
 
 /**
- * Whether a message of the thread names the destination as a channel
- * reference (`<#C…>`, or a rich-text channel element). No channel list is
- * read. A cut read finds nothing.
+ * The targets no message of the thread names as a channel reference
+ * (`<#C…>`, or a rich-text channel element), after one read of the thread. No
+ * channel list is read. After a cut read, all it did not find are missing.
  */
-export async function threadNamesChannel(
+export async function channelsNotNamed(
   slack: SlackDeps,
   channel: string,
   rootTs: string,
-  target: string,
-): Promise<boolean> {
-  if (!CHANNEL_ID.test(target)) return false;
-  const reference = new RegExp(`<#${target}(?:\\|[^>]*)?>|"channel_id":"${target}"`);
+  targets: readonly string[],
+): Promise<string[]> {
+  let missing = [...targets];
   let cursor: string | undefined;
   for (let page = 0; page < THREAD_PAGES; page++) {
     const replies = await fetchRepliesPage(slack, { channel, rootTs, cursor, limit: 100 });
-    if (replies.isLimited) return false;
-    for (const message of replies.messages)
-      if (
-        message.subtype !== 'tombstone' &&
-        reference.test(
-          JSON.stringify([message.text ?? '', message.blocks ?? [], message.attachments ?? []]),
-        )
-      )
-        return true;
+    if (replies.isLimited) return missing;
+    for (const message of replies.messages) {
+      if (message.subtype === 'tombstone') continue;
+      const named = new Set(
+        Array.from(
+          JSON.stringify([
+            message.text ?? '',
+            message.blocks ?? [],
+            message.attachments ?? [],
+          ]).matchAll(/<#(C[A-Z0-9]{2,})(?:\|[^>]*)?>|"channel_id":"(C[A-Z0-9]{2,})"/g),
+          (match) => match[1] ?? match[2],
+        ),
+      );
+      missing = missing.filter((target) => !named.has(target));
+    }
     cursor = replies.nextCursor;
-    if (!cursor) return false;
+    if (!missing.length || !cursor) break;
   }
-  return false;
+  return missing;
 }
 
 /**
@@ -310,7 +318,7 @@ const UNAVAILABLE = new Set([
 
 export type CrossPostSent =
   | { outcome: 'sent'; ts: string; link?: string }
-  | { outcome: 'refused'; code: CrossPostRefusal }
+  | { outcome: 'refused'; code: CrossPostRefusal; retryAfterMs?: number }
   | { outcome: 'uncertain' };
 
 /**
@@ -367,6 +375,9 @@ export async function sendCrossPost(
   } catch (error) {
     const failure = asSlackPostError(error).failure;
     if (failure.kind === 'ambiguous') return { outcome: 'uncertain' };
+    // Definite: Slack took nothing. The agent decides whether to wait.
+    if (failure.kind === 'rate_limited')
+      return { outcome: 'refused', code: 'rate_limited', retryAfterMs: failure.retryAfterMs };
     const code = slackErrorCode(error) ?? '';
     if (SCOPE_REFUSALS.has(code)) return { outcome: 'refused', code: 'missing_scope' };
     if (UNAVAILABLE.has(code) || code.startsWith('restricted_action'))

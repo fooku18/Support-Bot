@@ -11,6 +11,11 @@ import { ReplyDecisionError } from '../integrations/providers/reply-decider.js';
 const ownerRequest = z.strictObject({ owner: z.string().regex(/\S/) });
 const renewalRequest = ownerRequest.extend({ epoch: z.string().min(1) });
 const releaseRequest = z.union([ownerRequest, z.strictObject({ force: z.literal(true) })]);
+const pressedCard = z.object({
+  runId: z.string().regex(/^[0-9a-f-]{36}$/),
+  toolCallId: z.string().min(1).max(256),
+});
+const channelSelection = z.array(z.string().regex(/^C[A-Z0-9]{2,}$/)).max(100);
 const replyDecisionRequest = z.strictObject({
   thread: z.string().min(1).max(20_000),
   newIn: z.strictObject({ teamId: z.string().min(1), channelId: z.string().min(1) }).optional(),
@@ -132,6 +137,20 @@ export function startNativeAgentServer(options: {
             b as NativeAgentInput,
             b.anyParticipant === true,
             ['task.cancel', 'task.steer', 'task.read'].includes(b.control) ? b.control : undefined,
+            b.pressed === undefined ? undefined : parseRequest(pressedCard, b.pressed),
+          );
+          break;
+        case '/agents/cross-post/channels':
+          result = await options.agents.crossPostChannels(
+            b as NativeAgentInput,
+            parseRequest(pressedCard, b.pressed),
+          );
+          break;
+        case '/agents/cross-post/save':
+          result = await options.agents.saveCrossPostChannels(
+            b as NativeAgentInput,
+            parseRequest(pressedCard, b.pressed),
+            parseRequest(channelSelection, b.selected),
           );
           break;
         case '/agents/present':
@@ -190,6 +209,7 @@ export function startNativeAgentServer(options: {
             b.answer,
             b.via === 'button' || b.via === 'reply' ? b.via : undefined,
             b.unprompted === true,
+            typeof b.channels === 'string' ? b.channels : undefined,
           );
           break;
         case '/agents/result':

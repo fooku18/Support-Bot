@@ -18,7 +18,8 @@ import {
   CANCEL_NOTICE,
   noAnswerNotice,
   REVIEW_COMMENTS,
-  reviewCommentsNotice,
+  CROSS_POST_SENT,
+  effectsNotice,
   RETRY_HINT,
   transitionReply,
   STOPPED_NO_ANSWER,
@@ -169,7 +170,21 @@ import {
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
 import { commentOnMergeRequestTool, confirmReviewTool } from '../mastra/tools/review-comments.js';
-import { slackCrossPostTool } from '../mastra/tools/slack-cross-post.js';
+import {
+  cardButtons,
+  CROSS_POST_TOOL,
+  POST,
+  slackCrossPostTool,
+  withCardChannels,
+} from '../mastra/tools/slack-cross-post.js';
+import {
+  cardChannels,
+  crossPostKind,
+  crossPostPressCurrent,
+  readCrossPosts,
+  selectCrossPostChannels,
+  type CrossPostRow,
+} from '../infrastructure/storage/cross-posts.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
 import { startChannelRunPoller, stayingSilent } from './channel-runs.js';
 import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
@@ -1530,6 +1545,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     }
                   : {}),
                 ...clicked,
+                deadlineAt: () => retryDeadline,
+                signal: signal.signal,
                 log: (line) => options.log.info(line),
               }),
             }
@@ -1962,7 +1979,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         : stopped
           ? noAnswerNotice({
               reason: result.cause === 'length' ? 'length' : ending.forced,
-              comments: reviewCommentsNotice(
+              comments: effectsNotice(
                 (
                   await options.pool.query<{ action: string }>(
                     'SELECT action FROM native_agents.actions WHERE run_id=$1',
@@ -2205,8 +2222,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     identity: NativeAgentInput,
     anyParticipant = false,
     control?: 'task.cancel' | 'task.steer' | 'task.read',
+    /** The card whose button was pressed: refused with `question_closed` once it no longer waits. */
+    pressed?: { runId: string; toolCallId: string },
   ) {
     const found = await threadOwner(buildTaskKey(identity));
+    if (pressed && (found?.run_id !== pressed.runId || !(await waitingCard(found, pressed))))
+      fail('question_closed');
     if (!found) fail('thread_owner_required');
     const requester =
       found.accepted.userId === identity.userId &&
@@ -2289,6 +2310,94 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return rows.length === 1 && rows[0]!.action.startsWith('notice:question:')
       ? suspended
       : undefined;
+  }
+  /**
+   * The question a card shows, only while it still takes an answer: posted,
+   * neither withdrawn nor cancelled, and no answer to it accepted yet. The
+   * accepted answer's record counts, not the snapshot, which stays suspended
+   * for a moment after it (and for good when a crash follows).
+   */
+  async function waitingCard(r: IdentityRow, card: { runId: string; toolCallId: string }) {
+    if (r.run_id !== card.runId) return undefined;
+    const { rowCount } = await options.pool.query(
+      `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2
+        UNION ALL
+       SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'`,
+      [r.run_id, `resume:${card.toolCallId}`],
+    );
+    if (rowCount) return undefined;
+    const question = await postedQuestion(r.run_id);
+    return question?.toolCallId === card.toolCallId ? question : undefined;
+  }
+  /** The run whose cross-post card waits, for its requester only. */
+  async function crossPostCard(
+    identity: NativeAgentInput,
+    card: { runId: string; toolCallId: string },
+  ) {
+    const found = await threadOwner(buildTaskKey(identity));
+    const question = found && (await waitingCard(found, card));
+    if (!found || !question || question.tool !== CROSS_POST_TOOL) fail('question_closed');
+    if (
+      found.accepted.userId !== identity.userId ||
+      (found.accepted.authorBotId ?? null) !== (identity.authorBotId ?? null)
+    )
+      fail('thread_owner_required');
+    return { found, question };
+  }
+  /** What the adapter shows of a card for several channels: its text, buttons and window. */
+  function crossPostView(question: { question: string; options?: string[] }, rows: CrossPostRow[]) {
+    const shown = cardChannels(rows);
+    const ticked = new Set(shown);
+    return {
+      text: withCardChannels(question.question, shown),
+      options: question.options ?? [],
+      buttons: cardButtons(rows),
+      channels: rows.map(({ target_channel: id }) => ({ id, selected: ticked.has(id) })),
+    };
+  }
+  /** The stored channels of a waiting card, for its window and for a card that shows others. */
+  async function crossPostChannels(
+    identity: NativeAgentInput,
+    card: { runId: string; toolCallId: string },
+  ) {
+    const { found, question } = await crossPostCard(identity, card);
+    await authorize(found, 'task.read');
+    const rows = await readCrossPosts(options.pool, card);
+    if (crossPostKind(card.toolCallId, rows) !== 'several') fail('question_closed');
+    return crossPostView(question, rows);
+  }
+  /**
+   * Saves the channels ticked in the window. It excludes an answer to the card
+   * under the run's task lock, and the card is read again once the lock is held.
+   */
+  async function saveCrossPostChannels(
+    identity: NativeAgentInput,
+    card: { runId: string; toolCallId: string },
+    ticked: string[],
+  ) {
+    const { found } = await crossPostCard(identity, card);
+    const current = await authorize(found, 'task.steer');
+    let lock: PoolClient;
+    try {
+      lock = await taskLock(found.task_key, current.admission.global);
+    } catch (error) {
+      // An answer to this very card holds the lock: closed, not busy.
+      if (error instanceof CoordinatorError && error.code === 'task_busy')
+        await crossPostCard(identity, card);
+      throw error;
+    }
+    try {
+      const { question } = await crossPostCard(identity, card);
+      const saved = await selectCrossPostChannels(options.pool, card, ticked);
+      if (saved.outcome !== 'saved')
+        fail(saved.outcome === 'closed' ? 'question_closed' : 'invalid_channels');
+      options.log.info(
+        `cross_post outcome=channels_saved run_id=${card.runId} tool_call_id=${card.toolCallId} selected=${cardChannels(saved.rows).length} of=${saved.rows.length}`,
+      );
+      return crossPostView(question, saved.rows);
+    } finally {
+      await unlock(lock, found.task_key);
+    }
   }
   /** Whether the failure notice ended a run's question. */
   async function questionWithdrawn(runId: string) {
@@ -4688,6 +4797,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     via?: 'button' | 'reply',
     /** An unmentioned thread reply: refused while the thread is muted. */
     unprompted = false,
+    /** The channels the pressed card showed (`channelsDigest`). */
+    channels?: string,
   ) {
     const r = await row(runId, actor, owner);
     if (
@@ -4703,6 +4814,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (unprompted)
       try {
         await unmutedTask(r.task_key, async () => undefined, lock);
+      } catch (error) {
+        await unlock(lock, r.task_key);
+        throw error;
+      }
+    // Nothing is posted to a channel the pressed card doesn't show. A save
+    // holds the same lock, so the list can't change between here and the sends.
+    if (via === 'button' && answer.trim() === POST)
+      try {
+        if (!(await crossPostPressCurrent(options.pool, { runId, toolCallId }, channels)))
+          fail('cross_post_card_changed');
       } catch (error) {
         await unlock(lock, r.task_key);
         throw error;
@@ -4853,7 +4974,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   let recoveryPasses = 0;
   async function continueRun(
-    cut: IdentityRow & { review_actions: string[] },
+    cut: IdentityRow & { effect_actions: string[] },
     send: NativeAgentSender,
   ) {
     const a = cut.accepted;
@@ -4924,10 +5045,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       channel: a.channelId,
       rootTs: a.rootTs,
       requesterUserId: a.userId,
-      text: [
-        CONTINUATION_NOTICE,
-        reviewCommentsNotice(cut.review_actions.map((action) => ({ action }))),
-      ]
+      text: [CONTINUATION_NOTICE, effectsNotice(cut.effect_actions.map((action) => ({ action })))]
         .filter(Boolean)
         .join(' '),
     }).catch((error: unknown) =>
@@ -4947,9 +5065,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
     recoveryPasses++;
-    const cut = await options.pool.query<IdentityRow & { review_actions: string[] }>(
+    const cut = await options.pool.query<IdentityRow & { effect_actions: string[] }>(
       `SELECT r.*, ARRAY(SELECT a.action FROM native_agents.actions a WHERE a.run_id=r.run_id
-                          AND a.action LIKE '${REVIEW_COMMENTS}%') AS review_actions
+                          AND (a.action LIKE '${REVIEW_COMMENTS}%'
+                               OR a.action LIKE '${CROSS_POST_SENT}%')
+                          ORDER BY a.created_at, a.action) AS effect_actions
          FROM native_agents.requests r
          JOIN native_agents.tasks t ON t.task_key=r.task_key AND t.owner=r.owner
          JOIN native_agents.actions p ON p.run_id=r.run_id AND p.action='${PREEMPTED}'
@@ -5034,6 +5154,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   return {
     thread,
+    crossPostChannels,
+    saveCrossPostChannels(...args: Parameters<typeof saveCrossPostChannels>) {
+      return accept(() => saveCrossPostChannels(...args));
+    },
     fence(owner: string) {
       const now = performance.now();
       if (liveLease(now)) fail('fence_held');
@@ -5167,8 +5291,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       answer: string,
       via?: 'button' | 'reply',
       unprompted = false,
+      channels?: string,
     ) {
-      return accept(() => resume(runId, actor, owner, toolCallId, answer, via, unprompted));
+      return accept(() =>
+        resume(runId, actor, owner, toolCallId, answer, via, unprompted, channels),
+      );
     },
     preempt,
     async close() {
