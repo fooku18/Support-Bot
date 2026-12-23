@@ -21,7 +21,9 @@ Compose and Kubernetes do with the files in `deploy/`.
 
 Both images are built from one commit and carry the same tag, `sha-<commit>`. Always
 use the two of the same commit. The tag `main` moves; its label
-`org.opencontainers.image.revision` names the commit it stands for.
+`org.opencontainers.image.revision` names the commit it stands for. To build them yourself,
+run `docker build -f deploy/Dockerfile --target lumi -t <name> .` in a checkout, and the same
+with `--target sandbox`.
 
 ## Settings of the server
 
@@ -349,11 +351,11 @@ scopes `openid email`. Then set all four:
 `Authorization: Bearer <token>`. It can do whatever an administrator can and does not
 expire, so give each script its own and delete it when the script goes.
 
-Bodies and answers are JSON. A `GET` shows what a change of the same address takes, and a
-change answers with the new state. `null` takes the default. An unknown field is refused, and
-so is a `fingerprint`, `expectedRevision` or `expectedConfigRevision` that is not the one
-of the last `GET` (status 409). `<team>` stands for `/api/installations/<team ID>`,
-`<channel>` for `<team>/channels/<channel ID>`.
+Bodies and answers are JSON, and a change answers with the new state. `null` takes the
+default, and an unknown field is refused. So is, with status 409, a change made on an old
+state: send the `fingerprint` of the last `GET`, its `revision` as `expectedRevision` or its
+`configRevision` as `expectedConfigRevision`. `<team>` stands for
+`/api/installations/<team ID>`, `<channel>` for `<team>/channels/<channel ID>`.
 
 | Address | Methods | Fields of a change |
 | --- | --- | --- |
@@ -363,7 +365,7 @@ of the last `GET` (status 409). `<team>` stands for `/api/installations/<team ID
 | `<team>/channels` | `GET` | `?live=1` adds those of Slack, `&refresh=1` asks Slack anew |
 | `<channel>` | `PUT` | `enabled` |
 | `<team>/cross-post` | `GET`, `PUT` | `crossPost` |
-| `<team>/model` | `GET`, `PUT` | `key`, `planningKey`, `codingKey`, `effort` |
+| `<team>/model` | `GET`, `PUT` | `key`, always; `planningKey`, `codingKey`, `effort` |
 | `<channel>/model` | `PUT` | the same, and `fingerprint` |
 | `<team>/prompt` | `GET`, `PUT` | `text` |
 | `<channel>/prompt` | `PUT` | the same, and `fingerprint` |
@@ -381,7 +383,7 @@ of the last `GET` (status 409). `<team>` stands for `/api/installations/<team ID
 | `<channel>/mcp-servers` | `GET`, `PUT` | `serverIds`, `fingerprint` |
 | `<team>/mcp-servers/<ID>/limits`, `<channel>/mcp-servers/<ID>/limits` | `GET`, `PUT` | `tool`, `dailyCalls` |
 | `/api/audit` | `GET` | `?limit=` up to 1000 |
-| `/api/costs`, `/costs.csv` | `GET` | `?from=2026-11-01&to=2026-11-30&group=`: `day`, `channel`, `purpose`, `model` or `route` |
+| `/api/costs`, `/costs.csv` | `GET` | `?from=2026-11-01&to=2026-11-30&group=`: `day`, `channel`, `purpose`, `model` or `route`. A line of the file has the key of its group, then `label`, `requests`, `completed_requests`, `failed_requests`, `interrupted_requests`, `input_tokens`, `output_tokens`, `agent_model_estimate_usd`, `priced_steps`, `steps` |
 
 ## Slack app
 
@@ -893,7 +895,7 @@ A host with a private address, such as a gateway in your network, belongs to
 `EGRESS_INTERNAL_HOSTS` instead. For each host it refuses, the proxy logs `egress denied`
 and what to add.
 
-If one of them has a certificate of a CA of your own, mount one file with the CAs of the
+If a host has a certificate of a CA of your own, mount one file with the CAs of the
 system and yours, and set `SSL_CERT_FILE` to its path. It then counts for everything the
 server connects to, Git included. If a connection fails with `certificate signed by unknown
 authority`, the file is missing at that path or lacks the CA. `lumi migrate` needs it too

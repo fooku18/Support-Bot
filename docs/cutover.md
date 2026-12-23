@@ -306,8 +306,10 @@ docker build -f ../typescript/deploy/Dockerfile --target admin -t support-agent/
 ```
 
 This is the image that makes the old stores for the tests of the import
-(`internal/settings/legacy/testdata/make.sh`). For the import itself and for the way back
-take the commit your deployment runs, or a later one.
+(`internal/settings/legacy/testdata/make.sh`). The import needs a store that `baecc6dc` or a
+later commit has worked with, also when your deployment runs an older one. For the way back
+take the commit your deployment runs.
 
 Once no deployment has to come over any more, `lumi import`, `internal/settings/legacy`,
-the module `modernc.org/sqlite`, `specs/import.md` and this page go too.
+the module `modernc.org/sqlite`, `specs/import.md`, the lines of `.gitignore` about that
+version and this page go too.

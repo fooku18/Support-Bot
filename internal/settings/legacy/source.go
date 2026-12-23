@@ -123,7 +123,7 @@ var migrations = []string{
 }
 
 const (
-	lastVersion      = "0.3.0, see docs/cutover.md"
+	lastVersion      = "0.3.0, commit baecc6dc or later, see docs/cutover.md"
 	membersCanAssign = "0032-mcp-members-can-assign"
 )
 
