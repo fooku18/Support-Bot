@@ -333,5 +333,23 @@ func (b *Bot) deleted(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 		return Then{}, err
 	}
 	withdrawn, err := run.Withdraw(ctx, tx, m.Subject)
-	return Then{Interrupt: withdrawn}, err
+	if err != nil {
+		return Then{}, err
+	}
+	var lanes []string
+	for _, r := range withdrawn {
+		if r.SourceTS == m.Source || !r.Unshown() {
+			continue
+		}
+		note := Reply{Subject: r.Subject(), Private: true, Notice: true, Text: run.NoticeWithheld}
+		if err := note.queue(ctx, tx); err != nil {
+			return Then{}, err
+		}
+		lanes = append(lanes, note.lane())
+	}
+	return Then{Interrupt: withdrawn, Do: func(context.Context) {
+		for _, lane := range lanes {
+			b.lanes.Wake(lane)
+		}
+	}}, nil
 }
