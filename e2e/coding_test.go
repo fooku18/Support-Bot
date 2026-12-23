@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -249,19 +250,22 @@ func TestAChangeSurvivesTheServer(t *testing.T) {
 func survives(t *testing.T, moments ...string) {
 	t.Helper()
 	f := newFactory(t)
-	died := make(chan string, 3)
+	died := make(chan string, len(moments))
+	var past sync.Map
 	dies := func(moment string) bool {
 		if !slices.Contains(moments, moment) {
+			return false
+		}
+		if _, again := past.LoadOrStore(moment, true); again {
 			return false
 		}
 		f.server.Load().Kill()
 		died <- moment
 		return true
 	}
-	var pushes atomic.Int32
 	f.git.SetLost(func(pushed bool) bool {
 		if !pushed {
-			return pushes.Add(1) == 1 && dies("before the push")
+			return dies("before the push")
 		}
 		return dies("after the push")
 	})
