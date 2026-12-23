@@ -158,6 +158,19 @@ func TestTheSwitchOfAllServers(t *testing.T) {
 	})
 }
 
+func TestMoreServersThanANewChannelGets(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-32")
+	both(t, func(b *bench) {
+		for n := range 16 {
+			b.change(fmt.Sprintf(`insert into mcp_servers (id, team_id, slug, label, endpoint, mode, allowed_json, denied_json, endpoint_revision, grant_generation, config_revision, created_at, updated_at, created_by, updated_by, give_to_new_channels)
+				select id || '-%[1]d', team_id, 'more%[1]d', 'More %[1]d', endpoint, mode, '[]', '[]', 1, 1, 1, created_at + 1000 + %[1]d, updated_at, created_by, updated_by, 1 from mcp_servers where slug = 'docs'`, n))
+		}
+		b.says(b.run(), `- "Give to new channels" of the MCP server "More 15" in Example: a new channel gets at most 16 MCP servers.`)
+		b.same("servers without it", b.rows("select label from connections join mcp_servers on connection_id = id where not new_channels order by label"), "More 15\nShop")
+	})
+}
+
 func TestDailyLimits(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "IMP-30")

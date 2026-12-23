@@ -184,5 +184,11 @@
     "file": "internal/settings/legacy/servers.go",
     "old": "enabled: on}",
     "new": "enabled: on || true}"
+  },
+  "IMP-32": {
+    "break": "more MCP servers than a channel can use go to new channels",
+    "file": "internal/settings/legacy/servers.go",
+    "old": "given[c.team] > settings.MostServers",
+    "new": "given[c.team] > 2*settings.MostServers"
   }
 }

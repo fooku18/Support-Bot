@@ -36,6 +36,7 @@ SQLite file into an empty database of this version, credentials included.
 - **IMP-18** A model the deployment does not offer comes over and is named, see UIX-22. A schedule whose pattern means nothing here comes over switched off and is named with the pattern.
 - **IMP-19** The report says that a channel shared with another organization waits for one confirmation by an administrator (ACC-11), and how to give it, because the old store does not know which ones are.
 - **IMP-31** When the switch for all remote MCP servers was off, they come over turned off, and the report says so. Otherwise the import would open what an administrator had closed.
+- **IMP-32** Only the 16 oldest MCP servers of a workspace keep **Give to new channels**, because a new channel gets no more (MCP-35). The report names the others.
 - **IMP-25** A note, a list of trusted bots, a connection, a webhook or an API token that is damaged does not come over. The report names each one, and everything else comes.
 
 ## Failures

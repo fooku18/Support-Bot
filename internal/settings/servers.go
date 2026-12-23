@@ -19,7 +19,7 @@ const (
 	Remote       = "mcp"
 	LongestHint  = 300
 	MostCalls    = 1_000_000
-	mostServers  = 16
+	MostServers  = 16
 	keptCallDays = 30
 )
 
@@ -373,8 +373,8 @@ func giveToNew(on bool) serverChange {
 		if err := tx.QueryRow(ctx, "select count(*) from mcp_servers join connections on id = connection_id where team_id = $1 and new_channels", team).Scan(&others); err != nil {
 			return nil, err
 		}
-		if on && others >= mostServers {
-			return nil, conflict("New channels can get at most %d MCP servers.", mostServers)
+		if on && others >= MostServers {
+			return nil, conflict("New channels can get at most %d MCP servers.", MostServers)
 		}
 		_, err := tx.Exec(ctx, "update mcp_servers set new_channels = $2 where connection_id = $1", id, on)
 		return map[string]any{"new channels": on}, err
@@ -541,8 +541,8 @@ func (s *Store) AssignServers(ctx context.Context, actor, team, channel, fingerp
 
 func atMostServers(ctx context.Context, tx pgx.Tx, team, channel string) error {
 	ids, _, err := serversOf(ctx, tx, team, channel)
-	if err == nil && len(ids) > mostServers {
-		return conflict("A channel can use at most %d MCP servers.", mostServers)
+	if err == nil && len(ids) > MostServers {
+		return conflict("A channel can use at most %d MCP servers.", MostServers)
 	}
 	return err
 }

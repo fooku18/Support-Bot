@@ -61,7 +61,7 @@ func (m *mover) takeServers(ctx context.Context) error {
 	if err := m.each(ctx, "select enabled from mcp_settings", func(scan scanner) error { return scan(&on) }); err != nil {
 		return err
 	}
-	n := 0
+	n, given := 0, map[string]int{}
 	err := m.each(ctx, `select a.id, a.team_id, a.slug, a.label, a.endpoint, case when a.mode = 'auto' then 1 else 0 end, a.give_to_new_channels, a.created_at, a.allowed_json, a.denied_json, a.when_to_use_json,
 			coalesce(r.names_json, 'null'), coalesce(t.report_json, 'null'), coalesce(k.bearer_enc, ''), `+ownerOfServer+`, coalesce(k.token_url, ''), coalesce(k.client_id, '')
 		from mcp_servers a join installations i on i.team_id = a.team_id left join mcp_server_credentials k on k.server_id = a.id left join mcp_server_status t on t.server_id = a.id
@@ -83,6 +83,12 @@ func (m *mover) takeServers(ctx context.Context) error {
 			return err
 		}
 		n++
+		if newChannels {
+			if given[c.team]++; given[c.team] > settings.MostServers {
+				m.stays(`"Give to new channels" of the MCP server %q in %s: a new channel gets at most %d MCP servers.`, c.label, m.workspaces[c.team], settings.MostServers)
+				newChannels = false
+			}
+		}
 		if err := m.put(ctx, "insert into mcp_servers (connection_id, auto, new_channels) values ($1, $2, $3)", c.id, auto, newChannels); err != nil {
 			return err
 		}
