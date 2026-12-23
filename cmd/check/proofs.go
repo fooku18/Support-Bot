@@ -29,6 +29,7 @@ type experiment struct {
 	id     string
 	claims []claim
 	proof
+	took time.Duration
 }
 
 func experiments() ([]experiment, error) {
@@ -42,7 +43,7 @@ func experiments() ([]experiment, error) {
 	}
 	var out []experiment
 	for _, id := range slices.SortedFunc(maps.Keys(proofs), byNumber) {
-		out = append(out, experiment{id, claims[id], proofs[id]})
+		out = append(out, experiment{id: id, claims: claims[id], proof: proofs[id]})
 	}
 	return out, nil
 }
@@ -108,8 +109,18 @@ func (e experiment) proven() (seconds float64, ok bool) {
 	return seconds, err == nil
 }
 
+type slots chan struct{}
+
+func (s slots) run(c *exec.Cmd, took *time.Duration) ([]byte, error) {
+	s <- struct{}{}
+	defer func() { <-s }()
+	start := time.Now()
+	defer func() { *took += time.Since(start) }()
+	return c.CombinedOutput()
+}
+
 var (
-	building, running chan struct{}
+	building, running slots
 	provesNothing     = regexp.MustCompile(`no test database|the program does not build|(?i:no space left on device)`)
 )
 
@@ -149,10 +160,10 @@ func runProofs(j job) error {
 	}
 	failures := make([]error, len(all))
 	var wait sync.WaitGroup
-	building, running = make(chan struct{}, places()), make(chan struct{}, 2*places())
-	for i, e := range all {
+	building, running = make(slots, places()), make(slots, 2*places())
+	for i := range all {
+		e := &all[i]
 		wait.Go(func() {
-			start := time.Now()
 			text, err := e.run()
 			if err == nil && lost() {
 				err = errors.New("the test database ended meanwhile, which proves nothing; run it again")
@@ -161,7 +172,7 @@ func runProofs(j job) error {
 				os.Remove(filepath.Join(records, e.record()))
 				return
 			}
-			remember(e.record(), fmt.Sprintf("%.1f", time.Since(start).Seconds()))
+			remember(e.record(), fmt.Sprintf("%.1f", e.took.Seconds()))
 			if j.Explain {
 				fmt.Printf("%s fails as it should when broken (%s):\n%s\n", e.id, e.Break, indent(tail(text, 12)))
 			}
@@ -182,7 +193,7 @@ func runProofs(j job) error {
 	return problems(bad)
 }
 
-func (e experiment) run() (string, error) {
+func (e *experiment) run() (string, error) {
 	if len(e.claims) == 0 {
 		return "", errors.New("no test claims it; call spec.Covers in the test that fails without it")
 	}
@@ -230,7 +241,7 @@ func (e experiment) nearest(a, b string) int {
 	return cmp.Or(cmp.Compare(distance(a), distance(b)), strings.Compare(a, b))
 }
 
-func (e experiment) test(dir, overlay, pkg string, tests []string) (string, error) {
+func (e *experiment) test(dir, overlay, pkg string, tests []string) (string, error) {
 	flags := "GOFLAGS=" + os.Getenv("GOFLAGS") + " -overlay=" + overlay
 	binary := filepath.Join(dir, "test")
 	args := []string{"test", "-c", "-vet=off", "-ldflags=-s -w", "-p=4", "-o", binary}
@@ -239,9 +250,7 @@ func (e experiment) test(dir, overlay, pkg string, tests []string) (string, erro
 	}
 	build := exec.Command("go", append(args, pkg)...)
 	build.Env = append(os.Environ(), flags)
-	building <- struct{}{}
-	out, err := build.CombinedOutput()
-	<-building
+	out, err := building.run(build, &e.took)
 	if err != nil {
 		return "", fmt.Errorf("the broken code does not compile, which proves nothing; choose another edit\n%s", tail(string(out), 8))
 	}
@@ -249,9 +258,7 @@ func (e experiment) test(dir, overlay, pkg string, tests []string) (string, erro
 	run.Dir = pkg
 	run.Env = append(os.Environ(), flags, "LUMI_E2E_RACE=off", "LUMI_TEST_PATIENCE=20s")
 	run.WaitDelay = time.Minute
-	running <- struct{}{}
-	out, err = run.CombinedOutput()
-	<-running
+	out, err = running.run(run, &e.took)
 	os.Remove(binary)
 	text := string(out)
 	switch {
