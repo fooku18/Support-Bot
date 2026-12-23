@@ -12,7 +12,7 @@
 <details class="confirm"><summary><span class="ask">New password</span><span class="cancel">Cancel</span></summary>
 <form method="post" action="/admins/{{.ID}}/password">
 <label class="field">New password for {{.Name}}, 12 characters or more <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
-<p class="help">For somebody who has forgotten theirs. It signs the account out everywhere. Give it to the person; they change it under their name.</p>
+<p class="help">For somebody who has forgotten theirs. Give it to the person; they change it under their name. The account is signed out everywhere.</p>
 <button>Set password</button></form></details>
 {{- end}}
 {{- end}}</div>
