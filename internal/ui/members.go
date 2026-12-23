@@ -16,7 +16,10 @@ func (v *visit) mustBeInChannel(channel, what string) error {
 }
 
 func (v *visit) lockedOut(what string) (string, error) {
-	_, err := v.slackSelf(v.PathValue("channel"), what)
+	return lockedBy(v.mustBeInChannel(v.PathValue("channel"), what))
+}
+
+func lockedBy(err error) (string, error) {
 	if err == nil {
 		return "", nil
 	}
