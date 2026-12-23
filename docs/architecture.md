@@ -803,4 +803,5 @@ from its standard input; `bridge.go` is the other end and trusts nothing it
 reads. An empty line there means that no answer has come yet, so the script can go
 on. `inZone` is the one question that is answered at once, between two reads, with the
 data of the time zones in `cron`; the interpreter has neither zones nor locales, so
-`guest.go` refuses the calls that would ignore them. Four scripts need up to 300 MiB, on top of what the server uses.
+`guest.go` refuses the calls that would ignore them. Four scripts need up to 300 MiB,
+on top of what the server uses.
