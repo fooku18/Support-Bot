@@ -35,9 +35,16 @@ func (u *UI) names(v *visit, team string) (names, error) {
 	if err != nil {
 		return nil, err
 	}
+	skills, err := u.Settings.Skills(v.Context(), team)
+	if err != nil {
+		return nil, err
+	}
 	out := names{}
 	for _, c := range connections {
 		out[c.ID] = c.Label
+	}
+	for _, k := range skills {
+		out[k.ID] = k.Slug
 	}
 	for _, c := range channels {
 		if c.Name != "" {
