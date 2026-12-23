@@ -6,9 +6,10 @@ import (
 )
 
 type Question struct {
-	Text    string          `json:"text"`
-	Choices []string        `json:"choices,omitempty"`
-	Frozen  json.RawMessage `json:"frozen,omitempty"`
+	Text     string          `json:"text"`
+	Choices  []string        `json:"choices,omitempty"`
+	Approval bool            `json:"approval,omitempty"`
+	Frozen   json.RawMessage `json:"frozen,omitempty"`
 }
 
 type Answer struct {

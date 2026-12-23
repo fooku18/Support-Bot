@@ -6,13 +6,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"lumi/internal/render"
 	"lumi/internal/run"
 )
 
 const (
-	muted        = ":mute: Muted in this thread by <@%s>. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them."
-	unmuted      = ":loud_sound: Unmuted in this thread by <@%s>. Unprompted replies and scheduled follow-ups here can run again."
-	restarted    = ":arrows_counterclockwise: Restarted by <@%s>. My next reply starts a fresh conversation and rereads this thread."
+	muted        = ":mute: Muted in this thread by %s. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them."
+	unmuted      = ":loud_sound: Unmuted in this thread by %s. Unprompted replies and scheduled follow-ups here can run again."
+	restarted    = ":arrows_counterclockwise: Restarted by %s. My next reply starts a fresh conversation and rereads this thread."
 	alreadyMuted = "Already muted."
 	notMuted     = "Not muted."
 	notActive    = "I’m not active in this thread."
@@ -45,7 +46,7 @@ func inThread(where, done string, change func(ctx context.Context, t *run.Thread
 			if err != nil || refusal != "" {
 				return Then{Tell: refusal}, err
 			}
-			return Then{Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: fmt.Sprintf(done, c.User)}}, nil
+			return Then{Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: fmt.Sprintf(done, render.Person(c.User))}}, nil
 		}, nil
 	}
 }

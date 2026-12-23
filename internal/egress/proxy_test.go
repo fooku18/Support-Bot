@@ -441,19 +441,17 @@ func TestConnectionsThatNeverEnd(t *testing.T) {
 			go io.Copy(c, c)
 		}
 	}()
-	talk := func(s *socket, pause time.Duration, size int) time.Duration {
-		begin := time.Now()
+	talk := func(s *socket, pause time.Duration, size int) {
 		buffer := make([]byte, size)
 		for {
 			if _, err := s.Write(buffer); err != nil {
-				break
+				return
 			}
 			if _, err := io.ReadFull(s.in, buffer); err != nil {
-				break
+				return
 			}
 			time.Sleep(pause)
 		}
-		return time.Since(begin)
 	}
 	for _, c := range []struct {
 		end    string
@@ -466,13 +464,17 @@ func TestConnectionsThatNeverEnd(t *testing.T) {
 		{"too many bytes", func(l *Limits) { l.Bytes = 1 << 20 }, 0, 10_000},
 	} {
 		b := start(i, hosts("files.example.com:8443"), c.change)
+		begin := time.Now()
 		s, status, _ := b.connectTo("files.example.com:8443")
 		if status != "200 Connection Established" {
 			t.Fatal(status)
 		}
 		if c.pause == time.Hour {
 			io.Copy(io.Discard, s.in)
-		} else if took := talk(s, c.pause, c.size); c.end == "open for too long" && took < 2900*time.Millisecond {
+		} else {
+			talk(s, c.pause, c.size)
+		}
+		if took := time.Since(begin); c.end == "open for too long" && took < 3*time.Second {
 			t.Errorf("a busy connection ended after %s", took)
 		}
 		b.await("the line of the tunnel", func() bool { return len(b.log.lines("tunnel")) == 1 })

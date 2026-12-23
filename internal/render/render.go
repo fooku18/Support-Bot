@@ -66,6 +66,13 @@ func Escape(text string) string { return escapes.Replace(text) }
 
 func Link(url, label string) string { return "<" + Escape(url) + "|" + Escape(label) + ">" }
 
+func Person(id string) string {
+	if strings.HasPrefix(id, "B") {
+		return "an app"
+	}
+	return "<@" + id + ">"
+}
+
 func Plain(text string) Block { return Block{"type": "plain_text", "text": text, "emoji": false} }
 
 func Section(text Block) Block { return Block{"type": "section", "text": text} }

@@ -77,7 +77,7 @@ func AskUser(now func() time.Time) tool.Tool {
 	}, func(_ context.Context, r tool.Request, _ input) (tool.Result, error) {
 		who := "User"
 		if r.Answer.By != r.User {
-			who = "<@" + r.Answer.By + ">"
+			who = render.Person(r.Answer.By)
 		}
 		return tool.Result{Text: fmt.Sprintf("%s answered: %s\nCurrent time: %s.", who, r.Answer.Text, now().UTC().Format("2006-01-02T15:04Z"))}, nil
 	})

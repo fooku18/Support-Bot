@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,6 +65,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-2", "FUP-3")
 	h := house.New(t)
+	h.Model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
 	due := h.Clock.Now().Add(2 * time.Hour)
 	root := h.Mention(rig.Requester, "", ask(wish{"at": iso(due), "instruction": "STUB_REPLY the deploy is done"}))
 	h.Posted(root, `{"scheduled":"`+date(due)+`"}`)
@@ -101,8 +103,8 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	if shown := h.Shown(); !slices.Equal(shown, []string{run.Mention}) {
 		t.Errorf("progress was shown for %v", shown)
 	}
-	if len(post.Buttons()) != 0 {
-		t.Errorf("it has buttons: %v", post.Buttons())
+	if labels(post) != "Helpful, Not helpful" {
+		t.Errorf("it has the buttons %s", labels(post))
 	}
 	h.Mention(rig.Requester, root, "STUB_REPLY after it")
 	h.Posted(root, "after it")
@@ -120,7 +122,7 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 	h.Clock.Advance(time.Hour + time.Second)
 	h.Due()
 	post := h.Posted(root, "My answer hit the model’s output limit")
-	if len(post.Buttons()) != 0 || strings.Contains(post.Plain(), "Try again") {
+	if labels(post) != "Helpful, Not helpful" || strings.Contains(post.Plain(), "Try again") {
 		t.Errorf("it can be tried again: %s", post.Plain())
 	}
 	h.Idle()
@@ -132,14 +134,14 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FUP-4")
 	h := house.New(t)
-	root := plan(h, "", in(h, time.Hour, "look again"))
+	root := plan(h, "", in(h, 2*time.Minute, "look again"))
 	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		if strings.Contains(r.AllText(), "Nothing will be posted.") {
 			return fakemodel.Text("I say nothing.")
 		}
 		return fakemodel.Tool("stay_silent", map[string]any{})
 	})
-	h.Clock.Advance(time.Hour + time.Second)
+	h.Clock.Advance(2*time.Minute + time.Second)
 	h.Due()
 	rig.Eventually(t, "the silent end", func() bool {
 		return h.Count("select count(*) from runs where outcome = 'silent' and state = 'done'") == 1
@@ -149,8 +151,10 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 	}
 
 	h.Model.SetScript(nil)
-	plan(h, root, in(h, time.Hour, "look again"))
+	plan(h, root, in(h, 2*time.Minute, "look again"))
 	begun, corrected := make(chan struct{}), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(corrected) })
+	t.Cleanup(goOn)
 	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		if strings.Contains(r.AllText(), "tell me anyway") {
 			return fakemodel.Text("All is quiet.")
@@ -159,13 +163,75 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 		<-corrected
 		return fakemodel.Tool("stay_silent", map[string]any{})
 	})
-	h.Clock.Advance(time.Hour + time.Second)
+	h.Clock.Advance(2*time.Minute + time.Second)
 	h.Due()
 	<-begun
 	h.Say(rig.Requester, root, "tell me anyway")
 	rig.Eventually(t, "the correction", func() bool { return h.Count("select count(*) from corrections") == 1 })
-	close(corrected)
+	goOn()
 	h.Posted(root, "All is quiet.")
+}
+
+func working(h *house.House, answer string) (goOn func()) {
+	h.T.Helper()
+	begun, release := make(chan struct{}), make(chan struct{})
+	goOn = sync.OnceFunc(func() { close(release) })
+	h.T.Cleanup(goOn)
+	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if last := r.Blocks(len(r.Messages) - 1); !strings.Contains(last[len(last)-1].Text, "Scheduled follow-up:") {
+			return nil
+		}
+		close(begun)
+		<-release
+		return fakemodel.Text(answer)
+	})
+	h.Clock.Advance(2*time.Minute + time.Second)
+	h.Due()
+	<-begun
+	return goOn
+}
+
+func TestAMentionWhileAFollowUpWorks(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FUP-16")
+	h := house.New(t)
+	root := plan(h, "", in(h, 2*time.Minute, "look again"))
+	goOn := working(h, "All is quiet.")
+	h.Mention(rig.Requester, root, "STUB_REPLY about the mention")
+	rig.Eventually(t, "the request", func() bool { return h.Count("select count(*) from runs where kind = 'mention'") == 2 })
+	goOn()
+	h.Posted(root, "All is quiet.")
+	h.Posted(root, "about the mention")
+	h.Idle()
+	all := h.Model.Requests()
+	if n := h.Count("select count(*) from corrections"); n != 0 || !all[len(all)-1].HasTool("channel_schedules") {
+		t.Errorf("%d corrections; the mention has the tools %v", n, all[len(all)-1].Tools)
+	}
+}
+
+func TestAFollowUpAnswersNoOtherMessage(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-21")
+	h := house.New(t)
+	decided, decide := make(chan struct{}), make(chan struct{})
+	h.Model.Judge(func(fakemodel.Request) *fakemodel.Reply {
+		close(decided)
+		<-decide
+		return fakemodel.Verdict(true)
+	})
+	root := plan(h, "", in(h, 2*time.Minute, "look again"))
+	asked := h.Say(rig.Requester, root, "how many orders? STUB_REPLY 42")
+	<-decided
+	goOn := working(h, "All is quiet.")
+	close(decide)
+	rig.Eventually(t, "the run of the message", func() bool { return h.Count("select count(*) from runs where source_ts = $1", asked) == 1 })
+	goOn()
+	h.Posted(root, "All is quiet.")
+	h.Posted(root, "42")
+	h.Idle()
+	if n := h.Count("select count(*) from corrections"); n != 0 {
+		t.Errorf("%d corrections by a message that the follow-up had read", n)
+	}
 }
 
 func TestARepeatedFollowUp(t *testing.T) {
@@ -351,11 +417,11 @@ func TestAFollowUpWaitsForTheThread(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FUP-9")
 	h := house.New(t)
-	root := plan(h, "", in(h, time.Hour, "STUB_REPLY its turn"))
+	root := plan(h, "", in(h, 2*time.Minute, "STUB_REPLY its turn"))
 	h.Mention(rig.Requester, root, "STUB_ASK Which one?")
 	h.Posted(root, "Which one?")
 	h.Idle()
-	h.Clock.Advance(time.Hour + time.Second)
+	h.Clock.Advance(2*time.Minute + time.Second)
 	if later := h.Due(); !later || runs(h) != 0 {
 		t.Fatalf("looks again: %v, %d runs", later, runs(h))
 	}

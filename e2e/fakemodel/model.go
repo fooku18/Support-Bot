@@ -1,6 +1,7 @@
 package fakemodel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -85,7 +86,9 @@ type Model struct {
 	paused     chan struct{}
 	holdScale  float64
 	script     Script
+	judge      Script
 	requests   []Request
+	decisions  []Request
 	violations []string
 	issued     []time.Time
 	account    account
@@ -109,6 +112,18 @@ func (m *Model) Pause() (resume func()) {
 		close(m.paused)
 		m.paused = nil
 	})
+}
+
+func (m *Model) Judge(s Script) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.judge = s
+}
+
+func (m *Model) Decisions() []Request {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.decisions)
 }
 
 func (m *Model) Requests() []Request {
@@ -159,25 +174,8 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		shape.refuse(w, 400, "invalid_request_error", text)
 		return
 	}
-	m.mu.Lock()
-	m.requests = append(m.requests, req)
-	script, paused := m.script, m.paused
-	m.mu.Unlock()
-	if paused != nil {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-paused:
-		}
-	}
-	var reply *Reply
-	if script != nil {
-		reply = script(req)
-	}
-	if reply == nil {
-		reply = m.respond(req)
-	}
-	if reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
+	reply := m.reply(r.Context(), req)
+	if reply == nil || reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
 		return
 	}
 	if reply.Status != 0 {
@@ -193,6 +191,42 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		reply = &thinking
 	}
 	shape.send(w, req, reply, len(body))
+}
+
+func (m *Model) reply(ctx context.Context, req Request) *Reply {
+	m.mu.Lock()
+	script, fallback, paused := m.script, m.respond, m.paused
+	if req.decides() {
+		m.decisions = append(m.decisions, req)
+		script, fallback, paused = m.judge, func(Request) *Reply { return Verdict(true) }, nil
+	} else {
+		m.requests = append(m.requests, req)
+	}
+	m.mu.Unlock()
+	if paused != nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-paused:
+		}
+	}
+	if script != nil {
+		if reply := script(req); reply != nil {
+			return reply
+		}
+	}
+	return fallback(req)
+}
+
+func (r Request) decides() bool {
+	return bytes.Contains(r.Raw, []byte(`"enum":["reply","silent"]`))
+}
+
+func Verdict(reply bool) *Reply {
+	if reply {
+		return Text(`{"verdict":"reply"}`)
+	}
+	return Text(`{"verdict":"silent"}`)
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

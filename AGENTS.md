@@ -96,7 +96,8 @@ Code Mode can call every read of a connection that is not `Public`;
 
 **Ask a person.** Build the tool with `tool.Asking`: its first function returns
 the question or nil, its second one runs with the answer in `Request.Answer`,
-hours or a restart later. For a button or a form of its own see [Messages and
+hours or a restart later. Set `Question.Approval` when a yes lets something
+happen: then a reply that also speaks to a colleague is no answer. For a button or a form of its own see [Messages and
 clicks](docs/architecture.md#messages-and-clicks). A script cannot wait for a
 person, so there a call with a question is refused.
 

@@ -52,6 +52,38 @@ func TestAnyOrderOfMessagesAndClicks(t *testing.T) {
 	}
 }
 
+func (b *bench) voteAndPress(who, root string, roll func(int) int) {
+	soon := func(happened func() bool) {
+		for range 30 {
+			if happened() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	soon(func() bool { return b.count("select count(*) from runs where state <> 'done'") == 0 })
+	own := b.Own(root)
+	if len(own) == 0 || len(own[len(own)-1].Buttons()) < 2 {
+		return
+	}
+	buttons, forms, notes := own[len(own)-1].Buttons(), len(b.Slack.Views()), len(b.Slack.Ephemerals(who))
+	b.Slack.Click(who, rig.Channel, own[len(own)-1].TS, buttons[len(buttons)-1])
+	soon(func() bool { return len(b.Slack.Views()) > forms })
+	views := b.Slack.Views()
+	if len(views) == forms {
+		return
+	}
+	b.Slack.Submit(who, views[forms].View, views[forms].State().Pick("reason", "wrong"))
+	soon(func() bool { return len(b.Slack.Ephemerals(who)) > notes })
+	for _, note := range b.Slack.Ephemerals(who)[notes:] {
+		for range 1 + roll(2) {
+			if offered := note.Buttons(); len(offered) > 0 {
+				b.Slack.Click(who, rig.Channel, note.TS, offered[roll(len(offered))])
+			}
+		}
+	}
+}
+
 func anyOrder(t *testing.T, seed uint64) {
 	dice := rand.New(rand.NewPCG(seed, 1))
 	var mu sync.Mutex
@@ -126,6 +158,8 @@ func anyOrder(t *testing.T, seed uint64) {
 				b.start(run.Standard)
 				b.Slack.Redeliver()
 			}
+		case 9, 10:
+			b.voteAndPress(who, root, roll)
 		default:
 			for range 1 + roll(2) {
 				if own := b.Own(root); len(own) > 0 {

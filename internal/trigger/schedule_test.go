@@ -175,6 +175,14 @@ func manage(input map[string]any) string {
 	return "STUB_TOOL channel_schedules " + string(raw)
 }
 
+func labels(m fakeslack.Message) string {
+	var out []string
+	for _, b := range m.Buttons() {
+		out = append(out, b.Text)
+	}
+	return strings.Join(out, ", ")
+}
+
 func press(h *house.House, user string, m fakeslack.Message, label string) {
 	h.T.Helper()
 	for _, b := range m.Buttons() {
@@ -188,7 +196,7 @@ func press(h *house.House, user string, m fakeslack.Message, label string) {
 
 func TestASchedulesChangesNeedApply(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SCH-5", "SCH-7")
+	spec.Covers(t, "SCH-5", "SCH-7", "REP-6")
 	h := house.New(t)
 	add := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List the ```open``` alerts.", "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin"})
 	question := []string{`Add the schedule "Alerts" to this channel? It runs as you at ` + "`0 9 * * 1-5` (Europe/Berlin)", "List the ```open``` alerts."}
@@ -200,6 +208,7 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 	if len(schedules(h)) != 0 {
 		t.Fatal("somebody else has added it")
 	}
+	h.Say(rig.Requester, root, "<@"+rig.Colleague+"> is 9 fine?")
 	h.Say(rig.Requester, root, "Apply")
 	h.Posted(root, "The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Apply")
 	root = h.Mention(rig.Requester, "", add)

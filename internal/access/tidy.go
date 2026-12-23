@@ -36,6 +36,9 @@ func (g *Guard) Mark(ctx context.Context, s Subject, emoji string, on bool) erro
 }
 
 func (g *Guard) Tell(ctx context.Context, s Subject, notice string) error {
+	if s.IsBot() {
+		return nil
+	}
 	w, err := g.writer(ctx, s.Team)
 	if err != nil {
 		return err

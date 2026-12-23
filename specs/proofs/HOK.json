@@ -8,8 +8,8 @@
   "HOK-2": {
     "break": "deliveries take the places of people's requests",
     "file": "internal/run/engine.go",
-    "old": "\tif r.InChannel() {\n\t\tleave, err",
-    "new": "\tif r.InChannel() && r.Kind == Schedule {\n\t\tleave, err"
+    "old": "\tif r.InChannel() {\n\t\tpools",
+    "new": "\tif r.InChannel() && r.Kind == Schedule {\n\t\tpools"
   },
   "HOK-3": {
     "break": "every delivery stands between the same lines, which a sender can write itself",
@@ -74,8 +74,8 @@
   "HOK-13": {
     "break": "a failed run of a webhook posts a notice",
     "file": "internal/run/kinds.go",
-    "old": "Webhook:  {Unattended: true, Quiet: true},",
-    "new": "Webhook:  {Unattended: true},"
+    "old": "Webhook:    {Unattended: true, Quiet: true},",
+    "new": "Webhook:    {Unattended: true},"
   },
   "HOK-14": {
     "break": "a webhook can lose its name",
