@@ -12,7 +12,7 @@ import (
 	"lumi/internal/db"
 )
 
-const LongestReport = 3000
+const longestReport = 3000
 
 type Report struct {
 	ID        int64     `db:"id"`
@@ -30,8 +30,8 @@ func SaveReport(ctx context.Context, tx pgx.Tx, r Report) error {
 	switch {
 	case strings.TrimSpace(r.Text) == "":
 		return invalid("Write your feedback first.")
-	case utf8.RuneCountInString(r.Text) > LongestReport:
-		return invalid("Feedback can be at most %d characters.", LongestReport)
+	case utf8.RuneCountInString(r.Text) > longestReport:
+		return invalid("Feedback can be at most %d characters.", longestReport)
 	case control.MatchString(r.Text):
 		return invalid("Feedback cannot contain control characters other than tab and newline.")
 	}

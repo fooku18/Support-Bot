@@ -98,8 +98,8 @@
   "PLN-17": {
     "break": "the answering model goes on after the hand-over",
     "file": "internal/coding/stage.go",
-    "old": "now.Stage, now.model = Planning, plans",
-    "new": "now.Stage, now.model = Planning, answers"
+    "old": "now.stage, now.model = planning, plans",
+    "new": "now.stage, now.model = planning, answers"
   },
   "PLN-18": {
     "break": "another coding model reads the whole exploration",

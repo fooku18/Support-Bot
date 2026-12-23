@@ -38,7 +38,7 @@ func (c Call) note(text string) settings.NoteChange {
 
 func remember(_ context.Context, c Call) (Work, error) {
 	if c.Text == "" {
-		return nil, ErrUsage
+		return nil, errUsage
 	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		id, err := settings.Remember(ctx, tx, c.note(c.Text))
@@ -49,7 +49,7 @@ func remember(_ context.Context, c Call) (Work, error) {
 func replaceNote(_ context.Context, c Call) (Work, error) {
 	m := numbered.FindStringSubmatch(c.Text)
 	if m == nil || m[2] == "" {
-		return nil, ErrUsage
+		return nil, errUsage
 	}
 	id, _ := strconv.Atoi(m[1])
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
@@ -61,7 +61,7 @@ func replaceNote(_ context.Context, c Call) (Work, error) {
 func deleteNote(_ context.Context, c Call) (Work, error) {
 	m := numbered.FindStringSubmatch(c.Text)
 	if m == nil || strings.TrimSpace(m[2]) != "" {
-		return nil, ErrUsage
+		return nil, errUsage
 	}
 	id, _ := strconv.Atoi(m[1])
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
@@ -73,7 +73,7 @@ func deleteNote(_ context.Context, c Call) (Work, error) {
 func (b *Bot) listNotes(ctx context.Context, c Call) (Work, error) {
 	m := listing.FindStringSubmatch(c.Text)
 	if m == nil {
-		return nil, ErrUsage
+		return nil, errUsage
 	}
 	notes, err := settings.Notes(ctx, b.DB, c.Team, c.Channel)
 	if err != nil {

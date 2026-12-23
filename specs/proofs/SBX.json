@@ -110,8 +110,8 @@
   "SBX-19": {
     "break": "a file of any size is taken",
     "file": "internal/coding/depot/check.go",
-    "old": "if n > LargestFile {",
-    "new": "if n > 64*LargestFile {"
+    "old": "if n > largestFile {",
+    "new": "if n > 64*largestFile {"
   },
   "SBX-20": {
     "break": "a call after a restart starts its command again",

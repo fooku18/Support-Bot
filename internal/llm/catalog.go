@@ -25,10 +25,10 @@ type Model struct {
 func (m Model) Name() string { return cmp.Or(m.Label, m.Key) }
 
 const (
-	RouteAnthropic    = "anthropic"
-	RouteOpenAI       = "openai"
-	RouteVertexClaude = "vertex-claude"
-	RouteVertexGemini = "vertex-gemini"
+	routeAnthropic    = "anthropic"
+	routeOpenAI       = "openai"
+	routeVertexClaude = "vertex-claude"
+	routeVertexGemini = "vertex-gemini"
 )
 
 var (
@@ -73,11 +73,11 @@ func (m Model) problem() string {
 		return `key needs 1 to 24 lower-case letters, digits or hyphens, starts with a letter and is not "default"`
 	case len(m.ID) > 128 || !idPattern.MatchString(m.ID) || strings.Contains(m.ID, ".."):
 		return "model is not a valid model ID"
-	case (m.Route == RouteVertexClaude || m.Route == RouteVertexGemini) && strings.Contains(m.ID, "/"):
+	case (m.Route == routeVertexClaude || m.Route == routeVertexGemini) && strings.Contains(m.ID, "/"):
 		return "model must be the plain model ID on a Vertex AI route, without a prefix"
 	case m.Label != "" && !labelPattern.MatchString(m.Label):
 		return "label takes up to 48 letters, digits, spaces and .()+-"
-	case m.WebSearch && m.Route == RouteVertexGemini:
+	case m.WebSearch && m.Route == routeVertexGemini:
 		return "webSearch is not possible on vertex-gemini: Google does not combine its search with tools"
 	case m.ContextTokens != 0 && (m.ContextTokens < 8_000 || m.ContextTokens > 1_000_000):
 		return "contextTokens must be between 8000 and 1000000"

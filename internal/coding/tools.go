@@ -29,7 +29,7 @@ var (
 
 const longestOpen = 20 * time.Minute
 
-func prompt(r run.Run, stage Stage, mayChange bool) string {
+func prompt(r run.Run, stage stage, mayChange bool) string {
 	var parts []string
 	if !r.Narrow() {
 		parts = append(parts, repositories)
@@ -38,7 +38,7 @@ func prompt(r run.Run, stage Stage, mayChange bool) string {
 	if mayChange && !r.Apart() {
 		parts = append(parts, planFirst)
 	}
-	if mayChange && stage == Changing {
+	if mayChange && stage == changing {
 		parts = append(parts, work, thenPublish)
 	}
 	if r.Apart() {

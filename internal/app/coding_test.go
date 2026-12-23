@@ -31,7 +31,7 @@ func TestSandboxSettingsThatDoNotFitAreRefused(t *testing.T) {
 	} {
 		env := maps.Clone(needed)
 		maps.Copy(env, c.given)
-		got, err := ReadConfig(func(name string) string { return env[name] }, nil)
+		got, err := readConfig(func(name string) string { return env[name] }, nil)
 		if (err == nil) != (c.reason == "") || err != nil && !strings.HasPrefix(err.Error(), c.reason) || got.Sandboxes.most != c.most {
 			t.Errorf("%v: at most %d, %v; want %d, %q", c.given, got.Sandboxes.most, err, c.most, c.reason)
 		}

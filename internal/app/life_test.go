@@ -120,7 +120,7 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 		"DATABASE_URL": "postgres://lumi:synthetic secret@db.example.com:x/lumi", "ENCRYPTION_KEY": "synthetic key", "MODEL_CATALOG": `[{"key":"opus","route":"nowhere","model":"m"}]`,
 		"MODEL_DEFAULT_KEY": "opus", "SLACK_APP_TOKEN": "xoxb-synthetic", "PAGE_READER_MODEL": "gemini", "LISTEN": "8080", "SANDBOX_NETWORK": "n", "REFUSED_DESTINATIONS": "10.0.0.0/99",
 	}
-	c, err := ReadConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
+	c, err := readConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
 	text := fmt.Sprint(errors.Join(err, c.check()))
 	for _, want := range []string{"DATABASE_URL is not valid: ", "ENCRYPTION_KEY: the encryption key must be 32 bytes", `MODEL_CATALOG entry "opus": there is no route "nowhere"`,
 		"SLACK_APP_TOKEN must be the app-level token", "PAGE_READER_MODEL and PAGE_READER_API_KEY belong together", "LISTEN must be an address", "SANDBOX_IMAGE is not set", "REFUSED_DESTINATIONS: "} {
@@ -131,7 +131,7 @@ func TestWrongSettingsAreNamedTogether(t *testing.T) {
 	if strings.Contains(text, "synthetic") {
 		t.Errorf("the message shows a value:\n%s", text)
 	}
-	c, err = ReadConfig(func(name string) string { return map[string]string{"ENCRYPTION_KEY_FILE": "/missing"}[name] }, func(string) ([]byte, error) { return nil, io.EOF })
+	c, err = readConfig(func(name string) string { return map[string]string{"ENCRYPTION_KEY_FILE": "/missing"}[name] }, func(string) ([]byte, error) { return nil, io.EOF })
 	if text = fmt.Sprint(errors.Join(err, c.check())); !strings.Contains(text, "ENCRYPTION_KEY_FILE: the file cannot be read") || strings.Count(text, "is not set (or ") != 3 {
 		t.Errorf("without any setting:\n%s", text)
 	}
@@ -165,7 +165,7 @@ func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
 			"DATABASE_URL": "postgres://lumi:x@db.example.com/lumi", "ENCRYPTION_KEY": strings.Repeat("0a", 32), "MODEL_CATALOG": `[{"key":"opus","route":"anthropic","model":"m"}]`, "MODEL_DEFAULT_KEY": "opus",
 			"NATIVE_ANTHROPIC_API_KEY": "x", "SANDBOX_IMAGE": "x", "SANDBOX_NETWORK": "n", one.name: one.value,
 		}
-		c, err := ReadConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
+		c, err := readConfig(func(name string) string { return env[name] }, func(string) ([]byte, error) { return nil, io.EOF })
 		text := ""
 		if err = errors.Join(err, c.check()); err != nil {
 			text = redact.Text(err.Error())

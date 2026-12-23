@@ -87,7 +87,7 @@ func starts(t *testing.T, where string, given map[string]string, beside []string
 }
 
 func server(env func(string) string) error {
-	c, err := ReadConfig(env, os.ReadFile)
+	c, err := readConfig(env, os.ReadFile)
 	return errors.Join(err, c.check())
 }
 

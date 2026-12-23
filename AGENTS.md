@@ -143,7 +143,7 @@ person, so there a call with a question is refused.
 smallest example. `Name` may have two words, `Args` is what the list of commands
 shows behind it; without `Args` the command takes no text. `Members: true` when
 only full members may use it, which every change of settings needs. `Do` reads and
-checks and returns the change as `Work`; `ErrUsage` answers with the syntax. Confirm
+checks and returns the change as `Work`; `errUsage` answers with the syntax. Confirm
 a change with `confirmation`, tell the sender alone with `tells`. Text of a person or
 a service goes into `literal`, `render.Plain` or through `render.Escape`. See
 [Commands](docs/architecture.md#commands).

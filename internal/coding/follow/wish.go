@@ -350,7 +350,7 @@ func (f *Follower) locate(ctx context.Context, w *wish, x *matter) error {
 }
 
 func asks(n gitlabapi.Comment, bot gitlabapi.User) bool {
-	return !n.System && n.By().ID != bot.ID && Asks(n.Body, bot.Username) >= 0
+	return !n.System && n.By().ID != bot.ID && asksIn(n.Body, bot.Username) >= 0
 }
 
 func (f *Follower) ours(ctx context.Context, w *wish, x *matter) error {

@@ -15,7 +15,7 @@ func TestTheClientForAddressesSomebodyElseChose(t *testing.T) {
 	env := map[string]string{"DATABASE_URL": "postgres://db.example.com/lumi", "ENCRYPTION_KEY": "x", "MODEL_CATALOG": "[]", "MODEL_DEFAULT_KEY": "x"}
 	read := func(refused string) (Config, error) {
 		env["REFUSED_DESTINATIONS"] = refused
-		return ReadConfig(func(name string) string { return env[name] }, nil)
+		return readConfig(func(name string) string { return env[name] }, nil)
 	}
 	c, err := read("*.mesh.example.com 93.184.216.0/24")
 	if err != nil {

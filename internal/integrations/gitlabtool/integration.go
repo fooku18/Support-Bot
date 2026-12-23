@@ -54,7 +54,7 @@ func Host(c settings.Connection) (string, error) {
 	return at.Host, nil
 }
 
-func Client(web *http.Client, c settings.Connection, credential settings.Credential) (*gitlabapi.Client, error) {
+func client(web *http.Client, c settings.Connection, credential settings.Credential) (*gitlabapi.Client, error) {
 	host, err := Host(c)
 	if err != nil {
 		return nil, err
@@ -66,14 +66,14 @@ func Integration(web *http.Client) tool.Integration {
 	return tool.Integration{
 		Kind: Kind,
 		Tools: func(_ context.Context, c settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
-			client, err := Client(web, c, credential)
+			client, err := client(web, c, credential)
 			if err != nil {
 				return nil, err
 			}
 			return tools(client), nil
 		},
 		Probe: func(ctx context.Context, c settings.Connection, credential settings.Credential) error {
-			client, err := Client(web, c, credential)
+			client, err := client(web, c, credential)
 			if err != nil {
 				return err
 			}

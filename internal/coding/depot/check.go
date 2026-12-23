@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	LargestFile   = 16 << 20
+	largestFile   = 16 << 20
 	MostBytes     = 32 << 20
-	MostFiles     = 10_000
+	mostFiles     = 10_000
 	longestTarget = 4096
 	longestReason = 1000
 )
@@ -120,8 +120,8 @@ func (w *Work) read(ctx context.Context) error {
 	if len(raw) == 0 {
 		return nil
 	}
-	if len(fields)/2 > MostFiles {
-		return refuse("they touch %d files, more than %d", len(fields)/2, MostFiles)
+	if len(fields)/2 > mostFiles {
+		return refuse("they touch %d files, more than %d", len(fields)/2, mostFiles)
 	}
 	var ask, targets bytes.Buffer
 	var links []string
@@ -175,8 +175,8 @@ func (w *Work) weigh(ctx context.Context, objects []byte) error {
 		if kind != "blob" || err != nil || at == len(w.Changes) {
 			return refuse("they lack the content of a file")
 		}
-		if n > LargestFile {
-			return refuse("%s has %d MiB, more than %d", w.Changes[at].Path, n>>20, LargestFile>>20)
+		if n > largestFile {
+			return refuse("%s has %d MiB, more than %d", w.Changes[at].Path, n>>20, largestFile>>20)
 		}
 		if n > longestTarget && w.Changes[at].Mode == "120000" {
 			return refuse("the link %s holds %d bytes, which is no path", w.Changes[at].Path, n)

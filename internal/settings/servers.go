@@ -17,8 +17,8 @@ import (
 
 const (
 	Remote       = "mcp"
-	LongestHint  = 300
-	MostCalls    = 1_000_000
+	longestHint  = 300
+	mostCalls    = 1_000_000
 	MostServers  = 16
 	keptCallDays = 30
 )
@@ -340,8 +340,8 @@ func hint(hints map[string]string) serverChange {
 		changed := map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(hints)) {
 			hint := strings.Join(strings.Fields(hints[name]), " ")
-			if utf8.RuneCountInString(hint) > LongestHint || control.MatchString(hint) {
-				return nil, invalid("“When to use” of %s must have at most %d characters.", name, LongestHint)
+			if utf8.RuneCountInString(hint) > longestHint || control.MatchString(hint) {
+				return nil, invalid("“When to use” of %s must have at most %d characters.", name, longestHint)
 			}
 			t, ok := was.Tool(name)
 			if !ok && hint != "" {
@@ -422,8 +422,8 @@ func (s *Store) SetLimit(ctx context.Context, actor, team, id, channel, tool str
 	if control.MatchString(tool) {
 		return invalid("The server does not offer %q.", tool)
 	}
-	if most != nil && (*most < 0 || *most > MostCalls) {
-		return invalid("A daily limit is a whole number from 0 to %d, or empty for no limit.", MostCalls)
+	if most != nil && (*most < 0 || *most > mostCalls) {
+		return invalid("A daily limit is a whole number from 0 to %d, or empty for no limit.", mostCalls)
 	}
 	_, err := s.change(ctx, func(tx pgx.Tx) error {
 		c, err := connection(ctx, tx, " for share of c", team, id)

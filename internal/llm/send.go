@@ -24,8 +24,8 @@ type Attempt struct {
 
 const (
 	Completed   = "completed"
-	Failed      = "failed"
-	Interrupted = "interrupted"
+	failed      = "failed"
+	interrupted = "interrupted"
 )
 
 type Report func(m Model, attempt int, f *Failure, wait time.Duration)
@@ -109,12 +109,12 @@ func (c *Catalog) try(ctx context.Context, m Model, r Request) (Reply, error) {
 	a := Attempt{For: r.For, Model: m, Effort: r.Effort, At: time.Now(), Status: http.StatusOK, Outcome: Completed}
 	reply, err := c.providers[m.Route].Send(ctx, m, r)
 	if err != nil {
-		a.Status, a.Outcome = 0, Failed
+		a.Status, a.Outcome = 0, failed
 		if f, ok := errors.AsType[*Failure](err); ok {
 			a.Status = f.Status
 		}
 		if ctx.Err() != nil {
-			a.Outcome = Interrupted
+			a.Outcome = interrupted
 		}
 	}
 	if c.Record != nil {

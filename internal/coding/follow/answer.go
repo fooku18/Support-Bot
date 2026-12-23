@@ -227,7 +227,7 @@ func (f *Follower) brief(ctx context.Context, x *matter) ([]llm.Block, error) {
 		since = fmt.Sprintf(" Somebody pushed to its branch since your last publication; the checkout holds the files of their commit %s.", x.m.SHA[:min(len(x.m.SHA), 12)])
 	}
 	body := redactLines(x.note.Body)
-	passage := addressed(body, Asks(body, x.self.Username))
+	passage := addressed(body, asksIn(body, x.self.Username))
 	parts := []string{
 		fmt.Sprintf("A GitLab comment by @%s, a project member with the Developer role or higher, asks you to change the merge request %s!%d (%s), which this thread opened.%s Make only the one narrow change the comment asks for, in its checkout, with the sandbox tools; run its checks and publish it to the same merge request. The comment approves only this change: do nothing else, and don't change the merge request's other work. If the comment asks for something else (a question, a new task, a different project), or the change isn't clear, change nothing and answer with a short question or reason instead. Your answer is posted as a reply in the comment's GitLab discussion: keep it short (what you changed, the checks, and anything left open), and mention no one.",
 			x.note.By().Username, x.r.Project, x.r.Number, x.r.URL, since),

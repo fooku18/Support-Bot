@@ -170,10 +170,10 @@ func told(outcome effect.Outcome, unsure string) (Result, error) {
 	return clean(result), err
 }
 
-var ErrNotDone = errors.New("nothing was changed")
+var errNotDone = errors.New("nothing was changed")
 
 func NotDone(format string, args ...any) error {
-	return effect.NotDone(fmt.Errorf(format+" (%w)", append(args, ErrNotDone)...))
+	return effect.NotDone(fmt.Errorf(format+" (%w)", append(args, errNotDone)...))
 }
 
 func failure(format string, args ...any) Result {

@@ -84,7 +84,7 @@ type Guard struct {
 	Effects   *effect.Store
 	settings  *settings.Store
 	transport *slacktransport.Transport
-	operator  Operator
+	operator  operator
 	log       *slog.Logger
 	now       func() time.Time
 	mu        sync.Mutex
@@ -95,9 +95,9 @@ func NewGuard(s *settings.Store, e *effect.Store, t *slacktransport.Transport, l
 	return &Guard{Effects: e, settings: s, transport: t, log: log, now: now, confirmed: map[string]time.Time{}}
 }
 
-type Operator func(ctx context.Context, team, channel string) (settings.Channel, error)
+type operator func(ctx context.Context, team, channel string) (settings.Channel, error)
 
-func ForOperator(s *settings.Store, e *effect.Store, t *slacktransport.Transport, log *slog.Logger, now func() time.Time, channel Operator) *Guard {
+func ForOperator(s *settings.Store, e *effect.Store, t *slacktransport.Transport, log *slog.Logger, now func() time.Time, channel operator) *Guard {
 	reading := *t
 	reading.ReadOnly = true
 	g := NewGuard(s, e, &reading, log, now)

@@ -31,7 +31,7 @@ type Call struct {
 	Files bool
 }
 
-var ErrUsage = errors.New("the text of the command does not fit")
+var errUsage = errors.New("the text of the command does not fit")
 
 const (
 	membersOnly = "Only full members of this workspace can change my settings and memory here. Mention me with your question as usual."
@@ -87,7 +87,7 @@ func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 	}
 	b.Log.Info("command", "event", m.key, "command", c.Name)
 	do, err := c.Do(ctx, Call{Subject: m.Subject, Key: m.key, Bot: m.bot, Text: text, Files: m.files > 0})
-	if errors.Is(err, ErrUsage) {
+	if errors.Is(err, errUsage) {
 		return tells(b.usage()), nil
 	}
 	if !access.MayStand(err) && (access.IsDenied(err) || access.PostRefused(err)) {

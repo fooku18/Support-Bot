@@ -126,9 +126,9 @@ func (g *Guard) PostAcross(ctx context.Context, s Subject, target string, m Mess
 	return w.Post(ctx, m.params(Subject{Channel: target}))
 }
 
-type Destination struct{ ID, Name string }
+type destination struct{ ID, Name string }
 
-func (g *Guard) Destinations(ctx context.Context, s Subject, most int, find func() []string) (allowed []Destination, err error) {
+func (g *Guard) Destinations(ctx context.Context, s Subject, most int, find func() []string) (allowed []destination, err error) {
 	from, err := g.source(ctx, s)
 	if err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func (g *Guard) Destinations(ctx context.Context, s Subject, most int, find func
 		if err != nil {
 			return nil, err
 		}
-		if allowed = append(allowed, Destination{id, name}); len(allowed) == most {
+		if allowed = append(allowed, destination{id, name}); len(allowed) == most {
 			break
 		}
 	}

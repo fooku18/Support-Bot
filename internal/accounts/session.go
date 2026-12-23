@@ -13,7 +13,7 @@ import (
 
 const (
 	SessionLasts = 12 * time.Hour
-	LinkLasts    = 10 * time.Minute
+	linkLasts    = 10 * time.Minute
 )
 
 type Session struct {
@@ -82,7 +82,7 @@ func (s *Store) NewInstallLink(ctx context.Context) (string, error) {
 	if _, err := s.db.Exec(ctx, "delete from install_links where expires_at <= now()"); err != nil {
 		return "", err
 	}
-	_, err := s.db.Exec(ctx, "insert into install_links (id, expires_at) values ($1, now() + $2)", key, LinkLasts)
+	_, err := s.db.Exec(ctx, "insert into install_links (id, expires_at) values ($1, now() + $2)", key, linkLasts)
 	return state, err
 }
 

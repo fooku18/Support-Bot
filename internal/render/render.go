@@ -8,7 +8,7 @@ import (
 
 type Block map[string]any
 
-func Markdown(text string) Block { return Block{"type": "markdown", "text": text} }
+func markdown(text string) Block { return Block{"type": "markdown", "text": text} }
 
 func Context(text string) Block {
 	return Block{"type": "context", "elements": []any{Block{"type": "mrkdwn", "text": text}}}

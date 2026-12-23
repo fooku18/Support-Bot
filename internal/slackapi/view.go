@@ -81,7 +81,7 @@ func (p *People) Names(ctx context.Context, c *Client, team string, views []View
 		if v.UserID != nil && v.BotName == nil {
 			ids = append(ids, *v.UserID)
 		}
-		ids = append(ids, MentionedIn(v.Text)...)
+		ids = append(ids, mentionedIn(v.Text)...)
 	}
 	ids = first(ids, mostNamed)
 	names := map[string]string{}

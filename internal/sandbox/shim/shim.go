@@ -13,7 +13,7 @@ import (
 
 const (
 	sshCommand = "ssh -o BatchMode=yes -o ConnectTimeout=5"
-	Missing    = "docker is not installed in this sandbox"
+	missing    = "docker is not installed in this sandbox"
 )
 
 func Run(name string, args []string) (int, error) {
@@ -52,7 +52,7 @@ func realDocker() (string, error) {
 			return at, nil
 		}
 	}
-	return "", errors.New(Missing)
+	return "", errors.New(missing)
 }
 
 func sharedRepositories() string {

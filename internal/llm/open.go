@@ -48,9 +48,9 @@ func Open(raw, fallback string, c Connections, client *http.Client, report Repor
 func (c Connections) Gateway(route string) (origin, key string) {
 	at := c.Vertex
 	switch route {
-	case RouteAnthropic:
+	case routeAnthropic:
 		at = c.Anthropic
-	case RouteOpenAI:
+	case routeOpenAI:
 		at = c.OpenAI
 	}
 	u, err := url.Parse(at.URL)
@@ -72,26 +72,26 @@ func (c Connections) provider(route string, client *http.Client) (Provider, erro
 	at := endpoint{http: client, silence: silence}
 	var err error
 	switch route {
-	case RouteAnthropic:
+	case routeAnthropic:
 		if at.base, err = hostBase("NATIVE_ANTHROPIC_BASE_URL", c.Anthropic.URL, "https://api.anthropic.com"); err != nil {
 			return nil, err
 		}
 		at.sign, err = signer("NATIVE_ANTHROPIC", cmp.Or(c.Anthropic.Auth, "x-api-key"), c.Anthropic.Key, "x-api-key", "bearer")
 		return &anthropic{endpoint: at}, err
-	case RouteOpenAI:
+	case routeOpenAI:
 		if at.base, err = hostBase("NATIVE_OPENAI_BASE_URL", c.OpenAI.URL, "https://api.openai.com"); err != nil {
 			return nil, err
 		}
 		at.sign, err = signer("NATIVE_OPENAI", "bearer", c.OpenAI.Key, "bearer")
 		return &openAI{at}, err
-	case RouteVertexClaude, RouteVertexGemini:
+	case routeVertexClaude, routeVertexGemini:
 		if at.base, err = c.publishers(); err != nil {
 			return nil, err
 		}
 		if at.sign, err = c.vertexSigner(client); err != nil {
 			return nil, err
 		}
-		if route == RouteVertexGemini {
+		if route == routeVertexGemini {
 			return &gemini{at}, nil
 		}
 		return &anthropic{endpoint: at, vertex: true}, nil

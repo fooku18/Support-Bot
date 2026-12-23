@@ -18,7 +18,7 @@ import (
 
 const (
 	LongestSkill       = 8000
-	LongestDescription = 256
+	longestDescription = 256
 	mostSkills         = 16
 )
 
@@ -86,8 +86,8 @@ func (d *SkillDraft) check(channel string) error {
 		return invalid("A slug has 1 to 64 lowercase letters, digits or hyphens, and starts and ends with a letter or digit.")
 	case described == 0:
 		return invalid("The description is missing. It says when the assistant should load the skill.")
-	case described > LongestDescription:
-		return invalid("The description has %d characters; at most %d are possible.", described, LongestDescription)
+	case described > longestDescription:
+		return invalid("The description has %d characters; at most %d are possible.", described, longestDescription)
 	case written == 0:
 		return invalid("The instructions are missing.")
 	case written > LongestSkill:

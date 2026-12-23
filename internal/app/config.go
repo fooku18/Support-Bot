@@ -94,7 +94,7 @@ func (c *Config) variables() []variable {
 	}
 }
 
-func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
+func readConfig(env func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
 	var c Config
 	var problems []error
 	for _, v := range c.variables() {
@@ -146,7 +146,7 @@ func (c Config) Outside() *http.Client {
 }
 
 func FromEnvironment() (Config, error) {
-	c, err := ReadConfig(os.Getenv, os.ReadFile)
+	c, err := readConfig(os.Getenv, os.ReadFile)
 	c.holdSecrets()
 	return c, errors.Join(err, c.check())
 }
