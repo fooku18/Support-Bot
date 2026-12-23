@@ -17,7 +17,7 @@ create table followed (
   running boolean not null default false,
   repairs int not null default 0,
   repair uuid references runs on delete set null,
-  halted boolean not null default false,
+  halted text not null default '',
   ended text not null default '',
   comments json,
   primary key (conversation_id, project_id),

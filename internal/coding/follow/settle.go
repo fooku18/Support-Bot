@@ -20,7 +20,7 @@ func (f *Follower) alone(ctx context.Context, tx pgx.Tx, r *request) (*run.Threa
 		return nil, err
 	}
 	var still bool
-	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and f.halted = $4 from publications p join followed f using (conversation_id, project_id)
+	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and (f.halted = p.commit) = $4 from publications p join followed f using (conversation_id, project_id)
 		where p.conversation_id = $1 and p.project_id = $2`, r.Conversation, r.ProjectID, r.Commit, r.Halted).Scan(&still)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (t == nil || !still) {
 		return nil, errMeanwhile

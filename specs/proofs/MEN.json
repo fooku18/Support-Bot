@@ -124,5 +124,11 @@
     "file": "internal/coding/follow/wish.go",
     "old": "if !errors.Is(err, publish.ErrUnreadable) {\n\t\treturn d, err",
     "new": "if d == nil || err == nil {\n\t\treturn d, err"
+  },
+  "MEN-22": {
+    "break": "a muted thread takes no comment",
+    "file": "internal/run/kinds.go",
+    "old": "Comment:    {Asked: true, ",
+    "new": "Comment:    {"
   }
 }

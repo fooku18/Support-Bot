@@ -12,6 +12,7 @@ import (
 type Follower interface {
 	Phrase(text string) func(ctx context.Context, tx pgx.Tx, in access.Subject) (answer string, err error)
 	Halt(ctx context.Context, tx pgx.Tx, in access.Subject) (halted bool, err error)
+	Repairs(ctx context.Context, tx pgx.Tx, in access.Subject) (bool, error)
 }
 
 func (b *Bot) Follow(f Follower) { b.follower = f }
@@ -47,4 +48,15 @@ func (b *Bot) halt(ctx context.Context, tx pgx.Tx, m message, sure bool) (bool, 
 		return false, nil
 	}
 	return b.follower.Halt(ctx, tx, m.Subject)
+}
+
+func (b *Bot) active(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
+	if b.follower == nil {
+		return says(noticeActive)
+	}
+	repairs, err := b.follower.Repairs(ctx, tx, m.Subject)
+	if err != nil || !repairs {
+		return Then{Tell: noticeActive}, err
+	}
+	return says(noticeWatched)
 }

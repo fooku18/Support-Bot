@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,36 @@ type flow struct {
 	halt   func()
 
 	follower *follow.Follower
+	works    *works
+}
+
+type works struct {
+	*coding.Service
+	ending sync.Mutex
+	mu     sync.Mutex
+	runs   map[string]bool
+}
+
+func (w *works) set(r run.Run, on bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.runs[r.ID] = on
+}
+
+func (w *works) none() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !slices.Contains(slices.Collect(maps.Values(w.runs)), true)
+}
+
+func (w *works) Working(_ context.Context, r run.Run) { w.set(r, true) }
+
+func (w *works) Ended(ctx context.Context, r run.Run) {
+	w.ending.Lock()
+	w.Service.Ended(ctx, r)
+	w.Service.Wait()
+	w.ending.Unlock()
+	w.set(r, false)
 }
 
 const amongPeople = "Between us: "
@@ -134,6 +165,7 @@ func (f *flow) serve() {
 	f.board = board
 	f.start()
 	svc := f.svc
+	f.works = &works{Service: svc, runs: map[string]bool{}}
 	effects := effect.New(f.DB)
 	people := slackapi.NewPeople(f.Clock.Now)
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: people, Now: f.Clock.Now, Log: f.Log}
@@ -145,7 +177,7 @@ func (f *flow) serve() {
 			}
 			return composer.Compose(ctx, r, c)
 		},
-		Stage: svc.Stage(run.WithSandbox), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, svc},
+		Stage: svc.Stage(run.WithSandbox), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, f.works},
 		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
 			offered, err := svc.Offer(ctx, r, c)
 			if !r.Apart() {
@@ -249,7 +281,7 @@ func (f *flow) waits(thread string) {
 func (f *flow) quiet(thread string) {
 	f.T.Helper()
 	rig.Eventually(f.T, "the end of all runs", func() bool {
-		return f.count("slack_events where handled_at is null") == 0 && f.count("runs where state not in ('done', 'waiting') and thread_ts = $1", thread) == 0
+		return f.count("slack_events where handled_at is null") == 0 && f.count("runs where state not in ('done', 'waiting') and thread_ts = $1", thread) == 0 && f.works.none()
 	})
 }
 

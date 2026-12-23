@@ -214,5 +214,23 @@
     "file": "internal/coding/follow/follow.go",
     "old": "if atLimit[r.host()] {",
     "new": "if atLimit[\"\"] {"
+  },
+  "WCH-37": {
+    "break": "cancel ends the repairs too",
+    "file": "internal/bot/follow.go",
+    "old": "!sure || m.control != controlStop",
+    "new": "!sure || m.control == \"\""
+  },
+  "WCH-38": {
+    "break": "!restart forgets the merge requests of the thread",
+    "file": "internal/run/thread.go",
+    "old": "\"update conversations set epoch = epoch + 1,",
+    "new": "\"with gone as (delete from publications where conversation_id = $1) update conversations set epoch = epoch + 1,"
+  },
+  "WCH-39": {
+    "break": "a fork finds the merge requests of the old thread",
+    "file": "internal/coding/follow/watch.go",
+    "old": "c.thread_ts = $3 and $4 in",
+    "new": "$3::text <> '' and $4 in"
   }
 }
