@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -74,28 +75,51 @@ type Request struct {
 }
 
 type Change struct {
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	State       string `json:"state_event,omitempty"`
-	Lock        *int64 `json:"lock_version,omitempty"`
+	Title       string  `json:"title,omitempty"`
+	Description string  `json:"description,omitempty"`
+	State       string  `json:"state_event,omitempty"`
+	Lock        *int64  `json:"lock_version,omitempty"`
+	Reviewers   []int64 `json:"reviewer_ids,omitempty"`
 }
 
 func (c *Client) Create(ctx context.Context, project int64, r Request) (gitlabapi.MergeRequest, error) {
-	return c.send(ctx, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests", project), r)
+	return send[gitlabapi.MergeRequest](ctx, c, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests", project), r, "a merge request")
 }
 
 func (c *Client) Update(ctx context.Context, project, iid int64, change Change) (gitlabapi.MergeRequest, error) {
-	return c.send(ctx, http.MethodPut, fmt.Sprintf("/projects/%d/merge_requests/%d", project, iid), change)
+	return send[gitlabapi.MergeRequest](ctx, c, http.MethodPut, fmt.Sprintf("/projects/%d/merge_requests/%d", project, iid), change, "a merge request")
 }
 
-func (c *Client) send(ctx context.Context, method, path string, body any) (gitlabapi.MergeRequest, error) {
+type said struct {
+	Body     string              `json:"body"`
+	Position *gitlabapi.Position `json:"position,omitempty"`
+}
+
+func (c *Client) Reply(ctx context.Context, project, iid int64, discussion, body string) (gitlabapi.Comment, error) {
+	return send[gitlabapi.Comment](ctx, c, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests/%d/discussions/%s/notes", project, iid, url.PathEscape(discussion)), said{Body: body}, "a comment")
+}
+
+func (c *Client) Discuss(ctx context.Context, project, iid int64, body string, at *gitlabapi.Position) (gitlabapi.Discussion, error) {
+	return send[gitlabapi.Discussion](ctx, c, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests/%d/discussions", project, iid), said{body, at}, "a discussion")
+}
+
+func (c *Client) Comment(ctx context.Context, project, iid int64, body string) (gitlabapi.Comment, error) {
+	return send[gitlabapi.Comment](ctx, c, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests/%d/notes", project, iid), said{Body: body}, "a comment")
+}
+
+func (c *Client) Done(ctx context.Context, todo int64) error {
+	_, err := send[gitlabapi.Todo](ctx, c, http.MethodPost, fmt.Sprintf("/todos/%d/mark_as_done", todo), nil, "a to-do")
+	return err
+}
+
+func send[T gitlabapi.Thing](ctx context.Context, c *Client, method, path string, body any, what string) (T, error) {
 	api := rest.Client{HTTP: c.web, Service: service, Base: c.base, Auth: http.Header{"Private-Token": {c.token}}}
-	var got gitlabapi.MergeRequest
+	var got T
 	if _, err := api.Do(ctx, rest.Request{Method: method, Path: path, Body: body, Once: true}, &got); err != nil {
 		return got, failed(err)
 	}
 	if !got.Named() {
-		return got, api.Lacks("a merge request")
+		return got, api.Lacks(what)
 	}
 	return got, nil
 }

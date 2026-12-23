@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/access"
 	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/schema"
@@ -628,6 +631,13 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			b.model.SetScript(slowly(3 * time.Second))
 			b.take(rig.Colleague, offer, "Try again")
 			b.requests(2)
+		}},
+		"a repair of a merge request": {false, 1, func(b *bench, root, _ string) {
+			b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) error {
+				in := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: root, User: rig.Requester, Source: root}
+				_, _, err := run.Accept(context.Background(), tx, run.Start{Subject: in, EventKey: "repair", Kind: run.Repair, Text: "repair it"})
+				return err
+			}))
 		}},
 		"a mention that an edit added": {false, 1, func(b *bench, _, slow string) {
 			b.Slack.Edit(rig.Channel, slow, "<@"+fakeslack.BotUser+"> a slow one "+long)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,9 @@ import (
 	"lumi/internal/accounts"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
+	"lumi/internal/coding/follow"
+	"lumi/internal/coding/publish"
+	"lumi/internal/coding/review"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/integrations/crosspost"
@@ -127,17 +131,30 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, people, log).Compose,
-		Offer:      offer(tools, searches, timer, crosspost.Tool(guard, log)),
+		Offer:      offer(tools, board, searches, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
 		Buttons:    bot.VoteButtons,
 	}
+	reviews := review.New(review.Config{DB: d, GitLab: &publish.GitLab{Settings: store, Web: httpClient()}, Effects: effects, Log: log, Now: time.Now, Sleep: pause})
+	config.Offer, config.Aside = offers(config.Offer, reviews.Offer), reviews.Aside
 	var work *coding.Service
+	var follower *follow.Follower
 	if c.Sandboxes.Image != "" {
 		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
 		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}
-		config.Buttons, config.Aside = run.Below(work.Buttons, bot.VoteButtons), work.Aside
+		config.Buttons = run.Below(work.Buttons, bot.VoteButtons)
+		config.Aside = func(ctx context.Context, r run.Run) string {
+			return strings.TrimSpace(work.Aside(ctx, r) + "\n\n" + reviews.Aside(ctx, r))
+		}
+		fromSlack := config.Compose
+		config.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
+			if r.Apart() {
+				return follower.Compose(ctx, r)
+			}
+			return fromSlack(ctx, r, channel)
+		}
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
@@ -148,6 +165,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	intake := bot.New(ctx, listener)
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
+		follower = follow.New(follow.Config{
+			DB: d, Guard: guard, GitLab: work.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: work.Adopt, Log: log, Now: time.Now, Sleep: pause,
+		})
+		intake.Follow(follower)
 	}
 	if err := arrive(ctx, d, log); err != nil {
 		return err
@@ -172,6 +193,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
 	if work != nil {
 		keep("the care of sandboxes", work.Tend)
+		keep("following merge requests", follower.Tend)
 		defer work.Wait()
 	}
 	state.working.Store(true)

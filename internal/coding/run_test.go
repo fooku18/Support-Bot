@@ -7,8 +7,23 @@ import (
 	"testing"
 
 	"lumi/e2e/rig"
+	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
+
+func TestWhatGitLabStartsSearchesNothing(t *testing.T) {
+	spec.Covers(t, "WEB-17", "WCH-16", "MEN-3")
+	b := newBench(t)
+	for kind, want := range map[string]int{run.Mention: 1, run.Repair: 0, run.Comment: 0} {
+		b.run.Kind = kind
+		offered, err := b.svc.Offer(t.Context(), b.run, settings.Channel{})
+		b.Must(err)
+		if offered.Searches != want || len(offered.Tools) == 0 {
+			t.Errorf("%s: %d searches in a step beside %d tools, want %d", kind, offered.Searches, len(offered.Tools), want)
+		}
+	}
+}
 
 func TestAChangeMayLookThingsUp(t *testing.T) {
 	spec.Covers(t, "WEB-17", "WEB-11")

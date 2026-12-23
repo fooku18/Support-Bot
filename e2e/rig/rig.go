@@ -125,7 +125,7 @@ func (r *Rig) Own(thread string) []fakeslack.Message {
 
 func Eventually(t testing.TB, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(patience.For(20 * time.Second))
+	deadline := time.Now().Add(patience.For(time.Minute))
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("waited in vain for %s", what)

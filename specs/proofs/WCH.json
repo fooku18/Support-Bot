@@ -1,0 +1,218 @@
+{
+  "WCH-1": {
+    "break": "the status message is never edited",
+    "file": "internal/coding/follow/message.go",
+    "old": "if r.Shown == text {",
+    "new": "if r.Shown != \"\" {"
+  },
+  "WCH-2": {
+    "break": "a pipeline that runs is looked at every 5 minutes only",
+    "file": "internal/coding/follow/follow.go",
+    "old": "case waits || len(r.Comments) > 0:",
+    "new": "case len(r.Comments) > 0:"
+  },
+  "WCH-3": {
+    "break": "a merge request is followed on after it was merged",
+    "file": "internal/coding/follow/follow.go",
+    "old": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", v.ended)",
+    "new": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", stillOpen)"
+  },
+  "WCH-4": {
+    "break": "the bot looks while a request works in the thread",
+    "file": "internal/coding/follow/follow.go",
+    "old": "requests+` and not `+busy+` and p.pushed_at",
+    "new": "requests+` and p.pushed_at"
+  },
+  "WCH-5": {
+    "break": "any pipeline of the merge request counts",
+    "file": "internal/coding/follow/follow.go",
+    "old": "if counts, err := r.counts(ctx, d, m); err != nil || !counts {",
+    "new": "if _, err := r.counts(ctx, d, m); err != nil {"
+  },
+  "WCH-6": {
+    "break": "a pipeline that passed posts a message",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "return verdict{key: key, ready: true, line:",
+    "new": "return verdict{key: key, ready: true, report: \"CI passed.\", line:"
+  },
+  "WCH-7": {
+    "break": "what a person has to settle is told at every look",
+    "file": "internal/coding/follow/settle.go",
+    "old": "case v.key == r.Judged && r.Repair == \"\" && !ending:",
+    "new": "case v.key == r.Judged && r.Repair == \"\" && !ending && v.report == \"\":"
+  },
+  "WCH-8": {
+    "break": "a job that is allowed to fail is repaired",
+    "file": "internal/coding/publish/desk.go",
+    "old": "return j.AllowFailure }",
+    "new": "return j.ID == 0 }"
+  },
+  "WCH-9": {
+    "break": "the push of somebody else is not noticed",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "if head < 0 {",
+    "new": "if m.SHA == \"\" {"
+  },
+  "WCH-10": {
+    "break": "a project without pipelines waits for one",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "case newest == nil:",
+    "new": "case newest == nil && age > noResult:"
+  },
+  "WCH-11": {
+    "break": "a draft that a person made is ended",
+    "file": "internal/coding/follow/settle.go",
+    "old": "ending := v.ready && r.Draft != \"\"",
+    "new": "ending := v.ready && m.IsDraft()"
+  },
+  "WCH-12": {
+    "break": "those who were asked for a review before are taken off",
+    "file": "internal/coding/publish/desk.go",
+    "old": "if len(change.Reviewers) > 0 {",
+    "new": "if len(change.Reviewers) > 5 {"
+  },
+  "WCH-13": {
+    "break": "a title that was saved in between is replaced",
+    "file": "internal/coding/publish/desk.go",
+    "old": "change := write.Change{Title: withoutDraft(m.Title), Lock: m.Lock}",
+    "new": "change := write.Change{Title: withoutDraft(m.Title)}"
+  },
+  "WCH-14": {
+    "break": "a repair reads whole logs",
+    "file": "internal/coding/follow/repair.go",
+    "old": "mostLog  = 6000",
+    "new": "mostLog  = 60000"
+  },
+  "WCH-15": {
+    "break": "nobody looks which jobs fail on the target branch too",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "return t.Name == job.Name && t.Stage == job.Stage",
+    "new": "return t.Name == job.Name && t.ID == job.ID"
+  },
+  "WCH-16": {
+    "break": "a repair can clone other repositories and propose plans",
+    "file": "internal/coding/stage.go",
+    "old": "r.Narrow() && slices.Contains(beyondProject, t.Name)",
+    "new": "r.Narrow() && slices.Contains(beyondProject[6:], t.Name)"
+  },
+  "WCH-17": {
+    "break": "a repair cannot ask",
+    "file": "internal/run/kinds.go",
+    "old": "Repair:     {Asks: true, Correct: true,",
+    "new": "Repair:     {Correct: true,"
+  },
+  "WCH-18": {
+    "break": "a fourth repair in a row starts",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "case r.Repairs >= mostRepairs:",
+    "new": "case r.Repairs > mostRepairs:"
+  },
+  "WCH-19": {
+    "break": "a repair that failed offers to try again",
+    "file": "internal/run/kinds.go",
+    "old": "Repair:     {Asks: true,",
+    "new": "Repair:     {Retry: true, Asks: true,"
+  },
+  "WCH-20": {
+    "break": "a repair starts on changes nobody published",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "and project_id = $2 and tree <> $3)",
+    "new": "and project_id = $2 and tree = $3 || '-')"
+  },
+  "WCH-21": {
+    "break": "stop ends no repairs",
+    "file": "internal/bot/follow.go",
+    "old": "return b.follower.Halt(ctx, tx, m.Subject)",
+    "new": "return false, nil"
+  },
+  "WCH-22": {
+    "break": "the model does not learn that the pipeline is followed",
+    "file": "internal/coding/publishing.go",
+    "old": "parts = append(parts, followed)",
+    "new": "_ = followed"
+  },
+  "WCH-23": {
+    "break": "the words that switch the comments start a request",
+    "file": "internal/bot/follow.go",
+    "old": "answer := b.follower.Phrase(m.text)",
+    "new": "answer := b.follower.Phrase(m.raw + \"?\")"
+  },
+  "WCH-24": {
+    "break": "comments come one by one",
+    "file": "internal/coding/follow/comments.go",
+    "old": "quiet       = 3 * time.Minute",
+    "new": "quiet       = 3 * time.Second"
+  },
+  "WCH-25": {
+    "break": "a comment whose text was changed goes unnoticed",
+    "file": "internal/coding/follow/comments.go",
+    "old": "case before != body:",
+    "new": "case before == \"\":"
+  },
+  "WCH-26": {
+    "break": "a day has no limit",
+    "file": "internal/coding/follow/comments.go",
+    "old": "mostADay    = 10",
+    "new": "mostADay    = 100"
+  },
+  "WCH-27": {
+    "break": "the watch does not end by itself",
+    "file": "internal/coding/follow/comments.go",
+    "old": "watchFor    = 7 * 24 * time.Hour",
+    "new": "watchFor    = 700 * 24 * time.Hour"
+  },
+  "WCH-28": {
+    "break": "what was shown is not remembered",
+    "file": "internal/coding/follow/comments.go",
+    "old": "w.Waiting, w.Since, w.Today = nil, now, w.Today+1",
+    "new": "w.Since, w.Today = now, w.Today+1"
+  },
+  "WCH-29": {
+    "break": "nobody checks whether the requester still has access",
+    "file": "internal/coding/follow/follow.go",
+    "old": "f.Guard.DuringRun(ctx, r.subject()); err != nil {",
+    "new": "f.Guard.DuringRun(ctx, r.subject()); err != nil && !access.IsDenied(err) {"
+  },
+  "WCH-30": {
+    "break": "text from GitLab reaches Slack as it is",
+    "file": "internal/coding/follow/text.go",
+    "old": "return render.Escape(markdown.ReplaceAllString(oneLine(text), `\\$0`))",
+    "new": "return oneLine(text)"
+  },
+  "WCH-31": {
+    "break": "a muted thread gets the messages for a person",
+    "file": "internal/coding/follow/settle.go",
+    "old": "case r.Muted && v.report != \"\":",
+    "new": "case r.Muted && v.report == \"-\":"
+  },
+  "WCH-32": {
+    "break": "a merge request that cannot be read ends the look at all others",
+    "file": "internal/coding/follow/follow.go",
+    "old": "\"error\", err)\n\t\t\tnext, atLimit[r.host()] = soon, publish.Limited(err)",
+    "new": "\"error\", err)\n\t\t\treturn nil"
+  },
+  "WCH-33": {
+    "break": "the sandbox is removed for idling while the pipeline runs",
+    "file": "internal/coding/life.go",
+    "old": "and f.running and p.pushed_at > $2)",
+    "new": "and not f.running and p.pushed_at > $2)"
+  },
+  "WCH-34": {
+    "break": "the next request does not know what the thread was told",
+    "file": "internal/request/thread.go",
+    "old": "return m.BotID == rd.bot && m.Metadata.EventType != NewsEvent &&",
+    "new": "return m.BotID == rd.bot &&"
+  },
+  "WCH-35": {
+    "break": "a job that failed again after somebody ran it again goes unnoticed",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "newest = max(newest, job.ID)",
+    "new": "newest = min(newest, job.ID)"
+  },
+  "WCH-36": {
+    "break": "every merge request is asked for although the rate limit is reached",
+    "file": "internal/coding/follow/follow.go",
+    "old": "if atLimit[r.host()] {",
+    "new": "if atLimit[\"\"] {"
+  }
+}

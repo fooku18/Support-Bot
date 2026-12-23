@@ -39,6 +39,8 @@ type Project struct {
 	Deployments   []Object
 	Logs          map[int]string
 	Under         map[string][]Object
+	talks         map[int][]*talk
+	members       map[int]Object
 }
 
 func (p *Project) id() int { return p.Data["id"].(int) }
@@ -73,6 +75,10 @@ type GitLab struct {
 	git      *fakegit.Server
 	uploads  []Upload
 	commands []string
+	notified []string
+	users    []Object
+	todos    []Object
+	notes    int
 	mux      *http.ServeMux
 }
 
@@ -80,6 +86,7 @@ func New() *GitLab {
 	g := &GitLab{token: Token, scopes: []string{"read_api"}, role: 30, mux: http.NewServeMux()}
 	g.routes()
 	g.writes()
+	g.following()
 	return g
 }
 

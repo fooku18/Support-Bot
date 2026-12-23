@@ -249,10 +249,10 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 
 func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err error) {
 	var retry bool
-	if r.Unattended() {
+	if r.Unattended() || r.Apart() {
 		return "", nil
 	}
-	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1 and kind <> 'followup'
+	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1 and kind not in ('followup', 'comment')
 		and created_at < (select min(created_at) from runs where conversation_id = $1 and (id = $2 or source_ts = nullif($3, '')))
 		order by created_at desc, id desc limit 1`, r.ConversationID, r.ID, r.SourceTS).Scan(&notice, &retry)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && !retry) {

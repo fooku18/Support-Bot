@@ -53,6 +53,7 @@ type Bot struct {
 	forms    map[string]Form
 	commands []Command
 	sections []Section
+	follower Follower
 }
 
 func New(ctx context.Context, c Config) *Bot {

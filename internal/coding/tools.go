@@ -20,17 +20,22 @@ var (
 	work string
 	//go:embed prompts/publish.md
 	thenPublish string
+	//go:embed prompts/comment.md
+	forComment string
 )
 
 const longestOpen = 20 * time.Minute
 
-func prompt(stage Stage, mayChange bool) string {
+func prompt(stage Stage, mayChange, apart bool) string {
 	parts := []string{repositories}
-	if mayChange {
+	if mayChange && !apart {
 		parts = append(parts, planFirst)
 	}
 	if mayChange && stage == Changing {
 		parts = append(parts, work, thenPublish)
+	}
+	if apart {
+		parts = append(parts, forComment)
 	}
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
@@ -64,6 +69,9 @@ func with[In any](s *Service, t tool.Spec, do func(ctx context.Context, r tool.R
 		out, err := do(ctx, r, in)
 		if ctx.Err() != nil {
 			return out, ctx.Err()
+		}
+		if r.Nested {
+			return out, err
 		}
 		news, failed := s.news(ctx, r)
 		switch {

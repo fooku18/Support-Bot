@@ -586,7 +586,28 @@ bot pushes only branches that begin with `support-agent/` and never merges, but 
 token and the protection of your branches make sure of that. Commits carry the name and
 the commit address of its user. Without these rights the bot still answers from GitLab,
 and says what is missing before it plans a change. Whether somebody edited a merge
-request in the moment the bot updates it can be seen from GitLab 19.7 on.
+request in the moment the bot updates it can be seen from GitLab 19.7 on. The oldest
+version the bot is made for is 19.6.
+
+With that token the bot also follows its merge requests
+([spec](../specs/pipeline-watch.md)), repairs failed pipelines, answers comments that
+name its user ([spec](../specs/gitlab-mentions.md)) and comments on merge requests
+after somebody pressed **Start review** ([spec](../specs/review.md)). It asks GitLab
+every minute or less often; nothing has to be set up there.
+
+- Give the bot a user of its own, best the one of a group token. It reads the To-Dos
+  of this user and marks them as done when it has taken them on.
+- Rotate a group token, never delete and create it again. A new token has a new user,
+  so comments that name the old one reach nobody, and the bot takes merge requests and
+  comments of the old user for somebody else's.
+- **Reviewers** of the connection takes up to five user names. They are asked for a
+  review once the pipeline of a merge request of the bot has passed. Leave it empty if
+  the project has its own rules.
+- Everybody with the role Developer in a project can ask for a change on the bot's merge
+  requests there. It is made with the access of the person in Slack whose request
+  published the merge request last.
+- A comment on a line of code opens a thread. If a project demands that all threads are
+  resolved, a review of the bot holds the merge back until somebody resolves them.
 
 The server needs HTTPS to the host, on port 443.
 

@@ -128,7 +128,7 @@ func (g *GitLab) save(m, change Object) {
 	title := strings.ToLower(text(m, "title"))
 	m["draft"] = strings.HasPrefix(title, "draft:") || strings.HasPrefix(title, "[draft]")
 	version, _ := m["lock_version"].(int)
-	m["lock_version"] = version + 1
+	m["lock_version"], m["updated_at"] = version+1, now()
 }
 
 func (r *request) body() (in Object, ok bool) {
@@ -137,14 +137,6 @@ func (r *request) body() (in Object, ok bool) {
 		return nil, false
 	}
 	return in, true
-}
-
-func (g *GitLab) described(in Object) {
-	said := text(in, "description")
-	g.commands = append(g.commands, quickAction.FindAllString(said, -1)...)
-	if said != "" {
-		in["description"] = strings.TrimRight(quickAction.ReplaceAllString(said, ""), " \n")
-	}
 }
 
 func (g *GitLab) writes() {
@@ -156,6 +148,10 @@ func (g *GitLab) writes() {
 		r.one(Object{"id": 5, "name": "lumi", "revoked": false, "scopes": g.scopes, "user_id": Bot, "active": true, "expires_at": "2027-01-01"})
 	})
 	g.handle("GET", inProject+"members/all/{user}", "", func(r *request) {
+		if member := r.project.members[r.number("user")]; member != nil {
+			r.one(member)
+			return
+		}
 		if g.role == 0 || r.number("user") != Bot {
 			refuse(r, 404, "404 Not found")
 			return
@@ -179,7 +175,7 @@ func (g *GitLab) writes() {
 			refuse(r, 403, "403 Forbidden")
 			return
 		}
-		g.described(in)
+		g.described(in, "description")
 		number := len(p.MergeRequests) + 1
 		m := MergeRequest(Object{"iid": number, "project_id": p.id(), "source_project_id": p.id(), "target_project_id": p.id(), "source_branch": source, "target_branch": target, "sha": head,
 			"author": Person(Bot, "lumi-bot"), "closed_by": nil, "web_url": fmt.Sprintf("https://%s/%s/-/merge_requests/%d", Host, p.path(), number)})
@@ -211,7 +207,11 @@ func (g *GitLab) writes() {
 			in["state"], in["closed_by"] = "opened", nil
 		}
 		delete(in, "state_event")
-		g.described(in)
+		if ids, given := in["reviewer_ids"]; given {
+			in["reviewers"] = g.reviewers(r.project, ids)
+			delete(in, "reviewer_ids")
+		}
+		g.described(in, "description")
 		g.save(m, in)
 		r.one(m)
 	})

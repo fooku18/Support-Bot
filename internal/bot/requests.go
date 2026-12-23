@@ -62,6 +62,9 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 		}
 		return b.command(ctx, m)
 	}
+	if do := b.phrase(m); do != nil && m.mentioned {
+		return do, unsure
+	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		var err error
 		if m.dropped, err = drop(ctx, tx, m); err != nil {
@@ -85,7 +88,14 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 					return Then{}, cmp.Or(err, unsure)
 				}
 			}
+			halted, err := b.halt(ctx, tx, m, unsure == nil)
+			if err != nil {
+				return Then{}, err
+			}
 			if then, done, err := b.controlled(ctx, tx, t, m); done || err != nil {
+				if halted && len(then.Interrupt) == 0 && then.Say == nil {
+					then.Tell = textStopped
+				}
 				return then, err
 			}
 			if holds, err := t.Held(ctx); err != nil {

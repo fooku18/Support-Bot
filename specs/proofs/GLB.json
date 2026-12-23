@@ -74,8 +74,8 @@
   "GLB-13": {
     "break": "a file that holds secrets is read",
     "file": "internal/integrations/gitlabtool/content.go",
-    "old": "if sensitive(in.text(\"file_path\")) {",
-    "new": "if sensitive(in.text(\"file_path\")) && false {"
+    "old": "if Sensitive(in.text(\"file_path\")) {",
+    "new": "if Sensitive(in.text(\"file_path\")) && false {"
   },
   "GLB-14": {
     "break": "the page to read next leaves rows out",

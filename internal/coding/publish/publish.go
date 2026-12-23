@@ -52,9 +52,16 @@ type Published struct {
 	Number    int64
 	URL       string
 	Draft     bool
+	Begun     bool
 	Conflicts []string
 	Left      []string
 }
+
+const (
+	draftPrefix = "Draft: "
+	DraftBegun  = "begun"
+	DraftEnding = "ending"
+)
 
 type row struct {
 	Base    string   `db:"base"`
@@ -62,10 +69,16 @@ type row struct {
 	Commit  string   `db:"commit"`
 	Number  int64    `db:"iid"`
 	Title   string   `db:"title"`
+	Adopted string   `db:"adopted"`
+	Draft   string   `db:"draft"`
 	Run     string   `db:"run_id"`
 	Plan    string   `db:"plan_id"`
 	Target  string   `db:"target"`
 	Sending bool     `db:"sending"`
+}
+
+func (r row) knows(commit string) bool {
+	return slices.Contains(r.Commits, commit) || commit == r.Adopted
 }
 
 func (r row) open() (commit string) {
@@ -112,7 +125,7 @@ func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 	}
 	p.Log.Info("published", "run", o.Run, "project", j.to.PathWithNamespace, "merge_request", j.mr.IID, "commit", j.mark.commit)
 	return Published{Project: j.to.PathWithNamespace, Branch: j.branch, Commit: j.mark.commit, Number: j.mr.IID, URL: j.mr.WebURL,
-		Draft: draftMark.MatchString(j.mr.Title), Conflicts: conflicts, Left: left}, nil
+		Draft: j.mr.IsDraft(), Begun: j.row.Draft != "", Conflicts: conflicts, Left: left}, nil
 }
 
 const nothingWas = "nothing was published: "
@@ -139,7 +152,7 @@ func (p *Publisher) Claim(ctx context.Context, conversation, project string, err
 }
 
 func (p *Publisher) stored(ctx context.Context, conversation, project string) (row, error) {
-	return db.One[row](ctx, p.DB, "select base, commits, commit, iid, title, run_id::text, plan_id::text, target, sending from publications where conversation_id = $1 and project_id = $2", conversation, project)
+	return db.One[row](ctx, p.DB, "select base, commits, commit, iid, title, adopted, draft, run_id::text, plan_id::text, target, sending from publications where conversation_id = $1 and project_id = $2", conversation, project)
 }
 
 func (j *job) admit(ctx context.Context) error {
@@ -179,7 +192,7 @@ func (j *job) ready(ctx context.Context) (own, into depot.Head, who depot.Person
 	if own, into, err = j.Work.Look(ctx, j.remote(), j.branch, j.Target); err != nil {
 		return own, into, who, nothing(fmt.Errorf("the branches at GitLab could not be read: %w", err))
 	}
-	if own.Commit != "" && !slices.Contains(j.row.Commits, own.Commit) {
+	if own.Commit != "" && !j.row.knows(own.Commit) {
 		return own, into, who, j.foreign(ctx, own, j.row.open())
 	}
 	if own.Commit != "" && own.Commit == j.row.open() {
@@ -280,6 +293,8 @@ func (j *job) push(ctx context.Context, own depot.Head, who depot.Person) error 
 	switch {
 	case own.Commit == "" && j.Work.Tree == base:
 		return nothing(fmt.Errorf("the files of %s are as they were cloned", j.to.PathWithNamespace))
+	case own.Tree == j.Work.Tree && !slices.Contains(j.row.Commits, own.Commit):
+		return nothing(fmt.Errorf("the merge request holds these files of %s already, because a person pushed them", j.to.PathWithNamespace))
 	case own.Tree == j.Work.Tree:
 		j.mark.commit = own.Commit
 		return j.arrived(ctx)
@@ -312,7 +327,7 @@ func (j *job) lookForPush(ctx context.Context, before string, cause error) error
 		case own.Tree == j.Work.Tree && slices.Contains(j.row.Commits, own.Commit):
 			j.mark.commit = own.Commit
 			return j.arrived(ctx)
-		case own.Commit != "" && !slices.Contains(j.row.Commits, own.Commit):
+		case own.Commit != "" && !j.row.knows(own.Commit):
 			return j.foreign(ctx, own, j.mark.commit)
 		}
 		if ctx.Err() != nil {
@@ -328,7 +343,7 @@ func (j *job) begin(ctx context.Context) error {
 	tag, err := j.DB.Exec(ctx, `insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits)
 		select $1, $2, $3, id, $5, $6, $7, $8, $9 from plans_in_force where conversation_id = $1 and id = $4
 		on conflict (conversation_id, project_id) do update set project = excluded.project, plan_id = excluded.plan_id, target = excluded.target, run_id = excluded.run_id,
-		commits = excluded.commits, sending = true, updated_at = clock_timestamp()`,
+		commits = excluded.commits, sending = true, updated_at = clock_timestamp(), pushed_at = clock_timestamp()`,
 		j.Conversation, j.ProjectID, j.to.PathWithNamespace, j.Plan, j.Target, j.Run, j.branch, j.Work.Base, j.row.Commits)
 	if err == nil && tag.RowsAffected() == 0 {
 		err = errors.New("the plan is not confirmed any more. Propose it again and wait for the confirmation")
@@ -350,7 +365,7 @@ func (j *job) unsent(ctx context.Context, why error) error {
 }
 
 func (j *job) arrived(ctx context.Context) error {
-	return j.store(ctx, "commit = $3, project = $4, run_id = $5, plan_id = $6, target = $7, sending = true", j.mark.commit, j.to.PathWithNamespace, j.Run, j.Plan, j.Target)
+	return j.store(ctx, "commit = $3, project = $4, run_id = $5, plan_id = $6, target = $7, tree = $8, sending = true", j.mark.commit, j.to.PathWithNamespace, j.Run, j.Plan, j.Target, j.Work.Tree)
 }
 
 func (j *job) upload(ctx context.Context) (left []string, err error) {
@@ -459,11 +474,19 @@ func (j *job) change(section string) (c write.Change, needed bool) {
 	return c, needed
 }
 
+func (j *job) drafted(ctx context.Context, state string) error {
+	j.row.Draft = state
+	return j.store(ctx, "draft = $3", state)
+}
+
 func (j *job) create(ctx context.Context, section string) (made bool, err error) {
 	if err := j.admit(ctx); err != nil {
 		return false, j.ended(ctx, err)
 	}
-	got, err := j.writer().Create(context.WithoutCancel(ctx), j.to.ID, write.Request{Source: j.branch, Target: j.Target, Title: j.Title, Description: section})
+	if err := j.drafted(ctx, DraftBegun); err != nil {
+		return false, err
+	}
+	got, err := j.writer().Create(context.WithoutCancel(ctx), j.to.ID, write.Request{Source: j.branch, Target: j.Target, Title: draftPrefix + j.Title, Description: section})
 	if err == nil {
 		j.mr, j.row.Title = &mergeRequest{MergeRequest: got}, j.Title
 		return true, j.done(ctx)
@@ -471,6 +494,11 @@ func (j *job) create(ctx context.Context, section string) (made bool, err error)
 	no, refused := errors.AsType[*write.Refused](err)
 	if refused && !no.Conflict() {
 		return false, j.failed(ctx, "", err)
+	}
+	if refused {
+		if err := j.drafted(ctx, ""); err != nil {
+			return false, err
+		}
 	}
 	for range looks {
 		found, again := j.at.find(ctx, j.to, 0, j.branch)

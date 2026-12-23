@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/coding/plan"
 	"lumi/internal/db"
@@ -70,9 +74,9 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 		exists (select 1 from publications where conversation_id = $1)`, r.ConversationID).Scan(&now.routed, &now.published); err != nil {
 		return now, err
 	}
-	answers := s.Model(channel.Model)
-	plans := s.Model(cmp.Or(channel.PlanningModel, channel.CodingModel, channel.Model))
-	codes := s.Model(cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model))
+	answers := s.Models.Model(channel.Model).Key
+	plans := s.Models.Model(cmp.Or(channel.PlanningModel, channel.CodingModel, channel.Model)).Key
+	codes := s.Models.Model(cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model)).Key
 	switch {
 	case now.plan != nil:
 		now.Stage, now.model = Changing, codes
@@ -103,6 +107,9 @@ func (s *Service) Stage(standard run.Limits) run.Staging {
 			out.Limits.Steps, out.Limits.Work = Limits.Steps, Limits.Work
 		}
 		if now.plan == nil {
+			return out, nil
+		}
+		if r.Apart() {
 			return out, nil
 		}
 		if now.plan.RunID == r.ID {
@@ -136,17 +143,32 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	}
 	var out tool.Offered
 	if now.asked {
-		out.System = []string{prompt(now.Stage, now.lets(r))}
+		out.System = []string{prompt(now.Stage, now.lets(r), r.Apart())}
 	}
-	if now.lets(r) {
+	if now.lets(r) && !r.Narrow() {
 		out.Searches = 1
 	}
 	for _, t := range s.tools {
-		if t.in(now) {
-			out.Tools = append(out.Tools, t.Tool)
+		if !t.in(now) || r.Narrow() && slices.Contains(beyondProject, t.Name) {
+			continue
 		}
+		out.Tools = append(out.Tools, t.Tool)
 	}
 	return out, nil
+}
+
+var beyondProject = []string{"clone_repository", "provide_git_dependency", "propose_plan", "route_to_coding", "offer_change", "close_merge_request", "reopen_merge_request"}
+
+func (s *Service) bound(ctx context.Context, run, project string) error {
+	var only string
+	err := s.DB.QueryRow(ctx, "select project from bound b join publications p using (project_id) join runs r on r.id = b.run_id and r.conversation_id = p.conversation_id where b.run_id = $1 and b.project_id <> $2", run, project).Scan(&only)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf(otherProject, only)
+	}
+	return err
 }
 
 type staged struct {
