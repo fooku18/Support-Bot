@@ -30,7 +30,7 @@ So most of this spec is about what may leave.
 
 ## Failures
 - **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
-- **WEB-18** When the model calls the web search although it has none, after private data (WEB-11) or in a channel without it, nothing is searched. The model reads that there is no web search in this conversation, that it shall not try again, and that it shall say so and answer the rest. The answer comes, and the thread goes on.
+- **WEB-18** When the model calls the web search although it has none, after private data (WEB-11) or in a channel without it, nothing is searched. The model reads that there is no web search in this conversation, that it shall not try again, and that it shall say so and answer the rest. The answer comes, and the thread goes on. A later request that can search does not see that call (MDL-32).
 
 ## Limits
 - **WEB-16** A page takes at most 45 seconds, tries and waits included. A question has 3 to 500 characters, an address 2,048, an answer 2,048 tokens and 12,000 characters; a cut answer says so.
@@ -39,5 +39,4 @@ So most of this spec is about what may leave.
 - `WEB_LOOKUP_TAINT_MODE` with its values `log` and `off`. They were for measuring before the rule was switched on. The rule is on; who does not want web lookups does not assign them.
 - Receipts with hashes of every page read and every search. The log names the call, and the usage records count the searches.
 - Reading pages and searching in Mastra Studio. There is no Studio.
-- Leaving the failed search of WEB-18 out of later requests that can search. It is an ordinary tool call with an error here, never a search of the provider, so nothing takes it for one. It happens only when an administrator gives web search to the channel while a thread is going on.
 - An address with letters outside ASCII in its host. Its ASCII form (`xn--…`) works, when a person sends that.
