@@ -37,6 +37,7 @@ var kinds = []settings.Kind{
 	{Name: "gitlab", Title: "GitLab", Ask: "Why did this pipeline fail?"},
 	{Name: "slack", Title: "Slack", Ask: "Has anyone reported this error before?"},
 	{Name: "datadog", Title: "Datadog", Ask: "Which errors appeared in the last hour?"},
+	{Name: settings.Remote, Title: "MCP server", Ask: "What is on the servers?", Fields: []settings.Field{{Name: "slug", Label: "Slug"}}},
 }
 
 type quiet struct{}

@@ -491,3 +491,30 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 		t.Fatal(line)
 	}
 }
+
+func TestEveryServerHasItsLabel(t *testing.T) {
+	spec.Covers(t, "CMD-44", "CMD-9")
+	b := newBench(t)
+	var ids []string
+	for slug, label := range map[string]string{"docs": "Docs <!here>", "notes": "Team notes", "wiki": "Old <wiki>"} {
+		c, err := rig.Connect(t.Context(), b.Settings, b.kind(settings.Remote), label, map[string]any{"slug": slug}, nil)
+		b.Must(err)
+		ids = append(ids, c.ID)
+	}
+	b.Must(rig.GiveServers(t.Context(), b.Settings, rig.Channel, ids...))
+	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where label = 'Old <wiki>'")
+	b.Must(err)
+	post := b.posted(b.mention(rig.Requester, "", "!help"), "What I can do")
+	var blocks []struct{ Text struct{ Text string } }
+	b.Must(json.Unmarshal(post.Blocks, &blocks))
+	if got, want := blocks[1].Text.Text, "*Tools here*\nMCP server Docs &lt;!here&gt; · MCP server Team notes"; got != want {
+		t.Errorf("!help says %q, want %q", got, want)
+	}
+	if n := strings.Count(post.Plain(), "What is on the servers?"); n != 1 {
+		t.Errorf("the question for a server stands there %d times", n)
+	}
+	_, entry := b.configure(rig.Requester, "")
+	if !strings.Contains(entry.Text, "I use 3 tools") || !strings.HasSuffix(entry.Text, "\n⚠ 1 tool is not working: MCP server Old &lt;wiki&gt;") {
+		t.Errorf("!config says %q", entry.Text)
+	}
+}
