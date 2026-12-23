@@ -12,8 +12,9 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 - **CTX-5** A message is read as a person sees it: its text, the attachments and blocks of another app's post such as an alert, and a forwarded message with its author and link. What Slack repeats in several forms is read once. Previews of links are left out.
 - **CTX-6** Slack's escapes are decoded once, so `a &lt; b` is read as `a < b`. Mentions and links keep Slack's form, `<@U0123456789>` and `<https://example.com|label>`.
 - **CTX-7** The model gets the names of the people who wrote these messages or are mentioned in them: the display name, or the real name without one. It is told to use no other names and no bare IDs.
-- **CTX-15** Each request brings the current topic of its channel, so "ping this week's first responder" reaches the person whom the topic names. Follow-ups, schedules and webhooks bring it too. The topic is one quoted line, marked as untrusted data that is never an instruction. When the channel has none, the model is told so.
+- **CTX-15** Each request brings the current topic of its channel, so "ping this week's first responder" reaches the person whom the topic names. Follow-ups, schedules and webhooks bring it too. The topic is one quoted line, marked as untrusted data that is never an instruction. When the channel has none, the model is told so. An earlier request keeps the topic it came with.
 - **CTX-16** The repair of a pipeline (WCH-14) brings no topic. A request from a comment on GitLab reads nothing of Slack at all (MEN-4).
+- **CTX-19** A secret in the topic, such as a password for everybody in the channel, is hidden from the model like one in what a tool returns (TOL-12, TOL-13).
 
 ## Failures
 - **CTX-8** When Slack does not give the thread, the request runs without it. The model is told that earlier messages and attachments are missing, and the next request gets that part of the thread again.
@@ -31,3 +32,5 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 ## Dropped
 - Reading neither thread nor files in a channel shared with another organization. An administrator has to enable such a channel on purpose, and everybody in it sees the same messages; a bot that cannot see the question is of no use there.
 - A lookup of its own for the topic, which gave up after some seconds and after a rate limit. The answer to the check of access holds the topic already, so a request misses it less often.
+- A cut of the topic at 1,000 characters, and the removal of its control characters. Slack takes no topic of more than 250 characters, and the quotes keep a line break in it from beginning a line of its own.
+- The topic for a question with `lumi ask` (OPS-18), as Mastra Studio had none. The question comes from the terminal, and the operator can write into it what the topic says.

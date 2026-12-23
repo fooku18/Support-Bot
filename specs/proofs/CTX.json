@@ -106,5 +106,11 @@
     "file": "internal/access/access.go",
     "old": "g.topics[s.Team+\" \"+s.Channel] = info.Topic.Value",
     "new": "if key := s.Team + \" \" + s.Channel; g.topics[key] == nil {\n\t\tg.topics[key] = info.Topic.Value\n\t}"
+  },
+  "CTX-19": {
+    "break": "the model reads the topic as it stands in Slack",
+    "file": "internal/request/request.go",
+    "old": "redact.Text(slackapi.Unescape(topic))",
+    "new": "redact.Text(\"\") + slackapi.Unescape(topic)"
   }
 }

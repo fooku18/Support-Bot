@@ -13,6 +13,7 @@ import (
 	"lumi/internal/cron"
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/redact"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
@@ -156,7 +157,7 @@ func (c *Composer) topic(r run.Run) string {
 		c.Log.Warn("slack leaves out the topic of the channel; the request runs without it", "run", r.ID, "channel", r.ChannelID)
 		return topicMissing
 	}
-	if topic = strings.TrimSpace(slackapi.Unescape(topic)); topic == "" {
+	if topic = strings.TrimSpace(redact.Text(slackapi.Unescape(topic))); topic == "" {
 		return topicNone
 	}
 	return topicIs + compact(topic)
