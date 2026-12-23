@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const scopes = "app_mentions:read,channels:history,channels:read,chat:write,chat:write.public,files:read,files:write,groups:history,groups:read,reactions:write,search:read.public,users:read,users:read.email"
+
 type reply map[string]any
 
 func failure(code string) reply { return reply{"ok": false, "error": code} }
@@ -80,11 +82,13 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := s.dispatch(method, p, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), r)
+	s.record(method, p, out)
 	if fault != nil {
 		writeFault(w, fault)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Oauth-Scopes", strings.Join(slices.DeleteFunc(strings.Split(scopes, ","), func(one string) bool { return slices.Contains(s.lacking, one) }), ","))
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -366,7 +370,7 @@ func (s *Slack) oauth(p url.Values, r *http.Request) reply {
 		return failure("invalid_code")
 	}
 	out := reply{
-		"ok": true, "app_id": AppID, "authed_user": reply{"id": "U0E2EADMIN"}, "scope": "chat:write,app_mentions:read,channels:history,channels:read,files:read,files:write,groups:history,groups:read,reactions:write,users:read,users:read.email,search:read.public",
+		"ok": true, "app_id": AppID, "authed_user": reply{"id": "U0E2EADMIN"}, "scope": scopes,
 		"token_type": "bot", "access_token": BotToken, "bot_user_id": BotUser,
 		"team": reply{"id": TeamID, "name": "E2E"}, "enterprise": nil, "is_enterprise_install": false,
 	}

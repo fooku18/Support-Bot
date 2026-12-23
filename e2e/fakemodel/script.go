@@ -12,7 +12,7 @@ import (
 
 type directive struct{ name, argument string }
 
-var directivePattern = regexp.MustCompile(`\bSTUB_(REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH|TOOL)\b[ \t]*(.*)$`)
+var directivePattern = regexp.MustCompile(`\bSTUB_(REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH|TOOL|WAIT|FAIL|REFUSE)\b[ \t]*(.*)$`)
 
 var note = regexp.MustCompile(`^(<system-reminder|Your last response hit the per-response output limit|This is the last step of this run)`)
 
@@ -118,8 +118,24 @@ func (m *Model) respond(req Request) *Reply {
 	var hold time.Duration
 	var lines []string
 	stop, silent := "end_turn", false
+	gate := ""
 	for _, d := range directives {
-		if d.name == "HOLD" {
+		switch d.name {
+		case "WAIT":
+			name, calls, _ := strings.Cut(d.argument, " ")
+			if before, _ := strconv.Atoi(calls); before == len(results) {
+				gate = name
+			}
+		case "FAIL":
+			status, times, _ := strings.Cut(d.argument, " ")
+			code, _ := strconv.Atoi(status)
+			most, err := strconv.Atoi(times)
+			if m.failures(block.Text) < most || err != nil {
+				return &Reply{Status: code, Gate: gate}
+			}
+		case "REFUSE":
+			return &Reply{Content: []Block{{Type: "text", Text: "STUB_REFUSED_PAYLOAD"}}, StopReason: "refusal", Gate: gate}
+		case "HOLD":
 			seconds, err := strconv.ParseFloat(d.argument, 64)
 			if err != nil {
 				return Text("STUB_ERROR STUB_HOLD needs seconds")
@@ -137,7 +153,7 @@ func (m *Model) respond(req Request) *Reply {
 			}
 		}
 		r := Tool(name, input)
-		r.Hold = hold
+		r.Hold, r.Gate = hold, gate
 		return r
 	}
 	matches := func(pattern, text string) string {
@@ -202,15 +218,15 @@ func (m *Model) respond(req Request) *Reply {
 			}
 			lines = append(lines, "STUB_TOOL_RESULT "+answer)
 		case "LENGTH":
-			return &Reply{Content: []Block{{Type: "text", Text: "STUB_TRUNCATED_PAYLOAD"}}, StopReason: "max_tokens", Hold: hold}
+			return &Reply{Content: []Block{{Type: "text", Text: "STUB_TRUNCATED_PAYLOAD"}}, StopReason: "max_tokens", Hold: hold, Gate: gate}
 		case "SILENT":
 			silent = true
 		}
 	}
 	if silent {
-		return &Reply{StopReason: stop, Hold: hold}
+		return &Reply{StopReason: stop, Hold: hold, Gate: gate}
 	}
 	r := Text(strings.Join(lines, "\n"))
-	r.Hold = hold
+	r.Hold, r.Gate = hold, gate
 	return r
 }

@@ -160,7 +160,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now}
+	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, Searches: searches, Log: log, Now: time.Now}
 	if work != nil {
 		listener.OnCode = coding.OnCode
 	}

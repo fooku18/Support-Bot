@@ -1,0 +1,31 @@
+ ada says in the channel #1:
+     <@lumi> STUB_WAIT leaving-1
+     STUB_REPLY never
+   signs: :hourglass_flowing_sand: on #1, status
+ ada leaves the channel:
+   signs: :hourglass_flowing_sand: on #1, status
+ the model goes on with:
+     leaving-1
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ben says #2:
+     <@lumi> STUB_RECALL never|leaving
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: STUB_RECALL leaving; never
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #leaving. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_WAIT leaving-1
+     STUB_REPLY never
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     never
+   user:
+     Slack channel: #leaving. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_RECALL never|leaving

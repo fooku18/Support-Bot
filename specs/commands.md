@@ -19,7 +19,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-7** A change is confirmed in the thread, once, by a message that names who made it. `!help` and the list of notes are for everybody too. Everything else is told only to the sender.
 - **CMD-8** A confirmation is stored together with its change, so a restart in between loses neither and repeats neither.
 - **CMD-9** A note, an instruction and the name of a tool appear literally: they mention and notify nobody, whatever they contain.
-- **CMD-10** Commands and their answers are left out when the model reads the thread.
+- **CMD-10** Commands, their answers and other notes of the bot, such as the one about a used-up budget (BUD-8), are left out when the model reads the thread.
 - **CMD-44** Every [MCP server](mcp.md) of the channel counts as a tool of its own and appears with its label: in `!help` when it works, and in the warning of `!config` when it does not.
 
 ## `!help`

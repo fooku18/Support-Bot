@@ -43,6 +43,14 @@ func (a *Actions) Keep(s access.Subject, token string) {
 	}
 }
 
+func (a *Actions) GoOn(in, from access.Subject) {
+	if one, ok := a.of(from); ok {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.kept[owner(in)] = action{one.token, in.Source, one.since}
+	}
+}
+
 func (a *Actions) Allow(s access.Subject) bool {
 	_, ok := a.of(s)
 	return ok

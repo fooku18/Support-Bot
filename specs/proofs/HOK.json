@@ -100,5 +100,11 @@
     "file": "internal/settings/triggers.go",
     "old": "LongestName   = 80",
     "new": "LongestName   = 800"
+  },
+  "HOK-18": {
+    "break": "the address is shown in the channel, away from the thread",
+    "file": "internal/trigger/manage.go",
+    "old": "access.Message{InThread: true, Text: ",
+    "new": "access.Message{Text: "
   }
 }

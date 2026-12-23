@@ -35,6 +35,7 @@ request or to an earlier message of the thread, and asks about it.
 
 ## Dropped
 - Downloading every file again once a minute during a run, and before each answer and each look at a result. The conversation holds its own copy.
+- Naming a file that was deleted before the request as "attachment, unsupported type". It has no name and no type any more, and people read in Slack that it was deleted.
 - Refusing the whole conversation once a file was deleted or changed. Only a deleted file goes; of an edited snippet the conversation keeps the version it was asked about.
 - Taking no request in a thread whose files an early version had recorded without saying which of them the model saw, and telling who mentions the bot there to ask in a new thread. No such record comes over (see [import](import.md)): the bot reads such a thread and its files anew and answers there.
 - Naming the files as a reason why a result cannot be shown (ACC-13). No file withholds a result.

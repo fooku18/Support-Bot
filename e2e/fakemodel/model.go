@@ -73,6 +73,7 @@ type Reply struct {
 	Content    []Block
 	StopReason string
 	Hold       time.Duration
+	Gate       string
 	Status     int
 	RetryAfter int
 	Cut        bool
@@ -91,10 +92,14 @@ type Model struct {
 	decisions  []Request
 	violations []string
 	issued     []time.Time
+	failed     map[string]int
+	gates      map[string]*gate
 	account    account
 }
 
-func New(holdScale float64) *Model { return &Model{holdScale: holdScale} }
+func New(holdScale float64) *Model {
+	return &Model{holdScale: holdScale, failed: map[string]int{}, gates: map[string]*gate{}}
+}
 
 func (m *Model) SetScript(s Script) {
 	m.mu.Lock()
@@ -175,7 +180,7 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		return
 	}
 	reply := m.reply(r.Context(), req)
-	if reply == nil || reply.Hold > 0 && !sleep(r.Context(), reply.Hold) {
+	if reply == nil || reply.Hold > 0 && !sleep(r.Context(), reply.Hold) || reply.Gate != "" && !m.wait(r.Context(), reply.Gate) {
 		return
 	}
 	if reply.Status != 0 {

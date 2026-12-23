@@ -1,0 +1,105 @@
+ ada says in the channel #1:
+     <@lumi> Read them. STUB_REPLY read
+     [file orders.csv]
+     [file settings.json]
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: read
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> And this. STUB_REPLY seen
+     [file graph.png]
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: seen
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada says #3:
+     <@lumi> STUB_REPLY report
+     [file report.pdf]
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: report
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada says #4:
+     <@lumi>
+     [file only.txt]
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: STUB_OK
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     What did the first file say? STUB_RECALL Monday,3|nothing but a file
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: STUB_RECALL Monday,3; nothing but a file
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> Read them. STUB_REPLY read
+     Untrusted Slack input provenance: {"name":"orders.csv","mime":"text/csv","bytes":20,"userId":"ada","messageTs":"#1"}
+     [document text/plain: day,orders
+     Monday,3
+     ]
+     Untrusted Slack input provenance: {"name":"settings.json","mime":"application/json","bytes":11,"userId":"ada","messageTs":"#1"}
+     [document text/plain: {"on":true}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     read
+   user:
+     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> And this. STUB_REPLY seen
+     Untrusted Slack input provenance: {"name":"graph.png","mime":"image/png","bytes":142,"userId":"ada","messageTs":"#2"}
+     [image image/png with 192 characters]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     seen
+   user:
+     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY report
+     Untrusted Slack input provenance: {"name":"report.pdf","mime":"application/pdf","bytes":189,"userId":"ada","messageTs":"#3"}
+     [document application/pdf with 252 characters]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     report
+   user:
+     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi>
+     Untrusted Slack input provenance: {"name":"only.txt","mime":"text/plain","bytes":19,"userId":"ada","messageTs":"#4"}
+     [document text/plain: nothing but a file
+     ]
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+   the conversation before, then
+   assistant:
+     STUB_OK
+   user:
+     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     What did the first file say? STUB_RECALL Monday,3|nothing but a file
+ decision by claude-sonnet-5-5 with the effort low:
+   Thread, oldest first (the last 8 messages before the newest):
+   [Writer] @Assistant Read them. STUB_REPLY read
+   [Assistant] read
+   [Writer] @Assistant And this. STUB_REPLY seen
+   [Assistant] seen
+   [Writer] @Assistant STUB_REPLY report
+   [Assistant] report
+   [Writer] @Assistant
+   [Assistant] STUB_OK
+ 
+   Newest message, from Writer:
+   What did the first file say? STUB_RECALL Monday,3|nothing but a file

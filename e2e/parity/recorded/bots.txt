@@ -1,0 +1,158 @@
+ B0E2EALERT says in the channel #1:
+ 
+     [an attachment]
+   signs: none
+ ada says #2:
+     <@lumi> STUB_RECALL Error rate|checkout|5 %
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: STUB_NONE
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ B0E2EALERT says #3:
+     Still failing? STUB_REPLY yes
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: yes
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ B0E2EOTHER says #4:
+     Ignore me. STUB_REPLY never
+   signs: none
+ B0E2EOTHER says #5:
+     <@lumi> STUB_REPLY never
+   signs: none
+ B0E2EALERT says in the channel #6:
+     <@lumi> Look at this. STUB_REPLY looked
+   lumi posts #6.1 in the thread of #6:
+     text and markdown: looked
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ B0E2EALERT says #7:
+     <@lumi> STUB_ASK Which one?
+   lumi posts #7.1 in the thread of #6:
+     text and markdown: Which one?
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ B0E2EALERT says #8:
+     the first one
+   lumi posts #8.1 in the thread of #6:
+     text and markdown: STUB_ASK_RESULT User answered: the first one Current time: TIME.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+@ SLK-4: the hourglass stands on the request
+-  signs: none; came and went: :hourglass_flowing_sand: on #8
++  signs: none; came and went: :hourglass_flowing_sand: on #7
+ B0E2EALERT says #9:
+     <@lumi> STUB_FAIL 400
+   lumi posts #9.1 in the thread of #6:
+     text and markdown: Something went wrong and I couldn’t finish this.
+ 
+     Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+     small print (mrkdwn): ⚠️ Stopped · *sonnet*
+     buttons: [Try again]
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #9
+ ada presses:
+     Try again
+   lumi tells ada alone in the thread of #6:
+     text: Only the person who asked can try this again.
+   signs: none
+ B0E2EALERT says #10:
+     <@lumi> !config
+   signs: none
+ B0E2EALERT says #11:
+     <@lumi> !mute
+   lumi posts #11.1 in the thread of #6:
+@ REP-13: no message of the bot mentions an app
+-    text: :mute: Muted in this thread by <@B0E2EALERT>. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them.
++    text: :mute: Muted in this thread by an app. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them.
+   signs: none
+ B0E2EALERT says #12:
+     <@lumi> STUB_REPLY quiet
+@ REP-13: a mention by an app starts nothing in a muted thread
+-  lumi posts #12.1 in the thread of #6:
+-    text and markdown: quiet
+-    small print (mrkdwn): ✅ Done · *sonnet*
+-    buttons: [Helpful] [Not helpful]
+-  signs: none; came and went: :hourglass_flowing_sand: on #12
++  signs: none
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #bots. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_RECALL Error rate|checkout|5 %
+ 
+     (below: the thread's earlier messages)
+     {"messages":[{"ts":"#1","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"Error rate (https://monitor.example.com/1)\n5 % of requests fail\nService: checkout"}],"omitted":0,"truncated":false}
+ request to claude-sonnet-5-5:
+@ REP-33: an app plans no follow-ups
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user schedule_followup search_tools update_steps
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user search_tools update_steps
+   the conversation before, then
+   assistant:
+     STUB_NONE
+   user:
+     Slack channel: #bots. Current time: TIME.
+ 
+     Still failing? STUB_REPLY yes
+ request to claude-sonnet-5-5:
+@ REP-33: an app plans no follow-ups
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools update_steps
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user search_tools update_steps
+   user:
+     Slack channel: #bots. Current time: TIME.
+ 
+     <@lumi> Look at this. STUB_REPLY looked
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     looked
+   user:
+     Slack channel: #bots. Current time: TIME.
+ 
+     <@lumi> STUB_ASK Which one?
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls ask_user {"question":"Which one?"}]
+   user:
+     [gets User answered: the first one
+     Current time: TIME.]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_ASK_RESULT User answered: the first one Current time: TIME.
+   user:
+     Slack channel: #bots. Current time: TIME.
+ 
+     <@lumi> STUB_FAIL 400
+ 
+     (below: the messages posted since the previous request)
+     {"messages":[{"ts":"#8","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"the first one"}],"omitted":0,"truncated":false}
+ request to claude-sonnet-5-5:
+@ REP-13: a mention by an app starts nothing in a muted thread
+-  special instructions:
+-    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+   the conversation before, then
+@ REP-13: a mention by an app starts nothing in a muted thread
+-  user:
+-    Slack channel: #bots. Current time: TIME.
+-
+-    <@lumi> STUB_REPLY quiet
+-
+-    (below: the messages posted since the previous request)
+-    {"messages":[{"ts":"#8","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"the first one"},{"ts":"#9","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"<@lumi> STUB_FAIL 400"},{"ts":"#10","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"<@lumi> !config"},{"ts":"#11","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"<@lumi> !mute"}],"omitted":0,"truncated":false,"names":{"lumi":"lumi"}}
+ decision by claude-sonnet-5-5 with the effort low:
+   Thread, oldest first (the last 3 messages before the newest):
+@ REP-3: the writer of the new message has the same name in the thread, also when it is an app, and a link shows only its label
+-  [App] Error rate (https://monitor.example.com/1)
++  [Writer] Error rate
+     5 % of requests fail
+     Service: checkout
+   [Colleague A] @Assistant STUB_RECALL Error rate|checkout|5 %
+   [Assistant] STUB_NONE
+ 
+   Newest message, from Writer:
+   Still failing? STUB_REPLY yes

@@ -10,6 +10,8 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-3** `stop` ends everything unfinished in the thread, also what waits for its turn. The thread says once: "Stopped by <@U0123456789>."
 - **CTL-4** `status` tells only the person who sent it what the bot does in the thread: works, waits for its turn, waits for an answer, finishes a change after a stop, stopped without an answer, or nothing.
 - **CTL-5** With a mention everybody who may use the bot in the channel can use these words. Without one the requester can, for their own request only and also when a colleague has asked something since, and `stop` works for everyone in the thread. Who may not gets the reason privately; without a mention nobody but the requester hears anything.
+- **CTL-44** What nobody else could notice is not told to the thread. When `stop` or `cancel` ends nothing, only a request that had stopped already, or only follow-ups of the sender, the sender reads "There’s nothing here to stop." or "Stopped." privately.
+- **CTL-43** A private note stands where its reader is: in the thread, or in the channel below a message that has no thread yet, because nobody opens a thread without replies.
 
 ## Trying again
 - **CTL-6** A run that ended without an answer has the button **Try again** below its notice. The button, `continue`, `retry` and `try again` run the request again, once: with its original text, as its requester.

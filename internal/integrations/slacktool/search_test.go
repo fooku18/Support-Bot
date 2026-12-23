@@ -163,6 +163,24 @@ func TestAnOlderMentionThatComesLate(t *testing.T) {
 	}
 }
 
+func TestAForkCanSearch(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FRK-16")
+	h := house.New(t)
+	old := h.Mention(rig.Requester, "", "STUB_REPLY one")
+	h.Posted(old, "one")
+	h.Mention(rig.Colleague, old, "!fork go on with it")
+	fork := h.InChannel("continued <", "go on with it").TS
+	h.Idle()
+	in := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: fork, User: rig.Colleague}
+	if !h.Searches.Allow(in) {
+		t.Error("the sender of !fork cannot search in the new thread")
+	}
+	if in.User = rig.Requester; h.Searches.Allow(in) {
+		t.Error("the requester of the old thread is searched for in the new one")
+	}
+}
+
 func TestATokenBelongsToOnePersonInOneThread(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SLT-8")

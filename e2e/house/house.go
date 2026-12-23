@@ -121,7 +121,7 @@ func (h *House) Start() {
 		Dispatcher: &tool.Dispatcher{Guard: h.Guard, Effects: effects, Latch: run.Latch(h.DB), Log: h.Log},
 	})
 	h.Timer.Start = h.Engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, MaySearch: h.Searches.Keep, Log: h.Log, Now: h.Clock.Now})
+	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, Searches: h.Searches, Log: h.Log, Now: h.Clock.Now})
 	h.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})

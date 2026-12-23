@@ -22,7 +22,10 @@ type Button struct {
 func Buttons(id string, buttons ...Button) Block {
 	elements := make([]any, 0, len(buttons))
 	for _, b := range buttons {
-		e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": Head(b.Text, 75)}, "value": b.Value}
+		e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": Head(b.Text, 75)}}
+		if b.Value != "" {
+			e["value"] = b.Value
+		}
 		if b.Primary {
 			e["style"] = "primary"
 		}

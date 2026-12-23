@@ -1,0 +1,135 @@
+ ada says in the channel #1:
+     <@lumi> STUB_WAIT deletions-1
+     STUB_REPLY never one
+   signs: :hourglass_flowing_sand: on #1, status
+ ben says #2:
+     <@lumi> STUB_REPLY two
+@ REP-5: a mention that comes while the bot works waits for its turn
+-  lumi tells ben alone in the thread of #1:
+-    text: I can’t take this request right now.
+   signs: :hourglass_flowing_sand: on #1, status
+ ada says #3:
+     <@lumi> Only for May.
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1, status
+ ada deletes #1:
+@ ACC-13: who mentioned the bot learns that no answer comes
+-  signs: :eyes: on #3, :hourglass_flowing_sand: on #1, status
++  lumi tells ben alone in the thread of #1:
++    text: I can’t show the result here, because access to this thread changed. Ask again in a new thread.
++  signs: :eyes: on #3, :hourglass_flowing_sand: on #1
+ the model goes on with:
+     deletions-1
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1
+ ada says in the channel #4:
+     <@lumi> STUB_REPLY three
+   lumi posts #4.1 in the thread of #4:
+     text and markdown: three
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     <@lumi> STUB_ASK Which month?
+   lumi posts #5.1 in the thread of #4:
+     text and markdown: Which month?
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1; came and went: :hourglass_flowing_sand: on #5
+ ada deletes #5:
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1
+ ada says #6:
+     May
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
+-  signs: :eyes: on #3, :hourglass_flowing_sand: on #1
++  lumi posts #6.1 in the thread of #4:
++    text and markdown: STUB_OK
++    small print (mrkdwn): ✅ Done · *sonnet*
++    buttons: [Helpful] [Not helpful]
++  signs: :eyes: on #3, :hourglass_flowing_sand: on #1; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     <@lumi> STUB_WAIT deletions-2
+     STUB_REPLY four
+   signs: :eyes: on #3, :hourglass_flowing_sand: on #1, :hourglass_flowing_sand: on #7, status
+ ada says #8:
+     <@lumi> Only for June.
+@ CTL-35: a reply without a mention is told privately to mention the bot
+-  lumi posts #8.1 in the thread of #4:
+-    text: A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch.
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1, :hourglass_flowing_sand: on #7, status
+ ada deletes #8:
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1, :hourglass_flowing_sand: on #7, status
+ the model goes on with:
+     deletions-2
+@ CTL-35: a reply without a mention is told privately to mention the bot
+-  lumi posts #8.2 in the thread of #4:
++  lumi posts #8.1 in the thread of #4:
+     text and markdown: four
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
+-
+-    A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1; came and went: :hourglass_flowing_sand: on #7
+ ada deletes #4:
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1
+ ben says #9:
+     <@lumi> STUB_REPLY never five
+   lumi tells ben alone in the thread of #4:
+     text: I can’t take this request right now.
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1
+ ada says #10:
+     Still there? STUB_REPLY never six
+   signs: :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_WAIT deletions-1
+     STUB_REPLY never one
+ request to claude-sonnet-5-5:
+   user:
+     Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY three
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     three
+   user:
+     Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_ASK Which month?
+ request to claude-sonnet-5-5:
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+   the conversation before, then
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
++  assistant:
++    [calls ask_user {"question":"Which month?"}]
+   user:
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
++    [gets There is no result: the run ended before this call did.]
+     Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
++    May
++request to claude-sonnet-5-5:
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
++  the conversation before, then
++  assistant:
++    STUB_OK
++  user:
++    Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
++
+     <@lumi> STUB_WAIT deletions-2
+     STUB_REPLY four
+@ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
+-
+-    (below: the messages posted since the previous request)
+-    {"messages":[{"ts":"#6","date":"TIME","userId":"ada","botName":null,"text":"May"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
+ decision by claude-sonnet-5-5 with the effort low:
+   Thread, oldest first (the last 3 messages before the newest):
+   [Writer] @Assistant STUB_REPLY three
+   [Assistant] three
+   [Assistant] Which month?
+ 
+   Newest message, from Writer:
+   May

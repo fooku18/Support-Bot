@@ -1,0 +1,189 @@
+ ada says in the channel #1:
+     <@lumi> STUB_REPLY # Title
+     STUB_REPLY ## Smaller
+     STUB_REPLY **bold** *slanted* _also_ ~~gone~~ `code`
+     STUB_REPLY - one
+     STUB_REPLY   - two
+     STUB_REPLY 1. first
+     STUB_REPLY 2. second
+     STUB_REPLY > quoted
+     STUB_REPLY ---
+     STUB_REPLY [a page](https://example.com/a?b=1&c=2)
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: # Title
+     ## Smaller
+     **bold** *slanted* _also_ ~~gone~~ `code`
+     - one
+     - two
+     1. first
+     2. second
+     > quoted
+     ---
+     [a page](https://example.com/a?b=1&c=2)
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> STUB_REPLY <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
+   lumi posts #2.1 in the thread of #1:
+@ SLK-18: an answer calls nobody, in no spelling
+-    text and markdown: <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
++    text and markdown: @here @channel @everyone @here @channel the group S0E2E00001 <@ben> <@U0E2EAPP01|name> <#OTHER>
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada says #3:
+     <@lumi> STUB_REPLY a < b & c > d &lt;b&gt; &amp;amp; <b>html</b> \*not bold\*
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: a < b & c > d <b> &amp; <b>html</b> \*not bold\*
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada says #4:
+     <@lumi> STUB_REPLY ```go
+     STUB_REPLY func main() { fmt.Println("<!here> & <b>") }
+     STUB_REPLY ```
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: ```go
+@ SLK-18: an answer calls nobody, in no spelling
+-    func main() { fmt.Println("<!here> & <b>") }
++    func main() { fmt.Println("@here & <b>") }
+     ```
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ada says #5:
+     <@lumi> STUB_REPLY - [ ] open
+     STUB_REPLY - [x] done
+     STUB_REPLY
+     STUB_REPLY ![picture](https://example.com/a.png)
+     STUB_REPLY
+     STUB_REPLY https://example.com/x_y_z
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: - [ ] open
+     - [x] done
+ 
+     ![picture](https://example.com/a.png)
+ 
+     https://example.com/x_y_z
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ ada says #6:
+     <@lumi> STUB_REPLY <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
+   lumi posts #6.1 in the thread of #1:
+     text and markdown: <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     <@lumi> STUB_REPLY Term[^1] $x^2$
+     STUB_REPLY
+     STUB_REPLY [^1]: a note
+     STUB_REPLY
+     STUB_REPLY
+     STUB_REPLY
+     STUB_REPLY End
+   lumi posts #7.1 in the thread of #1:
+     text and markdown: Term[^1] $x^2$
+ 
+     [^1]: a note
+ 
+ 
+ 
+     End
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY # Title
+     STUB_REPLY ## Smaller
+     STUB_REPLY **bold** *slanted* _also_ ~~gone~~ `code`
+     STUB_REPLY - one
+     STUB_REPLY   - two
+     STUB_REPLY 1. first
+     STUB_REPLY 2. second
+     STUB_REPLY > quoted
+     STUB_REPLY ---
+     STUB_REPLY [a page](https://example.com/a?b=1&c=2)
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     # Title
+     ## Smaller
+     **bold** *slanted* _also_ ~~gone~~ `code`
+     - one
+     - two
+     1. first
+     2. second
+     > quoted
+     ---
+     [a page](https://example.com/a?b=1&c=2)
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY a < b & c > d <b> &amp; <b>html</b> \*not bold\*
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     a < b & c > d <b> &amp; <b>html</b> \*not bold\*
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY ```go
+     STUB_REPLY func main() { fmt.Println("<!here> & <b>") }
+     STUB_REPLY ```
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     ```go
+     func main() { fmt.Println("<!here> & <b>") }
+     ```
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY - [ ] open
+     STUB_REPLY - [x] done
+     STUB_REPLY
+     STUB_REPLY ![picture](https://example.com/a.png)
+     STUB_REPLY
+     STUB_REPLY https://example.com/x_y_z
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     - [ ] open
+     - [x] done
+ 
+     ![picture](https://example.com/a.png)
+ 
+     https://example.com/x_y_z
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
+   user:
+     Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_REPLY Term[^1] $x^2$
+     STUB_REPLY
+     STUB_REPLY [^1]: a note
+     STUB_REPLY
+     STUB_REPLY
+     STUB_REPLY
+     STUB_REPLY End

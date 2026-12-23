@@ -1,0 +1,89 @@
+ ada says in the channel #1:
+     Which team owns the cart?
+   signs: none
+ ada edits #1 to:
+     <@lumi> Which team owns the cart? STUB_REPLY team one
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: team one
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada edits #1 to:
+     <@lumi> Which team owns the basket? STUB_REPLY team two
+   signs: none
+ ada says #2:
+     And the search? STUB_REPLY team three
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: team three
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada edits #2 to:
+     And the checkout? STUB_REPLY team four
+   signs: none
+ ben says #3:
+     Nice weather. (for nobody)
+   signs: none
+ ben edits #3 to:
+     <@lumi> Which team owns the weather? STUB_REPLY none
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: none
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada says #4:
+     <@lumi> STUB_RECALL team \w+|cart|basket|checkout
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: STUB_RECALL team owns; cart; team one; team three
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> Which team owns the cart? STUB_REPLY team one
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+   the conversation before, then
+   assistant:
+     team one
+   user:
+     Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     And the search? STUB_REPLY team three
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation before, then
+   assistant:
+     team three
+   user:
+     Slack channel: #edits. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> Which team owns the weather? STUB_REPLY none
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation before, then
+   assistant:
+     none
+   user:
+     Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_RECALL team \w+|cart|basket|checkout
+ decision by claude-sonnet-5-5 with the effort low:
+   Thread, oldest first (the last 2 messages before the newest):
+   [Writer] @Assistant Which team owns the basket? STUB_REPLY team two
+   [Assistant] team one
+ 
+   Newest message, from Writer:
+   And the search? STUB_REPLY team three
+ decision by claude-sonnet-5-5 with the effort low:
+   Thread, oldest first (the last 4 messages before the newest):
+   [Colleague A] @Assistant Which team owns the basket? STUB_REPLY team two
+   [Assistant] team one
+   [Colleague A] And the checkout? STUB_REPLY team four
+   [Assistant] team three
+ 
+   Newest message, from Writer:
+   Nice weather. (for nobody)

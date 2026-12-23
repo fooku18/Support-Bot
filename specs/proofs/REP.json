@@ -196,5 +196,11 @@
     "file": "internal/app/tools.go",
     "old": " || r.Subject().IsBot() {",
     "new": " {"
+  },
+  "REP-34": {
+    "break": "the thread is read from its first request on",
+    "file": "internal/bot/unasked.go",
+    "old": "case when count(*) < $4 then $3 else min(source_ts) end",
+    "new": "coalesce(min(source_ts), case when $4 > 0 then $3 end)"
   }
 }

@@ -161,6 +161,9 @@ func (j job) run() (string, error) {
 		"-e", "LUMI_CHAOS",
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
+	if to := os.Getenv("E2E_TRANSCRIPTS"); to != "" {
+		args = append(args, "-v", to+":/transcripts", "-e", "E2E_TRANSCRIPTS=/transcripts")
+	}
 	if j.Docker {
 		image, err := sandboxImage()
 		if err != nil {

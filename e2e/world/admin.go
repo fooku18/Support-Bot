@@ -38,6 +38,10 @@ func (a Admin) Budget(channel, usd string) error {
 	return err
 }
 
+func (a Admin) Replies(channel string, inThreads, toNewMessages bool) error {
+	return a.choose(channel, func(c *settings.Choices) { c.AutoReplies, c.NewThreads = inThreads, toNewMessages })
+}
+
 func (a Admin) ModelID(key string) string { return models[key] }
 
 func (a Admin) DefaultModel() string { return "sonnet" }

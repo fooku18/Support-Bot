@@ -250,5 +250,17 @@
     "file": "internal/coding/stage.go",
     "old": "case plans == answers || now.proposed:",
     "new": "case plans == answers:"
+  },
+  "CTL-43": {
+    "break": "a private note opens a thread below a message that has none",
+    "file": "internal/access/access.go",
+    "old": "if m.InThread || s.Thread != s.Source {",
+    "new": "if s.Thread != \"\" {"
+  },
+  "CTL-44": {
+    "break": "the whole thread reads that nothing was stopped",
+    "file": "internal/bot/requests.go",
+    "old": "case m.mentioned || t.Newest().UserID == m.User:\n\t\t\treturn Then{Tell: noticeNotToStop}, true, err",
+    "new": "default:\n\t\t\treturn Then{Say: &Reply{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}, true, err"
   }
 }

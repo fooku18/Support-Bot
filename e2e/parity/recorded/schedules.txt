@@ -1,0 +1,294 @@
+ ada says in the channel #1:
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedules":[]}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ ada says #2:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[schedules] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: Add the schedule "Alerts" to this channel? It runs as you at `0 9 * * 1-5` (Europe/Berlin), follows these instructions and posts a new message here:
+     ```
+     [schedules] Post the open alerts.
+     ```
+     Press **Apply** to add it.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ben presses:
+     Apply
+   lumi tells ben alone in the thread of #1:
+     text: Only the person who asked can answer this question.
+   signs: none
+ ada presses:
+     Apply
+   lumi changes #2.1:
+     text and markdown: Add the schedule "Alerts" to this channel? It runs as you at `0 9 * * 1-5` (Europe/Berlin), follows these instructions and posts a new message here:
+     ```
+     [schedules] Post the open alerts.
+     ```
+     Press **Apply** to add it.
+     small print (plain_text): ✓ Apply
+   lumi posts #2.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ ada still sees the button and presses:
+     Apply
+@ CTL-12: who presses an old button is told so
++  lumi tells ada alone in the thread of #1:
++    text: These buttons no longer work. If a question is still open, answer it in this thread, or ask again.
+   signs: none
+ ada says #3:
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"30 8 * * 1","instructions":"[schedules] Post the *open* reviews `now`.\nSecond line.","name":"Reviews","timezone":"Europe/Berlin"}
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: Add the schedule "Reviews" to this channel? It runs as you at `30 8 * * 1` (Europe/Berlin), follows these instructions and posts a new message here:
+     ```
+     [schedules] Post the *open* reviews `now`.
+     Second line.
+     ```
+     Press **Apply** to add it.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ada presses:
+     Cancel
+   lumi changes #3.1:
+     text and markdown: Add the schedule "Reviews" to this channel? It runs as you at `30 8 * * 1` (Europe/Berlin), follows these instructions and posts a new message here:
+     ```
+     [schedules] Post the *open* reviews `now`.
+     Second line.
+     ```
+     Press **Apply** to add it.
+     small print (plain_text): ✓ Cancel
+   lumi posts #3.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Cancel
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ ben says #4:
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedules":[{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}]}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ time passes:
+   lumi posts #4.2:
+     text and markdown: STUB_OK
+     small print (mrkdwn): ⏰ Schedule *Alerts* · added by <@ada>
+   signs: none
+ ada says #5:
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit","cron":"0 10 * * *","id":"ID","name":"Open alerts"}
+   lumi posts #5.1 in the thread of #1:
+     text and markdown: Change the schedule "Alerts"?
+     New name: "Open alerts"
+     New times: `0 10 * * *` (Europe/Berlin)
+     Press **Apply** to save it.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ ada presses:
+     Apply
+   lumi changes #5.1:
+     text and markdown: Change the schedule "Alerts"?
+     New name: "Open alerts"
+     New times: `0 10 * * *` (Europe/Berlin)
+     Press **Apply** to save it.
+     small print (plain_text): ✓ Apply
+   lumi posts #5.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #5
+ ben says #6:
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":false,"id":"ID"}
+   lumi posts #6.1 in the thread of #1:
+     text and markdown: Switch the schedule "Open alerts" off? It stops running until it is switched on again. Press **Apply** to switch it off.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ben presses:
+     Apply
+   lumi changes #6.1:
+     text and markdown: Switch the schedule "Open alerts" off? It stops running until it is switched on again. Press **Apply** to switch it off.
+     small print (plain_text): ✓ Apply
+   lumi posts #6.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":false,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #6
+ ada says #7:
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":true,"id":"ID"}
+   lumi posts #7.1 in the thread of #1:
+     text and markdown: Switch the schedule "Open alerts" on? It runs again from its next time. Press **Apply** to switch it on.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ ada presses:
+     Apply
+   lumi changes #7.1:
+     text and markdown: Switch the schedule "Open alerts" on? It runs again from its next time. Press **Apply** to switch it on.
+     small print (plain_text): ✓ Apply
+   lumi posts #7.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ ada says #8:
+     <@lumi> STUB_TOOL channel_schedules {"action":"delete","id":"ID"}
+   lumi posts #8.1 in the thread of #1:
+     text and markdown: Delete the schedule "Open alerts"? It stops running for good. Press **Apply** to delete it.
+     buttons: [Apply] [Cancel]
+   signs: none; came and went: :hourglass_flowing_sand: on #8
+ ada presses:
+     Apply
+   lumi changes #8.1:
+     text and markdown: Delete the schedule "Open alerts"? It stops running for good. Press **Apply** to delete it.
+     small print (plain_text): ✓ Apply
+   lumi posts #8.2 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"deleted":"ID"}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #8
+ ada says #9:
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+   lumi posts #9.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"schedules":[]}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #9
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"list"}]
+   user:
+     [gets {"schedules":[]}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedules":[]}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[schedules] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[schedules] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}]
+   user:
+     [gets {"schedule":{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"30 8 * * 1","instructions":"[schedules] Post the *open* reviews `now`.\nSecond line.","name":"Reviews","timezone":"Europe/Berlin"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"add","cron":"30 8 * * 1","instructions":"[schedules] Post the *open* reviews `now`.\nSecond line.","name":"Reviews","timezone":"Europe/Berlin"}]
+   user:
+     [gets The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Cancel]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Cancel
+   user:
+     Slack channel: #schedules. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"list"}]
+   user:
+     [gets {"schedules":[{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}]}]
+ request to claude-sonnet-5-5:
+   special instructions:
+     ## Scheduled run
+ 
+     No one asked in Slack: this channel's schedule "Alerts", which a channel member added, is due. Follow the schedule instructions below. Your final answer is posted as a new message in the channel. When the schedule instructions say to post nothing this time, call `stay_silent` and end without an answer. Nobody can answer a question in this run.
+ 
+     <schedule_instructions>
+     [schedules] Post the open alerts.
+     </schedule_instructions>
+   tools: (chart) (slack_get_user) (slack_lookup_user_by_email) search_tools stay_silent
+   user:
+     The schedule `0 9 * * 1-5` (Europe/Berlin) was due at TIME; it is now TIME. Do this run now.
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation 2 requests before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedules":[{"creatorUserId":"ada","cron":"0 9 * * 1-5","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Alerts","nextRun":"TIME","timezone":"Europe/Berlin"}]}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"edit","cron":"0 10 * * *","id":"ID","name":"Open alerts"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"edit","cron":"0 10 * * *","id":"ID","name":"Open alerts"}]
+   user:
+     [gets {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+   user:
+     Slack channel: #schedules. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":false,"id":"ID"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"switch","enabled":false,"id":"ID"}]
+   user:
+     [gets {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":false,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":false,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":true,"id":"ID"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"switch","enabled":true,"id":"ID"}]
+   user:
+     [gets {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"schedule":{"creatorUserId":"ada","cron":"0 10 * * *","enabled":true,"id":"ID","instructions":"[schedules] Post the open alerts.","name":"Open alerts","nextRun":"TIME","timezone":"Europe/Berlin"}}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"delete","id":"ID"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"delete","id":"ID"}]
+   user:
+     [gets {"deleted":"ID"}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"deleted":"ID"}
+   user:
+     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls channel_schedules {"action":"list"}]
+   user:
+     [gets {"schedules":[]}]

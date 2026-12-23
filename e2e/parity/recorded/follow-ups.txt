@@ -1,0 +1,187 @@
+ ada says in the channel #1:
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Look whether it is deployed. STUB_REPLY it is deployed"}
+   lumi posts #1.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #1
+ time passes:
+   lumi posts #1.2 in the thread of #1:
+     text and markdown: it is deployed
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none
+ ada says #2:
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Tell me only what is new.\nSTUB_SILENT"}
+   lumi posts #2.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #2
+ time passes:
+   lumi posts #2.2 in the thread of #1:
+     text and markdown: I stopped before writing an answer.
+     small print (mrkdwn): ⚠️ Stopped · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none
+ ada says #3:
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Say nothing.\nSTUB_TOOL stay_silent {}\nSTUB_SILENT"}
+   lumi posts #3.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #3
+ time passes:
+   signs: none
+ ada says #4:
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"This never comes."}
+   lumi posts #4.1 in the thread of #1:
+     text and markdown: STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #4
+ ben says #5:
+     <@lumi> status
+@ CTL-4: everybody can ask for the status
++  lumi tells ben alone in the thread of #1:
++    text: I’m not working in this thread right now.
+   signs: none
+ ada says #6:
+     stop
+@ CTL-44: a stop that only cancels follow-ups of the sender is answered privately
+-  lumi posts #6.1 in the thread of #1:
+-    text and markdown: Stopped by <@ada>.
++  lumi tells ada alone in the thread of #1:
++    text: Stopped.
+   signs: none
+ ada says #7:
+     <@lumi> What did I ask for? STUB_RECALL deployed|never comes
+   lumi posts #7.1 in the thread of #1:
+     text and markdown: STUB_RECALL deployed; never comes
+     small print (mrkdwn): ✅ Done · *sonnet*
+     buttons: [Helpful] [Not helpful]
+   signs: none; came and went: :hourglass_flowing_sand: on #7
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Look whether it is deployed. STUB_REPLY it is deployed"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls schedule_followup {"at":"TIME","instruction":"Look whether it is deployed. STUB_REPLY it is deployed"}]
+   user:
+     [gets {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}]
+ request to claude-sonnet-5-5:
+@ FUP-3: a follow-up asks nothing
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user search_tools stay_silent
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools stay_silent
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     Scheduled follow-up: the requester <@ada> asked on TIME for this at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
+ 
+     Look whether it is deployed. STUB_REPLY it is deployed
+@ CTX-2: the conversation holds what was said in the thread before
+-
+-    (below: the thread's earlier messages)
+-    {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"at\":\"TIME\",\"instruction\":\"Look whether it is deployed. STUB_REPLY it is deployed\"}"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_TOOL_RESULT {\"scheduled\":\"<!date^TIME^{date_short_pretty} at {time}|TIME>\"}"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation before, then
+   assistant:
+     it is deployed
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Tell me only what is new.\nSTUB_SILENT"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls schedule_followup {"at":"TIME","instruction":"Tell me only what is new.\nSTUB_SILENT"}]
+   user:
+     [gets {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}]
+ request to claude-sonnet-5-5:
+@ FUP-3: a follow-up asks nothing
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user search_tools stay_silent
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools stay_silent
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     Scheduled follow-up: the requester <@ada> asked on TIME for this at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
+ 
+     Tell me only what is new.
+     STUB_SILENT
+@ CTX-2: the conversation holds what was said in the thread before
+-
+-    (below: the messages posted since the previous request)
+-    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"at\":\"TIME\",\"instruction\":\"Tell me only what is new.\\nSTUB_SILENT\"}"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation before, then
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Say nothing.\nSTUB_TOOL stay_silent {}\nSTUB_SILENT"}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls schedule_followup {"at":"TIME","instruction":"Say nothing.\nSTUB_TOOL stay_silent {}\nSTUB_SILENT"}]
+   user:
+     [gets {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}]
+ request to claude-sonnet-5-5:
+@ FUP-3: a follow-up asks nothing
+-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user search_tools stay_silent
++  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools stay_silent
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     Scheduled follow-up: the requester <@ada> asked on TIME for this at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
+ 
+     Say nothing.
+     STUB_TOOL stay_silent {}
+     STUB_SILENT
+@ CTX-2: the conversation holds what was said in the thread before
+-
+-    (below: the messages posted since the previous request)
+-    {"messages":[{"ts":"#3","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> STUB_TOOL schedule_followup {\"at\":\"TIME\",\"instruction\":\"Say nothing.\\nSTUB_TOOL stay_silent {}\\nSTUB_SILENT\"}"}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls stay_silent {}]
+   user:
+     [gets Nothing will be posted. End now without an answer.]
+ request to claude-sonnet-5-5:
+   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
+   the conversation before, then
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"This never comes."}
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     [calls schedule_followup {"at":"TIME","instruction":"This never comes."}]
+   user:
+     [gets {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}]
+ request to claude-sonnet-5-5:
+   the conversation before, then
+   assistant:
+     STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
+   user:
+     Slack channel: #follow-ups. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+ 
+     <@lumi> What did I ask for? STUB_RECALL deployed|never comes
+ 
+     (below: the messages posted since the previous request)
+     {"messages":[{"ts":"#5","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> status"},{"ts":"#6","date":"TIME","userId":"ada","botName":null,"text":"stop"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
