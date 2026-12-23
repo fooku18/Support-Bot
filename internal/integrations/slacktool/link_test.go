@@ -137,28 +137,35 @@ func TestWhichChannelsAreRead(t *testing.T) {
 	}
 }
 
-func TestAPrivateChannelIsReadFromInside(t *testing.T) {
+func TestAPrivateOrSharedChannelIsReadFromInside(t *testing.T) {
 	spec.Covers(t, "SLT-2")
-	b := newBench(t)
-	const closed, other = "C0E2EC0003", "C0E2EC0004"
-	for _, id := range []string{closed, other} {
-		b.Slack.AddChannel(fakeslack.Channel{ID: id, Name: "closed", Private: true, Members: []string{fakeslack.BotUser, rig.Requester}})
-		b.Must(b.Settings.TurnOn(t.Context(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: id, Name: "closed", Private: true}))
-	}
-	source := b.Slack.Send(fakeslack.Draft{Channel: closed, User: rig.Requester, Text: "go"})
-	inside := *b
-	inside.Desk = b.By(access.Subject{Team: fakeslack.TeamID, Channel: closed, Thread: source, User: rig.Requester, Source: source})
-	link := func(channel string) string {
-		return fakeslack.Permalink(channel, b.Slack.Send(fakeslack.Draft{Channel: channel, User: rig.Colleague, Text: "the plan"}), "")
-	}
-	if text, refused := inside.open(link(closed)); refused || !strings.Contains(text, "the plan") {
-		t.Errorf("its own private channel: %s", text)
-	}
-	if text, refused := inside.open(link(elsewhere)); refused || !strings.Contains(text, "the plan") {
-		t.Errorf("a public channel: %s", text)
-	}
-	if text, refused := inside.open(link(other)); !refused || strings.Contains(text, "the plan") {
-		t.Errorf("another private channel: %s", text)
+	for what, kind := range map[string]fakeslack.Channel{"private": {Private: true}, "shared": {Shared: true}, "private and shared": {Private: true, Shared: true}} {
+		b := newBench(t)
+		const own, other = "C0E2EC0003", "C0E2EC0004"
+		for _, id := range []string{own, other} {
+			kind.ID, kind.Name, kind.Members = id, "closed", []string{fakeslack.BotUser, rig.Requester}
+			b.Slack.AddChannel(kind)
+			b.Must(b.Settings.TurnOn(t.Context(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: id, Name: "closed", Private: kind.Private, Shared: kind.Shared}))
+		}
+		used, err := b.Settings.Connections(t.Context(), fakeslack.TeamID)
+		b.Must(err)
+		_, err = b.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, own, map[string]string{"slack": used[0].ID})
+		b.Must(err)
+		source := b.Slack.Send(fakeslack.Draft{Channel: own, User: rig.Requester, Text: "go"})
+		inside := *b
+		inside.Desk = b.By(access.Subject{Team: fakeslack.TeamID, Channel: own, Thread: source, User: rig.Requester, Source: source})
+		link := func(channel string) string {
+			return fakeslack.Permalink(channel, b.Slack.Send(fakeslack.Draft{Channel: channel, User: rig.Colleague, Text: "the plan"}), "")
+		}
+		if text, refused := inside.open(link(own)); refused || !strings.Contains(text, "the plan") {
+			t.Errorf("%s, its own channel: %s", what, text)
+		}
+		if text, refused := inside.open(link(elsewhere)); refused || !strings.Contains(text, "the plan") {
+			t.Errorf("%s, a public channel: %s", what, text)
+		}
+		if text, refused := inside.open(link(other)); !refused || strings.Contains(text, "the plan") {
+			t.Errorf("%s, another such channel: %s", what, text)
+		}
 	}
 }
 

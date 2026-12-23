@@ -19,31 +19,29 @@ import (
 	"lumi/internal/trigger"
 )
 
-func toolbox(slack slacktool.Slack, board *progress.Board) *tool.Toolbox {
-	log := slack.Log
-	return &tool.Toolbox{
-		Settings: slack.Settings,
-		Log:      log,
-		Kinds: []tool.Integration{
-			slacktool.Integration(slack),
-			gitlabtool.Integration(httpClient()),
-			atlassian.Integration(httpClient()),
-			datadog.Integration(httpClient()),
-			cloudflare.Integration(httpClient()),
-			opsgenie.Integration(httpClient()),
-			optimizely.Integration(httpClient()),
-			codemode.Integration(log),
-		},
-		Own: []tool.Tool{board.Tool(), chart.Tool()},
+func integrations(slack slacktool.Slack) []tool.Integration {
+	return []tool.Integration{
+		slacktool.Integration(slack),
+		gitlabtool.Integration(httpClient()),
+		atlassian.Integration(httpClient()),
+		datadog.Integration(httpClient()),
+		cloudflare.Integration(httpClient()),
+		opsgenie.Integration(httpClient()),
+		optimizely.Integration(httpClient()),
+		codemode.Integration(slack.Log),
 	}
 }
 
-func kinds(box *tool.Toolbox) []settings.Kind {
-	out := make([]settings.Kind, len(box.Kinds))
-	for i, k := range box.Kinds {
-		out[i] = k.Kind
+func described(all []tool.Integration) []settings.Kind {
+	out := make([]settings.Kind, len(all))
+	for i, one := range all {
+		out[i] = one.Kind
 	}
 	return out
+}
+
+func own(board *progress.Board) []tool.Tool {
+	return []tool.Tool{board.Tool(), chart.Tool()}
 }
 
 func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
@@ -52,7 +50,7 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 		case progress.Checklist:
 			return r.Unattended()
 		case slacktool.Search:
-			return r.Unattended() || !searches.Allow(r.Subject())
+			return r.Unattended() || r.Borrowed() || !searches.Allow(r.Subject())
 		case slacktool.Link, slacktool.Threads:
 			return r.InChannel()
 		}
@@ -69,7 +67,7 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
 		}
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
-		if r.Unattended() {
+		if r.Unattended() || r.Borrowed() || r.Subject().IsBot() {
 			return offered, err
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)

@@ -114,7 +114,7 @@ func TestARejectedFormGetsSimpler(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("rejections=%d", rejections), func(t *testing.T) {
 			b := newBench(t, answering(tableAnswer))
-			b.below = func(_ context.Context, r run.Run) []any {
+			b.below = func(_ context.Context, r run.Run, _ bool) []any {
 				return []any{render.Buttons("votes", render.Button{Action: "vote", Text: "Helpful", Value: r.ID})}
 			}
 			rejecting(b, "chat.postMessage", "invalid_blocks", int32(rejections))

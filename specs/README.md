@@ -48,9 +48,10 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | done |
 | SVC | [services](services.md) | requests to the services behind the tools: credentials, limits, errors | done |
-| SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | data done; accounts, UI and API todo |
+| SET | [settings](settings.md) | workspaces, channels, connections and the record of changes | done |
+| UIX | [ui](ui.md) | the settings pages, signing in, accounts, installation, API | done |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
-| REP | [replies](replies.md) | messages without a mention | todo |
+| REP | [replies](replies.md) | messages without a mention, trusted bots | done |
 | GLB | [gitlab](gitlab.md) | GitLab reads | done |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
 | DDG | [datadog](datadog.md) | Datadog reads | done |
@@ -63,7 +64,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | JSM | [code-mode](code-mode.md) | scripts over read tools | done |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
-| FBK | [feedback](feedback.md) | votes and answering again | todo |
+| FBK | [feedback](feedback.md) | votes and answering again | done |
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread | done |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | done |
 | SCH | [schedules](schedules.md) | posts at fixed times | done |

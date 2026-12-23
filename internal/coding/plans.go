@@ -142,7 +142,7 @@ func (s *Service) propose(ctx context.Context, r tool.Request, in planInput) (*t
 		return nil, err
 	}
 	by, err := s.presser(ctx, r)
-	return &tool.Question{Text: by + p.Ask(checked, targets), Choices: []string{plan.Confirm, plan.Revise}, Holds: true}, err
+	return &tool.Question{Text: by + p.Ask(checked, targets), Choices: []string{plan.Confirm, plan.Revise}, Approval: true, Holds: true}, err
 }
 
 func refusal(problems []string, after string) error {

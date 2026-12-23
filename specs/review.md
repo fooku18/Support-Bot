@@ -16,7 +16,7 @@ it.
 - **REV-9** A comment notifies nobody, is no command to GitLab, and holds no secret.
 - **REV-10** What could not be posted stands in the answer in Slack, with the reason. If the token of the channel can only read, or the access was taken away, that is every point.
 - **REV-11** A run that ends without an answer after its first comment says in its notice that comments may be on the merge request, naming at most five.
-- **REV-12** Only a request by mention can start a review. A reply without a mention, a repair, a comment on GitLab, **Create MR** and everything that starts by itself cannot.
+- **REV-12** Only a person's request by mention can start a review, also when that person has it answered again (FBK-11). A reply without a mention, an app, a repair, a comment on GitLab, **Create MR** and everything that starts by itself cannot.
 - **REV-13** No comment starts when less than 15 seconds are left before the time the run keeps for its answer. The rest is reported as not posted.
 - **REV-14** The bot never approves, resolves or merges.
 

@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,10 @@ func (s Subject) OfThread() Subject {
 	return s
 }
 
+func (s Subject) IsBot() bool { return IsBot(s.User) }
+
+func IsBot(user string) bool { return strings.HasPrefix(user, "B") }
+
 type Denied struct {
 	Reason string
 }
@@ -36,16 +41,21 @@ func IsDenied(err error) bool {
 const (
 	notMember     = "requester_not_in_channel"
 	notFullMember = "requester_not_full_member"
+	unconfirmed   = "shared_channel_not_confirmed"
+	deleted       = "request_deleted"
 )
 
-func NotMember(err error) bool {
-	d, ok := errors.AsType[*Denied](err)
-	return ok && d.Reason == notMember
-}
+func NotMember(err error) bool { return deniedFor(err, notMember) }
 
-func NotFullMember(err error) bool {
+func NotFullMember(err error) bool { return deniedFor(err, notFullMember) }
+
+func Deleted(err error) bool { return deniedFor(err, deleted) }
+
+func SharedUnconfirmed(err error) bool { return deniedFor(err, unconfirmed) }
+
+func deniedFor(err error, reason string) bool {
 	d, ok := errors.AsType[*Denied](err)
-	return ok && d.Reason == notFullMember
+	return ok && d.Reason == reason
 }
 
 type notPosted struct{ error }
@@ -101,7 +111,14 @@ func (g *Guard) check(ctx context.Context, s Subject, member, source time.Durati
 		return channel, "", err
 	}
 	slack := slackapi.New(g.transport, token)
-	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return isMember(ctx, slack, s) }); err != nil {
+	if s.IsBot() {
+		if trusted, err := g.settings.Trusts(ctx, s.Team, s.Channel, s.User); err != nil {
+			return channel, "", err
+		} else if !trusted {
+			return channel, "", &Denied{"sender_not_trusted"}
+		}
+	}
+	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
 		return channel, "", err
 	}
 	if s.Source == "" {
@@ -151,9 +168,21 @@ func present(ctx context.Context, slack *slackapi.Client, channel string) (slack
 	return info, nil
 }
 
-func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
-	if _, err := present(ctx, slack, s.Channel); err != nil {
+func (g *Guard) isMember(ctx context.Context, slack *slackapi.Client, s Subject, channel settings.Channel) error {
+	info, err := present(ctx, slack, s.Channel)
+	if err != nil {
 		return err
+	}
+	if info.Shared() != channel.Shared {
+		if err := g.settings.SeeShared(ctx, s.Team, s.Channel, info.Shared()); err != nil {
+			return err
+		}
+	}
+	if info.Shared() && !channel.SharedConfirmed {
+		return &Denied{unconfirmed}
+	}
+	if s.IsBot() {
+		return nil
 	}
 	in, err := slack.IsMember(ctx, s.Channel, s.User)
 	if err != nil {
@@ -192,7 +221,7 @@ func stands(ctx context.Context, slack *slackapi.Client, s Subject) error {
 		return err
 	}
 	if !found {
-		return &Denied{"request_deleted"}
+		return &Denied{deleted}
 	}
 	return nil
 }
@@ -250,6 +279,9 @@ func (g *Guard) PostNew(ctx context.Context, s Subject, m Message) (string, erro
 }
 
 func (g *Guard) Whisper(ctx context.Context, s Subject, m Message) error {
+	if s.IsBot() {
+		return nil
+	}
 	w, err := g.forPost(ctx, s)
 	if err != nil {
 		return err

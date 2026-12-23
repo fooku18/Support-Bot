@@ -1,0 +1,83 @@
+{{define "brand"}}<a class="brand" href="/"><span class="mark">{{icon "logo"}}</span>Lumi</a>{{end}}
+
+{{define "navigation"}}<nav aria-label="Pages">
+{{- if .Workspace.TeamID}}
+<h2>{{or .Workspace.Name .Workspace.TeamID}}</h2>
+{{template "links" .OfWorkspace}}
+{{- end}}
+<h2>Settings</h2>
+{{template "links" .Main}}
+{{- with .Administration}}
+<h2>Administration</h2>
+{{template "links" .}}
+{{- end}}
+<div class="who"><a href="/account"><span class="avatar round" aria-hidden="true">{{initials .Session.Name}}</span><span>{{.Session.Name}}</span></a>
+<form method="post" action="/logout"><button class="quiet">Sign out</button></form></div>
+</nav>{{end}}
+
+{{define "links"}}{{range .}}
+<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{icon .Icon}}{{.Title}}</a>
+{{- end}}{{end}}
+
+{{define "notices"}}
+{{- with .Problem}}<div class="notice bad" role="alert">{{.}}</div>{{end}}
+{{- with .Notice}}<div class="notice good" role="status">{{.}}</div>{{end}}{{end}}
+
+{{define "state"}}<span class="state {{.Tone}}">{{.Word}}</span>{{end}}
+
+{{define "button"}}<form method="post" action="{{index . 0}}"><button class="{{index . 2}}">{{index . 1}}</button></form>{{end}}
+
+{{define "confirm"}}<details class="confirm"><summary><span class="ask">{{index . 1}}</span><span class="cancel">Cancel</span></summary>
+<form method="post" action="{{index . 0}}"><p>{{index . 2}}</p><button class="danger">{{index . 1}}</button></form></details>{{end}}
+
+{{define "choose-models"}}
+{{- range .Models}}{{$chosen := .Chosen}}
+<label class="field">{{.Label}}
+<select name="{{.Name}}">
+<option value="">{{.Inherited}}</option>
+{{- range .Offered}}
+<option value="{{.Key}}"{{if eq .Key $chosen}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+{{- if .Gone}}
+<option value="{{.Chosen}}" selected>{{.Chosen}} (no longer offered)</option>
+{{- end}}
+</select><span class="help">{{.Help}}</span></label>
+{{- end}}
+<label class="field">Effort
+<select name="effort">
+<option value="">{{.InheritedEffort}}</option>
+{{- range .Efforts}}
+<option{{if eq . $.Effort}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select><span class="help">Applies to all three models.</span></label>
+{{end}}
+
+{{define "channel-switch"}}{{with .Data}}
+{{- if or .Enabled $.Admin (not .Shared)}}
+<form method="post" action="/workspaces/{{.TeamID}}/channels/{{.ChannelID}}"><input type="hidden" name="back" value="{{.Tab}}">
+<button{{if .Enabled}} class="quiet"{{end}} name="enabled" value="{{not .Enabled}}">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button></form>
+{{- else}}
+<p class="help">Shared beyond the workspace: an administrator has to turn it on.</p>
+{{- end}}{{end}}{{end}}
+
+{{define "waits"}}{{if .Data.Waits}}{{with .Data}}
+<div class="notice warn"><p>This channel is shared with people outside the workspace. They would read every answer, with whatever the tools found. Until an administrator confirms that this is wanted, the assistant answers nobody here.</p>
+{{- if $.Admin}}
+<form method="post" action="/workspaces/{{.TeamID}}/channels/{{.ChannelID}}"><input type="hidden" name="back" value="{{.Tab}}">
+<button name="enabled" value="true">Confirm: answer in this shared channel</button></form>
+{{- end}}</div>{{end}}{{end}}{{end}}
+
+{{define "changes"}}{{range .}}
+<div class="row"><div class="grow"><span class="tag">{{.Action}}</span> <strong>{{.Subject}}</strong>
+<p class="help">{{time .At}} · {{.Actor}}</p>
+{{- with .Facts}}
+<details class="more"><summary>What changed</summary><dl class="facts">
+{{- range .}}
+<dt>{{.Name}}</dt><dd>{{with .Was}}<del>{{.}}</del> → {{end}}{{.Now}}</dd>
+{{- end}}</dl></details>
+{{- end}}</div></div>
+{{- else}}
+<p class="empty">No entries yet.</p>
+{{- end}}{{end}}
+
+{{define "add-to-slack"}}{{if .CanInstall}}<form method="post" action="/slack/install"><button>{{icon "plus"}}Add to Slack</button></form>{{end}}{{end}}

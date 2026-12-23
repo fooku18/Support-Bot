@@ -42,7 +42,7 @@ func Integration(web *http.Client) tool.Integration {
 		return kept.For(c, func() *service { return connect(web, o, credential["token"]) }), nil
 	}
 	return tool.Integration{
-		Kind: settings.Kind{Name: "datadog", Title: "Datadog", Ask: "Which errors appeared in the last hour?", Fields: fields},
+		Kind: settings.Kind{Name: "datadog", Title: "Datadog", About: "Reads logs, metrics, monitors and other data through Datadog's read-only tools.", Ask: "Which errors appeared in the last hour?", Fields: fields},
 		Tools: func(_ context.Context, c settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
 			s, err := of(c, credential)
 			if err != nil {

@@ -30,7 +30,7 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	}
 	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
-		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> 'comment' order by created_at desc, id desc limit 1))
+		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> 'comment' and outcome <> 'silent' order by created_at desc, id desc limit 1))
 		order by created_at, id for update`, t.conversation)
 	return t, err
 }
@@ -82,13 +82,45 @@ func (t *Thread) Others(user string) bool {
 	return t.last(func(r Run) bool { return r.UserID != user && (r.open() || r.Retry) }) != nil
 }
 
-func (t *Thread) Correctable(user string) *Run {
+func (r Run) underWay() bool { return r.State == stateQueued || r.State == stateWorking }
+
+func (t *Thread) Correctable(user string, mentioned bool) *Run {
 	return t.last(func(r Run) bool {
-		return r.UserID == user && r.kind().Correct && (r.State == stateQueued || r.State == stateWorking)
+		return r.UserID == user && r.kind().Correct && r.underWay() && (r.kind().Changes || !mentioned)
 	})
 }
 
-func (r Run) NeedsMention() bool { return r.kind().Changes }
+func (t *Thread) GiveWay(ctx context.Context) (interrupt []Run, err error) {
+	for i := range t.Runs {
+		r := &t.Runs[i]
+		switch {
+		case !r.kind().Yields || r.State != stateAnswered && !r.underWay():
+			continue
+		case r.underWay():
+			r.State, r.Outcome = stateDone, outcomeReplaced
+			if _, err := t.tx.Exec(ctx, "update runs set state = 'done', outcome = $2, ended_at = now() where id = $1", r.ID, r.Outcome); err != nil {
+				return nil, err
+			}
+		}
+		interrupt = append(interrupt, *r)
+	}
+	return interrupt, nil
+}
+
+func (t *Thread) Approves(ctx context.Context, r *Run) (yes bool, err error) {
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from questions where run_id = $1 and answer is null and question->>'approval' = 'true')", r.ID).Scan(&yes)
+	return yes, err
+}
+
+func (r Run) Read(ts string) bool { return r.ReadTo() >= ts }
+
+func (t *Thread) Read(ctx context.Context, ts string) (yes bool, err error) {
+	if t.last(func(r Run) bool { return r.open() && !r.Unattended() && !r.Narrow() && r.Read(ts) }) != nil {
+		return true, nil
+	}
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and kind <> all($3) and greatest(source_ts, read_to) >= $2 and outcome <> 'canceled')", t.conversation, ts, beside).Scan(&yes)
+	return yes, err
+}
 
 func (t *Thread) Unfinished(user string) *Run {
 	if own := t.last(func(r Run) bool { return r.UserID == user && r.open() }); own != nil {
@@ -181,10 +213,47 @@ func (t *Thread) Again(ctx context.Context, r *Run) error {
 	if _, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID); err != nil {
 		return err
 	}
-	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
-		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2 from runs where id = $1`,
-		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix))
+	model, effort := "", ""
+	if r.kind().Repeats {
+		model, effort = r.Model, r.Effort
+	}
+	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort)
+		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4 from runs where id = $1`,
+		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix), model, effort)
 	return err
+}
+
+func Find(ctx context.Context, q db.Querier, team, channel, id string) (*Run, error) {
+	r, err := db.One[Run](ctx, q, "select "+runColumns+" from runs where team_id = $1 and channel_id = $2 and id::text = $3", team, channel, id)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil
+	}
+	return &r, err
+}
+
+func (t *Thread) Improvable(id string) bool {
+	r := t.Newest()
+	return r.ID == id && r.State == stateDone && r.Outcome == outcomeAnswer && r.kind().Again
+}
+
+func (t *Thread) Improve(ctx context.Context, r *Run, by string, s Start) (kind string, err error) {
+	first, err := db.One[Run](ctx, t.tx, "select "+runColumns+" from runs where conversation_id = $1 and source_ts = $2 order by created_at, id limit 1", t.conversation, r.SourceTS)
+	if err != nil {
+		return "", err
+	}
+	s.Subject, s.EventKey, s.Kind, s.Text = r.Subject(), improved(r.ID), first.againFor(by), s.Text+first.Request
+	if _, _, err := Accept(ctx, t.tx, s); err != nil || s.Model == r.Model {
+		return s.Kind, err
+	}
+	_, err = t.tx.Exec(ctx, "update conversations set model = $2 where id = $1", t.conversation, s.Model)
+	return s.Kind, err
+}
+
+func improved(id string) string { return "again:" + id }
+
+func (t *Thread) Improved(ctx context.Context, id string) (yes bool, err error) {
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where event_key = $1 and outcome <> all($2))", improved(id), []string{outcomeCanceled, outcomeWithheld}).Scan(&yes)
+	return yes, err
 }
 
 func (t *Thread) Mute(ctx context.Context, on bool) error {
@@ -196,7 +265,7 @@ func (t *Thread) Restart(ctx context.Context) (restarted bool, err error) {
 	if t.last(func(r Run) bool { return r.State != stateDone }) != nil {
 		return false, nil
 	}
-	_, err = t.tx.Exec(ctx, "update conversations set epoch = epoch + 1 where id = $1", t.conversation)
+	_, err = t.tx.Exec(ctx, "update conversations set epoch = epoch + 1, model = '' where id = $1", t.conversation)
 	return err == nil, err
 }
 

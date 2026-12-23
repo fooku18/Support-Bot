@@ -113,6 +113,28 @@ func TestWhichModelPlansAndCodes(t *testing.T) {
 	}
 }
 
+func TestAModelChosenForTheThreadPlansAndCodes(t *testing.T) {
+	spec.Covers(t, "PLN-16", "FBK-12")
+	f := newFlow(t, func(asked) move { return says("hello") })
+	f.models("sonnet", "opus", "opus")
+	root := f.mention(rig.Requester, "", "hello")
+	f.posted(root, "hello")
+	f.quiet(root)
+	f.exec("update conversations set model = 'haiku'")
+	f.says(planner(written))
+	before := len(f.requests())
+	f.mention(rig.Requester, root, "Please round the prices.")
+	f.waits(root)
+	f.serve()
+	f.mention(rig.Requester, root, "Confirm plan")
+	f.posted(root, "changed")
+	for _, q := range f.requests()[before:] {
+		if q.model != "haiku" {
+			t.Errorf("%s worked in a thread for which haiku was chosen", q.model)
+		}
+	}
+}
+
 func TestOnlyTheRequesterConfirms(t *testing.T) {
 	spec.Covers(t, "PLN-2", "PLN-5", "PLN-6", "PLN-7")
 	for name, answer := range map[string]struct {
@@ -168,11 +190,12 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 }
 
 func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
-	spec.Covers(t, "PLN-8")
+	spec.Covers(t, "PLN-8", "REP-6")
 	f := newFlow(t, planner(written))
 	root := f.mention(rig.Requester, "", "Please round the prices.")
 	f.waits(root)
 	before := len(f.requests())
+	f.reply(rig.Requester, root, "<@"+rig.Colleague+"> what do you think?")
 	f.mention(rig.Colleague, root, "what does this cost?")
 	f.told(rig.Colleague, "A question is waiting in this thread.")
 	f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> see this", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
@@ -254,6 +277,28 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 				t.Errorf("the next request has the tools%s", q.names())
 			}
 		})
+	}
+}
+
+func TestAnAppChangesNoCode(t *testing.T) {
+	spec.Covers(t, "PLN-3")
+	const alerts = "B0E2EALERT"
+	f := newFlow(t, planner(written))
+	_, err := f.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: alerts, Channels: []string{rig.Channel}}})
+	f.Must(err)
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	f.waits(root)
+	f.reply(rig.Requester, root, "Confirm plan")
+	f.posted(root, "changed")
+	f.quiet(root)
+	f.says(func(asked) move { return says("read") })
+	for where, thread := range map[string]string{"a thread with a plan": root, "a new thread": ""} {
+		before := len(f.requests())
+		f.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Thread: thread, Text: "<@" + fakeslack.BotUser + "> fix it"})
+		rig.Eventually(t, "the request of the app", func() bool { return len(f.requests()) > before })
+		if q := f.requests()[before]; q.has("propose_plan") || q.has("write_file") || q.has("publish") || !q.has("read_file") || strings.Contains(q.system(), "## Plan first") {
+			t.Errorf("in %s an app has%s", where, q.names())
+		}
 	}
 }
 

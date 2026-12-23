@@ -75,7 +75,7 @@ type commentInput struct {
 }
 
 func (s *Reviews) Offer(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
-	if r.Kind != run.Mention {
+	if r.Kind != run.Mention && r.Kind != run.Again {
 		return tool.Offered{}, nil
 	}
 	if there, err := s.GitLab.Reach(ctx, publish.Caller{Team: r.TeamID, Channel: r.ChannelID, Run: r.ID}); err != nil || !there {
@@ -175,7 +175,7 @@ func (s *Reviews) card(ctx context.Context, r tool.Request, in confirmInput) (*t
 		lines = append(lines, fmt.Sprintf("- [%s](%s)", one.url, one.url))
 	}
 	lines = append(lines, "", "A comment on a code line can block the merge until someone resolves it.", "Press **"+start+"** to go ahead.")
-	return &tool.Question{Text: strings.Join(lines, "\n"), Choices: []string{start}}, nil
+	return &tool.Question{Text: strings.Join(lines, "\n"), Choices: []string{start}, Approval: true}, nil
 }
 
 func (s *Reviews) begin(ctx context.Context, r tool.Request, in confirmInput) (tool.Result, error) {

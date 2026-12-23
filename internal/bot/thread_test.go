@@ -169,9 +169,9 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
 	b.requests(1)
-	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY second", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
-	b.mention(rig.Colleague, root, "STUB_REPLY third")
-	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY fourth", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
+	b.mention(rig.Colleague, root, "STUB_REPLY second")
+	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY third", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
+	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY fourth", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.posted(root, "fourth")
 	var order []string
 	for _, m := range b.Own(root) {
@@ -199,7 +199,7 @@ func TestGoingOnWithoutAMention(t *testing.T) {
 		send()
 		b.never(what+" started a run", func() bool { return len(b.model.Requests()) != before })
 	}
-	quiet("a colleague", func() { b.say(rig.Colleague, root, "what does that mean?") })
+	quiet("a control word of a colleague", func() { b.say(rig.Colleague, root, "retry") })
 	quiet("a command without a mention", func() { b.say(rig.Requester, root, "!help") })
 	quiet("another app", func() {
 		b.Slack.Send(fakeslack.Draft{User: rig.Requester, BotID: "B0E2EOTHER", Channel: rig.Channel, Thread: root, Text: "ping"})

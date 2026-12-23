@@ -104,6 +104,7 @@ type Fault struct {
 	Location    string
 	AfterEffect bool
 	Hold        <-chan struct{}
+	Deaf        bool
 }
 
 type Slack struct {
@@ -119,6 +120,7 @@ type Slack struct {
 	triggers   map[string]time.Time
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
+	installed  map[string]any
 	elsewhere  []string
 	lacking    []string
 	actions    map[string]string
@@ -174,6 +176,12 @@ func (s *Slack) SetMembers(channel string, members ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.channels[channel].Members = members
+}
+
+func (s *Slack) SetShared(channel string, shared bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels[channel].Shared = shared
 }
 
 func (s *Slack) SetFault(f func(method string, params url.Values) *Fault) {

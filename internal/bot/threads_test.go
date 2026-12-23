@@ -99,6 +99,7 @@ func TestControlsWorkInAMutedThread(t *testing.T) {
 	if !muted() {
 		t.Fatal("an answer ended the silence")
 	}
+	b.until(root, "done")
 	b.say(rig.Requester, root, "status")
 	b.told(rig.Requester, "I’m not working in this thread right now.")
 	b.command(rig.Requester, root, "!unmute")

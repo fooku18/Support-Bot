@@ -20,6 +20,7 @@ type Field struct {
 type Kind struct {
 	Name   string
 	Title  string
+	About  string
 	Ask    string
 	Fields []Field
 	Check  func(settings map[string]any, credential Credential) error
@@ -50,7 +51,7 @@ func (f Field) clean(given any) (any, error) {
 		return nil, f.wrong()
 	}
 	for _, word := range list {
-		if !f.fits(word) {
+		if !f.fits(word) || control.MatchString(word) {
 			return nil, f.wrong()
 		}
 	}
@@ -158,7 +159,7 @@ func (k Kind) mergeCredential(was, given Credential) (Credential, error) {
 			continue
 		}
 		value := strings.TrimSpace(given[f.Name])
-		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1 || !f.fits(value)) {
+		if value != "" && (len(value) < 8 || len(value) > 4096 || len(strings.Fields(value)) > 1 || control.MatchString(value) || !f.fits(value)) {
 			return nil, f.wrong()
 		}
 		if value == "" {

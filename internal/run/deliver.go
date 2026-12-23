@@ -28,8 +28,10 @@ const (
 
 const (
 	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
+	overtakenPrefix  = "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\n"
 	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
 	RetryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
+	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
 )
 
 const (
@@ -72,6 +74,10 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		e.Log.Info("answer kept for GitLab", "run", r.ID, "outcome", r.Outcome)
 		return e.close(ctx, r)
 	}
+	if r.kind().Quiet && (r.Outcome == outcomeStopped || r.Outcome == outcomeFailed) {
+		e.Log.Warn("run ended without an answer; nothing is posted", "run", r.ID, "trigger", r.Origin, "why", r.Answer)
+		return e.close(ctx, r)
+	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
 		ts, err := e.send(ctx, r, try)
@@ -91,6 +97,17 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 			e.Log.Info("answer delivered", "run", r.ID, "outcome", r.Outcome)
 			r.AnswerTS = ts
 			return e.close(ctx, r)
+		}
+		if try > 1 && r.kind().Yields && r.State == stateAnswered && r.Outcome != outcomeCanceled {
+			waits, dberr := e.store.mentionWaits(ctx, r)
+			if dberr != nil {
+				return dberr
+			}
+			if waits {
+				e.Log.Warn("answer not posted; a mention takes its place", "run", r.ID, "error", err)
+				r.Outcome = outcomeReplaced
+				return e.close(ctx, r)
+			}
 		}
 		if e.Now().Sub(since) > keepAnswer {
 			e.Log.Error("answer given up", "run", r.ID, "error", err)
@@ -139,8 +156,8 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
-	if e.Buttons != nil && (!long || file != "") {
-		below = append(below, e.Buttons(ctx, r)...)
+	if e.Buttons != nil {
+		below = append(below, e.Buttons(ctx, r, !long || file != "")...)
 	}
 	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }

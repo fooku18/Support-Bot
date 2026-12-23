@@ -18,13 +18,14 @@ flowchart LR
 | --- | --- | --- |
 | `lumi serve` | Slack intake, agent, tools, settings UI | yes |
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
+| `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-`serve`, `migrate`, `sandbox` and `egress`, and no package `ui`.
+there are neither `lumi import` nor `lumi ask`.
 
 ## Packages
 
@@ -34,14 +35,14 @@ enforces it from [boundaries.json](boundaries.json).
 | Layer | Packages | Owns |
 | --- | --- | --- |
 | 9 | `app` | configuration and wiring: the only place that knows every package |
-| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
+| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI and API |
 | 7 | `coding/...` | plans, sandboxes, publication, what becomes of a merge request, reviews |
-| 6 | `progress`, `request`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message |
+| 6 | `progress`, `request`, `trigger`, `decide` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message, and the webhooks that start them; whether a message is meant for the bot |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
-| 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
+| 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `oidc`, `pagereader`, `sandbox/...`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader, of servers that speak MCP and of a provider for single sign-on, the daemon in the sandbox and its client, the proxy of the sandboxes; `settings` and `usage` stand above the others |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
@@ -175,7 +176,7 @@ stateDiagram-v2
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
     waiting --> done: a new request took its place
-    working --> done: withdrawn, no access, or nothing to say
+    working --> done: withdrawn, no access, nothing to say, or a mention took its place
     queued --> done: stopped while another run was ahead
 ```
 
@@ -184,7 +185,9 @@ stateDiagram-v2
   changes nothing (`errMoved`) and reads the run again.
 - **Locks.** Whoever changes a run together with anything else locks its
   conversation first, then the run: people through `run.Lock`, the engine
-  through `store.locked`. Another order deadlocks.
+  through `store.locked`. In front of them come the Slack event that is handled,
+  other events, and the settings of the channel (`settings.LockChannel`). Another
+  order deadlocks.
 - **People** act through `run.Lock` in the transaction that also closes the
   Slack event. It holds every control: cancel, stop, answer, correct, try again,
   withdraw. After the commit `Engine.Interrupt` cancels the context of the run,
@@ -194,13 +197,15 @@ stateDiagram-v2
   and goroutine. The answer makes the run `working` again, and the tool's second
   function gets it. What the question showed and the second function needs stands in
   `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
-  what the person read. `ask_user` and `propose_plan` are such tools; an approval is
-  another. A mention ends an open question, unless the question says `Holds`: then a
-  mention of the requester answers it. A run of another kind stays queued behind it.
+  what the person read. `ask_user` and `propose_plan` are such tools. One that approves
+  something sets `Question.Approval`, so that a reply to somebody else does not answer
+  it. A mention ends an open question, unless the question says `Holds`: then a mention
+  of the requester answers it. A run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in a
-  muted thread. A `Late` one reads the thread up to its start instead of up to its
+  muted thread, give way to a mention, fail without a post, be answered again after a
+  vote. A `Late` one reads the thread up to its start instead of up to its
   source message, and a `Narrow` one has only the tools of the sandbox. An `Apart` one
   is no part of its thread: it reads only what its own `Compose` gives it, shows nothing
   in Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
@@ -208,6 +213,14 @@ stateDiagram-v2
   not in the table gets none of it. `Engine.offer` leaves the writing tools
   out before the model or `search_tools` sees them, and a call of one of them
   finds no tool. It does the same for the first turn after a run that stopped.
+- **Who asked and who pressed.** A run of a `Borrowed` kind has the requester of the
+  first run as its `Subject`, but somebody else started it. So a tool that uses more
+  than the requester's place in the channel, such as their search token, or that
+  plans something in their name, is left out for it: `leftOut` and `offer` in `app`
+  do that. They also leave out for an app what only a person can confirm.
+- **Asked or not.** `Asked` in that table means that a person asked for this run just
+  now. The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
+  of alerts leaves places for mentions.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
   is closed with `Engine.close`, as one without access is today.
@@ -245,7 +258,8 @@ is moved on without a run.
 `followups` belong to the run that planned them; the thread, the person and the
 message whose access counts are those of that run. A follow-up that is due waits
 while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
-the source message for a request and the start of the run for an unattended one.
+the source message for a request, and the start of the run for an unattended one and
+for one that answers again.
 
 `triggers` belong to a channel, and `settings` owns them: `AddTrigger`,
 `EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
@@ -258,7 +272,7 @@ scheduler after a change.
 The run of a trigger has no thread and no source message (`Run.InChannel`). Its
 conversation is named by its event key, it keeps the name and the instructions the
 trigger had when it started, and its answer is a new message in the channel. At
-most four of them work at a time, besides the limit for all runs.
+most four of them work at a time, within the places for runs that nobody asked for.
 
 `Scheduler.Hooks` is the HTTP handler for everything under `/hooks/`. It stores a
 delivery as a queued run and answers; `Pass` wakes what is queued, so a delivery
@@ -282,6 +296,29 @@ conversations to wake, runs to interrupt, a private note, a stored reply, work f
 afterwards. A handler that fails is tried five times, then `giveUp` closes the
 event.
 
+**A decision** takes seconds and holds up nothing, so it has a lane of its own,
+named like its event. A new message of a channel starts there. A reply without a
+mention passes through its thread first, where `reply` settles what needs no
+judgement: controls, an open question, a muted thread. What is left moves with
+`Then.Lane` to the lane of its event, where `judge` in `unasked.go` checks the
+limits, asks `decide` and then, in the transaction that may start the run, checks
+the settings and the thread again. The event stays open until then, so a restart
+repeats the decision, `stop` can close it, and a reply below a new message waits
+in the lane of that message. Decisions end in any order, so `joinIn` asks whether a
+request has read the message already (`Thread.Read`) before it corrects a run or
+tells somebody something. A follow-up is no request: what it read still gets its answer. Every way out names its reason in the log.
+
+**A bot as a sender** is a `Subject` whose user is a bot ID (`IsBot`). `access`
+asks the settings whether it is trusted wherever it asks for the membership of a
+person, and tells it nothing. A person for whom a trusted app writes is the person.
+
+**A vote** is a row in `votes`; the pages about usage read them with
+`settings.VotedAnswers`. The buttons that answer again carry all they need in their
+value, because the details are stored nowhere. `Thread.Improve` starts the run with
+the model and effort of the button. When the button changes the model, it writes
+that to `conversations.model`, which comes before the model of the channel until
+`!restart`.
+
 A request, a correction and a typed answer are read with the same
 `slackapi.Message.Content`, so attachments and escapes look alike in all three.
 
@@ -290,8 +327,9 @@ A request, a correction and a typed answer are read with the same
 | a word that controls | `read` in `internal/bot/message.go` recognises it, `controlled` in `requests.go` acts |
 | a command with `!` | `Bot.OnCommand`, see [Commands](#commands) |
 | a line of `!config`, or tools that are no connection | `Bot.OnConfig`, see [Commands](#commands) |
-| a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
-| another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
+| a reason to start nothing without a mention | `unwanted` in `unasked.go` before the decision, `joinIn` for the state of the thread after it |
+| what the model that decides reads or is told | `internal/decide` |
+| another event | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
 | a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent; its reply is what Slack shows, within 2.5 seconds; `forms.go` has the parts |
 
@@ -315,13 +353,36 @@ registered commands.
 - **Forms** store nothing before they are sent. What a form is about travels in its
   metadata with the fingerprint of the settings it shows, and the rights are
   checked again.
-- **Restart and mute** are two columns of `conversations`. `epoch` counts the
+- **Restart and mute** are columns of `conversations`. `epoch` counts the
   conversations with the model in one thread: a message belongs to one, and only
   those of the current one are read. `muted` is checked in `run.Accept`: a run
   starts in a muted thread only if its kind is `Asked`. What starts runs by itself
   needs no check of its own.
 - **A fork** is a conversation with `forked_thread` and `forked_ts`; `request`
   reads that thread for the first request of every epoch.
+
+## Settings pages and API
+
+`ui` is one `http.Handler` and holds no state of its own except what Slack told
+it a moment ago (`directory`): lists of channels and names of bots. `app` puts the
+health checks and the [webhooks](#runs-without-a-message) in front of it. Every
+process serves pages, also one that waits for another one to stop working, because
+pages only read and write the database.
+
+- **Who.** Each address is registered with a role: `anybody`, `member` or
+  `admin`. `visit.enter` finds the account by its session, or by its token under
+  `/api/`, with every request, so a disabled account or a closed way in counts at
+  once. A page and the API route next to it call the same function of `settings`.
+- **Changes** go through `settings` or `accounts`, which check and record them. What
+  two people may edit at once carries a fingerprint of what the page showed, and
+  the write compares it under the lock of the row.
+- **From a browser** a change must come from this address
+  (`http.CrossOriginProtection`), and the cookie is bound to the host. Pages have no
+  script and the policy in `ui.go` forbids it, so text of others that slipped
+  through the escaping of `html/template` could not run either.
+- **Errors.** `explain` turns the errors of the lower packages into a status and a
+  sentence. Anything it does not know is logged, and the page says only that
+  something failed.
 
 ## A model request
 

@@ -22,6 +22,7 @@ var operations = []string{"searchJiraIssues", "searchJiraIssuesUsingJql", "getJi
 var kind = settings.Kind{
 	Name:  "atlassian",
 	Title: "Jira/Confluence",
+	About: "Searches and reads Jira issues with their comments and Confluence pages.",
 	Ask:   "What does this ticket or wiki page say?",
 	Fields: []settings.Field{
 		{Name: "site", Label: "Site", Must: "an Atlassian Cloud site such as example.atlassian.net", Like: `^[a-z0-9][a-z0-9-]{0,61}\.atlassian\.net$`, Lower: true},

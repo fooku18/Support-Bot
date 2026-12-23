@@ -435,8 +435,9 @@ func TestWhoCanStartAReview(t *testing.T) {
 	}
 	var id string
 	d.Must(d.DB.QueryRow(t.Context(), "select id from runs limit 1").Scan(&id))
-	for kind, may := range map[string]bool{run.Mention: true, run.Reply: false, run.Change: false, run.Repair: false, run.Comment: false, run.FollowUp: false, run.Schedule: false, run.Webhook: false} {
-		if tools := d.Tools(run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}); (len(tools) > 0) != may {
+	may := []string{run.Mention, run.Again}
+	for _, kind := range append(may, run.BotMention, run.Reply, run.NewMessage, run.Alert, run.AgainReads, run.AgainOther, run.AgainApp, run.Change, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook) {
+		if tools := d.Tools(run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}); (len(tools) > 0) != slices.Contains(may, kind) {
 			t.Errorf("a request of the kind %s gets %d tools for a review", kind, len(tools))
 		}
 	}

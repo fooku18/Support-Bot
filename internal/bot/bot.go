@@ -15,6 +15,7 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/db"
+	"lumi/internal/decide"
 	"lumi/internal/effect"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
@@ -31,6 +32,9 @@ type Config struct {
 	Guard     *access.Guard
 	Effects   *effect.Store
 	Models    *llm.Catalog
+	Decider   *decide.Decider
+	Ladder    Ladder
+	People    *slackapi.People
 	Kinds     []settings.Kind
 	PublicURL string
 	MaySearch func(by access.Subject, token string)
@@ -41,6 +45,8 @@ type Config struct {
 type Bot struct {
 	Config
 	lanes    *keyed.Group
+	replies  chan struct{}
+	starts   chan struct{}
 	clicks   map[string]Action
 	forms    map[string]Form
 	commands []Command
@@ -50,9 +56,11 @@ type Bot struct {
 
 func New(ctx context.Context, c Config) *Bot {
 	b := &Bot{Config: c, clicks: map[string]Action{}, forms: map[string]Form{}}
+	b.replies, b.starts = make(chan struct{}, decisionsAtOnce), make(chan struct{}, decisionsAtOnce)
 	b.lanes = keyed.New(ctx, b.handleNext)
 	b.OnClick(run.ChoiceAction, b.choose)
 	b.OnClick(run.RetryAction, b.tryAgain)
+	b.addVotes()
 	b.addCommands()
 	return b
 }
@@ -75,27 +83,25 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 		b.Log.Warn("slack sent an unreadable event; ignored")
 		return nil
 	}
-	bot, err := b.Settings.Workspace(ctx, d.TeamID)
+	self, err := b.Settings.Workspace(ctx, d.TeamID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	kind, s := d.kind(bot.BotUserID), d.subject()
-	if kind == "" {
-		return nil
+	kind, s := d.kind(self), d.subject()
+	if wanted, err := b.concerns(ctx, kind, d, s); err != nil || !wanted {
+		return err
 	}
-	lane := strings.Join([]string{s.Team, s.Channel, s.Thread}, ":")
-	if kind == kindReply || kind == kindDeletion {
-		if known, err := b.takesPart(ctx, s, lane); err != nil || !known {
-			return err
-		}
+	id, lane := strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), laneOf(s)
+	if kind == kindNew {
+		lane = id
 	}
 	if b.MaySearch != nil && tokenShape.MatchString(d.Event.ActionToken) {
 		b.MaySearch(s, d.Event.ActionToken)
 	}
-	return b.store(ctx, strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), lane, payload)
+	return b.store(ctx, id, lane, payload)
 }
 
 const actionToken = "action_token"
@@ -130,9 +136,36 @@ func dropTokens(value any) {
 	}
 }
 
-func (b *Bot) takesPart(ctx context.Context, s access.Subject, lane string) (known bool, err error) {
+func (b *Bot) concerns(ctx context.Context, kind string, d delivery, s access.Subject) (wanted bool, err error) {
+	switch kind {
+	case "":
+		return false, nil
+	case kindDeletion:
+		return b.takesPart(ctx, s)
+	case kindReply:
+		wanted, err = b.takesPart(ctx, s)
+	case kindNew:
+		var channel settings.Channel
+		channel, err = b.Settings.Channel(ctx, s.Team, s.Channel)
+		wanted = channel.Enabled && channel.NewThreads
+	default:
+		wanted = true
+	}
+	if err != nil || !wanted || d.Event.BotID == "" {
+		return wanted, err
+	}
+	trusted, err := b.Settings.Trusts(ctx, s.Team, s.Channel, d.Event.BotID)
+	if err == nil && !trusted {
+		b.Log.Info("bot message skipped", "reason", "sender_not_trusted", "bot", d.Event.BotID, "channel", s.Channel, "message_ts", s.Source)
+	}
+	return trusted, err
+}
+
+func laneOf(s access.Subject) string { return strings.Join([]string{s.Team, s.Channel, s.Thread}, ":") }
+
+func (b *Bot) takesPart(ctx context.Context, s access.Subject) (known bool, err error) {
 	err = b.DB.QueryRow(ctx, `select exists (select 1 from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3)
-		or exists (select 1 from slack_events where lane = $4 and handled_at is null)`, s.Team, s.Channel, s.Thread, lane).Scan(&known)
+		or exists (select 1 from slack_events where (lane = $4 or id = $5) and handled_at is null)`, s.Team, s.Channel, s.Thread, laneOf(s), startOf(s)).Scan(&known)
 	return known, err
 }
 
@@ -175,7 +208,7 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 		return false
 	}
 	if err == nil {
-		err = b.handle(ctx, id, payload)
+		err = b.handle(ctx, id, lane, payload)
 	}
 	if err == nil || ctx.Err() != nil {
 		return true
@@ -218,6 +251,7 @@ func (b *Bot) giveUp(ctx context.Context, id string, payload []byte, notice stri
 	json.Unmarshal(payload, &d)
 	json.Unmarshal(payload, &i)
 	s, then := d.subject(), Then{}
+	s.User = b.sender(ctx, d, s)
 	c, clicked := i.click()
 	if clicked {
 		s = c.Subject
@@ -228,9 +262,15 @@ func (b *Bot) giveUp(ctx context.Context, id string, payload []byte, notice stri
 	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return then, nil })
 }
 
-const closeEvent = "update slack_events set handled_at = now(), payload = '{}' where id = $1"
+const (
+	closedPayload = "{}"
+
+	closed     = "handled_at = now(), payload = '" + closedPayload + "'"
+	closeEvent = "update slack_events set " + closed + " where id = $1"
+)
 
 type Then struct {
+	Lane      string
 	Wake      []string
 	Interrupt []run.Run
 	Seen      bool
@@ -241,7 +281,10 @@ type Then struct {
 
 type Work func(ctx context.Context, tx pgx.Tx) (Then, error)
 
-func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
+func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error {
+	if string(payload) == closedPayload {
+		return nil
+	}
 	var d delivery
 	if err := json.Unmarshal(payload, &d); err != nil {
 		return err
@@ -252,23 +295,28 @@ func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
 	case typeReply:
 		return b.deliver(ctx, id, payload)
 	}
-	bot, err := b.Settings.Workspace(ctx, d.TeamID)
+	self, err := b.Settings.Workspace(ctx, d.TeamID)
 	if err != nil {
 		return err
 	}
-	m := read(d, id, bot.BotUserID)
+	m := read(d, id, self.BotUserID)
+	m.User = b.sender(ctx, d, m.Subject)
 	do := Work(nothing)
-	switch d.kind(bot.BotUserID) {
+	switch d.kind(self) {
 	case kindJoined:
-		err = b.joined(ctx, id, d, bot.BotUserID)
+		err = b.joined(ctx, id, d, self.BotUserID)
 	case kindDeletion:
 		do = func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.deleted(ctx, tx, m) }
 	case kindMention:
 		if err = b.awaitInvitation(ctx, m.Team, m.Channel); err == nil {
 			do, err = b.message(ctx, m)
 		}
-	case kindReply:
-		do, err = b.message(ctx, m)
+	case kindReply, kindNew:
+		if lane == id {
+			do, err = b.judge(ctx, m)
+		} else {
+			do, err = b.message(ctx, m)
+		}
 	}
 	if err != nil {
 		return err
@@ -276,17 +324,41 @@ func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
 	return b.settle(ctx, id, m.Subject, do)
 }
 
+func (b *Bot) sender(ctx context.Context, d delivery, s access.Subject) string {
+	person := d.Event.User
+	if !s.IsBot() || person == "" {
+		return s.User
+	}
+	slack, err := b.Guard.Slack(ctx, s.Team)
+	if err != nil {
+		return s.User
+	}
+	if known, ok := b.People.Of(ctx, slack, s.Team, []string{person})[person]; ok && !known.IsBot {
+		return person
+	}
+	return s.User
+}
+
 func nothing(context.Context, pgx.Tx) (Then, error) { return Then{}, nil }
 
 func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) error {
 	var then Then
 	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
+		then = Then{}
+		var open bool
+		if err := tx.QueryRow(ctx, "select handled_at is null from slack_events where id = $1 for update", id).Scan(&open); err != nil || !open {
+			return err
+		}
 		var err error
 		if then, err = do(ctx, tx); err != nil {
 			return err
 		}
 		if then.Say != nil {
 			return then.Say.keep(ctx, tx, id)
+		}
+		if then.Lane != "" {
+			_, err = tx.Exec(ctx, "update slack_events set lane = $2, attempts = 0 where id = $1", id, then.Lane)
+			return err
 		}
 		_, err = tx.Exec(ctx, closeEvent, id)
 		return err
@@ -296,6 +368,8 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 	}
 	if then.Say != nil {
 		b.lanes.Wake(then.Say.lane())
+	} else if then.Lane != "" {
+		b.lanes.Wake(then.Lane)
 	}
 	for _, r := range then.Interrupt {
 		b.Engine.Interrupt(ctx, r)

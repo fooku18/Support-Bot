@@ -28,7 +28,7 @@ func reply(to access.Subject, after, text string) Reply {
 }
 
 func (b *Bot) phrase(m message) Work {
-	if b.follower == nil || m.files {
+	if b.follower == nil || m.files > 0 {
 		return nil
 	}
 	answer := b.follower.Phrase(m.text)

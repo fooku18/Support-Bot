@@ -92,8 +92,8 @@
   "WCH-16": {
     "break": "a repair can clone other repositories and propose plans",
     "file": "internal/coding/stage.go",
-    "old": "!(r.Narrow() && slices.Contains(beyondProject, t.Name))",
-    "new": "!(r.Narrow() && slices.Contains(beyondProject[6:], t.Name))"
+    "old": "r.Narrow() && slices.Contains(beyondProject, t.Name)",
+    "new": "r.Narrow() && slices.Contains(beyondProject[6:], t.Name)"
   },
   "WCH-17": {
     "break": "a repair cannot ask",

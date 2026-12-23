@@ -47,8 +47,8 @@ func (s *Service) offerTool() staged {
 	}), func(now standing) bool { return now.plan == nil && !now.routed && now.reach }}
 }
 
-func (s *Service) Buttons(ctx context.Context, r run.Run) []any {
-	if !r.Answered() {
+func (s *Service) Buttons(ctx context.Context, r run.Run, whole bool) []any {
+	if !whole || !r.Answered() {
 		return nil
 	}
 	var offers bool

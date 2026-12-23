@@ -365,10 +365,9 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 func TestACodingRunHasMoreTime(t *testing.T) {
 	spec.Covers(t, "SBX-28")
 	b := newBench(t)
-	for confirmed, want := range map[string]run.Limits{
-		"null":  run.Standard,
-		"now()": {Steps: 150, Work: time.Hour, Parallel: run.Standard.Parallel},
-	} {
+	longer := run.Standard
+	longer.Steps, longer.Work = 150, time.Hour
+	for confirmed, want := range map[string]run.Limits{"null": run.Standard, "now()": longer} {
 		b.exec("update plans set confirmed_at = " + confirmed)
 		b.shut = confirmed == "null"
 		if got, err := b.svc.Stage(run.Standard)(t.Context(), b.run, channel); err != nil || got.Limits != want {

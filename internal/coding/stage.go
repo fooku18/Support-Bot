@@ -88,10 +88,12 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 	return now, nil
 }
 
+func mayChange(r run.Run) bool { return r.MayChange() && !r.Subject().IsBot() }
+
 func (s *Service) Stage(standard run.Limits) run.Staging {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (run.Stage, error) {
 		now, err := s.stands(ctx, r, channel)
-		out := run.Stage{Limits: standard, Model: now.model, Coding: now.reach && r.MayChange()}
+		out := run.Stage{Limits: standard, Model: now.model, Coding: now.reach && mayChange(r)}
 		if err != nil || now.Stage < Planning {
 			return out, err
 		}
@@ -133,9 +135,10 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	}
 	out := tool.Offered{System: []string{prompt(now.Stage, r)}}
 	for _, t := range s.tools {
-		if t.in(now) && !(r.Narrow() && slices.Contains(beyondProject, t.Name)) {
-			out.Tools = append(out.Tools, t.Tool)
+		if !t.in(now) || t.Changes && r.Subject().IsBot() || r.Narrow() && slices.Contains(beyondProject, t.Name) {
+			continue
 		}
+		out.Tools = append(out.Tools, t.Tool)
 	}
 	return out, nil
 }

@@ -29,10 +29,10 @@ const longestOpen = 20 * time.Minute
 
 func prompt(stage Stage, r run.Run) string {
 	parts := []string{repositories}
-	if r.MayChange() && !r.Apart() {
+	if mayChange(r) && !r.Apart() {
 		parts = append(parts, planFirst)
 	}
-	if r.MayChange() && stage == Changing {
+	if mayChange(r) && stage == Changing {
 		parts = append(parts, work, thenPublish)
 	}
 	if r.Apart() {

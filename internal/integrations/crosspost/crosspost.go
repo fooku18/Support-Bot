@@ -127,7 +127,7 @@ func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Questi
 		return nil, err
 	}
 	p.note(r, "prepared", target)
-	return &tool.Question{Frozen: frozen, Choices: []string{post, cancel}, Text: strings.Join([]string{
+	return &tool.Question{Approval: true, Frozen: frozen, Choices: []string{post, cancel}, Text: strings.Join([]string{
 		"**Post this as a new message in <#" + target + ">?** Everyone who can see that public channel can read it.",
 		render.Verbatim(c.Body + "\n\n" + c.Origin),
 		"Requested by <@" + r.User + ">. Source thread: " + c.Link,

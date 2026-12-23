@@ -12,6 +12,7 @@ import (
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -54,6 +55,7 @@ func TestAFailedJobIsRepairedInTheThread(t *testing.T) {
 	allowed := failing(29, "advice")
 	allowed["allow_failure"] = true
 	w.has("failed", failing(21, "test"), failing(22, "lint"), failing(23, "types"), failing(24, "docs"), allowed)
+	w.Must(rig.Choose(t.Context(), w.Settings, rig.Channel, func(c *settings.Choices) { c.AutoReplies = false }))
 	w.reply(rig.Colleague, w.root, "maybe the rounding is wrong")
 	w.look(0)
 	w.posted(w.root, "published it")
@@ -113,8 +115,7 @@ func TestOnePipelineStartsOneRepair(t *testing.T) {
 	w.says(func(asked) move { return says("The registry is down, so no change repairs it.") })
 	id := w.has("failed", failing(21, "test"))
 	w.look(0)
-	m := w.posted(w.root, "The registry is down")
-	if len(m.Buttons()) != 0 {
+	if m := w.posted(w.root, "The registry is down"); strings.Contains(m.Plain(), "Try again") {
 		t.Error("the repair offers to try again")
 	}
 	w.quiet(w.root)
@@ -137,8 +138,7 @@ func TestARepairThatFailsHasNoButtonToTryAgain(t *testing.T) {
 	w.says(func(asked) move { return says("") })
 	w.has("failed", failing(21, "test"))
 	w.look(0)
-	m := w.posted(w.root, "I stopped before writing an answer.")
-	if len(m.Buttons()) != 0 || strings.Contains(m.Plain(), "Try again") {
+	if m := w.posted(w.root, "I stopped before writing an answer."); strings.Contains(m.Plain(), "Try again") {
 		t.Errorf("the repair offers to try again: %s", m.Plain())
 	}
 	w.look(time.Minute)

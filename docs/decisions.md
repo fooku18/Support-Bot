@@ -154,6 +154,23 @@ operator's network.
 `REFUSED_DESTINATIONS` replaces `MCP_DENY_CIDRS` and `MCP_MESH_ROUTED_HOSTS` and holds
 for web pages and links too. The `REGISTRY_PROXY_*` settings keep their names.
 
+## D18: A model of the catalog decides about messages without a mention
+
+`THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides whether a
+message without a mention is meant for the bot. Without it the default model does,
+so nobody has to set it. It replaces a classification service and its three
+settings. Of 147 real messages that were not for the bot, the service would have
+answered 19, Claude Sonnet 1, and the smallest models 10 and 17. A decision takes
+about a second and 1,300 tokens, and is recorded like any other model request,
+with the purpose `decide`.
+
+`REANSWER_LADDER` orders the models of the catalog by strength, which nothing else
+knows. The buttons for another model after a vote need it; without it the bot
+offers the same model and more thought.
+
+Lost: a decision about an alert costs more than the classifier's. At most 200
+decisions in an hour and channel bound that.
+
 ## D20: A sandbox can be thrown away
 
 The TypeScript version kept the disk of an idle sandbox for two days, compared a
@@ -250,6 +267,26 @@ its number, or by its branch when the number never arrived, and GitLab allows on
 that is open from one branch into another. So there is no journal of steps: `publish`
 always begins with what is on GitLab and does what is missing, after a crash as after an
 answer that never came.
+
+## D30: `golang.org/x/crypto` for scrypt
+
+The passwords of the TypeScript version are scrypt hashes, and people keep them
+when their accounts move. Go's standard library has PBKDF2 but no scrypt. A
+second hash next to it would mean two ways to check a password for good.
+
+## D31: Settings pages without a script
+
+The pages are forms that the server renders with `html/template`. There is no
+build step, no framework and no copy of the state in the browser. The policy can
+forbid scripts altogether, which makes text from Slack or a service harmless even
+where escaping would fail. Lost: a page does not notice a colleague's change until
+it is saved or opened again.
+
+`ADMIN_PUBLIC_URL`, `ADMIN_OIDC_*`, `ADMIN_PASSWORD_LOGIN`, `SLACK_CLIENT_ID` and
+`SLACK_CLIENT_SECRET` keep their names, so an operator copies them. The pages are
+on when the address is known, single sign-on when its provider is (D6).
+`ADMIN_PASSWORD_LOGIN` stays a switch, because a company that manages its people in
+one place must be able to close the other door.
 
 ## D60: GitLab is asked, it does not call
 

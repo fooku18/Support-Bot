@@ -11,7 +11,7 @@ the run.
 ## When code can be changed
 - **PLN-1** Work on code is offered in a channel whose GitLab connection is usable, if the server has sandboxes (`SANDBOX_IMAGE`). Elsewhere no run has a tool for it.
 - **PLN-2** Until a plan is confirmed in the thread, no run has a tool that changes a file, runs a command or publishes. It can read repositories and propose a plan.
-- **PLN-3** A run that a reply without a mention started can neither propose a plan nor carry one out. The same holds for the first request after one that ended without an answer (CTL-8).
+- **PLN-3** A run that a reply without a mention started can neither propose a plan nor carry one out. The same holds for the request of a trusted app (REP-11), because only a person can answer for a change, and for the first request after one that ended without an answer (CTL-8).
 - **PLN-4** With a confirmed plan, only its projects can be changed with the file tools, and only they can be published. For another project the model is told to propose a new plan. Commands may run everywhere in the sandbox: a check may need the services of a second repository.
 
 ## The plan
@@ -30,7 +30,7 @@ the run.
 - **PLN-15** A plan with a merge request is not posted when it is known that the bot cannot publish it: the access token lacks the scope `api`, its role in the project is below Developer or it is no member, or the project is archived. The model reads the reason before any work is done.
 
 ## Models
-- **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers. The effort is the same for all three.
+- **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers. The effort is the same for all three. A model that somebody chose for the thread with a button under an answer (FBK-12) does all of it.
 - **PLN-17** When the planning model is not the one for answers, the answering model hands a request to change code over with `route_to_coding`, and otherwise answers as always. The planning model goes on in the same run and knows everything found so far. The thread stays with it until a plan ends.
 - **PLN-18** When the coding model is not the planning model, it starts afresh with the original request and the whole plan, callers and notes included. It is not shown the exploration. Later requests of the thread go on from there.
 - **PLN-19** What a run may still do does not depend on how long the planning took: from the confirmation on it has the 150 steps and 60 minutes of SBX-28.

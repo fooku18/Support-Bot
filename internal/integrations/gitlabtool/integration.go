@@ -12,7 +12,7 @@ import (
 	"lumi/internal/tool"
 )
 
-var Kind = settings.Kind{Name: "gitlab", Title: "GitLab", Ask: "Why did this pipeline fail?", Fields: []settings.Field{
+var Kind = settings.Kind{Name: "gitlab", Title: "GitLab", About: "Reads projects, issues, merge requests, pipelines, job logs and files.", Ask: "Why did this pipeline fail?", Fields: []settings.Field{
 	{
 		Name:  "host",
 		Label: "Host",
