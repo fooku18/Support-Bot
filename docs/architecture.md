@@ -25,8 +25,7 @@ flowchart LR
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
 This is the whole of it. What belongs to a capability that
-[specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-there is no `lumi import`.
+[specs/README.md](../specs/README.md) calls `todo` does not exist yet.
 
 ## Packages
 
@@ -467,6 +466,27 @@ pages only read and write the database.
 - **Errors.** `explain` turns the errors of the lower packages into a status and a
   sentence. Anything it does not know is logged, and the page says only that
   something failed.
+
+## The import
+
+`internal/settings/legacy` reads the store of the TypeScript version, SQLite and
+PostgreSQL through the same `database/sql` statements, in one read-only transaction.
+What it writes happens in one transaction of the new database, and a dry run is the
+same work with a rollback at the end.
+
+- `records` lists one function for each kind of record. It reads with `each`, writes
+  with `put` and says with `comes`, `stays` and `then` what the report shows. Large
+  tables go through `copy`.
+- `rest.go` names what does not come over, table by table, with the reason. A table
+  that is in none of its lists is reported as unknown, so nothing is lost in silence.
+- `vacant` refuses a database with rows. It takes the lock of the working server
+  (`db.Unused`), so neither a server nor a second import can write meanwhile.
+- A SQLite file without a `-wal` file is in use by nobody and is read as immutable,
+  because SQLite would otherwise leave files of this user next to it. If it changes
+  during the import, nothing is imported.
+
+`testdata` holds one old store of each kind. `make.sh` made them with the image of
+the TypeScript version, `make.mjs` says what is in them; all values are synthetic.
 
 ## A model request
 

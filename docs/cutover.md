@@ -12,10 +12,10 @@ a test installation, with a Slack app of its own, before the real one.
 ## In short
 
 Eight to eleven processes become one, with one more for sandboxes. Two databases become
-one new, empty PostgreSQL database. The settings are imported; everything else starts
-empty. The Slack app, the public address and the addresses of webhooks stay as they are.
-The old version is only stopped. Its databases are read and never changed, so the way
-back is to start it again.
+one new, empty PostgreSQL database. `lumi import` takes the settings and the usage records
+over; everything else starts empty. The Slack app, the public address and the addresses of
+webhooks stay as they are. The old version is only stopped. Its databases are read and
+never changed, so the way back is to start it again.
 
 ## Images
 
@@ -86,7 +86,7 @@ example a malformed `ADMIN_OIDC_EMAIL_DOMAINS`. `lumi check` finds it beforehand
 
 | Before | Now |
 | --- | --- |
-| `ADMIN_STORE_KEY` | `ENCRYPTION_KEY`, a new one |
+| `ADMIN_STORE_KEY` | `ENCRYPTION_KEY`, a new one. Only the [import](operations.md#import-from-the-typescript-version) needs the old key, and `ADMIN_DATABASE_URL` or `ADMIN_DB` with it |
 | `NATIVE_PG_HOST`, `NATIVE_PG_PORT`, `NATIVE_PG_PASSWORD`, `NATIVE_PG_SSLMODE`, `PGSSLMODE`, `NATIVE_PG_SSLROOTCERT`, `NATIVE_RUNTIME_PASSWORD_FILE`, `ADMIN_DATABASE_URL`, `ADMIN_DB` | `DATABASE_URL`. `require` checked the certificate before; now only `sslmode=verify-full` does |
 | `NATIVE_PG_ADMIN_PASSWORD`, `NATIVE_PG_SOCKET` | `DATABASE_URL` of `lumi migrate`, if the server has a [role of its own](operations.md#postgresql) |
 | `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY`, `NATIVE_WEB_FETCH_BASE_URL` | `PAGE_READER_MODEL`, `PAGE_READER_API_KEY`, `PAGE_READER_BASE_URL` |
@@ -110,7 +110,7 @@ Gone, with nothing to do for it:
 | `ADMIN_SESSION_KEY` | Sessions are in the database. Everybody signs in once more |
 | `ADMIN_STUDIO_URL`, `NATIVE_OBSERVABILITY_…`, everything with `STUDIO` | No Studio |
 | `ADMIN_UI_LOGIN_REQUIRED` | Everybody signs in. A colleague without single sign-on gets a password account |
-| `ADMIN_STORE_DIR` | No SQLite. The import reads it |
+| `ADMIN_STORE_DIR` | No SQLite. The import reads the file in it, named by `ADMIN_DB` |
 | `SUPPORT_AGENT_INSTANCE`, `COMPOSE_PROJECT_NAME`, `NATIVE_IMAGE_TAG`, `NATIVE_FRONTEND_SUBNET`, `NATIVE_TOOLS_SUBNET`, `NATIVE_DB_SUBNET`, `NATIVE_MCP_SUBNET`, `NATIVE_MCP_ADMIN_SUBNET`, `SUPPORT_AGENT_…_SUBNET` | The database has an ID; the networks need no numbers |
 | `GITLAB_HOSTS`, `ATLASSIAN_SITES`, `DATADOG_SITES`, `CLOUDFLARE_HOSTS` | The connection names the host |
 | `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `EGRESS_CONNECT_PASSTHROUGH`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` | One proxy, for the sandboxes. `HTTPS_PROXY` counts for the server |
@@ -130,7 +130,8 @@ Gone, with nothing to do for it:
 | Secret | What happens |
 | --- | --- |
 | Slack app-level token, client ID, client secret | Taken over |
-| Bot token of each workspace, credentials of the connections and MCP servers | Imported, encrypted with the new key. The import needs `ADMIN_STORE_KEY` once |
+| Bot token of each workspace, credentials of the connections | Imported, encrypted with the new key. The import needs `ADMIN_STORE_KEY` once |
+| Credentials of MCP servers | Entered again with the server; the import does not take them over yet |
 | Keys of the models, the page reader, single sign-on | Taken over |
 | `ENCRYPTION_KEY`, the password of the new database | New. Keep the key apart from the backups |
 | Login, certificate and key of the registry proxy | Taken over, now mounted into `lumi egress` |
@@ -151,9 +152,10 @@ Gone, with nothing to do for it:
 
 1. Create an empty PostgreSQL 17 database for this version. Use neither of the old two.
 2. `lumi migrate` creates everything in it.
-3. The import copies the settings. It is not built yet; the group `IMP` of the
-   [specs](../specs/README.md) replaces this step with its command and with the list of
-   what it takes over.
+3. `lumi import` copies the settings and the usage records, see [how to run
+   it](operations.md#import-from-the-typescript-version) and [what it takes
+   over](../specs/import.md). `lumi import --dry-run` shows the same report and changes
+   nothing. Skills, budgets and MCP servers do not come over yet.
 
 ### What people notice
 
@@ -163,7 +165,10 @@ Gone, with nothing to do for it:
 - The buttons under old answers do nothing any more.
 - In an old thread the bot remembers nothing. It reads the thread again when somebody
   asks there.
-- The usage records begin at zero, so a monthly budget counts from the day of the cutover.
+- The usage pages go on where they were. A monthly budget has to be set again, and then
+  counts what the old version spent this month too.
+- The bot is silent in a channel shared with another organization until an administrator
+  confirms the channel once.
 - Merge requests that the old version opened are neither updated nor watched.
 - Everybody signs in to the settings again.
 - Scripts that use the API of the settings: `host` of a connection is now in `settings`,
@@ -172,8 +177,10 @@ Gone, with nothing to do for it:
 ## Before the day
 
 1. Run this version as a test installation next to the old one: a Slack app of its own, a
-   database of its own, its own namespace for sandboxes. Import a copy of the settings
-   there, and turn everything off that posts by itself, schedules above all.
+   database of its own, its own namespace for sandboxes. Import the settings there, and
+   before the first start take away what would post as the real bot: `update workspaces set
+   bot_token = ''; update triggers set enabled = false;`. Then choose **Add to Slack**
+   with the app of the test installation.
 2. Compare answers on real questions: `lumi ask -channel … -json` on the test installation
    against the same question in Slack with the old version.
 3. Try one change of code to a merge request in a test project, under the real runtime
