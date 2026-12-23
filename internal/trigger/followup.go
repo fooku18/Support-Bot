@@ -165,7 +165,10 @@ func read(in wish, now time.Time) (p plan, refusal string) {
 		}
 	}
 	schedule, err := cron.Parse(in.Cron, in.Timezone)
+	wrong, one := errors.AsType[cron.WrongField](err)
 	switch {
+	case one:
+		return plan{}, fmt.Sprintf("In `cron`, %s.", wrong)
 	case errors.Is(err, cron.ErrQuestionMark):
 		return plan{}, "Use * instead of ? in `cron`."
 	case err != nil:

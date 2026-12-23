@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/cron"
 	"lumi/internal/tool"
 )
 
@@ -36,6 +37,8 @@ type frame struct {
 	ID    int             `json:"id"`
 	Tool  string          `json:"tool"`
 	Input json.RawMessage `json:"input"`
+	Zone  *string         `json:"zone"`
+	At    int64           `json:"at"`
 	Log   *string         `json:"log"`
 	Done  *outcome        `json:"done"`
 	Large bool            `json:"large"`
@@ -51,6 +54,7 @@ type bridge struct {
 	made    int
 	open    int
 	in      []byte
+	zones   map[string]*time.Location
 	out     bytes.Buffer
 	logs    []string
 	logged  int
@@ -58,7 +62,7 @@ type bridge struct {
 }
 
 func newBridge(ctx context.Context, stop context.CancelCauseFunc, do read) *bridge {
-	return &bridge{ctx: ctx, stop: stop, read: do, slots: make(chan struct{}, readsAtOnce), answers: make(chan []byte)}
+	return &bridge{ctx: ctx, stop: stop, read: do, slots: make(chan struct{}, readsAtOnce), answers: make(chan []byte), zones: map[string]*time.Location{}}
 }
 
 func (b *bridge) begin(code string, functions map[string]string) error {
@@ -121,12 +125,28 @@ func (b *bridge) receive(line []byte) {
 		b.done = f.Done
 	case f.Log != nil:
 		b.log(*f.Log)
+	case f.Zone != nil:
+		b.in = b.clocks(*f.Zone, time.UnixMilli(f.At))
 	case f.Tool != "" && b.made < mostReads:
 		b.made++
 		b.open++
 		name := strconv.Itoa(b.made)
 		b.calls.Go(func() { b.call(name, f) })
 	}
+}
+
+func (b *bridge) clocks(name string, at time.Time) []byte {
+	zone := b.zones[name]
+	if zone == nil {
+		var err error
+		if zone, err = cron.Zone(name); err != nil {
+			return []byte("null\n")
+		}
+		b.zones[name] = zone
+	}
+	at = at.In(zone)
+	return fmt.Appendf(nil, `{"year":%d,"month":%d,"day":%d,"hour":%d,"minute":%d,"second":%d,"weekday":%q,"iso":%q}`+"\n",
+		at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), at.Weekday().String(), at.Format("2006-01-02T15:04:05-07:00"))
 }
 
 func (b *bridge) log(line string) {

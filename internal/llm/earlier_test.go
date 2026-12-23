@@ -129,7 +129,7 @@ func (b *bench) listed() (words string, out []listing) {
 
 func TestAnEarlierSearchIsRemembered(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-13", "MDL-33")
+	spec.Covers(t, "MDL-13", "MDL-36")
 	page := fakemodel.Page{URL: "https://www.example.com/release", Title: "Release 1", Age: "May 2, 2026", Passage: "Release 1 is out."}
 	failing := hosted("release 1 date")
 	failing.Fails = true
@@ -185,7 +185,7 @@ func TestAnEarlierSearchIsRemembered(t *testing.T) {
 
 func TestTheWordsOfAnEarlierSearch(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-33")
+	spec.Covers(t, "MDL-36")
 	const page = "https://www.example.com/release"
 	b := newBench(t, searchable)
 	for _, by := range []string{"claude", "gpt"} {
@@ -203,27 +203,38 @@ func TestTheWordsOfAnEarlierSearch(t *testing.T) {
 
 func TestASearchThatCameWithTheNextReplyIsRemembered(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-33", "MDL-34")
-	page := fakemodel.Page{URL: "https://www.example.com/release", Title: "Release 1"}
-	for order, want := range map[string]string{
-		"first":  "user text, assistant earlier_search, user result, assistant lookup, user result, assistant text, user text",
-		"second": "user text, assistant lookup+earlier_search, user result+result, assistant text, user text",
+	spec.Covers(t, "MDL-36", "MDL-34")
+	page := fakemodel.Page{URL: "https://www.example.com/release", Title: "Release 1", Passage: "Release 1 is out."}
+	started := fakemodel.Block{Type: "search_call", ID: "srvtoolu_1", Text: "release 1 date"}
+	found := fakemodel.Block{Type: "search_result", ToolUseID: started.ID, Pages: []fakemodel.Page{page}}
+	for name, c := range map[string]struct {
+		calls    []fakemodel.Block
+		stop     string
+		shape    string
+		passages []string
+	}{
+		"before another tool": {[]fakemodel.Block{started, looking()}, "tool_use", "user text, assistant earlier_search, user result, assistant lookup, user result, assistant text, user text", nil},
+		"after another tool":  {[]fakemodel.Block{looking(), started}, "tool_use", "user text, assistant lookup+earlier_search, user result+result, assistant text, user text", nil},
+		"before a pause":      {[]fakemodel.Block{started}, "pause_turn", "user text, assistant earlier_search, user result, assistant text, user text", []string{page.Passage}},
 	} {
 		b := newBench(t, searchable)
 		b.fake.Thinks = false
-		r := b.searched("claude", hosted("release 1 date", page), citing("It came out in May.", page), looking())
-		started, found, text, call := r.Messages[1].Blocks[0], r.Messages[1].Blocks[1], r.Messages[1].Blocks[2], r.Messages[1].Blocks[3]
-		calls := []llm.Block{started, call}
-		if order == "second" {
-			calls = []llm.Block{call, started}
-		}
-		r.Messages = []llm.Message{r.Messages[0], {Role: llm.Assistant, Run: "1", Blocks: calls}, r.Messages[2], {Role: llm.Assistant, Run: "1", Blocks: []llm.Block{found, text}}, said("2", "and now?")}
+		b.fake.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+			if len(b.fake.Requests()) == 1 {
+				return &fakemodel.Reply{StopReason: c.stop, Content: c.calls}
+			}
+			return &fakemodel.Reply{StopReason: "end_turn", Content: []fakemodel.Block{found, citing("It came out in May.", page)}}
+		})
+		r := llm.Request{Searches: 1, Tools: tools("lookup"), Messages: []llm.Message{said("1", "go")}}
+		b.keep(&r, "1", b.send("claude", r))
+		b.keep(&r, "1", b.send("claude", r))
+		r.Searches, r.Messages = 0, append(r.Messages, said("2", "and now?"))
 		b.send("claude", r)
-		if shape, _ := b.order(); shape != want {
-			t.Errorf("called %s: %s", order, shape)
+		if shape, _ := b.order(); shape != c.shape {
+			t.Errorf("%s: %s", name, shape)
 		}
-		if _, pages := b.listed(); len(pages) != 1 || pages[0].URL != page.URL || pages[0].Passages != nil {
-			t.Errorf("called %s: a passage of a later step is in the record: %+v", order, pages)
+		if _, pages := b.listed(); len(pages) != 1 || pages[0].URL != page.URL || !slices.Equal(pages[0].Passages, c.passages) {
+			t.Errorf("%s: the record holds %+v", name, pages)
 		}
 	}
 }

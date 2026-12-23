@@ -238,8 +238,11 @@ func antSource(b Block) map[string]any {
 }
 
 type antEvent struct {
-	Type         string
-	Message      struct{ Usage antUsage }
+	Type    string
+	Message struct {
+		Content []json.RawMessage
+		Usage   antUsage
+	}
 	ContentBlock json.RawMessage `json:"content_block"`
 	Delta        struct {
 		Text        string
@@ -280,14 +283,16 @@ func (a *antReader) event(data []byte) error {
 	switch e.Type {
 	case "message_start":
 		a.count(e.Message.Usage)
-	case "content_block_start":
-		a.open, a.citations = map[string]json.RawMessage{}, nil
-		a.text.Reset()
-		a.input.Reset()
-		if json.Unmarshal(e.ContentBlock, &a.open) != nil {
-			return &Failure{Reason: "a block of the answer is unreadable", Retry: true}
+		for _, whole := range e.Message.Content {
+			if err := a.begin(whole); err != nil {
+				return err
+			}
+			a.input.Write(a.open["input"])
+			json.Unmarshal(a.open["citations"], &a.citations)
+			a.finish()
 		}
-		a.text.WriteString(a.field("text") + a.field("thinking"))
+	case "content_block_start":
+		return a.begin(e.ContentBlock)
 	case "content_block_delta":
 		a.text.WriteString(e.Delta.Text + e.Delta.Thinking)
 		a.input.WriteString(e.Delta.PartialJSON)
@@ -310,6 +315,17 @@ func (a *antReader) event(data []byte) error {
 	case "error":
 		return antFailure(e.problem)
 	}
+	return nil
+}
+
+func (a *antReader) begin(block json.RawMessage) error {
+	a.open, a.citations = map[string]json.RawMessage{}, nil
+	a.text.Reset()
+	a.input.Reset()
+	if json.Unmarshal(block, &a.open) != nil {
+		return &Failure{Reason: "a block of the answer is unreadable", Retry: true}
+	}
+	a.text.WriteString(a.field("text") + a.field("thinking"))
 	return nil
 }
 

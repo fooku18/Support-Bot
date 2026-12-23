@@ -13,7 +13,7 @@ So most of this spec is about what may leave.
 
 ## Searching
 - **WEB-4** In a channel with web search the model can search the web itself, once in each step, if it is a model that can. The answer links the pages it cites (MDL-12).
-- **WEB-20** The instructions of a model that can search tell it to call the search alone in a step, and to write down what it needs from the results, with their addresses, before it calls the next tool: after private data (WEB-11) it has neither the search nor the pages, only a short record of them (MDL-33). The instructions stay the same after that.
+- **WEB-20** The instructions of a model that can search tell it to call the search alone in a step, and to write down what it needs from the results, with their addresses, before it calls the next tool: after private data (WEB-11) it has neither the search nor the pages, only a short record of them (MDL-36). The instructions stay the same after that.
 
 ## Who has it
 - **WEB-5** Web fetch and web search are connections without a credential. A channel has them like any other tool. A connection says that it does not work, and why, while the page reader is not configured or no model of the deployment can search.

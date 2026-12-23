@@ -313,7 +313,7 @@ func TestASearchBesidePrivateDataIsNotAvailable(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WEB-21")
 	const told = "Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest."
-	search, lookup := fakemodel.Block{Type: "search", Text: "the port", Waits: true}, fakemodel.Tool("lookup", struct{}{}).Content[0]
+	search, lookup := fakemodel.Block{Type: "search_call", ID: "srvtoolu_1", Text: "the port"}, fakemodel.Tool("lookup", struct{}{}).Content[0]
 	for name, step := range map[string][]fakemodel.Block{"before": {search, lookup}, "after": {lookup, search}} {
 		h := newHome(t)
 		root := h.mention("", "What is the port?", &fakemodel.Reply{StopReason: "tool_use", Content: step})

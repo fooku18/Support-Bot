@@ -802,4 +802,7 @@ interpreter in one of four reserved blocks of memory. `guest.go` is the JavaScri
 lines and the result as lines of JSON to its standard output and reads answers
 from its standard input; `bridge.go` is the other end and trusts nothing it
 reads. An empty line there means that no answer has come yet, so the script can go
-on. Four scripts need up to 300 MiB, on top of what the server uses.
+on. `inZone` is the one question that is answered at once, between two reads, with the
+data of the time zones in `cron`; the interpreter has neither zones nor locales, so
+`guest.go` refuses the calls that would ignore them. Four scripts need up to 300 MiB,
+on top of what the server uses.

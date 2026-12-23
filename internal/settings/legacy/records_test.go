@@ -110,9 +110,9 @@ func TestNotes(t *testing.T) {
 
 func TestWebhooksAndSchedules(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "IMP-10")
+	spec.Covers(t, "FUP-17", "IMP-10")
 	both(t, func(b *bench) {
-		b.change("update channel_schedules set next_run_at = 1800000000000", "update channel_webhooks set created_at = 1700000000000")
+		b.change("update channel_schedules set next_run_at = 1800000000000", "update channel_schedules set cron = '0 9 * * SAT-SUN' where name = 'the day'", "update channel_webhooks set created_at = 1700000000000")
 		build, off := b.value("select id from channel_webhooks where name = 'Build'"), b.value("select id from channel_webhooks where name = 'Off'")
 		b.run()
 		hook, err := settings.Hook(b.Context(), b.db, build, "synthetic-secret-of-build-0123456789-abcdef")
@@ -125,7 +125,7 @@ func TestWebhooksAndSchedules(t *testing.T) {
 		b.same("schedules", b.rows("select name, enabled, instructions, cron, zone, next_run, creator from triggers where kind = 'schedule' order by name"),
 			"open alerts|true|Report open alerts.|0 9 * * 1-5|Europe/Berlin|2027-01-15 08:00:00|U0123456789\n"+
 				"paused|false|Report paused.|30 7 * * MON#1|Europe/Berlin|<nil>|U0123456789\n"+
-				"the day|false|Report the day.|@daily|Europe/Berlin|<nil>|U0123456789")
+				"the day|true|Report the day.|0 9 * * SAT-SUN|Europe/Berlin|2027-01-15 08:00:00|U0123456789")
 	})
 }
 

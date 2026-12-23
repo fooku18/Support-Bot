@@ -77,7 +77,7 @@
     "old": "if r.Searches == 0 {",
     "new": "if r.Searches < 0 {"
   },
-  "MDL-33": {
+  "MDL-36": {
     "break": "an earlier search is gone and nothing says that it ran",
     "file": "internal/llm/earlier.go",
     "old": "b = earlier(messages[i:], j)",
@@ -202,5 +202,11 @@
     "file": "internal/llm/prepare.go",
     "old": "MostFiles     = 20",
     "new": "MostFiles     = 200"
+  },
+  "MDL-33": {
+    "break": "what comes whole with the first event of a reply is dropped",
+    "file": "internal/llm/anthropic.go",
+    "old": "for _, whole := range e.Message.Content {",
+    "new": "for _, whole := range e.Message.Content[:0] {"
   }
 }

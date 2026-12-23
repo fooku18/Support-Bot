@@ -37,7 +37,6 @@ type Block struct {
 	Signature string          `json:"signature,omitempty"`
 	Pages     []Page          `json:"-"`
 	Cites     []Page          `json:"-"`
-	Waits     bool            `json:"-"`
 	Fails     bool            `json:"-"`
 }
 
@@ -201,9 +200,9 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request, shape wire) {
 		shape.refuse(w, reply.Status, "overloaded_error", "synthetic failure")
 		return
 	}
-	if m.Thinks && len(reply.Content) > 0 && reply.Content[0].Type != "thinking" {
+	if at := overdue(reply); m.Thinks && at < len(reply.Content) && reply.Content[at].Type != "thinking" {
 		thinking := *reply
-		thinking.Content = append([]Block{{Type: "thinking"}}, reply.Content...)
+		thinking.Content = slices.Insert(slices.Clone(reply.Content), at, Block{Type: "thinking"})
 		reply = &thinking
 	}
 	shape.send(w, req, reply, len(body))
