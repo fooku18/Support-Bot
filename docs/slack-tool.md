@@ -140,12 +140,12 @@ topic. The line is one of three:
 The adapter reads the topic with `conversations.info` on a Slack client of its
 own, with a two-second timeout and no retry, and keeps it for a minute. So a
 changed topic can reach requests up to a minute late. Three lookups run at a
-time; one that could not start within two seconds is dropped. After a rate limit
-the adapter drops the waiting lookups and starts no other until Slack's waiting
-time is over, because the authority checks use the same method. A dropped lookup
-counts as a topic that could not be read. The agent waits at most five seconds,
-for a thread in parallel with the thread read, and a failed lookup never fails
-the run.
+time. A lookup that has waited two seconds is dropped the next time a lookup
+joins the queue or finishes. After a rate limit the adapter drops the waiting
+lookups and starts no other until Slack's waiting time is over, because the
+authority checks use the same method. A dropped lookup counts as a topic that
+could not be read. The agent waits at most five seconds, for a thread in
+parallel with the thread read, and a failed lookup never fails the run.
 
 Before it reads the topic, the adapter checks the requester's authority in the
 thread. A webhook or schedule run has no request message: there the bot and the

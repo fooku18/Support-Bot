@@ -1,6 +1,6 @@
 import { asSlackPostError } from './slackclient.js';
 
-/** A lookup that couldn't start within this time of its request is dropped. */
+/** A lookup that has waited this long is dropped the next time the queue moves. */
 const START_MS = 2_000;
 const CONCURRENT = 3;
 
