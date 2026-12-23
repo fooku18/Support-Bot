@@ -170,9 +170,7 @@ func TestABudgetBesideAChangeOfSkills(t *testing.T) {
 		_, err := b.SetBudget(t.Context(), admin, team, channel, "5", nil)
 		done <- err
 	}()
-	for waiting := false; !waiting; {
-		b.must(b.db.QueryRow(t.Context(), "select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock')").Scan(&waiting))
-	}
+	b.awaitLock()
 	if _, err := tx.Exec(t.Context(), "select 1 from channels where team_id = $1 and channel_id = $2 for update nowait", team, channel); err != nil {
 		t.Errorf("the budget holds the channel while it waits for the workspace: %v", err)
 	}

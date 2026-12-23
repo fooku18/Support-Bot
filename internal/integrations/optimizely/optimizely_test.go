@@ -161,7 +161,8 @@ func TestTheDescriptionsNameTheProjects(t *testing.T) {
 	if n := named(); n != 4 || len(log.Take()) != 0 {
 		t.Errorf("after the check %d tools name the projects", n)
 	}
-	desk.Connection.Version++
+	_, err := desk.Settings.SaveConnection(t.Context(), rig.Actor, desk.Connection.TeamID, desk.Connection.ID, optimizely.Integration(nil).Kind, settings.Edit{Credential: settings.Credential{"token": "another-synthetic-token"}})
+	desk.Must(err)
 	if n := named(); n != 0 {
 		t.Errorf("after a change %d tools name the projects of the old token", n)
 	}

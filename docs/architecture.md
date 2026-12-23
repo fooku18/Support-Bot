@@ -126,6 +126,11 @@ not have. The model then sees a list of names and loads the tools it needs with
 `search_tools`; which ones are loaded follows from the stored conversation, not
 from a state of its own.
 
+A tool does not know its connection, only the toolbox does, so what every tool of a
+connection gets, such as the note of the administrator, is added there (`noted`). Which
+tools were called stands only in the conversation; `usage` holds the requests to the
+model.
+
 **What leaves through the web.** A read of a page and a provider's own search carry words
 of the model out of the company, so both depend on the conversation, not on the run.
 `weblink` keeps the hash of every address a person sent: `request` hands it the thread
@@ -215,7 +220,8 @@ stateDiagram-v2
   conversation first, then the run: people through `run.Lock`, the engine
   through `store.locked`. In front of them come the Slack event that is handled,
   other events, and the settings of the channel (`settings.LockChannel`). Another
-  order deadlocks. In the settings a workspace is locked before its channel. A new row
+  order deadlocks. In the settings a workspace is locked before its channel, and a
+  connection before what belongs to it, such as its row in `mcp_servers`. A new row
   that refers to `workspaces` locks the workspace too, so nothing that holds only a
   channel may write one.
 - **People** act through `run.Lock` in the transaction that also closes the

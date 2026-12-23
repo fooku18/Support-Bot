@@ -51,6 +51,13 @@ func newBench(t *testing.T) bench {
 	return b
 }
 
+func (b bench) awaitLock() {
+	b.Helper()
+	for waiting := false; !waiting; {
+		b.must(b.db.QueryRow(b.Context(), "select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock')").Scan(&waiting))
+	}
+}
+
 func box(t *testing.T, digits string) *secretbox.Box {
 	t.Helper()
 	box, err := secretbox.New(strings.Repeat(digits, 32))
@@ -259,9 +266,7 @@ func TestAChannelIsNeverSeenOnWithoutItsTools(t *testing.T) {
 	go func() {
 		done <- b.TurnOn(t.Context(), admin, settings.Place{TeamID: team, ChannelID: channel, Name: "alerts"})
 	}()
-	for waiting := false; !waiting; {
-		b.must(b.db.QueryRow(t.Context(), "select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock')").Scan(&waiting))
-	}
+	b.awaitLock()
 	b.equal("on while its tools are being added", b.channel(channel).Enabled, false)
 	b.must(tx.Commit(t.Context()))
 	b.must(<-done)

@@ -15,9 +15,10 @@ not change it; port from it or drop it.
 2. Change the spec first. Every requirement has an ID such as `RUN-7`.
 3. Write the test that names the ID, and see it fail. Then write the code, and
    [prove the requirement](#how-to).
-4. Run `go run ./cmd/check`. It needs only Go and Docker, and about 5 minutes, on
-   a busy machine up to 20. When it passes, the change is good; when it fails, the
-   message says what to do.
+4. Run `go run ./cmd/check` in the background. It needs only Go and Docker, and
+   about 5 minutes; on a busy machine, or after a change that many packages see, up
+   to 20. When it passes, the change is good; when it fails, the message says what
+   to do.
 
 # Rules
 
@@ -114,15 +115,17 @@ when an answer has no place for what was asked for, so that it does not look lik
 "nothing found". A service that speaks MCP is reached with `mcp.Server`. What an
 integration remembers between calls, such as a list it reads now and then,
 belongs into `tool.Kept`: it starts empty when the settings or the credential
-change. Test with `rig.Use`, which calls the tools as a run does, against a fake
-server with answers in the shape of the real service: `fakehost.New` gives a
-client that reaches it under the real host name, and `e2e/fakemcp` stands in for a
-server that speaks MCP. What an operator has to prepare goes into
-[docs/operations.md](docs/operations.md).
+change. Test with `rig.Use`, which gives the connection to a channel and calls its
+tools as a run does, against a fake server with answers in the shape of the real
+service: `fakehost.New` gives a client that reaches it under the real host name, and
+`e2e/fakemcp` stands in for a server that speaks MCP. What an operator has to
+prepare goes into [docs/operations.md](docs/operations.md).
 
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
-`Choices` or `Channel`, and its check in `internal/settings`. A change goes through
-a function there that records it with `settings.Record` in the same transaction.
+`Choices` or `Channel`, and its check in `internal/settings`. For all connections it
+is a field in `settings.Connection` and its column in `connectionColumns`. A change
+goes through a function there that records it with `settings.Record` in the same
+transaction.
 
 **Take over more from the TypeScript version.** One function in
 `internal/settings/legacy`, listed in `records`, that reads the old rows with `each`,
@@ -175,9 +178,9 @@ one, and in `deploy/.env.example`; a test insists on the first and the last.
 work that lasts as long as the process. A panic after a bare `go` ends the bot for
 everybody, see [Crashes, starts and copies](docs/architecture.md#crashes-starts-and-copies).
 
-**Add a migration.** A new file in `internal/db/migrations` with the next number.
-All new ones run in one transaction before the new version starts, while the version
-before still works and may come back later. So a migration adds: a table, a column that
+**Add a migration.** A new file in `internal/db/migrations`, its number the highest
+plus one. All new ones run in one transaction before the new version starts, while the
+version before still works and may come back later. So a migration adds: a table, a column that
 may be null or has a default. It drops or renames only what the version before no longer
 uses. No statement that refuses a transaction, such as `create index concurrently`, and
 nothing that holds a busy table for long. There is no way back but a later migration. A
