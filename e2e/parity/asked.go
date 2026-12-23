@@ -39,7 +39,7 @@ func (w *writer) model(all []fakemodel.Request) {
 		for i := range r.Messages {
 			for _, b := range r.Blocks(i) {
 				if text := spoken(b); text != "" {
-					said = append(said, r.Messages[i].Role+":\n"+text)
+					said = append(said, r.Messages[i].Role+":\n"+w.level(text))
 				}
 			}
 		}

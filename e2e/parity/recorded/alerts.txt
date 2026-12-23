@@ -51,26 +51,22 @@
  request to claude-sonnet-5-5:
 @ REP-17: nobody could answer a question about an alert, and nobody asked for a follow-up
 -  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user schedule_followup search_tools update_steps
--  user:
--    Slack channel: #alerts. Current time: TIME.
 +  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
-+  the start of the conversation before, then
-+decision by claude-sonnet-5-5 with the effort low:
-+  Channel: #alerts
- 
+   the start of the conversation before, then
+ decision by claude-sonnet-5-5 with the effort low:
 @ REP-9: a model decides whether a new message of an app needs an answer
--    Disk is full
++  Channel: #alerts
++
 +  The channel has no instructions.
 +
 +  <message>
 +  Disk is full
-     *host* one
-     *Used*
-     99 %
-     since noon
-@ REP-9: a model decides whether a new message of an app needs an answer
++    *host* one
++    *Used*
++    99 %
++    since noon
 +  </message>
- decision by claude-sonnet-5-5 with the effort low:
++decision by claude-sonnet-5-5 with the effort low:
    Thread, oldest first (the last 2 messages before the newest):
 @ REP-3: the writer of the new message has the same name in the thread, also when it is an app
 -  [App] Disk is full
