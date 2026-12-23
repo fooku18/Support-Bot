@@ -25,6 +25,9 @@ const ignoreHeldConnectionError = () => undefined;
 /** The action of a new request refused because its channel's settings changed before it started. */
 export const SETTINGS_CHANGED = 'refused:settings-changed';
 
+/** Prefix of the action that keeps, from admission, the settings hash a run's question is answered under. */
+export const ANSWER_POLICY = 'answer-policy:';
+
 export async function recordAction(
   db: Pick<PoolClient, 'query'>,
   runId: string,
@@ -175,6 +178,14 @@ export function createNativeAgentStorage(pool: Pool) {
       [r.run_id],
     );
     if (found.rowCount) fail('cancelled_no_replay');
+  }
+  /** The hash recorded with {@link ANSWER_POLICY}; undefined for a run admitted without one. */
+  async function answerPolicy(r: IdentityRow) {
+    const { rows } = await pool.query<{ action: string }>(
+      'SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE $2',
+      [r.run_id, `${ANSWER_POLICY}%`],
+    );
+    return rows[0]?.action.slice(ANSWER_POLICY.length);
   }
   async function admit(r: IdentityRow, action: string, answer?: string) {
     if (!(await claimAction(pool, r.run_id, action, r.accepted.userId, answer)))
@@ -606,6 +617,7 @@ export function createNativeAgentStorage(pool: Pool) {
     unlock,
     row,
     stopped,
+    answerPolicy,
     admit,
     recordModel,
     recordLoadedSkill,

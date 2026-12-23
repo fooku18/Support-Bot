@@ -395,7 +395,8 @@ plus:
   prompt, a settings change between admission and execution (the admitted
   request ends with a failure notice that names the change, and Try again runs
   under the new settings), a settings change while a question waits (the
-  question is withdrawn), a settings change during execution
+  question is withdrawn, also when the answer comes first; a new channel note
+  keeps it), a settings change during execution
   (the answer is delivered with the run's model in the footer), a disabled
   channel during execution or before delivery (refused or
   withheld, logged, nothing posted), and the global capacity limit;

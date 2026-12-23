@@ -1279,6 +1279,69 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['button', 'ask_user'],
+    ['reply', 'ask_user'],
+    ['reply', 'propose_plan'],
+    ['mention', 'propose_plan'],
+    ['continue', 'ask_user'],
+    ['continue', 'propose_plan'],
+  ])(
+    'has the agent end an expired question that a %s answers (%s), without a refusal of its own',
+    async (via, tool) => {
+      const { send, interact, calls, responses, postMessage, postEphemeral } = await setup();
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: QUESTION_RUN,
+          owner: 'owner',
+          autoReplies: false,
+          requester: true,
+          requesterId: 'U1',
+          question: 'tool-1',
+          questionTool: tool,
+        }),
+      );
+      responses.set('/agents/inspect', () =>
+        Response.json({ suspended: { toolCallId: 'tool-1', tool } }),
+      );
+      responses.set('/agents/resume', () =>
+        Response.json({ error: 'execution_policy_changed_start_fresh' }, { status: 409 }),
+      );
+      const thread_ts = '1792940000.000001';
+      if (via === 'button')
+        await interact({
+          team: { id: 'T1' },
+          type: 'block_actions',
+          user: { id: 'U1' },
+          channel: { id: 'C1' },
+          container: { message_ts: '1792940000.000009', thread_ts },
+          message: { thread_ts },
+          actions: [
+            {
+              action_id: `${QUESTION_ACTION}:0`,
+              block_id: 'tool-1',
+              value: `${QUESTION_RUN}:DE`,
+            },
+          ],
+        });
+      else if (via === 'reply') await send('Confirm plan', { type: 'message', thread_ts });
+      else
+        await send(`<@UBOT> ${via === 'continue' ? 'continue DE' : 'Confirm plan'}`, { thread_ts });
+      await vi.waitFor(() =>
+        expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1),
+      );
+      expect(calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);
+      expect(calls.find((c) => c.path === '/agents/present')?.body).toMatchObject({
+        runId: QUESTION_RUN,
+        owner: 'owner',
+        actor: 'U1',
+      });
+      expect(calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(postEphemeral).not.toHaveBeenCalled();
+    },
+  );
+
   it('answers once when Slack redelivers a reply while the resume is slow, and again after a failed handling', async () => {
     const { calls, responses, postEphemeral, ack } = await setup();
     responses.set('/agents/thread', () =>

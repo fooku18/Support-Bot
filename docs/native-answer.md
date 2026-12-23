@@ -425,8 +425,9 @@ Settings changes apply to new requests. A running request finishes under the
 settings it was accepted with. Authorization changes apply immediately.
 
 - **Settings** are the channel's model, prompt, channel memory instructions and
-  tool assignment, plus the deployment's limits and versions. Admission stores
-  their hash as the run's execution policy. Execution records the model key and
+  tool assignment, plus the deployment's limits, versions and built-in
+  instructions. Admission stores their hash as the run's execution policy, and
+  a second hash for its questions (see **Questions**). Execution records the model key and
   effort it runs with (`model:<key>` or `model:<key>:<effort>` in `actions`);
   the answer footer names that model and effort, not the channel's current ones,
   for example `✅ Done · Claude Opus 5.5 High`. A run whose last step had no
@@ -473,11 +474,28 @@ settings it was accepted with. Authorization changes apply immediately.
   `native tool left out run_id=… tool=<kind> reason=…`. The run answers
   without it. An unassigned or revoked tool is not readiness: it is absent
   from the settings and refused at every call.
-- **Questions**: a `continue` runs only under the accepted settings and is
-  refused after a change. Presentation therefore posts the failure notice
-  instead of a question the user could not answer. It opens with "The settings
-  of this channel changed, so this question can’t be answered any more."
+- **Questions**: an open question or plan stays answerable after a release that
+  changes only the built-in instructions and after a new channel note; the
+  resumed run keeps the text it started with. Its hash covers everything else: the
+  model, effort, output limit, tools, skills, limits, versions, and the
+  workspace and channel instructions. Admission records it as the action
+  `answer-policy:<hash>`; a run without that action keeps the strict
+  comparison. After a change of what it covers, or once the model is removed,
+  an answer is refused, and presentation posts the failure notice instead of a
+  question the user could not answer. An answer to a question that was already
+  posted (button, reply or `continue`) makes the adapter request that
+  presentation, so the notice appears once, the question ends and the thread
+  takes new requests. It opens with "My setup changed since I asked (an update
+  or this channel’s settings), so this question can’t be answered any more."
   (`native failure notice run_id=…; question withdrawn reason=execution_policy_changed_start_fresh`).
+  - **Release rule**: a release whose new built-in text must apply to every run
+    from then on, for example a safety rule, has to raise
+    `NATIVE_AGENT_VERSION`, or for coding deployments the version in
+    `sandboxVersion()`. Otherwise an answered question goes on with the old
+    text. Raising it does not bring the new text into open questions: it
+    expires them, and the person asks again under the new text.
+  - **Channel notes**: a note deleted or changed while a question is open still
+    applies to that one run once it is answered. New requests no longer get it.
 - **Authorization** is the paired installation, the channel being enabled,
   the authorization policy, the thread's current
   owner, Slack membership and source authority, cancellation and the thread's

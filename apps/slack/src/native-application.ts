@@ -14,6 +14,7 @@ import {
   nativeNewThread,
   nativeThreadReply,
   NativeAgentRefusal,
+  QUESTION_EXPIRED,
 } from './native-agents.js';
 import { nativeInputHandler } from './native-inputs.js';
 import { sendAnswerFile } from './long-answer.js';
@@ -187,6 +188,10 @@ function reanswerValue(value: string | undefined) {
   } catch {
     return undefined;
   }
+}
+
+function questionExpired(error: unknown) {
+  return error instanceof NativeAgentRefusal && error.code === QUESTION_EXPIRED;
 }
 
 function refusalNotice(error: unknown) {
@@ -1667,7 +1672,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       );
       // Muted after the reply's thread check: the reply stays silent.
       if (error instanceof NativeAgentRefusal && error.code === 'thread_muted') return false;
-      await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
+      // The agent posts why, once, and ends the question.
+      if (questionExpired(error))
+        void present(current, who.actor, { event, installation }, { fresh: true });
+      else await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
       return false;
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
@@ -2524,13 +2532,21 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             : command.slice('continue'.length).trim();
           if (reply === undefined) throw new PlanReplyRefusal();
           if (!reply) throw new Error('native continuation requires an answer');
-          await adapter.resume({
-            ...who,
-            ...(plan ? { actor: decision.request.userId } : {}),
-            toolCallId: suspended.toolCallId,
-            answer: reply,
-            via: 'reply',
-          });
+          await adapter
+            .resume({
+              ...who,
+              ...(plan ? { actor: decision.request.userId } : {}),
+              toolCallId: suspended.toolCallId,
+              answer: reply,
+              via: 'reply',
+            })
+            .catch((error: unknown) => {
+              // The presentation below posts why, once, and ends the question.
+              if (!questionExpired(error)) throw error;
+              log.info(
+                `question answer refused reason=${QUESTION_EXPIRED} run_id=${current.runId} message_ts=${event.ts}`,
+              );
+            });
         }
         // `continue` resumed a segment; `status` and `cancel` join a running presentation.
         const resumed = /^continue/i.test(command);

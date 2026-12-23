@@ -102,6 +102,7 @@ import {
   planCancelled,
   recordAction,
   retryableFix,
+  ANSWER_POLICY,
   SETTINGS_CHANGED,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -416,6 +417,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     authorizeSkill,
     authorizeInputSource,
     definition,
+    answerPolicyCurrent,
     inputIdentity,
     checkInputs,
   } = authority;
@@ -794,11 +796,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     await stopped(r);
     const cfg = await authorize(r, 'task.start');
     const current = coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId);
-    const trusted = await definition(r.accepted, cfg);
     // Settings apply to new requests only. Settings changed before a segment is
     // admitted require a fresh request (the failure notice, or a refused
-    // `continue`); never start a segment under stale settings.
-    if (trusted.hash !== r.execution_policy_hash) fail('execution_policy_changed_start_fresh');
+    // answer); never start a segment under stale settings. An answer outlives
+    // new built-in instructions and channel notes: its run's snapshot keeps
+    // the ones it started with.
+    const checkPolicy = async (checked: CoordinatorConfig) => {
+      if (
+        'answer' in input
+          ? !(await answerPolicyCurrent(r, checked))
+          : (await definition(r.accepted, checked)).hash !== r.execution_policy_hash
+      )
+        fail('execution_policy_changed_start_fresh');
+    };
+    await checkPolicy(cfg);
+    const trusted = await definition(r.accepted, cfg);
     // A pipeline fix run's prompt carries job logs read through its watch's
     // GitLab assignment. Checked before anything runs and with every
     // authority check of the run, also the one before each model request,
@@ -807,6 +819,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (!(await fixAnswerable(r, checked))) fail('ci_fix_assignment_revoked');
     };
     await fixAssigned(cfg);
+    // The notice that withdrew the question is final, also for an answer that
+    // was already on its way when the settings changed back.
+    if ('answer' in input && (await questionWithdrawn(r.run_id)))
+      fail('execution_policy_changed_start_fresh');
     // A mention run (`CODING_MR_MENTIONS=on`): the sandbox and coding tools
     // only, no question, and its answer is the reply on GitLab.
     const mention = r.accepted.mention;
@@ -895,8 +911,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         admitted,
       );
       await fixAssigned(fresh);
-      if (!admitted && (await definition(r.accepted, fresh)).hash !== r.execution_policy_hash)
-        fail('execution_policy_changed_start_fresh');
+      if (!admitted) await checkPolicy(fresh);
       if (capability) {
         const tool = coordinatorRunConfiguration(
           fresh,
@@ -932,8 +947,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await stopped(r);
         const fresh = await authorizeSkill(r, skillId, false, false);
         await fixAssigned(fresh);
-        if (!admitted && (await definition(r.accepted, fresh)).hash !== r.execution_policy_hash)
-          fail('execution_policy_changed_start_fresh');
+        if (!admitted) await checkPolicy(fresh);
         const skill = coordinatorRunConfiguration(
           fresh,
           r.accepted.teamId,
@@ -2270,6 +2284,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ? suspended
       : undefined;
   }
+  /** Whether the failure notice ended a run's question. */
+  async function questionWithdrawn(runId: string) {
+    const { rowCount } = await options.pool.query(
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='notice:failure'",
+      [runId],
+    );
+    return !!rowCount;
+  }
   /** Whether Slack confirmed the post of a run's question. */
   async function questionDelivered(runId: string, toolCallId: string) {
     const { rowCount } = await options.pool.query(
@@ -2912,7 +2934,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.readOnly = true;
         if (stop?.open) safe.outstandingStop = { runId: stop.run_id, cause: stop.cause };
       }
-      r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
+      const policy = await definition(safe, admissionConfig);
+      r.execution_policy_hash = policy.hash;
       if (fix) {
         if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
           fail('thread_owner_required');
@@ -3018,6 +3041,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           'UPDATE native_agents.forks SET run_id=$3 WHERE team_id=$1 AND source_event_id=$2',
           [fork.teamId, fork.sourceEventId, r.run_id],
         );
+      if (inserted.rowCount)
+        await recordAction(tx, r.run_id, `${ANSWER_POLICY}${policy.answerHash}`, safe.userId);
       if (inserted.rowCount && switchedModel)
         await recordAction(tx, r.run_id, `${REANSWER_MODEL}${switchedModel}`, presser);
       // A new request from a direct mention (also `retry`) unmutes the thread.

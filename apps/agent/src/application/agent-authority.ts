@@ -33,7 +33,7 @@ export function createNativeAgentAuthority(
   options: NativeAgentOptions,
   receipts: ReturnType<typeof createNativeAgentStorage>,
 ) {
-  const { stopped, inputReceipts } = receipts;
+  const { stopped, inputReceipts, answerPolicy } = receipts;
   async function authorize(
     row: IdentityRow,
     action: AuthorizationAction,
@@ -132,20 +132,15 @@ export function createNativeAgentAuthority(
         memory: identity.mention ? '' : await options.channelInstructions(identity),
       },
     );
-    return {
-      key: model.key,
-      model,
-      instructions,
-      skills,
-      skillsDigest,
-      hash: digest(
+    const policyHash = (covered: unknown) =>
+      digest(
         JSON.stringify({
           model: [...modelConversationIdentity(model), model.webSearch],
           ...(model.maxOutputTokens !== undefined
             ? { maxOutputTokens: model.maxOutputTokens }
             : {}),
           ...(model.effort ? { effort: model.effort } : {}),
-          instructions,
+          instructions: covered,
           ...(skillsDigest ? { skills: skillsDigest } : {}),
           ...(identity.readOnly ? { readOnly: true } : {}),
           tools: current.tools,
@@ -158,7 +153,20 @@ export function createNativeAgentAuthority(
           // Only a coding deployment's runs carry it, so coding off keeps the hash.
           ...(options.coding ? { coding: options.coding.version } : {}),
         }),
-      ),
+      );
+    return {
+      key: model.key,
+      model,
+      instructions,
+      skills,
+      skillsDigest,
+      hash: policyHash(instructions),
+      // For an open question: neither a release's built-in text nor a new
+      // channel note changes it.
+      answerHash: policyHash({
+        workspace: current.channel.workspacePrompt,
+        channel: current.channel.systemPrompt,
+      }),
     };
   }
   /** Current authorization of a run's recipient: owner, origin, policy, Slack
@@ -176,6 +184,19 @@ export function createNativeAgentAuthority(
   async function policyCurrent(r: IdentityRow, cfg: CoordinatorConfig) {
     try {
       return (await definition(r.accepted, cfg)).hash === r.execution_policy_hash;
+    } catch (error) {
+      if (error instanceof CoordinatorError) return false;
+      throw error;
+    }
+  }
+  /** Whether an answer may still continue `r`: as {@link policyCurrent}, but
+   * by the `answerHash` recorded at admission. A run admitted before that
+   * hash existed has none and keeps the strict comparison. */
+  async function answerPolicyCurrent(r: IdentityRow, cfg: CoordinatorConfig) {
+    const accepted = await answerPolicy(r);
+    if (accepted === undefined) return policyCurrent(r, cfg);
+    try {
+      return (await definition(r.accepted, cfg)).answerHash === accepted;
     } catch (error) {
       if (error instanceof CoordinatorError) return false;
       throw error;
@@ -243,6 +264,7 @@ export function createNativeAgentAuthority(
     definition,
     recipient,
     policyCurrent,
+    answerPolicyCurrent,
     inputIdentity,
     checkInputs,
   };

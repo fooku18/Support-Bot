@@ -269,6 +269,14 @@ export function assignedGitlab(
   };
 }
 
+/**
+ * Part of the execution policy hash of a coding deployment's runs. Open
+ * questions and plans survive a release that only changes the built-in
+ * instructions, and once answered their runs go on with the OLD text. A release
+ * whose new text must apply to every run from then on, for example a safety
+ * rule, has to raise the version. That does not bring the new text into open
+ * questions and plans: it expires them, and the person asks again under it.
+ */
 function sandboxVersion(publish: boolean, draft: boolean): string {
   if (!publish) return 'sandbox-4';
   return draft ? 'sandbox-publish-draft-4' : 'sandbox-publish-8';

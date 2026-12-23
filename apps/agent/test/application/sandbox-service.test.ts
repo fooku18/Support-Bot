@@ -106,7 +106,11 @@ it.each([
             sql.startsWith(
               'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
             ) ||
-            sql === "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"
+            sql === "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'" ||
+            // Neither an answer policy (a run from before it) nor a withdrawal.
+            values[1] === 'answer-policy:%' ||
+            sql ===
+              "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='notice:failure'"
           )
             return { rows: [], rowCount: 0 };
           if (values[1] === 'ack:notice:question:call-plan')
@@ -1749,7 +1753,10 @@ it.each([
       `reason=${changed ? 'execution_policy_changed_start_fresh' : 'authorization_revoked'}`,
     ),
   );
-  expect(recorded).toEqual(changed ? ['refused:settings-changed'] : []);
+  expect(recorded).toEqual([
+    expect.stringMatching(/^answer-policy:[0-9a-f]{64}$/),
+    ...(changed ? ['refused:settings-changed'] : []),
+  ]);
   await s.service.close();
 });
 
