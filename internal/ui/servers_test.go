@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"lumi/e2e/fakemcp"
+	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -166,7 +167,7 @@ func TestAMemberChangesNothingOfAServer(t *testing.T) {
 	s.Must(rig.GiveServers(t.Context(), s.Settings, rig.Channel, c.ID))
 	b := s.signedIn(worker)
 	p := b.open(alerts + "/tools")
-	has(t, "the channel", p.text(), "MCP servers", "DOCS", "WIKI", "Only an administrator gives them to a channel.")
+	has(t, "the channel", p.text(), "MCP servers", "DOCS "+onlyAdmins, "WIKI "+onlyAdmins)
 	b.submit(p, "Save changes", "kind_forge", one.ID)
 	if got := s.assigned(); got["forge"] != "One" || got["mcp"] != "DOCS" {
 		t.Errorf("after a member saved the other tools: %v", got)
@@ -182,7 +183,7 @@ func TestAMemberChangesNothingOfAServer(t *testing.T) {
 	has(t, "the server", b.shown(base+"/tools/"+c.ID), "Tool permissions", "read_page Read-only")
 	server, before := base+"/tools/"+c.ID, s.latest().ID
 	for path, form := range map[string]url.Values{
-		server: {"label": {"Mine"}}, server + "/permissions": {"mode": {"auto"}, "seen": {"{}"}}, server + "/when-to-use": {"hint_read_page": {"Mine."}}, server + "/new-channels": {"on": {"true"}},
+		server: {"label": {"Mine"}}, server + "/permissions": {"mode": {"auto"}, "seen": {"{}"}}, server + "/when-to-use": {"hint_read_page": {"Mine."}}, server + "/new-channels": {"on": {"true"}}, server + "/channel-members": {"on": {"true"}},
 		server + "/limit": {"tool": {"read_page"}, "calls": {"0"}}, server + "/check": {}, server + "/enabled": {"enabled": {"false"}}, server + "/delete": {},
 		alerts + "/servers": {"server": {other.ID}}, alerts + "/servers/" + c.ID + "/limit": {"tool": {"read_page"}, "calls": {"0"}},
 	} {
@@ -192,5 +193,146 @@ func TestAMemberChangesNothingOfAServer(t *testing.T) {
 	}
 	if now := s.latest(); now.ID != before {
 		t.Errorf("a member changed something: %+v", now)
+	}
+}
+
+func (p page_) fieldsOf(action string) url.Values {
+	for _, f := range formTag.FindAllStringSubmatch(p.Body, -1) {
+		if attributes(f[1])["action"] == action {
+			return fields(f[2])
+		}
+	}
+	return nil
+}
+
+const (
+	saveServers = "Save MCP servers"
+	onlyAdmins  = "Only administrators can add or remove this server."
+)
+
+func openToMembers(t *testing.T, b *browser, c settings.Connection, on bool) {
+	t.Helper()
+	path, form := base+"/tools/"+c.ID+"/channel-members", url.Values{}
+	if on {
+		form.Set("on", "true")
+	}
+	p := b.follow(b.send(http.MethodPost, path, form))
+	has(t, "the page of the server", p.text(), "Channel members setting saved.", "Channel members can add this server")
+	if got := p.fieldsOf(path).Get("on"); (got == "true") != on {
+		t.Errorf("the page of the server shows the switch as %q", got)
+	}
+}
+
+func TestMembersOfAChannelAddAServerOpenedToThem(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-34", "MCP-43", "MCP-45", "UIX-9")
+	s := open(t)
+	docs, wiki := s.remote("docs"), s.remote("wiki")
+	chief, b := s.signedIn(boss), s.colleague()
+	p := b.open(alerts + "/tools")
+	has(t, "the page without an open server", p.text(), "DOCS "+onlyAdmins, "WIKI "+onlyAdmins)
+	lacks(t, "the page without an open server", p.text(), saveServers)
+
+	openToMembers(t, chief, docs, true)
+	p = b.open(alerts + "/tools")
+	has(t, "the page of a member", p.text(), "DOCS WIKI "+onlyAdmins)
+	p = b.submit(p, saveServers, "server", docs.ID)
+	has(t, "the page of a member", p.text(), "Saved. New answers use it.")
+	if c := s.latest(); len(s.channelsOf(docs)) != 1 || c.Actor != "sso:colleague@example.com" || c.Action != "tool.assignments" {
+		t.Errorf("used by %v, recorded %+v", s.channelsOf(docs), c)
+	}
+	_, form, err := p.form(saveServers)
+	s.Must(err)
+	form["server"] = []string{docs.ID, wiki.ID}
+	b.send(http.MethodPost, alerts+"/servers", form)
+	if got := s.channelsOf(wiki); len(got) != 0 {
+		t.Errorf("a member gave a server that is not open to %v", got)
+	}
+
+	s.Must(rig.GiveServers(t.Context(), s.Settings, rig.Channel, docs.ID, wiki.ID))
+	stale := b.open(alerts + "/tools")
+	openToMembers(t, chief, wiki, true)
+	p = b.submit(stale, saveServers)
+	has(t, "the page after a server was opened", p.text(), "The MCP servers of this channel changed in the meantime.")
+	if p.Status != http.StatusConflict || len(s.channelsOf(wiki)) != 1 || len(p.fieldsOf(alerts + "/servers")["server"]) != 2 {
+		t.Errorf("a save of the page before a server was opened: %d, used by %v, shown are %v", p.Status, s.channelsOf(wiki), p.fieldsOf(alerts+"/servers"))
+	}
+	b.submit(p, saveServers, "server", "")
+	if len(s.channelsOf(docs))+len(s.channelsOf(wiki)) != 0 {
+		t.Error("a member cannot take the servers away")
+	}
+
+	b.submit(b.open(alerts+"/tools"), saveServers, "server", docs.ID)
+	openToMembers(t, chief, docs, false)
+	openToMembers(t, chief, wiki, false)
+	p = b.open(alerts + "/tools")
+	has(t, "the page after the switch was turned off", p.text(), "DOCS "+onlyAdmins)
+	lacks(t, "the page after the switch was turned off", p.text(), saveServers)
+	if len(s.channelsOf(docs)) != 1 {
+		t.Error("turning the switch off took the server away from the channel")
+	}
+}
+
+func TestWhoAddsAServerOpenedToMembers(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-44", "UIX-42", "UIX-34")
+	s := open(t)
+	docs := s.remote("docs")
+	s.Must(s.Settings.OpenToMembers(t.Context(), "test", team, docs.ID, true))
+	b, withPassword := s.colleague(), s.signedIn(worker)
+	page := b.open(alerts + "/tools")
+	_, form, err := page.form(saveServers)
+	s.Must(err)
+	form.Set("server", docs.ID)
+	before := s.latest().ID
+	refused := func(what string, b *browser, status int, why string) {
+		t.Helper()
+		p := b.open(alerts + "/tools")
+		has(t, what, p.text(), "DOCS", why)
+		lacks(t, what, p.text(), saveServers, onlyAdmins)
+		if p := b.send(http.MethodPost, alerts+"/servers", form); p.Status != status || !strings.Contains(p.text(), why) {
+			t.Errorf("%s: a save answers %d %s", what, p.Status, p.text())
+		}
+		if now := s.latest(); now.ID != before {
+			t.Errorf("%s: something was changed: %+v", what, now)
+		}
+	}
+	const (
+		inside  = "Only members of this channel can change its MCP servers. "
+		noGuest = "Only full members of the Slack workspace can add or remove MCP servers, not Slack guests."
+	)
+	refused("a password account", withPassword, http.StatusForbidden, inside+"Your account has a password and no e-mail address")
+	account := fakeslack.User{ID: rig.Colleague, Name: "colleague", Email: "colleague@example.com"}
+	guest, limited := account, account
+	guest.Guest, limited.Flags = true, map[string]any{"is_ultra_restricted": true}
+	for what, user := range map[string]fakeslack.User{"a guest": guest, "a guest of a single channel": limited} {
+		s.Slack.AddUser(user)
+		refused(what, b, http.StatusForbidden, noGuest)
+	}
+	s.Slack.AddUser(fakeslack.User{ID: rig.Colleague, Name: "colleague"})
+	refused("somebody without an account in Slack", b, http.StatusForbidden, inside+"No Slack account in this workspace has your e-mail address.")
+	s.Slack.AddUser(account)
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester)
+	refused("somebody who left", b, http.StatusForbidden, inside+"You are not in it.")
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester, rig.Colleague)
+	s.Slack.SetShared(rig.Channel, true)
+	refused("in a shared channel", b, http.StatusForbidden, "Only administrators can add or remove MCP servers in a channel shared beyond the workspace.")
+	s.Slack.SetShared(rig.Channel, false)
+	for method, why := range map[string]string{
+		"users.lookupByEmail":   inside + "Slack does not say whether you are one (missing_scope). Try again later.",
+		"conversations.members": inside + "Slack does not say whether you are one (missing_scope). Try again later.",
+		"conversations.info":    "Slack answers with an error (missing_scope). Try again later.",
+	} {
+		s.failing(method)
+		refused("while "+method+" fails", b, http.StatusBadGateway, why)
+	}
+
+	p := b.submit(page, saveServers, "server", docs.ID)
+	if got := p.fieldsOf(alerts + "/servers").Get("server"); p.Status != http.StatusBadGateway || got != docs.ID {
+		t.Errorf("a save while Slack fails answers %d and keeps %q", p.Status, got)
+	}
+	s.Slack.SetFault(nil)
+	if p = b.submit(p, saveServers); p.Status != http.StatusOK || len(s.channelsOf(docs)) != 1 {
+		t.Errorf("the same once Slack answers: %d %s", p.Status, p.text())
 	}
 }

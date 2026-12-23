@@ -785,6 +785,9 @@ page: a new server offers none.
   `confirmed: true`. The requester then decides with a button. Look for `mcp approval` in
   the log to see what became of a call; it names no arguments.
 - Limits for each day count calls, not cost.
+- **Channel members can add this server**, on its page, lets people give it to the channels
+  they are in. It is off at first. They need single sign-on, and the Slack app the scope
+  `users:read.email`.
 - The server must be reachable as [described below](#connections-of-the-server).
 
 ## Webhooks

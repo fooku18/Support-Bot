@@ -358,6 +358,60 @@ func TestACallWhileItsServerIsSaved(t *testing.T) {
 	b.must(<-counted)
 }
 
+func (b bench) give(ids ...string) error {
+	b.Helper()
+	_, mark, err := b.ServersOf(b.Context(), team, channel)
+	b.must(err)
+	return b.AssignServers(b.Context(), admin, team, channel, mark, ids)
+}
+
+func TestServersOpenToTheMembersOfAChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-34", "MCP-43", "MCP-45")
+	b := newBench(t)
+	opened, closed, other := b.server("opened"), b.server("closed"), b.server("other")
+	b.turnOn(channel)
+	seen := func() string {
+		t.Helper()
+		_, mark, err := b.OpenServersOf(t.Context(), team, channel)
+		b.must(err)
+		return mark
+	}
+	save := func(mark string, ids ...string) error {
+		return b.AssignOpenServers(t.Context(), "sso:colleague@example.com", team, channel, mark, ids)
+	}
+	b.must(save(seen(), opened.ID, closed.ID, other.ID))
+	b.equal("servers before an administrator opened one", b.tools(channel), []string{})
+
+	version := opened.Version
+	b.must(b.OpenToMembers(t.Context(), admin, team, opened.ID, true))
+	if c := b.lastChange(); c.Action != "mcp.update" || c.Target != opened.ID || !strings.Contains(string(c.Detail), `"channel members": true`) {
+		t.Errorf("the record says %s %s %s", c.Action, c.Target, c.Detail)
+	}
+	if now, _ := b.Connection(t.Context(), team, opened.ID); now.Version != version {
+		t.Errorf("the switch asks for a new check")
+	}
+	b.must(b.give(closed.ID))
+	b.must(save(seen(), opened.ID, other.ID))
+	b.equal("after a member gave two and left one out", b.tools(channel), []string{"mcp CLOSED", "mcp OPENED"})
+	if c := b.lastChange(); c.Actor != "sso:colleague@example.com" || c.Action != "tool.assignments" {
+		t.Errorf("recorded %+v", c)
+	}
+	b.must(save(seen()))
+	b.equal("after a member took all away", b.tools(channel), []string{"mcp CLOSED"})
+
+	stale := seen()
+	b.must(b.OpenToMembers(t.Context(), admin, team, closed.ID, true))
+	b.refused(save(stale, opened.ID), "changed in the meantime")
+	b.equal("servers after one was opened since the page was shown", b.tools(channel), []string{"mcp CLOSED"})
+	stale = seen()
+	b.must(b.OpenToMembers(t.Context(), admin, team, opened.ID, false))
+	b.refused(save(stale, opened.ID, closed.ID), "changed in the meantime")
+	b.must(b.give(closed.ID, other.ID))
+	b.must(b.OpenToMembers(t.Context(), admin, team, closed.ID, false))
+	b.equal("servers after the last one was closed", b.tools(channel), []string{"mcp CLOSED", "mcp OTHER"})
+}
+
 func TestTheServersOfAChannel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MCP-34", "MCP-35", "SET-17")
@@ -365,12 +419,7 @@ func TestTheServersOfAChannel(t *testing.T) {
 	first, second := b.server("first"), b.server("second")
 	b.turnOn(channel)
 	b.equal("tools of a new channel", b.tools(channel), []string{})
-	give := func(ids ...string) error {
-		_, mark, err := b.ServersOf(t.Context(), team, channel)
-		b.must(err)
-		return b.AssignServers(t.Context(), admin, team, channel, mark, ids)
-	}
-	b.must(give(first.ID, second.ID))
+	b.must(b.give(first.ID, second.ID))
 	b.equal("tools", b.tools(channel), []string{"mcp FIRST", "mcp SECOND"})
 	_, err := b.Assign(t.Context(), admin, team, channel, map[string]string{first.ID: second.ID})
 	b.refused(err, "has no")
@@ -394,7 +443,7 @@ func TestTheServersOfAChannel(t *testing.T) {
 	for i := range 16 {
 		many = append(many, b.server(fmt.Sprintf("s%d", i)).ID)
 	}
-	b.refused(give(append(many, second.ID)...), "at most 16 MCP servers")
+	b.refused(b.give(append(many, second.ID)...), "at most 16 MCP servers")
 	b.equal("tools after too many", b.tools(channel), []string{"mcp SECOND"})
 	for _, id := range many[:15] {
 		b.must(b.GiveToNewChannels(t.Context(), admin, team, id, true))

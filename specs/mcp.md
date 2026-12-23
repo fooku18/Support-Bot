@@ -1,7 +1,8 @@
 # Remote MCP servers
 
 An administrator connects a server that speaks the Model Context Protocol, decides
-which of its tools the bot may use and in which channels. The bot only reads. The
+which of its tools the bot may use and in which channels, or leaves the channels to
+their members. The bot only reads. The
 server is somebody else's: what it says about its tools, and what they return, is
 data from outside.
 
@@ -71,7 +72,7 @@ data from outside.
 - **MCP-42** The numbers of calls are kept for 30 days. Whether a call was approved is in the log, with server, tool and requester but without arguments.
 
 ## Dropped
-- The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and gives it to a channel. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
+- The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and allows some of its tools. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
 - Checking arguments and results against the server's schema in the bot. The server checks its arguments and its error reaches the model; the schema only told the model twice.
 - The proxy of its own (`mcp-egress`), its list of hosts and the notice about hosts of a cluster mesh. The server checks every connection itself; `REFUSED_DESTINATIONS` names internal hosts that look public.
 - The two switches in the form that adds a server. They are on the page that follows, and until an administrator has chosen tools there, the server offers none to anybody.

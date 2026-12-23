@@ -39,16 +39,19 @@
 {{- with .Data.Servers}}
 <form class="card" method="post" action="/workspaces/{{$.Data.TeamID}}/channels/{{$.Data.ChannelID}}/servers">
 <h2>MCP servers</h2>
-<p class="help">Remote servers whose tools the assistant may call here.{{if not $.Admin}} Only an administrator gives them to a channel.{{end}}</p>
+<p class="help">Remote servers whose tools the assistant may call here.</p>
 <input type="hidden" name="fingerprint" value="{{.Fingerprint}}">
-<fieldset{{if not $.Admin}} disabled{{end}}>
+<fieldset{{if not .MayChoose}} disabled{{end}}>
 {{- range .Servers}}
-<label class="choice"><input type="checkbox" name="server" value="{{.ID}}"{{if .Used}} checked{{end}}>
-<span><strong>{{.Label}}</strong>{{template "trouble" .}}</span></label>
+<label class="choice"><input type="checkbox" name="server" value="{{.ID}}"{{if .Checked}} checked{{end}}{{if not .Open}} disabled{{end}}>
+<span><strong>{{.Label}}</strong>{{if not .Open}}<span class="help">Only administrators can add or remove this server.</span>{{end}}{{template "trouble" .}}</span></label>
 {{- end}}
 </fieldset>
-{{- if $.Admin}}
+{{- if .MayChoose}}
 <button>Save MCP servers</button>
+{{- end}}
+{{- with .Locked}}
+<p class="help">{{.}}</p>
 {{- end}}
 </form>
 {{- if .Limits}}

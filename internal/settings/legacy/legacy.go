@@ -33,6 +33,7 @@ type mover struct {
 	old         *sql.Tx
 	key         cipher.AEAD
 	tables      []string
+	forMembers  bool
 	report      Report
 	workspaces  map[string]string
 	channels    map[string]string

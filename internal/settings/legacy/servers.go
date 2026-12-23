@@ -61,15 +61,19 @@ func (m *mover) takeServers(ctx context.Context) error {
 	if err := m.each(ctx, "select enabled from mcp_settings", func(scan scanner) error { return scan(&on) }); err != nil {
 		return err
 	}
+	opened := "0"
+	if m.forMembers {
+		opened = "a.members_can_assign"
+	}
 	n, given := 0, map[string]int{}
-	err := m.each(ctx, `select a.id, a.team_id, a.slug, a.label, a.endpoint, case when a.mode = 'auto' then 1 else 0 end, a.give_to_new_channels, a.created_at, a.allowed_json, a.denied_json, a.when_to_use_json,
+	err := m.each(ctx, `select a.id, a.team_id, a.slug, a.label, a.endpoint, case when a.mode = 'auto' then 1 else 0 end, a.give_to_new_channels, `+opened+`, a.created_at, a.allowed_json, a.denied_json, a.when_to_use_json,
 			coalesce(r.names_json, 'null'), coalesce(t.report_json, 'null'), coalesce(k.bearer_enc, ''), `+ownerOfServer+`, coalesce(k.token_url, ''), coalesce(k.client_id, '')
 		from mcp_servers a join installations i on i.team_id = a.team_id left join mcp_server_credentials k on k.server_id = a.id left join mcp_server_status t on t.server_id = a.id
 			left join mcp_reviewed_inventory r on r.server_id = a.id and r.endpoint_revision = a.endpoint_revision order by a.created_at, a.id`, func(scan scanner) error {
 		c := instance{kind: settings.Remote, secret: "token", enabled: on}
 		var slug, endpoint, tokenURL, client, allowed, denied, hints, reviewed, report string
-		var auto, newChannels bool
-		if err := scan(&c.id, &c.team, &slug, &c.label, &endpoint, &auto, &newChannels, &c.created, &allowed, &denied, &hints, &reviewed, &report, &c.sealed, &c.owner, &tokenURL, &client); err != nil {
+		var auto, newChannels, forMembers bool
+		if err := scan(&c.id, &c.team, &slug, &c.label, &endpoint, &auto, &newChannels, &forMembers, &c.created, &allowed, &denied, &hints, &reviewed, &report, &c.sealed, &c.owner, &tokenURL, &client); err != nil {
 			return err
 		}
 		c.given = map[string]any{"slug": slug, "endpoint": endpoint, "tokenUrl": tokenURL, "clientId": client}
@@ -89,7 +93,7 @@ func (m *mover) takeServers(ctx context.Context) error {
 				newChannels = false
 			}
 		}
-		if err := m.put(ctx, "insert into mcp_servers (connection_id, auto, new_channels) values ($1, $2, $3)", c.id, auto, newChannels); err != nil {
+		if err := m.put(ctx, "insert into mcp_servers (connection_id, auto, new_channels, for_members) values ($1, $2, $3, $4)", c.id, auto, newChannels, forMembers); err != nil {
 			return err
 		}
 		for name, t := range tools.list() {
