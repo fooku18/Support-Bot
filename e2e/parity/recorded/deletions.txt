@@ -81,12 +81,14 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_WAIT deletions-1
      STUB_REPLY never one
  request to claude-sonnet-5-5:
    user:
      Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY three
  request to claude-sonnet-5-5:
@@ -95,6 +97,7 @@
      three
    user:
      Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_ASK Which month?
  request to claude-sonnet-5-5:
@@ -108,6 +111,7 @@
 @ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
 +    [gets There is no result: the run ended before this call did.]
      Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
 @ CTL-22: a deleted message is withdrawn: its question, its correction and its place in the queue
 +    May
@@ -118,6 +122,7 @@
 +    STUB_OK
 +  user:
 +    Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
++    This Slack channel currently has no topic.
 +
      <@lumi> STUB_WAIT deletions-2
      STUB_REPLY four

@@ -51,6 +51,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #many-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Number 1."}
  request to claude-sonnet-5-5:
@@ -65,6 +66,7 @@
      STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
    user:
      Slack channel: #many-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Number 2."}
  request to claude-sonnet-5-5:
@@ -79,6 +81,7 @@
      STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
    user:
      Slack channel: #many-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Number 3."}
  request to claude-sonnet-5-5:
@@ -93,6 +96,7 @@
      STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
    user:
      Slack channel: #many-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Number 4."}
  request to claude-sonnet-5-5:

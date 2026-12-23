@@ -42,6 +42,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Read them. STUB_REPLY read
      Untrusted Slack input provenance: {"name":"orders.csv","mime":"text/csv","bytes":20,"userId":"ada","messageTs":"#1"}
@@ -56,6 +57,7 @@
      read
    user:
      Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> And this. STUB_REPLY seen
      Untrusted Slack input provenance: {"name":"graph.png","mime":"image/png","bytes":142,"userId":"ada","messageTs":"#2"}
@@ -66,6 +68,7 @@
      seen
    user:
      Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY report
      Untrusted Slack input provenance: {"name":"report.pdf","mime":"application/pdf","bytes":189,"userId":"ada","messageTs":"#3"}
@@ -76,6 +79,7 @@
      report
    user:
      Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi>
      Untrusted Slack input provenance: {"name":"only.txt","mime":"text/plain","bytes":19,"userId":"ada","messageTs":"#4"}
@@ -88,6 +92,7 @@
      STUB_OK
    user:
      Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      What did the first file say? STUB_RECALL Monday,3|nothing but a file
  decision by claude-sonnet-5-5 with the effort low:

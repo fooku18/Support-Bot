@@ -99,6 +99,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY # Title
      STUB_REPLY ## Smaller
@@ -125,6 +126,7 @@
      [a page](https://example.com/a?b=1&c=2)
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
  request to claude-sonnet-5-5:
@@ -133,6 +135,7 @@
      <!here> <!channel> <!everyone> @here @channel <!subteam^S0E2E00001> <@ben> <@U0E2EAPP01|name> <#OTHER>
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY a < b & c > d <b> &amp; <b>html</b> \*not bold\*
  request to claude-sonnet-5-5:
@@ -141,6 +144,7 @@
      a < b & c > d <b> &amp; <b>html</b> \*not bold\*
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY ```go
      STUB_REPLY func main() { fmt.Println("<!here> & <b>") }
@@ -153,6 +157,7 @@
      ```
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY - [ ] open
      STUB_REPLY - [x] done
@@ -171,6 +176,7 @@
      https://example.com/x_y_z
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
  request to claude-sonnet-5-5:
@@ -179,6 +185,7 @@
      <https://example.com|a|b> <mailto:ada@example.com|mail> <tel:123|call> <!date^TIME^{date}|then>
    user:
      Slack channel: #markup. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY Term[^1] $x^2$
      STUB_REPLY

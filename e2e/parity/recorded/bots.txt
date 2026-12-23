@@ -81,6 +81,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #bots. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_RECALL Error rate|checkout|5 %
  
@@ -95,6 +96,7 @@
      STUB_NONE
    user:
      Slack channel: #bots. Current time: TIME.
+     This Slack channel currently has no topic.
  
      Still failing? STUB_REPLY yes
  request to claude-sonnet-5-5:
@@ -103,6 +105,7 @@
 +  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user search_tools update_steps
    user:
      Slack channel: #bots. Current time: TIME.
+     This Slack channel currently has no topic.
  
      <@lumi> Look at this. STUB_REPLY looked
  request to claude-sonnet-5-5:
@@ -111,6 +114,7 @@
      looked
    user:
      Slack channel: #bots. Current time: TIME.
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_ASK Which one?
  request to claude-sonnet-5-5:
@@ -126,6 +130,7 @@
      STUB_ASK_RESULT User answered: the first one Current time: TIME.
    user:
      Slack channel: #bots. Current time: TIME.
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_FAIL 400
  
@@ -139,6 +144,7 @@
 @ REP-13: a mention by an app starts nothing in a muted thread
 -  user:
 -    Slack channel: #bots. Current time: TIME.
+-    This Slack channel currently has no topic.
 -
 -    <@lumi> STUB_REPLY quiet
 -

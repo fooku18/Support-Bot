@@ -30,6 +30,7 @@
 +  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
    user:
      Slack channel: #alerts. Current time: TIME.
+     This Slack channel currently has no topic.
  
      Disk is full
      *host* one
@@ -43,6 +44,7 @@
      STUB_OK
    user:
      Slack channel: #alerts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      What was it? STUB_RECALL Disk is full|99 %
  

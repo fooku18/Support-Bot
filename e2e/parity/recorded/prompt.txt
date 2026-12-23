@@ -124,6 +124,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY hello
  request to claude-sonnet-5-5:
@@ -133,6 +134,7 @@
      hello
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      And tomorrow? STUB_REPLY rain
  request to claude-sonnet-5-5:
@@ -142,6 +144,7 @@
      rain
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL slack_get_user {"user":"ben"}
  request to claude-sonnet-5-5:
@@ -175,6 +178,7 @@
      STUB_TOOL_RESULT {"user":{"displayName":"ben","email":"ben.prompt@example.com","id":"ben","isAdmin":false,"isBot":false,"isDeleted":false,"isRestricted":false,"name":"ben","realName":"ben","timeZone":"Europe/Berlin"}}
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL slack_channel_threads {"query":"nothing like this"}
  request to claude-sonnet-5-5:
@@ -204,6 +208,7 @@
      STUB_TOOL_RESULT {"omitted":0,"threads":[]}
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL chart {"categories":["a"],"series":[{"name":"b","values":[1]}],"title":"One","type":"bar"}
  request to claude-sonnet-5-5:
@@ -237,6 +242,7 @@
 +    ```
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Who is here? STUB_RECALL here too
  
@@ -246,6 +252,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #prompt. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> What is this? STUB_RECALL Another thread
  

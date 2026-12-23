@@ -86,6 +86,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL slack_cross_post {"channel":"the shop channel","text":"Which one?"}
  request to claude-sonnet-5-5:
@@ -104,6 +105,7 @@
 +    STUB_TOOL_RESULT That channel is not named in this thread. Ask the requester to pick it with Slack’s #channel autocomplete in their message.
    user:
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Tell <#OTHER> about it. STUB_REPLY what?
  request to claude-sonnet-5-5:
@@ -112,6 +114,7 @@
      what?
    user:
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello."}
  request to claude-sonnet-5-5:
@@ -126,6 +129,7 @@
      STUB_TOOL_RESULT Nothing was posted. I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.
    user:
      Slack channel: #cross-posts-refused. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL slack_cross_post {"channel":"OTHER","text":"Hello again."}
  request to claude-sonnet-5-5:

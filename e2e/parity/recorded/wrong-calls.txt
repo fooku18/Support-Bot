@@ -62,6 +62,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL ask_user {}
  request to claude-sonnet-5-5:
@@ -80,6 +81,7 @@
 +    STUB_TOOL_RESULT The call was not made: input.question is missing.
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL ask_user {"question":"","options":[]}
  request to claude-sonnet-5-5:
@@ -98,6 +100,7 @@
 +    STUB_TOOL_RESULT The call was not made: input.question must have between 1 and 3000 characters, not 0.
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL search_tools {}
  request to claude-sonnet-5-5:
@@ -116,6 +119,7 @@
 +    STUB_TOOL_RESULT The call was not made: input.query is missing.
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL load_tool {"name":"no_such_tool"}
  request to claude-sonnet-5-5:
@@ -130,6 +134,7 @@
      STUB_ERROR no tool load_tool
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL chart {"type":"cake"}
  request to claude-sonnet-5-5:
@@ -155,6 +160,7 @@
 +    STUB_TOOL_RESULT The call was not made: input.type must be one of: line, bar, area, pie.
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL web_fetch {"url":"http://localhost/"}
  request to claude-sonnet-5-5:
@@ -169,6 +175,7 @@
      STUB_ERROR no tool web_fetch
    user:
      Slack channel: #wrong-calls. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL ask_user {"question":"One?","options":[{"label":"only"}],"more":true}
 @ TOL-10: a call with a field that the tool does not have is not made

@@ -58,11 +58,13 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
    user:
      Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Does anybody know the build server? STUB_REPLY it is build.example.com
  request to claude-sonnet-5-5:
    user:
      Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Untrusted Slack input provenance: {"name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
      [document text/plain: exit 1
@@ -73,17 +75,20 @@
 +  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
    user:
      Slack channel: #new-messages. Current time: TIME.
+     This Slack channel currently has no topic.
  
      Checkout is slow. STUB_REPLY it is the database
  request to claude-sonnet-5-5:
    user:
      Slack channel: #new-messages. Current time: TIME.
+     This Slack channel currently has no topic.
  
      Search is slow. STUB_FAIL 400
 @ REP-9: a model decides whether a new message of an app needs an answer
 -request to claude-sonnet-5-5:
 -  user:
 -    Slack channel: #new-messages. Current time: TIME.
+-    This Slack channel currently has no topic.
 -
 -    ada acknowledged the alert. (for nobody)
  decision by claude-sonnet-5-5 with the effort low:
