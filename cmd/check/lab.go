@@ -195,8 +195,10 @@ func runTests(pkgs []string, name string) error {
 	if waitErr != nil && len(bad) == 0 {
 		bad = append(bad, tail(stderr.String(), 60))
 	}
+	if len(order) > 0 {
+		bad = append(bad, rerun(order))
+	}
 	if len(bad) > 0 {
-		bad = append(bad, "run one test again: go run ./cmd/check test ./internal/run -run TestName")
 		return errors.New(strings.Join(bad, "\n"))
 	}
 	fmt.Printf("     %d tests\n", passed)

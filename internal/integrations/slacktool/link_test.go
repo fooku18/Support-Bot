@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
@@ -26,19 +25,17 @@ type bench struct {
 	*rig.Desk
 	searches *slacktool.Actions
 	log      *bytes.Buffer
-	now      func() time.Time
 }
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
 	r, log := rig.New(t), &bytes.Buffer{}
 	r.Log = slog.New(slog.NewTextHandler(log, nil))
-	b := &bench{searches: slacktool.NewActions(r.Clock.Now), log: log, now: r.Clock.Now}
+	searches := slacktool.NewActions(r.Clock.Now)
 	r.Slack.AddChannel(fakeslack.Channel{ID: elsewhere, Name: "incidents", Members: []string{fakeslack.BotUser, rig.Requester, rig.Colleague}})
-	b.Desk = r.Use(slacktool.Integration(slacktool.Slack{
-		Guard: r.Guard, Settings: r.Settings, People: slackapi.NewPeople(r.Clock.Now), Actions: b.searches, Log: r.Log, Now: func() time.Time { return b.now() },
-	}), nil, nil)
-	return b
+	return &bench{r.Use(slacktool.Integration(slacktool.Slack{
+		Guard: r.Guard, Settings: r.Settings, People: slackapi.NewPeople(r.Clock.Now), Actions: searches, Log: r.Log, Now: r.Clock.Now,
+	}), nil, nil), searches, log}
 }
 
 func (b *bench) open(link string) (text string, refused bool) {

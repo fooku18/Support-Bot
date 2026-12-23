@@ -18,7 +18,7 @@ func TestPeople(t *testing.T) {
 	b.Slack.AddUser(fakeslack.User{ID: "U0E2EP0011", Name: "guest", Guest: true})
 	b.Slack.AddUser(fakeslack.User{ID: "U0E2EP0012", Name: "left", Deleted: true})
 	b.Slack.AddUser(fakeslack.User{Email: "broken@example.com"})
-	b.now = func() time.Time { return time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC) }
+	b.Clock.StopAt(time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC))
 	const sam = `{"user":{"id":"U0E2EP0010","name":"sam","realName":"Sam Sample","displayName":"sam","title":"Engineer","email":"sam@example.com","timeZone":"Europe/Berlin","localTime":"2026-07-01T12:00:00+02:00","isBot":false,"isDeleted":false,"isRestricted":false,"isAdmin":true}}`
 	for _, c := range [][2]string{
 		{"slack_get_user", `{"user":"U0E2EP0010"}`},
@@ -69,7 +69,7 @@ func TestTheLocalTimeOfAPerson(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			at, err := time.Parse(time.RFC3339, c.at)
 			b.Must(err)
-			b.now = func() time.Time { return at }
+			b.Clock.StopAt(at)
 			b.Slack.AddUser(fakeslack.User{ID: "U0E2EP0010", Name: "sam", Flags: map[string]any{"tz": c.zone}})
 			var got struct{ User struct{ LocalTime string } }
 			b.Read("slack_get_user", `{"user":"U0E2EP0010"}`, &got)

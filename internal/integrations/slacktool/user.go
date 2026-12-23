@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"time"
 
+	"lumi/internal/cron"
 	"lumi/internal/schema"
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
@@ -34,8 +35,8 @@ type profile struct {
 }
 
 func localTime(now time.Time, name string) string {
-	zone, err := time.LoadLocation(name)
-	if err != nil || name == "" {
+	zone, err := cron.Zone(name)
+	if err != nil {
 		return ""
 	}
 	return now.In(zone).Format(time.RFC3339)

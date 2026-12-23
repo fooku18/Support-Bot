@@ -66,8 +66,8 @@ func run(args []string) error {
 }
 
 func steps(groups ...[]step) error {
-	var failed []string
-	for _, group := range groups {
+	for i, group := range groups {
+		var failed []string
 		var wait sync.WaitGroup
 		var print sync.Mutex
 		for _, s := range group {
@@ -86,9 +86,14 @@ func steps(groups ...[]step) error {
 			})
 		}
 		wait.Wait()
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("the gate failed: %s", strings.Join(failed, ", "))
+		if len(failed) > 0 {
+			for _, rest := range groups[i+1:] {
+				for _, s := range rest {
+					fmt.Printf("not run: %s\n", s.name)
+				}
+			}
+			return fmt.Errorf("the gate failed: %s; repair that and run it again", strings.Join(failed, ", "))
+		}
 	}
 	fmt.Println("the gate passed")
 	return nil

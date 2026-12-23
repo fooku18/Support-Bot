@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/cron"
 	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/run"
@@ -139,8 +140,8 @@ func opening(channel, user string, now time.Time, zone string) string {
 		fmt.Fprintf(&b, "Requester: <@%s>. ", user)
 	}
 	b.WriteString("Current time: " + now.UTC().Format("2006-01-02T15:04Z"))
-	if loc, err := time.LoadLocation(zone); err == nil && zone != "" {
-		fmt.Fprintf(&b, " (%s: %s)", zone, now.In(loc).Format("2006-01-02 15:04"))
+	if place, err := cron.Zone(zone); err == nil {
+		fmt.Fprintf(&b, " (%s: %s)", zone, now.In(place).Format("2006-01-02 15:04"))
 	}
 	b.WriteString(".\n\n")
 	return b.String()
