@@ -52,8 +52,8 @@ For anything beyond a small fix, write the plan into the issue description:
 
 ## Verification
 
-- Deterministic: <tiers and commands>
-- Live: <scenario, or why it does not apply>
+- Gate: <the requirements in `specs/` that are new or change>
+- Live: <what to try in a real Slack or with a real service, or why that does not apply>
 
 ## Results
 
@@ -91,14 +91,14 @@ section at the end of the description.
   Superseded.
 - Dependencies are "blocked by" relations. A re-check date is the due date.
 - Keep the description current: record what landed, deviations, and the exact
-  revision and outcome of each verification
-  ([testing.md](../../../docs/testing.md)). Record deployment revision, time,
-  rollback reference and evidence before moving to Done
+  revision on which the gate passed (`go run ./cmd/check`) and what was tried
+  live. Record deployment revision, time, rollback reference and evidence before
+  moving to Done
   ([operations.md](../../../docs/operations.md#deploying-and-going-back)).
 - Done and Canceled issues are deleted, because the workspace is on Linear's
   free plan (250 issues). Before closing one, make sure nothing is lost: the
-  change is described in the PR body, lasting behaviour in `docs/`, and
-  deployment evidence in the deployment repository. Never reference a closed
+  change is described in the PR body, lasting behaviour in `specs/`, its reasons
+  in `docs/decisions.md`, and deployment evidence in the deployment repository. Never reference a closed
   issue as the only record of anything.
 - Update the issue whenever the state of the work changes, not only at the
   end. A Stop hook reminds you on `kau-` branches.

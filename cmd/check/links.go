@@ -15,7 +15,7 @@ var (
 	link     = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	heading  = regexp.MustCompile(`(?m)^#+ +(.+?)\r?$`)
 	unnamed  = regexp.MustCompile(`[^\p{L}\p{N} _-]`)
-	ownPages = []string{"AGENTS.md", "README.md", "docs/architecture.md", "docs/decisions.md", "docs/operations.md", "docs/cutover.md", "specs/*.md"}
+	ownPages = []string{"AGENTS.md", "README.md", "docs/architecture.md", "docs/decisions.md", "docs/operations.md", "docs/cutover.md", "specs/*.md", ".agents/skills/*/SKILL.md"}
 )
 
 func checkLinks() error {
