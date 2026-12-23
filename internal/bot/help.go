@@ -40,11 +40,7 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 		}
 	}
 	if len(missing) > 0 {
-		where := "channel settings"
-		if page := b.page(o.Channel, "tools"); page != "" {
-			where = render.Link(page, where)
-		}
-		blocks = append(blocks, markup("*Not available here*\n"+strings.Join(escaped(missing), " · ")+"\nAssign a ready connection on the Tools tab in the "+where+"."))
+		blocks = append(blocks, markup("*Not available here*\n"+strings.Join(escaped(missing), " · ")+"\nAssign a ready connection on the Tools tab in the "+b.channelSettings(c.Team, c.Channel)+"."))
 	}
 	var examples []string
 	for _, t := range o.tools {

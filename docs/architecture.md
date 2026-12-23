@@ -25,7 +25,7 @@ flowchart LR
 
 This is the whole of it. What belongs to a capability that
 [specs/README.md](../specs/README.md) calls `todo` does not exist yet: so far
-`serve`, `migrate`, `admin`, `token`, `sandbox` and `egress`.
+there are neither `lumi import` nor `lumi ask`.
 
 ## Packages
 
@@ -35,9 +35,9 @@ enforces it from [boundaries.json](boundaries.json).
 | Layer | Packages | Owns |
 | --- | --- | --- |
 | 9 | `app` | configuration and wiring: the only place that knows every package |
-| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
+| 8 | `bot`, `ui` | Slack events, commands and messages; settings UI and API |
 | 7 | `coding/...` | plans, sandboxes, publication |
-| 6 | `progress`, `request`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message |
+| 6 | `progress`, `request`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message, and the webhooks that start them |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
@@ -321,8 +321,9 @@ registered commands.
 
 `ui` is one `http.Handler` and holds no state of its own except what Slack told
 it a moment ago (`directory`): lists of channels and names of bots. `app` puts the
-health checks in front of it. Every process serves pages, also one that waits for
-another one to stop working, because pages only read and write the database.
+health checks and the [webhooks](#runs-without-a-message) in front of it. Every
+process serves pages, also one that waits for another one to stop working, because
+pages only read and write the database.
 
 - **Who.** Each address is registered with a role: `anybody`, `member` or
   `admin`. `visit.enter` finds the account by its session, or by its token under

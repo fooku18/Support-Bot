@@ -214,8 +214,8 @@ func TestTheChecksAreRepeatedBeforeThePost(t *testing.T) {
 	}{
 		"switched off": {func(h *house.House) { turn(h, false) }, "Cross-posting is off here."},
 		"the source is shared now": {func(h *house.House) {
-			h.Slack.AddChannel(fakeslack.Channel{ID: rig.Channel, Name: "alerts", Shared: true, Members: []string{fakeslack.BotUser, rig.Requester}})
-			h.Must(h.Settings.TurnOn(context.Background(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts", Shared: true}))
+			h.Slack.SetShared(rig.Channel, true)
+			h.Must(h.Settings.TurnOn(h.T.Context(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts", Shared: true}))
 		}, "I can only cross-post from a public channel of this workspace"},
 		"the requester is a guest": {func(h *house.House) {
 			h.Slack.AddUser(fakeslack.User{ID: rig.Requester, Name: "requester", Guest: true})
@@ -248,6 +248,22 @@ func TestTheChecksAreRepeatedBeforeThePost(t *testing.T) {
 			root = h.Mention(rig.Requester, "", "Tell <#"+incidents+">.\n"+share(incidents, "News."))
 			h.Posted(root, "STUB_TOOL_RESULT "+c.want)
 		})
+	}
+}
+
+func TestASourceThatIsSharedWhileTheCardIsOpen(t *testing.T) {
+	spec.Covers(t, "XPO-9", "ACC-11")
+	h := newHouse(t)
+	root, card := carded(h, "News.")
+	h.Idle()
+	h.Slack.SetShared(rig.Channel, true)
+	press(h, rig.Requester, card, "Post")
+	h.Idle()
+	if n := len(there(h, incidents)); n != 0 {
+		t.Errorf("%d posts in the destination", n)
+	}
+	if n := len(h.Own(root)); n != 1 {
+		t.Errorf("%d posts in a channel nobody confirmed", n)
 	}
 }
 

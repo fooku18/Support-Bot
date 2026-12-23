@@ -24,7 +24,7 @@ type reader struct {
 
 func (r *reader) ask(method, path string, form url.Values, header ...string) (*http.Response, string) {
 	r.t.Helper()
-	req, err := http.NewRequestWithContext(r.t.Context(), method, "http://"+r.p.Address()+path, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(r.t.Context(), method, r.p.URL(path), strings.NewReader(form.Encode()))
 	if err != nil {
 		r.t.Fatal(err)
 	}

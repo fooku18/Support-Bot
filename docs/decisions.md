@@ -209,6 +209,7 @@ The image has what most repositories expect: Git, Docker with Compose and Buildx
 with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything
 else runs from its own image with `docker run`. There is no SSH client, because port 22
 is closed and a clone over SSH should fail at once.
+
 ## D30: `golang.org/x/crypto` for scrypt
 
 The passwords of the TypeScript version are scrypt hashes, and people keep them

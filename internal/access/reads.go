@@ -25,7 +25,7 @@ func (g *Guard) Readable(ctx context.Context, s Subject, channel string) error {
 	switch {
 	case !there.known() || there["is_im"] || there["is_mpim"], !there.not("is_private") && channel != s.Channel:
 		return &Denied{ChannelUnavailable}
-	case !there.not("is_ext_shared", "is_org_shared", "is_pending_ext_shared"):
+	case !there.not("is_ext_shared", "is_org_shared", "is_pending_ext_shared") && channel != s.Channel:
 		return &Denied{SharedElsewhere}
 	case !there["is_member"]:
 		return &Denied{BotNotThere}

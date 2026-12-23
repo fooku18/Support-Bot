@@ -31,7 +31,7 @@ type Slack struct {
 	reads    *budget
 }
 
-var Kind = settings.Kind{Name: "slack", Title: "Slack", About: "Reads linked messages and earlier threads, searches public channels and looks up people. It never posts.", Ask: "Has anyone reported this error before?"}
+var Kind = settings.Kind{Name: "slack", Title: "Slack", About: "Reads linked messages and earlier threads of the channel, searches messages in public channels and looks up people. It never posts.", Ask: "Has anyone reported this error before?"}
 
 func Integration(s Slack) tool.Integration {
 	s.reads = &budget{now: s.Now, taken: map[string][]time.Time{}}

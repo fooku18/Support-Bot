@@ -68,17 +68,17 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store.Timed = timer.Poke
 	people := slackapi.NewPeople(time.Now)
 	searches := slacktool.NewActions(time.Now)
-	services := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
+	kinds := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now})
 	state := &health{db: d, slack: c.SlackAppToken != ""}
-	served := map[string]http.Handler{}
+	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: services, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
-		served["/"], served[trigger.HooksUnder] = ui.New(shown), timer.Hooks()
+		pages = ui.New(shown)
 	} else {
 		log.Warn("ADMIN_PUBLIC_URL is not set; the settings pages, the API and webhooks are off")
 	}
-	hangUp, err := listen(c.Listen, state.routes(served), log)
+	hangUp, err := listen(c.Listen, state.routes(pages, timer.Hooks()), log)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := &tool.Toolbox{Settings: store, Kinds: services, Own: own(board), Log: log}
+	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
 	config := run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
@@ -122,7 +122,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

@@ -63,6 +63,13 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
+		{name: "REFUSED_DESTINATIONS", into: &c.Internal},
+		{name: "SANDBOX_IMAGE", into: &c.Sandboxes.Image},
+		{name: "SANDBOX_POD_TEMPLATE", into: &c.Sandboxes.PodTemplate},
+		{name: "SANDBOX_NETWORK", into: &c.Sandboxes.Network},
+		{name: "SANDBOX_PROXY", into: &c.Sandboxes.Proxy},
+		{name: "SANDBOX_MAX", into: &c.Sandboxes.Most, fallback: strconv.Itoa(coding.DefaultMost)},
+		{name: "DOCKER_HOST", into: &c.Sandboxes.DockerHost},
 		{name: "ADMIN_PUBLIC_URL", into: &c.Pages.URL},
 		{name: "ADMIN_OIDC_ISSUER", into: &c.Pages.Issuer},
 		{name: "ADMIN_OIDC_CLIENT_ID", into: &c.Pages.ClientID},
@@ -71,13 +78,6 @@ func (c *Config) variables() []variable {
 		{name: "ADMIN_PASSWORD_LOGIN", into: &c.Pages.PasswordLogin, fallback: "true"},
 		{name: "SLACK_CLIENT_ID", into: &c.Pages.SlackID},
 		{name: "SLACK_CLIENT_SECRET", into: &c.Pages.SlackSecret, secret: true},
-		{name: "REFUSED_DESTINATIONS", into: &c.Internal},
-		{name: "SANDBOX_IMAGE", into: &c.Sandboxes.Image},
-		{name: "SANDBOX_POD_TEMPLATE", into: &c.Sandboxes.PodTemplate},
-		{name: "SANDBOX_NETWORK", into: &c.Sandboxes.Network},
-		{name: "SANDBOX_PROXY", into: &c.Sandboxes.Proxy},
-		{name: "SANDBOX_MAX", into: &c.Sandboxes.Most, fallback: strconv.Itoa(coding.DefaultMost)},
-		{name: "DOCKER_HOST", into: &c.Sandboxes.DockerHost},
 	}
 }
 

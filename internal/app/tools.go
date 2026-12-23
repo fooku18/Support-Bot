@@ -40,16 +40,16 @@ func integrations(c Config, d *db.DB, models *llm.Catalog, slack slacktool.Slack
 	}
 }
 
-func own(board *progress.Board) []tool.Tool {
-	return []tool.Tool{board.Tool(), chart.Tool()}
-}
-
-func kinds(box *tool.Toolbox) []settings.Kind {
-	out := make([]settings.Kind, len(box.Kinds))
-	for i, k := range box.Kinds {
-		out[i] = k.Kind
+func described(all []tool.Integration) []settings.Kind {
+	out := make([]settings.Kind, len(all))
+	for i, one := range all {
+		out[i] = one.Kind
 	}
 	return out
+}
+
+func own(board *progress.Board) []tool.Tool {
+	return []tool.Tool{board.Tool(), chart.Tool()}
 }
 
 func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
