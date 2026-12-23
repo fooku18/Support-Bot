@@ -17,7 +17,6 @@ import (
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
@@ -92,7 +91,7 @@ func newBench(t *testing.T, read reading) *bench {
 		{Kind: settings.Kind{Name: "forge", Title: "Forge"}, Tools: of(reads("forge_read", tool.Spec{Description: "Read projects."}), reads("forge-list", tool.Spec{Description: "List pipelines /* all */."}), reads("forge_comment", tool.Spec{Description: "Write a comment.", Writes: true}), asking)},
 		{Kind: settings.Kind{Name: "web", Title: "Web"}, Tools: of(reads("web_fetch", tool.Spec{Description: "Read a page.", Public: true}))},
 	}}
-	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(context.Context, string) error {
+	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Log: b.Log, Latch: func(context.Context, string) error {
 		b.latched.Add(1)
 		return nil
 	}}

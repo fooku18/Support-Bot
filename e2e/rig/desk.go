@@ -8,7 +8,6 @@ import (
 
 	"lumi/e2e/fakeslack"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
@@ -38,7 +37,7 @@ func (r *Rig) Use(kind tool.Integration, given map[string]any, credential settin
 	d := &Desk{
 		Rig: r, Connection: c,
 		Box:      &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{kind}, Log: r.Log},
-		dispatch: &tool.Dispatcher{Guard: r.Guard, Effects: effect.New(r.DB), Log: r.Log, Latch: func(context.Context, string) error { return nil }},
+		dispatch: &tool.Dispatcher{Guard: r.Guard, Log: r.Log, Latch: func(context.Context, string) error { return nil }},
 		subject:  r.Ask(Requester, "", "go"),
 	}
 	d.conversation, d.run = r.Begin(d.subject)

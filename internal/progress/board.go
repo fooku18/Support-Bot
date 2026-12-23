@@ -305,7 +305,7 @@ func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	messages, err := slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
+	messages, _, err := slack.Replies(ctx, r.ChannelID, r.ThreadTS, r.SourceTS, "", 20)
 	if err != nil {
 		return nil, fmt.Errorf("look for the status message: %w", err)
 	}

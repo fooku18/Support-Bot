@@ -15,7 +15,6 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -109,7 +108,7 @@ func (s *stage) call(name, input string) {
 
 func (s *stage) steps(input string) tool.Result {
 	s.T.Helper()
-	d := &tool.Dispatcher{Guard: s.Guard, Effects: effect.New(s.DB), Latch: run.Latch(s.DB), Log: s.Log}
+	d := &tool.Dispatcher{Guard: s.Guard, Latch: run.Latch(s.DB), Log: s.Log}
 	result, err := d.Call(context.Background(), []tool.Tool{s.board.Tool()}, "update_steps", tool.Request{Subject: s.run.Subject(), Run: s.run.ID, Conversation: s.run.ConversationID, Call: "c", Input: json.RawMessage(input)})
 	s.Must(err)
 	return result

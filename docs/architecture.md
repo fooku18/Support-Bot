@@ -45,8 +45,14 @@ types and package boundaries leave no way around it.
    secrets.
 3. **Effect.** `effect.Store.Once` records a write as started, runs it and records
    the outcome. A write that was started and never confirmed is reported as
-   uncertain and is not run again, unless a look at the target proves that it
-   never happened. A tool with `Writes: true` always runs through it.
+   uncertain and is not run again, unless `Look` read the whole target, did not
+   find it and a minute has passed. A tool with `Writes: true` always runs through
+   it. The guard holds the ledger (`Guard.Effects`), and `Guard.PostOnce` is the way
+   to post a message once: it checks, posts, takes the next simpler form when Slack
+   refuses one, and looks for the key in the metadata of the messages. `Guard.Once`
+   does the same for what cannot be found that way: a private note, a file, the
+   greeting. An error for which `access.MayStand` is true leaves open whether the
+   message is there.
 4. **Vault.** `settings` decrypts a credential only for the integration that
    uses it, and `llm` never sees one from a tool. Every stored credential and
    every secret of the process is known to `redact` from the start, and it is
@@ -282,13 +288,12 @@ stateDiagram-v2
   the conversation, and `request` leaves its message out of the thread.
 
 **What the engine posts** goes through `Engine.post`: an answer, "Stopped." or a
-question, each once, in simpler forms when Slack refuses one. The metadata names
-the run, and the call of a question. Below an answer stand its footer, **Try
+question. The metadata names the run, and the call of a question. Below an answer stand its footer, **Try
 again** when it can be repeated, and what `Buttons` of `run.Config` adds. `run.Below`
 puts those of several packages in their order; the vote stands last. `Aside`
-adds to a notice what a run did before it ended without an answer. A post
-outside the thread of a run, such as the greeting in a channel, goes through
-`Guard.Announce` and `effect`. A post in another channel goes through
+adds to a notice what a run did before it ended without an answer. The greeting in
+a channel, which no request asked for, goes through `Guard.Announce`. A post in
+another channel goes through
 `Guard.PostAcross`, which checks both channels, the switch and the person again;
 `Guard.Across` makes the same checks for the card and `Guard.Destinations` for the
 channels that are offered when the request names one in words. A writing tool with text for the
@@ -435,10 +440,10 @@ registered commands.
 - A **stored reply** (`Then.Say`, and `Then.Tell` for a private note) is an event of
   its own in `slack_events`, added in the transaction that closes the handled one, so
   a change and its confirmation commit together. A form has no event to close; it adds
-  the reply with `Reply.queue` in the transaction of its change. Replies are posted through `effect` in lanes of their own, one for each thread and one
-  for each person there who is told something privately. So they keep their order
-  and hold up nothing else in the thread. A post nobody confirmed is looked for by
-  the key in its metadata.
+  the reply with `Reply.queue` in the transaction of its change. Replies are posted
+  once, in lanes of their own, one for each thread and one for each person there who
+  is told something privately. So they keep their order and hold up nothing else in
+  the thread.
 - **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
   them out of what the model reads.
 - **Forms** store nothing before they are sent. What a form is about travels in its

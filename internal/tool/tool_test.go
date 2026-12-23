@@ -15,7 +15,6 @@ import (
 
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
@@ -34,7 +33,7 @@ type bench struct {
 func newBench(t *testing.T) *bench {
 	b := &bench{Rig: rig.New(t)}
 	b.subject = b.Ask(rig.Requester, "", "go")
-	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(_ context.Context, conversation string) error {
+	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Log: b.Log, Latch: func(_ context.Context, conversation string) error {
 		b.latched = append(b.latched, conversation)
 		return nil
 	}}

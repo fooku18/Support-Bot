@@ -10,6 +10,8 @@ import (
 	"lumi/internal/db"
 )
 
+const surelyAbsent = time.Minute
+
 type State string
 
 const (
@@ -29,25 +31,19 @@ func (r refused) Unwrap() error { return r.error }
 
 func NotDone(err error) error { return refused{err} }
 
-type Finding int
-
-const (
-	Unknown Finding = iota
-	Found
-	Absent
-)
-
 type Effect struct {
-	Key  string
-	Do   func(ctx context.Context) (any, error)
-	Look func(ctx context.Context, last time.Time) (Finding, any, error)
+	Key      string
+	Do       func(ctx context.Context) (any, error)
+	Look     func(ctx context.Context) (found any, complete bool, err error)
+	Harmless bool
 }
 
 type Store struct {
-	db *db.DB
+	db  *db.DB
+	now func() time.Time
 }
 
-func New(d *db.DB) *Store { return &Store{d} }
+func New(d *db.DB, now func() time.Time) *Store { return &Store{d, now} }
 
 type row struct {
 	State   string          `db:"state"`
@@ -63,30 +59,30 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 	if tag.RowsAffected() == 1 {
 		return s.do(ctx, e)
 	}
+	unsure := Outcome{State: Uncertain}
 	known, err := s.known(ctx, e.Key)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if known.State == string(Done) {
+	switch {
+	case err != nil:
+		return unsure, err
+	case known.State == string(Done):
 		return Outcome{State: Done, Result: known.Result, Reused: true}, nil
+	case e.Harmless:
+		return s.again(ctx, e)
+	case e.Look == nil:
+		return unsure, nil
 	}
-	if e.Look == nil {
-		return s.settle(ctx, e.Key, Uncertain, nil)
+	found, complete, err := e.Look(ctx)
+	switch {
+	case err != nil:
+		return unsure, fmt.Errorf("look for the outcome of %s: %w", e.Key, err)
+	case found != nil:
+		out, err := s.settle(ctx, e.Key, Done, found)
+		out.Reused = true
+		return out, err
+	case complete && s.now().Sub(known.EndedAt) > surelyAbsent:
+		return s.again(ctx, e)
 	}
-	finding, result, err := e.Look(ctx, known.EndedAt)
-	if err != nil {
-		return Outcome{}, fmt.Errorf("look for the outcome of %s: %w", e.Key, err)
-	}
-	switch finding {
-	case Found:
-		return s.settle(ctx, e.Key, Done, result)
-	case Absent:
-		if _, err := s.db.Exec(ctx, "update effects set state = 'started', started_at = now() where key = $1", e.Key); err != nil {
-			return Outcome{}, err
-		}
-		return s.do(ctx, e)
-	}
-	return Outcome{State: Uncertain}, nil
+	return unsure, nil
 }
 
 func (s *Store) Recall(ctx context.Context, key string) (out Outcome, begun bool, err error) {
@@ -108,6 +104,13 @@ func (s *Store) known(ctx context.Context, key string) (row, error) {
 		return row{}, err
 	}
 	return db.One[row](ctx, s.db, "select state, result, ended_at from effects where key = $1", key)
+}
+
+func (s *Store) again(ctx context.Context, e Effect) (Outcome, error) {
+	if _, err := s.db.Exec(ctx, "update effects set state = 'started', started_at = now() where key = $1", e.Key); err != nil {
+		return Outcome{State: Uncertain}, err
+	}
+	return s.do(ctx, e)
 }
 
 func (s *Store) do(ctx context.Context, e Effect) (Outcome, error) {

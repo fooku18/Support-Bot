@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"lumi/internal/access"
 	"lumi/internal/coding/depot"
@@ -137,7 +136,7 @@ func (f *Follower) send(ctx context.Context, w *wish) error {
 	if err != nil {
 		return err
 	}
-	out, err := f.Effects.Once(ctx, effect.Effect{
+	out, err := f.Guard.Effects.Once(ctx, effect.Effect{
 		Key: fmt.Sprintf("gitlab-reply:%s:%d", w.Host, w.Note),
 		Do: func(ctx context.Context) (any, error) {
 			in, err := f.around(ctx, d, w)
@@ -149,21 +148,19 @@ func (f *Follower) send(ctx context.Context, w *wish) error {
 			}
 			return "sent", d.Reply(ctx, w.Number, in.ID, w.Reply)
 		},
-		Look: func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
+		Look: func(ctx context.Context) (any, bool, error) {
 			in, err := f.around(ctx, d, w)
 			switch {
 			case err != nil:
-				return effect.Unknown, nil, err
+				return nil, false, err
 			case in == nil:
-				return effect.Found, "the comment is gone", nil
+				return "the comment is gone", true, nil
 			case slices.ContainsFunc(in.Notes, func(n gitlabapi.Comment) bool {
 				return n.ID > w.Note && n.By().ID == self.ID && same(n.Body, w.Reply)
 			}):
-				return effect.Found, "sent", nil
-			case f.Now().Sub(last) > surelyAbsent:
-				return effect.Absent, nil, nil
+				return "sent", true, nil
 			}
-			return effect.Unknown, nil, nil
+			return nil, true, nil
 		},
 	})
 	if err != nil {

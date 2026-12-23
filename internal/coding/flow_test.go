@@ -21,7 +21,6 @@ import (
 	"lumi/internal/coding"
 	"lumi/internal/coding/follow"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/request"
@@ -166,11 +165,10 @@ func (f *flow) serve() {
 	f.start()
 	svc := f.svc
 	f.works = &works{Service: svc, runs: map[string]bool{}}
-	effects := effect.New(f.DB)
 	people := slackapi.NewPeople(f.Clock.Now)
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: people, Now: f.Clock.Now, Log: f.Log}
 	engine := run.New(ctx, run.Config{
-		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.WithSandbox, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
+		DB: f.DB, Guard: f.Guard, Models: models, Limits: run.WithSandbox, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
 		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
 			if r.Apart() {
 				return f.follower.Compose(ctx, r)
@@ -184,10 +182,8 @@ func (f *flow) serve() {
 				offered.Tools = append(offered.Tools, board.Tool())
 			}
 			return offered, err
-		},
-		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
-	})
-	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: people, OnCode: coding.OnCode, Log: f.Log, Now: f.Clock.Now})
+		}})
+	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Models: models, Decider: &decide.Decider{Models: models}, People: people, OnCode: coding.OnCode, Log: f.Log, Now: f.Clock.Now})
 	intake.OnClick(coding.CreateAction, func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
 		conversation, notice, err := svc.Create(ctx, tx, c.Subject, c.Value)
 		if err != nil || notice != "" {
@@ -196,7 +192,7 @@ func (f *flow) serve() {
 		return bot.Then{Wake: []string{conversation}}, nil
 	})
 	f.follower = follow.New(follow.Config{
-		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: svc.Adopt, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
+		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Say: intake.News, Wake: engine.Wake, Adopt: svc.Adopt, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
 	})
 	intake.Follow(f.follower)
 	f.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {

@@ -26,10 +26,9 @@ const (
 )
 
 type Dispatcher struct {
-	Guard   *access.Guard
-	Effects *effect.Store
-	Latch   func(ctx context.Context, conversation string) error
-	Log     *slog.Logger
+	Guard *access.Guard
+	Latch func(ctx context.Context, conversation string) error
+	Log   *slog.Logger
 }
 
 func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Request) (Result, error) {
@@ -66,7 +65,7 @@ func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result,
 }
 
 func (d *Dispatcher) past(ctx context.Context, run, call, unsure string) (result Result, begun bool, err error) {
-	past, begun, err := d.Effects.Recall(ctx, key(run, call))
+	past, begun, err := d.Guard.Effects.Recall(ctx, key(run, call))
 	if err != nil || !begun {
 		return Result{}, false, err
 	}
@@ -136,7 +135,7 @@ func key(run, call string) string { return "tool:" + run + ":" + call }
 
 func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, error) {
 	var refused *Result
-	outcome, err := d.Effects.Once(ctx, effect.Effect{
+	outcome, err := d.Guard.Effects.Once(ctx, effect.Effect{
 		Key: key(r.Run, r.Call),
 		Do: func(ctx context.Context) (any, error) {
 			result, err := t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)

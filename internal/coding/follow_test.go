@@ -200,6 +200,26 @@ func TestALostAnswerOfSlackMakesNoSecondStatusMessage(t *testing.T) {
 	w.shows("pipeline pending")
 }
 
+func TestAStatusMessageSlackRefusesComesInAPlainerForm(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-1")
+	w := newFollowed(t)
+	w.has("running")
+	w.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method != "chat.postMessage" && method != "chat.update" || p.Get("blocks") == "" || !strings.Contains(p.Get("text"), "Merge request") {
+			return nil
+		}
+		return &fakeslack.Fault{Error: "invalid_blocks"}
+	})
+	w.look(0)
+	first := w.shows("pipeline running")
+	w.becomes("pending")
+	w.look(time.Minute)
+	if now := w.shows("pipeline pending"); now.TS != first.TS || len(now.Blocks) > 0 {
+		t.Errorf("the message %s became %s with the blocks %s", first.TS, now.TS, now.Blocks)
+	}
+}
+
 func TestOnlyThePipelineOfTheLastPublicationCounts(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-5")

@@ -247,8 +247,3 @@ func (c *Client) messages(ctx context.Context, method string, params slacktransp
 	}
 	return all, false, nil
 }
-
-func (c *Client) Thread(ctx context.Context, channel, root, oldest string) ([]Message, error) {
-	all, _, err := c.Replies(ctx, channel, root, oldest, "", 20)
-	return all, err
-}

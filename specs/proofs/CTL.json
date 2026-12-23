@@ -55,9 +55,9 @@
   },
   "CTL-10": {
     "break": "a question that is in the thread is not recognised",
-    "file": "internal/run/deliver.go",
-    "old": "found.Call == p.origin.Call",
-    "new": "found.Call != p.origin.Call"
+    "file": "internal/access/once.go",
+    "old": "by.Key == p.Key",
+    "new": "by.Key != p.Key"
   },
   "CTL-11": {
     "break": "the model does not read who answered",

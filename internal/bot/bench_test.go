@@ -14,7 +14,6 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/request"
 	"lumi/internal/run"
@@ -65,21 +64,18 @@ func (b *bench) start(limits run.Limits) {
 	free := &usage.Prices{HTTP: server.Client(), Gateway: func(string) (string, string) { return "", "" }}
 	models.Record = (&usage.Store{DB: b.DB, Prices: free, Log: b.Log}).Record
 	ctx, cancel := context.WithCancel(context.Background())
-	effects := effect.New(b.DB)
 	people := slackapi.NewPeople(b.Clock.Now)
 	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: people, Now: b.Clock.Now, Log: b.Log}
 	engine := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{}, Buttons: bot.VoteButtons,
+		DB: b.DB, Guard: b.Guard, Models: models, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: composer.Compose, Observer: quiet{}, Buttons: bot.VoteButtons,
 		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
 			tools := slices.Clone(b.tools)
 			for i := range tools {
 				tools[i].Always = true
 			}
 			return tool.Offered{Tools: tools}, nil
-		},
-		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
-	})
-	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Models: models, Kinds: kinds,
+		}})
+	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Models: models, Kinds: kinds,
 		Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, People: people, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
 	b.add(intake)
 	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {

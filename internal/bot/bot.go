@@ -2,7 +2,6 @@ package bot
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
 	"lumi/internal/run"
@@ -31,7 +29,6 @@ type Config struct {
 	Engine    *run.Engine
 	Settings  *settings.Store
 	Guard     *access.Guard
-	Effects   *effect.Store
 	Models    *llm.Catalog
 	Decider   *decide.Decider
 	Ladder    Ladder
@@ -243,12 +240,12 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	most, notice := maxAttempts, noticeRefused
 	if late, ok := errors.AsType[undelivered](err); ok {
 		most = late.tries
-	} else if late, ok := errors.AsType[unconfirmed](err); ok {
+	} else if late, ok := errors.AsType[unposted](err); ok {
 		if lane != id {
 			b.waitAside(ctx, id)
 			return true
 		}
-		most, notice = patientAttempts, cmp.Or(late.notice, notice)
+		most, notice = patientAttempts, late.notice
 	}
 	if attempts >= most {
 		b.Log.Error("slack event given up", "event", id, "attempts", attempts)

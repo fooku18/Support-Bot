@@ -17,7 +17,6 @@ import (
 	"lumi/internal/coding/publish"
 	"lumi/internal/crash"
 	"lumi/internal/db"
-	"lumi/internal/effect"
 	"lumi/internal/run"
 )
 
@@ -41,16 +40,15 @@ const (
 )
 
 type Config struct {
-	DB      *db.DB
-	Guard   *access.Guard
-	GitLab  *publish.GitLab
-	Effects *effect.Store
-	Say     func(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error)
-	Wake    func(conversation string)
-	Adopt   func(ctx context.Context, conversation, project, base, head string) error
-	Log     *slog.Logger
-	Now     func() time.Time
-	Sleep   func(ctx context.Context, d time.Duration)
+	DB     *db.DB
+	Guard  *access.Guard
+	GitLab *publish.GitLab
+	Say    func(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error)
+	Wake   func(conversation string)
+	Adopt  func(ctx context.Context, conversation, project, base, head string) error
+	Log    *slog.Logger
+	Now    func() time.Time
+	Sleep  func(ctx context.Context, d time.Duration)
 }
 
 type Follower struct{ Config }

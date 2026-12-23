@@ -205,9 +205,9 @@
   },
   "CMD-35": {
     "break": "a lost confirmation is not looked for",
-    "file": "internal/bot/replies.go",
-    "old": "return effect.Found, m.TS, nil",
-    "new": "return effect.Absent, m.TS, nil"
+    "file": "internal/access/once.go",
+    "old": "return m.TS, complete, nil",
+    "new": "return nil, complete, nil"
   },
   "CMD-36": {
     "break": "a form that did not open is not mentioned",

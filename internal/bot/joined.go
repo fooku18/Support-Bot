@@ -56,17 +56,10 @@ func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string)
 func (b *Bot) announce(ctx context.Context, id string, d delivery, text string) error {
 	origin, _ := json.Marshal(map[string]string{"key": id})
 	greeting := access.Message{Text: text, Metadata: &slackapi.Metadata{EventType: request.GreetingEvent, EventPayload: origin}}
-	outcome, err := b.Effects.Once(ctx, effect.Effect{
-		Key: id,
-		Do: func(ctx context.Context) (any, error) {
-			ts, err := b.Guard.Announce(ctx, d.TeamID, d.Event.Channel, greeting)
-			if access.NothingPosted(err) {
-				return nil, effect.NotDone(err)
-			}
-			return ts, err
-		},
-	})
-	if outcome.State == effect.Uncertain {
+	_, err := b.Guard.Once(ctx, effect.Effect{Key: id, Do: func(ctx context.Context) (any, error) {
+		return b.Guard.Announce(ctx, d.TeamID, d.Event.Channel, greeting)
+	}})
+	if access.MayStand(err) {
 		b.Log.Warn("unknown whether the greeting arrived; it is not repeated", "channel", d.Event.Channel, "error", err)
 		return nil
 	}

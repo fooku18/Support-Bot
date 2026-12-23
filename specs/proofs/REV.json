@@ -44,8 +44,8 @@
   "REV-8": {
     "break": "the bot does not look for a comment GitLab did not confirm",
     "file": "internal/coding/review/review.go",
-    "old": "\t\t\t\treturn effect.Found, n.ID, nil\n",
-    "new": "\t\t\t\treturn effect.Unknown, nil, nil\n"
+    "old": "return n.ID, true, nil",
+    "new": "return nil, false, nil"
   },
   "REV-9": {
     "break": "the text of a comment is sent as the model wrote it",

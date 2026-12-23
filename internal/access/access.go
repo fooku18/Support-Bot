@@ -3,11 +3,13 @@ package access
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"lumi/internal/db"
+	"lumi/internal/effect"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
 	"lumi/internal/slackapi/write"
@@ -79,24 +81,26 @@ const (
 )
 
 type Guard struct {
+	Effects   *effect.Store
 	settings  *settings.Store
 	transport *slacktransport.Transport
 	operator  Operator
+	log       *slog.Logger
 	now       func() time.Time
 	mu        sync.Mutex
 	confirmed map[string]time.Time
 }
 
-func NewGuard(s *settings.Store, t *slacktransport.Transport, now func() time.Time) *Guard {
-	return &Guard{settings: s, transport: t, now: now, confirmed: map[string]time.Time{}}
+func NewGuard(s *settings.Store, e *effect.Store, t *slacktransport.Transport, log *slog.Logger, now func() time.Time) *Guard {
+	return &Guard{Effects: e, settings: s, transport: t, log: log, now: now, confirmed: map[string]time.Time{}}
 }
 
 type Operator func(ctx context.Context, team, channel string) (settings.Channel, error)
 
-func ForOperator(s *settings.Store, t *slacktransport.Transport, now func() time.Time, channel Operator) *Guard {
+func ForOperator(s *settings.Store, e *effect.Store, t *slacktransport.Transport, log *slog.Logger, now func() time.Time, channel Operator) *Guard {
 	reading := *t
 	reading.ReadOnly = true
-	g := NewGuard(s, &reading, now)
+	g := NewGuard(s, e, &reading, log, now)
 	g.operator = channel
 	return g
 }
@@ -333,14 +337,27 @@ func (g *Guard) Share(ctx context.Context, s Subject, file, title string) error 
 	return w.Share(ctx, s.Channel, s.Thread, file, title)
 }
 
-func (g *Guard) Update(ctx context.Context, s Subject, ts string, m Message) error {
+func (g *Guard) Update(ctx context.Context, s Subject, ts string, forms ...Message) error {
 	_, token, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
 	if err != nil {
 		return err
 	}
-	p := m.params(s)
-	p["ts"] = ts
-	return write.New(g.transport, token).Update(ctx, p)
+	w := write.New(g.transport, token)
+	return g.first(s, forms, func(m Message) error {
+		p := m.params(s)
+		p["ts"] = ts
+		return w.Update(ctx, p)
+	})
+}
+
+func (g *Guard) first(s Subject, forms []Message, send func(m Message) error) (err error) {
+	for _, m := range forms {
+		if err = send(m); !PostRefused(err) || slacktransport.Code(err) == "message_not_found" {
+			return err
+		}
+		g.log.Warn("slack refuses a form of a message", "channel", s.Channel, "thread", s.Thread, "blocks", len(m.Blocks), "error", err)
+	}
+	return err
 }
 
 func (g *Guard) Slack(ctx context.Context, team string) (*slackapi.Client, error) {

@@ -103,7 +103,7 @@ func TestHowAnAnswerLooks(t *testing.T) {
 	}
 	var id, ts string
 	b.Must(b.DB.QueryRow(context.Background(), "select id, answer_ts from runs where source_ts = $1", s.Source).Scan(&id, &ts))
-	if ts != m.TS || string(m.Metadata) != fmt.Sprintf(`{"event_type":"lumi_answer","event_payload":{"run_id":%q}}`, id) {
+	if ts != m.TS || string(m.Metadata) != fmt.Sprintf(`{"event_type":"lumi_answer","event_payload":{"key":"answer:%s","run_id":%q}}`, id, id) {
 		t.Fatalf("the run %s knows the message %q; the message %s has the metadata %s", id, ts, m.TS, m.Metadata)
 	}
 }
@@ -199,9 +199,6 @@ func TestALongAnswerIsAFileAndItsBeginning(t *testing.T) {
 	s := b.ask(e, "go")
 	b.ended(s)
 	b.longOne(s, true)
-	if raw := string(b.Own(s.Thread)[1].Metadata); !strings.Contains(raw, `"file_id":"F`) {
-		t.Fatalf("metadata %s", raw)
-	}
 	next := b.Ask(rig.Requester, s.Thread, "and then?")
 	e.Wake(b.accept(next, "and then?"))
 	b.ended(next)

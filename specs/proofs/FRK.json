@@ -49,9 +49,9 @@
   },
   "FRK-9": {
     "break": "a new message whose confirmation got lost is posted again",
-    "file": "internal/bot/replies.go",
-    "old": "return effect.Found, m.TS, nil",
-    "new": "return effect.Absent, m.TS, nil"
+    "file": "internal/access/once.go",
+    "old": "return m.TS, complete, nil",
+    "new": "return nil, complete, nil"
   },
   "FRK-10": {
     "break": "without a link the answer is empty",
@@ -86,8 +86,8 @@
   "FRK-15": {
     "break": "a new message that may still appear is reported as refused",
     "file": "internal/bot/fork.go",
-    "old": "late.notice = forkUnsure",
-    "new": "late.notice = noticeRefused"
+    "old": "unposted{err, forkUnsure}",
+    "new": "unposted{err, noticeRefused}"
   },
   "FRK-16": {
     "break": "the new thread waits for another mention before it can search",

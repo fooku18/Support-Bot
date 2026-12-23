@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"lumi/e2e/rig"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/render"
 	"lumi/internal/spec"
@@ -17,7 +16,7 @@ func TestTheToolReturnsABlockThatIsDrawn(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SLK-14")
 	r := rig.New(t)
-	d := &tool.Dispatcher{Guard: r.Guard, Effects: effect.New(r.DB), Log: r.Log}
+	d := &tool.Dispatcher{Guard: r.Guard, Log: r.Log}
 	s := r.Ask(rig.Requester, "", "draw")
 	call := func(input string) tool.Result {
 		t.Helper()

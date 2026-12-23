@@ -10,7 +10,6 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/db"
-	"lumi/internal/effect"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
 	"lumi/internal/settings"
@@ -77,27 +76,26 @@ func Below(all ...Buttons) Buttons {
 }
 
 type Config struct {
-	DB         *db.DB
-	Guard      *access.Guard
-	Models     *llm.Catalog
-	Dispatcher *tool.Dispatcher
-	Effects    *effect.Store
-	Compose    Compose
-	Offer      Offer
-	Observer   Observer
-	Buttons    Buttons
-	Aside      func(ctx context.Context, r Run) string
-	Trace      func(request llm.Request, reply llm.Reply)
-	Limits     Limits
-	Stage      Staging
-	Log        *slog.Logger
-	Now        func() time.Time
-	Sleep      func(ctx context.Context, d time.Duration)
+	DB       *db.DB
+	Guard    *access.Guard
+	Models   *llm.Catalog
+	Compose  Compose
+	Offer    Offer
+	Observer Observer
+	Buttons  Buttons
+	Aside    func(ctx context.Context, r Run) string
+	Trace    func(request llm.Request, reply llm.Reply)
+	Limits   Limits
+	Stage    Staging
+	Log      *slog.Logger
+	Now      func() time.Time
+	Sleep    func(ctx context.Context, d time.Duration)
 }
 
 type Engine struct {
 	Config
 	store     store
+	tools     *tool.Dispatcher
 	slots     chan struct{}
 	unasked   chan struct{}
 	inChannel chan struct{}
@@ -113,7 +111,7 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, ask: AskUser(c.Now), active: map[string]*active{}}
+	e := &Engine{Config: c, store: store{c.DB}, ask: AskUser(c.Now), active: map[string]*active{}, tools: &tool.Dispatcher{Guard: c.Guard, Latch: Latch(c.DB), Log: c.Log}}
 	e.slots, e.unasked, e.inChannel = make(chan struct{}, c.Limits.Parallel), make(chan struct{}, c.Limits.Unasked), make(chan struct{}, mostInChannel)
 	e.group = keyed.New(ctx, e.serve)
 	return e
@@ -370,7 +368,7 @@ func (e *Engine) leftovers(ctx context.Context, j *job) ([]turn, error) {
 		result, ok := known[key]
 		if !ok {
 			var begun bool
-			if result, begun, err = e.Dispatcher.Past(ctx, last.Run, key); err != nil {
+			if result, begun, err = e.tools.Past(ctx, last.Run, key); err != nil {
 				return nil, err
 			}
 			if !begun {

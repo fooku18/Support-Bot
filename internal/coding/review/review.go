@@ -33,7 +33,6 @@ const (
 	mostBody     = 2000
 	mostNamed    = 5
 	longestCall  = 5 * time.Minute
-	surelyAbsent = time.Minute
 	betweenLooks = 2 * time.Second
 )
 
@@ -416,11 +415,9 @@ func (j *job) postOne(ctx context.Context, body string, at *gitlabapi.Position) 
 	}
 	sum := sha256.Sum256(raw)
 	e := effect.Effect{
-		Key: j.keys() + hex.EncodeToString(sum[:16]),
-		Do:  func(ctx context.Context) (any, error) { return j.desk.Comment(ctx, j.m.IID, body, at) },
-		Look: func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
-			return j.look(ctx, body, at, last)
-		},
+		Key:  j.keys() + hex.EncodeToString(sum[:16]),
+		Do:   func(ctx context.Context) (any, error) { return j.desk.Comment(ctx, j.m.IID, body, at) },
+		Look: func(ctx context.Context) (any, bool, error) { return j.look(ctx, body, at) },
 	}
 	found, err := j.Effects.Once(ctx, e)
 	if refused := publish.Refused(err); refused {
@@ -438,24 +435,21 @@ func (j *job) postOne(ctx context.Context, body string, at *gitlabapi.Position) 
 	return outcome{Outcome: posted, Link: fmt.Sprintf("%s#note_%d", j.m.WebURL, note)}
 }
 
-func (j *job) look(ctx context.Context, body string, at *gitlabapi.Position, last time.Time) (effect.Finding, any, error) {
+func (j *job) look(ctx context.Context, body string, at *gitlabapi.Position) (note any, complete bool, err error) {
 	all, err := j.desk.Discussions(ctx, j.m.IID)
 	if err != nil {
-		return effect.Unknown, nil, err
+		return nil, false, err
 	}
 	file, line := at.Place()
 	for _, d := range all {
 		for _, n := range d.Notes {
 			path, number := n.Position.Place()
 			if n.By().ID == j.self.ID && path == file && number == line && slices.Equal(strings.Fields(n.Body), strings.Fields(body)) {
-				return effect.Found, n.ID, nil
+				return n.ID, true, nil
 			}
 		}
 	}
-	if j.Now().Sub(last) > surelyAbsent {
-		return effect.Absent, nil, nil
-	}
-	return effect.Unknown, nil, nil
+	return nil, true, nil
 }
 
 func (s *Reviews) Aside(ctx context.Context, r run.Run) string {

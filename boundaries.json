@@ -33,12 +33,12 @@
       ]
     },
     {
-      "owns": "stored settings, usage records and prices, and which web addresses a person sent",
-      "packages": ["internal/settings/...", "internal/usage", "internal/weblink"]
+      "owns": "stored settings, usage records and prices, which web addresses a person sent, and writing once",
+      "packages": ["internal/settings/...", "internal/usage", "internal/weblink", "internal/effect"]
     },
     {
-      "owns": "who may do what now and the only way to post, who may use the settings pages and the API, and writing once",
-      "packages": ["internal/access", "internal/accounts", "internal/effect"]
+      "owns": "who may do what now, the only way to post and to post once, and who may use the settings pages and the API",
+      "packages": ["internal/access", "internal/accounts"]
     },
     { "owns": "what a tool is, and the only way to call one", "packages": ["internal/tool"] },
     { "owns": "tools and the services behind them", "packages": ["internal/integrations/...", "internal/codemode"] },

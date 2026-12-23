@@ -17,7 +17,6 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/coding/publish"
 	"lumi/internal/coding/review"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -54,7 +53,7 @@ func newDesk(t *testing.T) *desk {
 	d.project = d.gitlab.Add(&fakegitlab.Project{Data: object{"path_with_namespace": "group/project"}, Under: map[string][]object{}})
 	d.request(7, nil)
 	reviews := review.New(review.Config{
-		DB: d.DB, GitLab: &publish.GitLab{Settings: d.Settings, Web: server.Client()}, Effects: effect.New(d.DB), Log: d.Log, Now: d.Clock.Now, Sleep: d.Clock.Sleep,
+		DB: d.DB, GitLab: &publish.GitLab{Settings: d.Settings, Web: server.Client()}, Effects: d.Guard.Effects, Log: d.Log, Now: d.Clock.Now, Sleep: d.Clock.Sleep,
 	})
 	d.Tools = func(r run.Run) []tool.Tool {
 		offered, err := reviews.Offer(context.Background(), r, settings.Channel{})

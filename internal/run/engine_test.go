@@ -18,7 +18,6 @@ import (
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/schema"
@@ -86,9 +85,8 @@ func (b *bench) engine() (*run.Engine, func()) {
 		map[string]llm.Provider{"fake": b.model}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
-	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: b.watch, Buttons: b.below,
+		DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: b.watch, Buttons: b.below,
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			if b.box != nil {
 				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
@@ -98,9 +96,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 				tools[i].Always = true
 			}
 			return tool.Offered{Tools: tools}, nil
-		},
-		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
-	})
+		}})
 	stop := func() {
 		cancel()
 		e.Wait()

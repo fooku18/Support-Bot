@@ -16,7 +16,6 @@ import (
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/run"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
@@ -329,7 +328,7 @@ func TestStopCancelsFollowUps(t *testing.T) {
 		return []tool.Tool{tool.New(one.Spec, func(ctx context.Context, r tool.Request, _ any) (tool.Result, error) {
 			close(begun)
 			<-stopped
-			box := &tool.Dispatcher{Guard: h.Guard, Effects: effect.New(h.DB), Log: h.Log}
+			box := &tool.Dispatcher{Guard: h.Guard, Log: h.Log}
 			result, err := box.Call(context.Background(), []tool.Tool{one}, one.Name, r)
 			h.Must(err)
 			if want := "This request was stopped; nothing was scheduled."; result.Text != want {
@@ -443,7 +442,7 @@ func TestOneTimeOneRun(t *testing.T) {
 	h.Must(h.DB.QueryRow(t.Context(), "select f.run_id, f.call_id, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts from followups f join runs r on r.id = f.run_id").Scan(&r.Run, &r.Call, &s.Team, &s.Channel, &s.Thread, &s.User, &s.Source))
 	r.Subject = s
 	r.Input = json.RawMessage(`{"at":"` + iso(h.Clock.Now().Add(3*time.Hour)) + `","instruction":"x"}`)
-	box := &tool.Dispatcher{Guard: h.Guard, Effects: effect.New(h.DB), Log: h.Log}
+	box := &tool.Dispatcher{Guard: h.Guard, Log: h.Log}
 	again, err := box.Call(t.Context(), []tool.Tool{h.Timer.FollowUp()}, "schedule_followup", r)
 	h.Must(err)
 	if again.Error || pending(h) != 1 {

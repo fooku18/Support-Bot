@@ -17,7 +17,6 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
 	"lumi/internal/request"
@@ -102,14 +101,13 @@ func (h *House) Start() {
 	h.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.Stopping = ctx.Done()
-	effects := effect.New(h.DB)
 	h.People = slackapi.NewPeople(h.Clock.Now)
 	h.Timer = trigger.New(trigger.Scheduler{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Address: "https://lumi.example.com", Log: h.Log, Now: h.Clock.Now})
 	h.Settings.Timed = h.Timer.Poke
 	h.Searches = slacktool.NewActions(h.Clock.Now)
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
-		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
+		DB: h.DB, Guard: h.Guard, Models: models, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
 		Aside: func(ctx context.Context, r run.Run) string { return h.Aside(ctx, r) },
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			box := tool.Toolbox{Settings: h.Settings, Kinds: h.Kinds, Own: h.Tools(r), Log: h.Log}
@@ -118,11 +116,9 @@ func (h *House) Start() {
 				offered.Tools[i].Always = true
 			}
 			return offered, err
-		},
-		Dispatcher: &tool.Dispatcher{Guard: h.Guard, Effects: effects, Latch: run.Latch(h.DB), Log: h.Log},
-	})
+		}})
 	h.Timer.Start = h.Engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, Searches: h.Searches, Log: h.Log, Now: h.Clock.Now})
+	intake := bot.New(ctx, bot.Config{DB: h.DB, Engine: h.Engine, Settings: h.Settings, Guard: h.Guard, Models: models, Decider: &decide.Decider{Models: models}, People: h.People, Searches: h.Searches, Log: h.Log, Now: h.Clock.Now})
 	h.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})

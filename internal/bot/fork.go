@@ -44,7 +44,7 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 	if hint != "" {
 		return tells(hint), nil
 	}
-	_, begun, err := b.Effects.Recall(ctx, "fork:"+c.Key)
+	_, begun, err := b.Guard.Effects.Recall(ctx, "fork:"+c.Key)
 	if err == nil && !begun {
 		err = settings.WithinBudget(ctx, b.DB, c.Team, c.Channel)
 	}
@@ -59,12 +59,11 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 		return nil, err
 	}
 	root, err := b.postRoot(ctx, slack, c)
-	if late, ok := errors.AsType[unconfirmed](err); ok && late.mayStand {
-		late.notice = forkUnsure
-		return nil, late
+	if access.MayStand(err) {
+		return nil, unposted{err, forkUnsure}
 	}
 	if err != nil {
-		return nil, err
+		return nil, unposted{err, noticeRefused}
 	}
 	done := "Continued in a new thread."
 	if link := b.permalink(ctx, slack, c.Channel, root); link != "" {
@@ -112,22 +111,19 @@ func (b *Bot) forkHint(ctx context.Context, c Call) (string, error) {
 }
 
 func (b *Bot) postRoot(ctx context.Context, slack *slackapi.Client, c Call) (string, error) {
-	key := "fork:" + c.Key
-	return b.once(ctx, key, request.ForkEvent, func(ctx context.Context, m *slackapi.Metadata) (string, error) {
-		from := "a thread"
-		if link := b.permalink(ctx, slack, c.Channel, c.Source); link != "" {
-			from = render.Link(link, from)
-		}
-		lead := ":twisted_rightwards_arrows: <@" + c.User + "> continued " + from + " here:"
-		prompt := strings.TrimSpace(c.Text)
-		if short := render.Head(prompt, shownPrompt-1); len(prompt) > len(render.Head(prompt, shownPrompt)) {
-			prompt = short + "…"
-		}
-		return b.Guard.PostNew(ctx, c.Subject, access.Message{Text: lead + "\n" + render.Escape(prompt), Metadata: m,
-			Blocks: []any{render.Section(render.Mrkdwn(lead)), render.Section(render.Plain(prompt))}})
-	}, func(ctx context.Context) ([]slackapi.Message, bool, error) {
-		return slack.History(ctx, c.Channel, c.Source, "", pagesToLook)
-	})
+	from := "a thread"
+	if link := b.permalink(ctx, slack, c.Channel, c.Source); link != "" {
+		from = render.Link(link, from)
+	}
+	lead := ":twisted_rightwards_arrows: <@" + c.User + "> continued " + from + " here:"
+	prompt := strings.TrimSpace(c.Text)
+	if short := render.Head(prompt, shownPrompt-1); len(prompt) > len(render.Head(prompt, shownPrompt)) {
+		prompt = short + "…"
+	}
+	root, err := b.Guard.PostOnce(ctx, access.Post{Subject: c.Subject, New: true, After: c.Source, Key: "fork:" + c.Key, Event: request.ForkEvent, Forms: []access.Message{
+		{Text: lead + "\n" + render.Escape(prompt), Blocks: []any{render.Section(render.Mrkdwn(lead)), render.Section(render.Plain(prompt))}},
+	}})
+	return root.ID, err
 }
 
 func (b *Bot) permalink(ctx context.Context, slack *slackapi.Client, channel, ts string) string {
