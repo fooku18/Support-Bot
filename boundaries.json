@@ -60,6 +60,18 @@
     "internal/gitlabapi/write": ["internal/coding/publish"],
     "internal/secretbox": ["internal/settings/...", "internal/app"]
   },
+  "tables": {
+    "*": ["internal/settings/legacy"],
+    "change_reviews": ["internal/coding", "internal/run"],
+    "conversation_links": ["internal/run", "internal/weblink"],
+    "conversations": ["internal/app", "internal/run"],
+    "effects": ["internal/effect", "internal/run"],
+    "followed": ["internal/coding", "internal/coding/follow"],
+    "followups": ["internal/run", "internal/trigger"],
+    "publications": ["internal/coding", "internal/coding/follow", "internal/coding/publish"],
+    "runs": ["internal/request", "internal/run", "internal/settings"],
+    "triggers": ["internal/settings", "internal/trigger"]
+  },
   "banned": {
     "log": { "except": [], "use": "log with log/slog" },
     "math/rand": { "except": [], "use": "use crypto/rand" },

@@ -16,6 +16,7 @@ type boundaries struct {
 	Layers []layer             `json:"layers"`
 	Only   map[string][]string `json:"only"`
 	Banned map[string]banned   `json:"banned"`
+	Tables map[string][]string `json:"tables"`
 }
 
 type layer struct {
@@ -42,6 +43,7 @@ func checkBoundaries() error {
 		return err
 	}
 	var bad []string
+	wrote := writers{}
 	for _, f := range files {
 		pkg := path.Dir(f)
 		if strings.HasSuffix(f, "_test.go") || !strings.HasPrefix(pkg, "internal/") {
@@ -53,10 +55,11 @@ func checkBoundaries() error {
 			continue
 		}
 		set := token.NewFileSet()
-		file, err := parser.ParseFile(set, f, nil, parser.ImportsOnly)
+		file, err := parser.ParseFile(set, f, nil, 0)
 		if err != nil {
 			return err
 		}
+		wrote.add(pkg, file)
 		for _, imp := range file.Imports {
 			name, _ := strconv.Unquote(imp.Path.Value)
 			at := fmt.Sprintf("%s:%d", f, set.Position(imp.Pos()).Line)
@@ -79,7 +82,11 @@ func checkBoundaries() error {
 			}
 		}
 	}
-	return problems(bad)
+	more, err := wrote.check(b.Tables)
+	if err != nil {
+		return err
+	}
+	return problems(append(bad, more...))
 }
 
 func (b boundaries) layer(pkg string) int {

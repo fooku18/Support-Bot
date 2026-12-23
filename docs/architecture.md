@@ -29,7 +29,8 @@ flowchart LR
 
 `internal/` in layers, listed with what each one owns in
 [boundaries.json](../boundaries.json), the lowest first. A package may import only
-lower layers; `cmd/check` enforces it.
+lower layers, and a table has one package that writes it unless `tables` there names
+more; `cmd/check` enforces both.
 
 ## The four gates
 

@@ -444,3 +444,21 @@ func TestAskChangesNothing(t *testing.T) {
 func offers(r llm.Request, name string) bool {
 	return slices.ContainsFunc(r.Tools, func(one llm.ToolDef) bool { return one.Name == name })
 }
+
+func TestEveryTableOfAConversationIsForgottenOrKept(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-15")
+	b := newBench(t, nil)
+	forgotten := []string{"change_reviews", "conversation_links", "messages", "tool_results"}
+	kept := []string{"bound", "corrections", "followed", "followups", "gitlab_comments", "offers", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
+	rows, err := b.DB.Query(t.Context(), `select distinct conrelid::regclass::text from pg_constraint
+		where contype = 'f' and confrelid in ('conversations'::regclass, 'runs'::regclass) and conrelid <> 'runs'::regclass order by 1`)
+	b.Must(err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	b.Must(err)
+	for _, table := range tables {
+		if slices.Contains(forgotten, table) == slices.Contains(kept, table) {
+			t.Errorf("%s belongs to a conversation or a run: delete it in Forget and name it as forgotten here, or name it as kept", table)
+		}
+	}
+}
