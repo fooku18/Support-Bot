@@ -6,11 +6,11 @@ does stands in its [spec](../specs/README.md).
 ## Settings pages
 
 Set `ADMIN_PUBLIC_URL` to the public address of the server, such as
-`https://lumi.example.com`, without a path. Without it the pages and the API are
-off. The server speaks HTTP on `LISTEN` (`:8080`), so put a proxy with a
-certificate in front of it. The proxy must set `X-Forwarded-Proto: https` itself
-and never pass on the one of the browser: requests without it are refused. Only
-the health checks work without HTTPS:
+`https://lumi.example.com`, without a path. Without it the pages, the API and
+[webhooks](#webhooks) are off, and the bot links to no settings in Slack. The server
+speaks HTTP on `LISTEN` (`:8080`), so put a proxy with a certificate in front of it.
+The proxy must set `X-Forwarded-Proto: https` itself and never pass on the one of the
+sender: requests without it are refused. Only the health checks work without HTTPS:
 
 | Address | Answers 200 | For |
 | --- | --- | --- |
@@ -104,9 +104,10 @@ Without it the buttons offer the same model again and more effort.
   export what you need longer.
 - **A budget** ([spec](../specs/budgets.md)) stops new work, not work that runs, so a
   month can end above it. The log line `request refused` with the reason
-  `channel_budget_used_up` or `workspace_budget_used_up` says that one was. An
-  administrator raises it on the page the overview links to, and the next message is
-  answered; a refused one has to be sent again.
+  `channel_budget_used_up` or `workspace_budget_used_up` says that one was. Follow-ups,
+  schedules and webhook deliveries that are due meanwhile are skipped, and only the
+  log says so. An administrator raises the budget on the page the overview links to,
+  and the next message is answered; a refused one has to be sent again.
 - **Coming from the TypeScript version.** The month starts with nothing spent,
   because the old ledger is not taken over.
 
@@ -476,13 +477,11 @@ The server needs HTTPS to `api.optimizely.com`.
 
 ## Webhooks
 
-A webhook lets another system wake the bot in a channel. Set `ADMIN_PUBLIC_URL` to
-the public address of the server, such as `https://lumi.example.com`, without a
-path. Without it there are no webhooks.
+A webhook lets another system wake the bot in a channel. It needs the same
+`ADMIN_PUBLIC_URL` and the same proxy as the [settings pages](#settings-pages).
 
-- The server speaks HTTP on `LISTEN`, so a proxy with a certificate stands in front
-  of it. It must pass `/hooks/` on and set `X-Forwarded-Proto: https` itself, never
-  the one of the sender: deliveries without it get a 403.
+- The systems that send deliveries must reach `/hooks/` through the proxy, also when
+  the pages are open to your own network only.
 - The address of a webhook holds its secret. Keep the path out of the access log of
   the proxy. Whoever has the address can wake the bot; a new webhook replaces one
   that has leaked.
@@ -541,6 +540,8 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 | `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
 | The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
 | `WEBHOOKS`, `FOLLOWUPS` | Gone. [Webhooks](#webhooks) are there once `ADMIN_PUBLIC_URL` is set, follow-ups always |
+| `ADMIN_UI_LOGIN_REQUIRED` | Gone. Everybody signs in; a colleague without single sign-on gets a password account |
+| `ADMIN_SESSION_KEY`, `ADMIN_STUDIO_URL`, `ADMIN_URL`, `ADMIN_ADAPTER_TOKEN`, `ADMIN_SECRET_TOKEN`, `ADMIN_CODING_SECRET_TOKEN`, `ADMIN_INTERNAL_TOKEN` | Gone; the settings are part of the server |
 | `EGRESS_MODE`, `EGRESS_CONNECT_PASSTHROUGH`, `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Gone; the limits are fixed |
 
 The pods and claims of old sandboxes are not taken over. Delete them once the old

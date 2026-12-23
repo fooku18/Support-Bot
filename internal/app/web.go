@@ -18,6 +18,7 @@ import (
 	"lumi/internal/accounts"
 	"lumi/internal/db"
 	"lumi/internal/oidc"
+	"lumi/internal/trigger"
 	"lumi/internal/ui"
 )
 
@@ -44,7 +45,7 @@ func (p *Pages) problems() []error {
 	wrong := func(text string) { out = append(out, errors.New(text)) }
 	p.URL = strings.TrimSuffix(p.URL, "/")
 	if p.URL != "" && !origin(p.URL) {
-		wrong("ADMIN_PUBLIC_URL must be the address of the settings, such as https://lumi.example.com, without a path")
+		wrong("ADMIN_PUBLIC_URL must be the address of this server, such as https://lumi.example.com, without a path")
 	}
 	single := []string{p.Issuer, p.ClientID, p.ClientSecret, p.Domains}
 	if slices.Contains(single, "") && strings.Join(single, "") != "" {
@@ -102,7 +103,7 @@ func (h *health) answer(w http.ResponseWriter, usable bool, body any) {
 	json.NewEncoder(w).Encode(body)
 }
 
-func (h *health) routes(served map[string]http.Handler) http.Handler {
+func (h *health) routes(pages, hooks http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -113,8 +114,9 @@ func (h *health) routes(served map[string]http.Handler) http.Handler {
 		usable := h.reachable(r)
 		h.answer(w, usable, map[string]bool{"database": usable, "working": h.working.Load(), "slack": h.connected.Load() || !h.slack})
 	})
-	for under, handler := range served {
-		mux.Handle(under, handler)
+	if pages != nil {
+		mux.Handle("/", pages)
+		mux.Handle(trigger.HooksUnder, hooks)
 	}
 	return mux
 }

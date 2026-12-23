@@ -69,7 +69,10 @@ func TestTheHealthOfTheProcess(t *testing.T) {
 	spec.Covers(t, "UIX-37")
 	d := dbtest.New(t)
 	state := &health{db: d}
-	routes := state.routes(map[string]http.Handler{"/": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })})
+	says := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+	}
+	routes := state.routes(says(http.StatusTeapot), says(http.StatusAccepted))
 	ask := func(path string) (int, string) {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
@@ -81,6 +84,9 @@ func TestTheHealthOfTheProcess(t *testing.T) {
 	}
 	if status, _ := ask("/anything"); status != http.StatusTeapot {
 		t.Errorf("the pages answer %d", status)
+	}
+	if status, _ := ask("/hooks/channel/any"); status != http.StatusAccepted {
+		t.Errorf("the webhooks answer %d", status)
 	}
 	d.Close()
 	if status, body := ask("/healthz"); status != http.StatusServiceUnavailable || body != `{"database":false}` {

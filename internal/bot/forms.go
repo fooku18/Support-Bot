@@ -63,6 +63,8 @@ func refusal(err error) string {
 		return conflict.Text
 	}
 	switch {
+	case access.SharedUnconfirmed(err):
+		return sharedNote
 	case access.NotFullMember(err):
 		return membersOnly
 	case access.IsDenied(err), errors.Is(err, db.ErrNotFound):

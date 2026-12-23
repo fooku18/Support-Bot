@@ -236,6 +236,8 @@ func (p *Process) Address() string {
 	return address
 }
 
+func (p *Process) URL(path string) string { return "http://" + p.Address() + path }
+
 func (w *World) Command(args ...string) string {
 	w.T.Helper()
 	cmd := exec.Command(w.bin, args...)
@@ -248,8 +250,6 @@ func (w *World) Command(args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
-
-func (p *Process) URL(path string) string { return "http://" + p.Address() + path }
 
 func (p *Process) Get(path string) (int, error) {
 	res, err := http.Get(p.URL(path))

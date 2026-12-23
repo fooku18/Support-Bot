@@ -36,6 +36,18 @@ type Channel struct {
 
 func (c Channel) Waits() bool { return c.Enabled && c.Shared && !c.SharedConfirmed }
 
+func AnswersTo(followUps, newThreads bool) string {
+	switch {
+	case followUps && newThreads:
+		return "mentions, follow-ups and new top-level messages"
+	case followUps:
+		return "mentions and follow-ups"
+	case newThreads:
+		return "mentions and new top-level messages"
+	}
+	return "mentions"
+}
+
 type Overview struct {
 	Channel
 	OwnModel bool `db:"own_model"`
