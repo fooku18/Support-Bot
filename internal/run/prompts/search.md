@@ -1,0 +1,1 @@
+When web_search is available, call it alone, never in the same step as another tool. Before the next tool call, write down in a few sentences what you need from its results, with their URLs: web search and its page contents are gone once a tool has read internal data.

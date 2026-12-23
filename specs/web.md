@@ -13,6 +13,7 @@ So most of this spec is about what may leave.
 
 ## Searching
 - **WEB-4** In a channel with web search the model can search the web itself, once in each step, if it is a model that can. The answer links the pages it cites (MDL-12).
+- **WEB-20** The instructions of a model that can search tell it to call the search alone in a step, and to write down what it needs from the results, with their addresses, before it calls the next tool: after private data (WEB-11) it has neither the search nor the pages, only a short record of them (MDL-33). The instructions stay the same after that.
 
 ## Who has it
 - **WEB-5** Web fetch and web search are connections without a credential. A channel has them like any other tool. A connection says that it does not work, and why, while the page reader is not configured or no model of the deployment can search.
@@ -32,9 +33,11 @@ So most of this spec is about what may leave.
 ## Failures
 - **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
 - **WEB-18** When the model calls the web search although it has none, after private data (WEB-11) or in a channel without it, nothing is searched. The model reads that there is no web search in this conversation, that it shall not try again, and that it shall say so and answer the rest. The answer comes, and the thread goes on. A later request that can search does not see that call (MDL-32).
+- **WEB-21** Claude runs a search that it calls together with another tool only in the next request. When that tool brings private data, the next request has no search any more, so this one never runs, and the model reads the same about it as in WEB-18.
 
 ## Limits
 - **WEB-16** A page takes at most 45 seconds, tries and waits included. A question has 3 to 500 characters, an address 2,048, an answer 2,048 tokens and 12,000 characters; a cut answer says so.
 
 ## Dropped
 - A switch that turns the rule about private data (WEB-11) off. Who does not want web lookups does not assign them.
+- Throwing away the result of a search that comes after private data was read. None can come: a search that was still waiting is not in the next request (WEB-21), and a provider runs none that a request does not offer.

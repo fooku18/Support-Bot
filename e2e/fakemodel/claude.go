@@ -1,6 +1,7 @@
 package fakemodel
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -236,16 +237,26 @@ func claudeBlocks(req Request, reply *Reply) []map[string]any {
 			id := "srvtoolu_" + unique(b.Text)
 			pages := make([]map[string]any, 0, len(b.Pages))
 			for _, page := range b.Pages {
-				pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": nil})
+				age := any(nil)
+				if page.Age != "" {
+					age = page.Age
+				}
+				pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": age})
+			}
+			found := any(pages)
+			if b.Fails {
+				found = map[string]string{"type": "web_search_tool_result_error", "error_code": "unavailable"}
 			}
 			add(map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]string{"query": b.Text}})
-			add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": pages})
+			if !b.Waits {
+				add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": found})
+			}
 		default:
 			text := map[string]any{"type": "text", "text": b.Text}
 			if len(b.Cites) > 0 {
 				var cites []map[string]any
 				for _, page := range b.Cites {
-					cites = append(cites, map[string]any{"type": "web_search_result_location", "url": page.URL, "title": page.Title, "encrypted_index": digest(page.URL), "cited_text": "cited"})
+					cites = append(cites, map[string]any{"type": "web_search_result_location", "url": page.URL, "title": page.Title, "encrypted_index": digest(page.URL), "cited_text": cmp.Or(page.Passage, "cited")})
 				}
 				text["citations"] = cites
 			}
@@ -260,7 +271,7 @@ func (m *Model) sendClaude(w http.ResponseWriter, req Request, reply *Reply, siz
 	usage := map[string]any{"input_tokens": tokens(size), "output_tokens": written(reply), "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
 	searches := 0
 	for _, b := range reply.Content {
-		if b.Type == "search" {
+		if b.Type == "search" && !b.Waits {
 			searches++
 		}
 	}

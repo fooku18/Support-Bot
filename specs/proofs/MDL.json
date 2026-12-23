@@ -74,8 +74,26 @@
   "MDL-13": {
     "break": "search results stay in a request that allows no search",
     "file": "internal/llm/prepare.go",
-    "old": "return r.Searches == 0 && b.Kind == Search",
-    "new": "return r.Searches < 0 && b.Kind == Search"
+    "old": "if r.Searches == 0 {",
+    "new": "if r.Searches < 0 {"
+  },
+  "MDL-33": {
+    "break": "an earlier search is gone and nothing says that it ran",
+    "file": "internal/llm/earlier.go",
+    "old": "b = earlier(messages[i:], j)",
+    "new": "if b = earlier(messages[i:], j); b.Name == earlierSearch { continue }"
+  },
+  "MDL-34": {
+    "break": "a cited page has to be among the first ten",
+    "file": "internal/llm/earlier.go",
+    "old": "if first {",
+    "new": "if first && false {"
+  },
+  "MDL-35": {
+    "break": "a record is replaced by a note that asks to call the tool again",
+    "file": "internal/llm/prepare.go",
+    "old": "if b.Kind != Result || n <= smallResult {",
+    "new": "if b.Kind != Result && b.Name != earlierSearch || n <= smallResult {"
   },
   "MDL-32": {
     "break": "a request that can search still says that there is no web search",
