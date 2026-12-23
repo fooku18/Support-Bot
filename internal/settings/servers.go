@@ -195,29 +195,33 @@ func follow(ctx context.Context, tx pgx.Tx, id string, fresh bool, was, now map[
 	return err
 }
 
-func (s *Store) changeServer(ctx context.Context, actor, team, id string, do func(tx pgx.Tx, was Server) (map[string]any, error)) error {
-	_, err := s.change(ctx, func(tx pgx.Tx) error {
-		c, err := connection(ctx, tx, " for share of c", team, id)
-		if err != nil {
-			return err
-		}
-		if c.Kind != Remote {
-			return unknown("MCP server")
-		}
-		was, err := servers(ctx, tx, " for update", id)
-		if err != nil {
-			return err
-		}
-		detail, err := do(tx, was[id])
-		if err != nil {
-			return err
-		}
-		if len(detail) == 0 {
-			return errUnchanged
-		}
-		detail["workspace"], detail["label"] = team, c.Label
-		return Record(ctx, tx, actor, "mcp.update", id, detail)
-	})
+type serverChange func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error)
+
+func applyToServer(ctx context.Context, tx pgx.Tx, actor, team, id string, do serverChange) error {
+	c, err := connection(ctx, tx, " for share of c", team, id)
+	if err != nil {
+		return err
+	}
+	if c.Kind != Remote {
+		return unknown("MCP server")
+	}
+	was, err := servers(ctx, tx, " for update", id)
+	if err != nil {
+		return err
+	}
+	detail, err := do(ctx, tx, id, team, was[id])
+	if err != nil {
+		return err
+	}
+	if len(detail) == 0 {
+		return errUnchanged
+	}
+	detail["workspace"], detail["label"] = team, c.Label
+	return Record(ctx, tx, actor, "mcp.update", id, detail)
+}
+
+func (s *Store) changeServer(ctx context.Context, actor, team, id string, do serverChange) error {
+	_, err := s.change(ctx, func(tx pgx.Tx) error { return applyToServer(ctx, tx, actor, team, id, do) })
 	return err
 }
 
@@ -230,7 +234,11 @@ type Permissions struct {
 const toolsMoved = "The tools of this server changed in the meantime. Look at them again before you save."
 
 func (s *Store) SavePermissions(ctx context.Context, actor, team, id string, p Permissions) error {
-	return s.changeServer(ctx, actor, team, id, func(tx pgx.Tx, was Server) (map[string]any, error) {
+	return s.changeServer(ctx, actor, team, id, permit(p))
+}
+
+func permit(p Permissions) serverChange {
+	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
 		for name, hash := range p.Seen {
 			if t, ok := was.Tool(name); !ok || t.Shown() != hash {
 				return nil, conflict(toolsMoved)
@@ -295,7 +303,7 @@ func (s *Store) SavePermissions(ctx context.Context, actor, team, id string, p P
 			detail["nameBlockedAllowed"] = named
 		}
 		return detail, nil
-	})
+	}
 }
 
 func (t ServerTool) Shown() string {
@@ -307,7 +315,23 @@ func (t ServerTool) Shown() string {
 }
 
 func (s *Store) SaveHints(ctx context.Context, actor, team, id string, hints map[string]string) error {
-	return s.changeServer(ctx, actor, team, id, func(tx pgx.Tx, was Server) (map[string]any, error) {
+	return s.changeServer(ctx, actor, team, id, hint(hints))
+}
+
+func hintAll(hints map[string]string) serverChange {
+	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
+		all := maps.Clone(hints)
+		for _, t := range was.Tools {
+			if _, given := all[t.Name]; !given {
+				all[t.Name] = ""
+			}
+		}
+		return hint(all)(ctx, tx, id, team, was)
+	}
+}
+
+func hint(hints map[string]string) serverChange {
+	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
 		changed := map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(hints)) {
 			hint := strings.Join(strings.Fields(hints[name]), " ")
@@ -330,11 +354,15 @@ func (s *Store) SaveHints(ctx context.Context, actor, team, id string, hints map
 			return nil, nil
 		}
 		return map[string]any{"when to use": changed}, nil
-	})
+	}
 }
 
 func (s *Store) GiveToNewChannels(ctx context.Context, actor, team, id string, on bool) error {
-	return s.changeServer(ctx, actor, team, id, func(tx pgx.Tx, was Server) (map[string]any, error) {
+	return s.changeServer(ctx, actor, team, id, giveToNew(on))
+}
+
+func giveToNew(on bool) serverChange {
+	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
 		if was.NewChannels == on {
 			return nil, nil
 		}
@@ -347,7 +375,7 @@ func (s *Store) GiveToNewChannels(ctx context.Context, actor, team, id string, o
 		}
 		_, err := tx.Exec(ctx, "update mcp_servers set new_channels = $2 where connection_id = $1", id, on)
 		return map[string]any{"new channels": on}, err
-	})
+	}
 }
 
 type Limit struct {
@@ -372,6 +400,9 @@ func (s *Store) Limits(ctx context.Context, connection, channel string) ([]Limit
 }
 
 func (s *Store) SetLimit(ctx context.Context, actor, team, id, channel, tool string, most *int) error {
+	if control.MatchString(tool) {
+		return invalid("The server does not offer %q.", tool)
+	}
 	if most != nil && (*most < 0 || *most > MostCalls) {
 		return invalid("A daily limit is a whole number from 0 to %d, or empty for no limit.", MostCalls)
 	}

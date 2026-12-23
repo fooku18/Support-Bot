@@ -184,79 +184,85 @@ func (e Edit) texts(c *Connection) error {
 }
 
 func (s *Store) SaveConnection(ctx context.Context, actor, team, id string, kind Kind, e Edit) (Connection, error) {
-	fresh := id == ""
 	_, err := s.change(ctx, func(tx pgx.Tx) error {
-		was := Connection{TeamID: team, Kind: kind.Name, Enabled: true, Settings: json.RawMessage("{}")}
-		if fresh {
-			var paired bool
-			if err := tx.QueryRow(ctx, "select exists (select 1 from workspaces where team_id = $1)", team).Scan(&paired); err != nil {
-				return err
-			}
-			if !paired {
-				return unknown("workspace")
-			}
-			random := make([]byte, 8)
-			rand.Read(random)
-			id = "con_" + hex.EncodeToString(random)
-		} else {
-			var err error
-			if was, err = connection(ctx, tx, " for update of c", team, id); err != nil {
-				return err
-			}
-			if was.Kind != kind.Name {
-				return invalid("This is a connection of the kind %s.", was.Kind)
-			}
-		}
-		now := was
-		if err := e.texts(&now); err != nil {
-			return err
-		}
-		stored := map[string]any{}
-		if err := was.Read(&stored); err != nil {
-			return err
-		}
-		held, _ := s.Open(was)
-		settings, credential, err := kind.merge(stored, held, e, fresh)
-		if err != nil {
-			return err
-		}
-		sealed := was.sealed
-		if !maps.Equal(held, credential) {
-			sealed = s.seal(id, credential)
-		}
-		if now.Settings, err = json.Marshal(settings); err != nil {
-			return err
-		}
-		changed := changedNames(was, now, stored, settings, held, credential)
-		if !fresh && len(changed) == 0 {
-			return errUnchanged
-		}
-		action := "tool.update"
-		if fresh {
-			action = "tool.create"
-			_, err = tx.Exec(ctx, "insert into connections (id, team_id, kind, label, note, settings, credential, enabled) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-				id, team, kind.Name, now.Label, now.Note, now.Settings, sealed, now.Enabled)
-		} else if bytes.Equal(fieldsOf(stored), fieldsOf(settings)) && maps.Equal(held, credential) {
-			_, err = tx.Exec(ctx, "update connections set label = $2, note = $3, enabled = $4 where id = $1", id, now.Label, now.Note, now.Enabled)
-		} else {
-			_, err = tx.Exec(ctx, `update connections set label = $2, note = $3, enabled = $4, settings = $5, credential = $6,
-				version = version + 1, problem = '', warning = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
-		}
-		if db.Taken(err, "connections_by_slug") {
-			return conflict("This workspace already has an MCP server with the slug %q.", settings["slug"])
-		}
-		if err == nil && kind.Name == Remote {
-			err = follow(ctx, tx, id, fresh, stored, settings)
-		}
-		if err != nil {
-			return err
-		}
-		return Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "enabled": now.Enabled, "changed": changed, "settings": difference(stored, settings)})
+		saved, err := s.saveConnection(ctx, tx, actor, team, id, kind, e)
+		id = saved
+		return err
 	})
 	if err != nil {
 		return Connection{}, err
 	}
 	return s.Connection(ctx, team, id)
+}
+
+func (s *Store) saveConnection(ctx context.Context, tx pgx.Tx, actor, team, id string, kind Kind, e Edit) (string, error) {
+	fresh := id == ""
+	was := Connection{TeamID: team, Kind: kind.Name, Enabled: true, Settings: json.RawMessage("{}")}
+	if fresh {
+		var paired bool
+		if err := tx.QueryRow(ctx, "select exists (select 1 from workspaces where team_id = $1)", team).Scan(&paired); err != nil {
+			return id, err
+		}
+		if !paired {
+			return id, unknown("workspace")
+		}
+		random := make([]byte, 8)
+		rand.Read(random)
+		id = "con_" + hex.EncodeToString(random)
+	} else {
+		var err error
+		if was, err = connection(ctx, tx, " for update of c", team, id); err != nil {
+			return id, err
+		}
+		if was.Kind != kind.Name {
+			return id, invalid("This is a connection of the kind %s.", was.Kind)
+		}
+	}
+	now := was
+	if err := e.texts(&now); err != nil {
+		return id, err
+	}
+	stored := map[string]any{}
+	if err := was.Read(&stored); err != nil {
+		return id, err
+	}
+	held, _ := s.Open(was)
+	settings, credential, err := kind.merge(stored, held, e, fresh)
+	if err != nil {
+		return id, err
+	}
+	sealed := was.sealed
+	if !maps.Equal(held, credential) {
+		sealed = s.seal(id, credential)
+	}
+	if now.Settings, err = json.Marshal(settings); err != nil {
+		return id, err
+	}
+	changed := changedNames(was, now, stored, settings, held, credential)
+	if !fresh && len(changed) == 0 {
+		return id, errUnchanged
+	}
+	action := "tool.update"
+	if fresh {
+		action = "tool.create"
+		_, err = tx.Exec(ctx, "insert into connections (id, team_id, kind, label, note, settings, credential, enabled) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+			id, team, kind.Name, now.Label, now.Note, now.Settings, sealed, now.Enabled)
+	} else if bytes.Equal(fieldsOf(stored), fieldsOf(settings)) && maps.Equal(held, credential) {
+		_, err = tx.Exec(ctx, "update connections set label = $2, note = $3, enabled = $4 where id = $1", id, now.Label, now.Note, now.Enabled)
+	} else {
+		_, err = tx.Exec(ctx, `update connections set label = $2, note = $3, enabled = $4, settings = $5, credential = $6,
+				version = version + 1, problem = '', warning = '', checked_at = null where id = $1`, id, now.Label, now.Note, now.Enabled, now.Settings, sealed)
+	}
+	if db.Taken(err, "connections_by_slug") {
+		return id, conflict("This workspace already has an MCP server with the slug %q.", settings["slug"])
+	}
+	if err == nil && kind.Name == Remote {
+		err = follow(ctx, tx, id, fresh, stored, settings)
+	}
+	if err != nil {
+		return id, err
+	}
+	return id, Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "enabled": now.Enabled, "changed": changed, "settings": difference(stored, settings)})
 }
 
 func fieldsOf(settings map[string]any) []byte {
