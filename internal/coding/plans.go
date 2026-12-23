@@ -150,26 +150,26 @@ func (s *Service) lastAsked(ctx context.Context, run string) (*plan.Asked, error
 	return &plan.Asked{Plan: p, Checked: checked, Seen: row.Seen}, err
 }
 
-func (in planInput) missing(last *plan.Asked) error {
+func (in planInput) missing(last *plan.Asked) string {
 	switch {
 	case in.Plan.unchanged && last == nil:
-		return errors.New(nothingAsked)
+		return nothingAsked
 	case in.Reply == "" && in.Plan.unchanged:
-		return errors.New(needsReplyToo)
+		return needsReplyToo
 	case in.Reply == "" && last != nil:
-		return errors.New(needsReply)
+		return needsReply
 	}
-	return nil
+	return ""
 }
 
 func (s *Service) propose(ctx context.Context, r tool.Request, in planInput) (*tool.Question, error) {
 	in.Reply = strings.TrimSpace(in.Reply)
 	last, err := s.lastAsked(ctx, r.Run)
-	if err == nil {
-		err = in.missing(last)
-	}
 	if err != nil {
 		return nil, err
+	}
+	if why := in.missing(last); why != "" {
+		return nil, errors.New(why)
 	}
 	one, err := s.open(ctx, r, "")
 	if err != nil {
