@@ -27,9 +27,9 @@ func main() {
 		earlier := read(records)
 		was := parity.Baseline(earlier)
 		if len(os.Args) == 3 {
-			was = cmp.Or(read(os.Args[2]), was)
+			was = cmp.Or(parity.Decided(read(os.Args[2])), was)
 		}
-		record, open := parity.Merge(parity.Decided(was), cmp.Or(read(os.Args[1]), parity.Now(earlier)), earlier)
+		record, open := parity.Merge(was, cmp.Or(read(os.Args[1]), parity.Now(earlier)), earlier)
 		if err := os.WriteFile(filepath.Join(records, name+".txt"), []byte(record), 0o644); err != nil {
 			panic(err)
 		}

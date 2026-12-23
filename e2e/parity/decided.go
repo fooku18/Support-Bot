@@ -126,7 +126,7 @@ func threads(text string) string {
 	text = newest.ReplaceAllStringFunc(text, func(raw string) string {
 		lines := strings.Split(raw, "\n")
 		for i, line := range lines[2:] {
-			if line != "" && !strings.HasPrefix(line, "    ") {
+			if line != "" {
 				lines[2+i] = "  " + line
 			}
 		}
