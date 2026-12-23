@@ -1,106 +1,84 @@
-# Support Agent
+# Support Bot
 
-An AI assistant for Slack that helps teams find information and understand
-code. Conversations, questions and results stay in the Slack thread where the
-work began.
+An AI assistant for Slack that helps teams find information and understand code.
+Questions, answers and results stay in the Slack thread where the work began.
 
-Slack and Studio run the same Mastra agent definition in separate runtimes. It
-answers questions, explores repositories, and looks up information through
-connected services. Answers only read: they do not change code or write to the
-connected services.
+It looks things up in GitLab, Jira, Confluence, Datadog, Cloudflare, Opsgenie,
+Optimizely, Slack and any server that speaks MCP, reads web pages and searches the
+web. Answers only read. Where work on code is turned on, the bot also makes a change
+in an isolated sandbox after you confirmed its plan, opens a GitLab merge request and
+follows its pipeline.
 
-Coding is off by default. A deployment can turn it on step by step: the bot
-then develops a change in an isolated [coding sandbox](docs/sandbox.md) after
-you confirm its plan, and can publish it as a GitLab merge request, follow its
-pipeline and take review requests from comments on it.
-
-Available tools and actions depend on the channel's configuration and your
-permissions. Connected services include GitLab, Jira, Confluence, Datadog,
-Cloudflare, Opsgenie, Optimizely, Slack and [remote MCP servers](docs/mcp.md),
-with optional web search and page fetching.
+An administrator decides in the settings which of this a channel has.
 
 ## Using the bot
 
-Mention the bot in an enabled Slack channel with a specific request. For example:
+Invite the bot to a channel and mention it with a request:
 
-> @Support Agent Explain how authentication works in this repository.
+> @Support Bot Why did the last pipeline of group/project fail?
 >
-> @Support Agent Which merge requests changed the date formatting last week?
+> @Support Bot Which merge requests changed the date formatting last week?
 >
-> @Support Agent Summarize this CSV.
+> @Support Bot Summarize this CSV.
 >
-> @Support Agent Fix the date format in the export and open a merge request.
+> @Support Bot Post the open alerts here every weekday at 9.
+>
+> @Support Bot Fix the date format in the export and open a merge request.
 
-Continue the conversation in the same thread to retain context. When automatic
-thread replies are enabled, follow-up requests do not need another mention.
-The bot shows a working indication and may ask a question before continuing.
-You can [attach files](docs/slack-files.md).
+- It works in the thread of your message, marks the message with ⏳ and shows what it
+  does. It may ask you something first.
+- Go on in the same thread. It remembers what was said there, and unless the channel
+  has turned that off, a clear follow-up needs no mention.
+- Attach text, PDFs, pictures and short videos to your message.
+- **Helpful** and **Not helpful** stand below each answer. After **Not helpful** you
+  can have it answered again.
 
-Use `@Support Agent status` to inspect the current request, `@Support Agent cancel` to
-stop it, or `@Support Agent continue <your answer>` to answer an outstanding question.
-[Channel commands](docs/channel-commands.md) such as `!config` and `!memory`
-manage the channel's settings and the bot's memory without starting a run.
+These words, alone in a message of the thread, control the bot:
 
-## Architecture
+| Word | What it does |
+| --- | --- |
+| `status` | tells you what the bot is doing |
+| `cancel` | ends your request |
+| `stop` | ends everything in the thread, also what is planned for later |
+| `continue`, `retry` | runs a request again that ended without an answer |
+| `continue <answer>` | answers a question of the bot, with a mention also one to somebody else |
+
+And these commands stand after a mention:
+
+| Command | What it does |
+| --- | --- |
+| `!help` | what the bot can do in this channel |
+| `!config` | when it answers here, its model and the channel's instructions |
+| `!memory` | notes for the channel that the bot reads with every request |
+| `!mute`, `!unmute` | in a thread: nothing unasked |
+| `!restart` | in a thread: a fresh conversation |
+| `!fork <prompt>` | goes on in a new thread that knows this one |
+| `!feedback` | a message to the people who run the bot |
+
+## How it is built
+
+One Go program and one PostgreSQL database.
 
 ```mermaid
 flowchart LR
-    User[Team member] <-->|Messages and files| Slack[Slack app]
-    Slack <-->|Requests and results| Adapter[Slack integration]
-
-    Adapter <--> Runtime[Slack agent runtime]
-    Studio[Mastra Studio] <--> StudioRuntime[Studio agent runtime]
-    Admin[Application settings] --> Adapter
-    Admin --> Runtime
-    Admin --> StudioRuntime
-    Runtime <--> State[(Slack conversation and execution state)]
-    StudioRuntime <--> StudioState[(Studio conversations)]
-    Runtime --> Tools[Credential-owning tool runtime]
-    StudioRuntime --> Tools
-    Tools -->|Scoped API calls via egress proxy| Services[GitLab and connected services]
-    Runtime --> Model[Model provider or configured gateway]
-    StudioRuntime --> Model
-    Runtime -. Optional telemetry .-> Telemetry[(Shared telemetry store)]
-    Studio -. Optional dashboard source .-> Telemetry
-
-    subgraph Coding[Optional coding]
-        Sandbox[Sandbox pod per thread]
-        SandboxEgress[Sandbox egress proxy]
-    end
-    Runtime -->|Clone and push| Services
-    Runtime <-->|Checkouts, commands, changes| Sandbox
-    Sandbox -->|HTTPS| SandboxEgress
-    SandboxEgress --> Hosts[Allowlisted build hosts]
+    User[Team member] <-->|messages, files| Slack
+    Slack <-->|Socket Mode, Web API| Bot[lumi serve]
+    Admin[Administrator] -->|settings pages| Bot
+    Bot <--> DB[(PostgreSQL)]
+    Bot --> Model[Model provider]
+    Bot --> Services[GitLab and other services]
+    Bot <-->|code, commands| Sandbox[Sandbox, one per thread]
+    Sandbox --> Proxy[lumi egress] --> Hosts[Allowed hosts]
 ```
 
-Mastra manages agent execution, tools and conversation memory. The application
-checks access to channels, repositories and files, keeps service credentials out
-of model context, and verifies delivery outcomes. Network access
-is restricted through configured egress controls.
-
-With coding on, the agent keeps the master copy of each checkout; its Git
-goes through the tool runtime, which holds the GitLab credential. It uploads the code to a sandbox pod that runs under
-gVisor, runs commands there, and checks every change it copies back. The
-sandbox holds no application credential (only an optional registry login the
-deployment mounts) and reaches the internet only through its own egress proxy, which
-admits allowlisted hosts on port 443.
-Merge request writes and GitLab mentions go through the tool runtime, which
-reads the bot user's To-Dos instead of receiving webhooks. See
-[coding sandbox](docs/sandbox.md) and
-[GitLab mentions](docs/sandbox.md#gitlab-mentions).
+Every step of a request is stored, so a restart loses none. Access is checked again
+before each use of a tool and each post, and the model never sees a credential. A
+sandbox holds none either, and reaches only the hosts an operator allowed.
 
 ## Further reading
 
-- **Set up an instance:** [Slack app setup](docs/operations.md#slack-app),
-  [GitLab](docs/gitlab.md),
-  [deployment and configuration](docs/native-answer.md),
-  [Kubernetes runtime](docs/kubernetes-runtime.md),
-  [coding sandbox](docs/sandbox.md), and
-  [access control](docs/authorization.md).
-- **Operate the app:** [application settings](docs/application-settings.md),
-  [deployment and recovery](docs/production-recovery.md), and
-  [backup and restore](docs/native-answer.md#quiesced-logical-backup-and-fresh-restore).
-- **Explore or test it:** [feature map](docs/feature-map.md),
-  [Mastra Studio](docs/mastra-studio.md), [testing](docs/testing.md) and the
-  [live test setup runbook](docs/live-test-setup.md).
-- **Contribute:** Follow the [development guide](docs/development.md).
+- **Set it up and run it:** [operations](docs/operations.md), and the
+  [cutover](docs/cutover.md) from the TypeScript version.
+- **What it does:** the [specs](specs/README.md).
+- **Change it:** [AGENTS.md](AGENTS.md) and the
+  [architecture](docs/architecture.md).
