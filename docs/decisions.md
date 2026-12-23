@@ -239,3 +239,19 @@ exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
 A delivery is stored as a run that waits, not in a queue of its own. So the
 limits count runs, a restart loses none, and a process that waits for its turn can
 take deliveries too: the one that works finds them in the database.
+
+## D60: The gate replays only the proofs that a change touches
+
+A proof is replayed when it, the package it breaks or the package of its test has
+changed. A change further away could still make a test stop noticing the break.
+Replaying every proof after each change took minutes, and a gate that slow gets run
+less often. `go run ./cmd/check prove` replays all.
+
+A replay builds the test with `go test -overlay`, without the race detector: it asks
+whether a test notices a broken behaviour, not whether the code has races. A test of
+the whole program builds the program again each time, so a proof takes the test nearest
+to the code first and stops at the first one that fails.
+
+The race detector leaves out the compiler of wazero and scrypt. Both compute and
+start no goroutine. With it the first script of a test took 6 seconds instead of one
+and a password half a second, on a machine that has other work.

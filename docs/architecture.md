@@ -422,8 +422,9 @@ place is prepared:
 
 **Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
 in `e2e/fakegit`. `internal/coding/docker_test.go` uses containers of the engine the
-gate runs in, `e2e/fakekube` is the API of a cluster. No test covers gVisor or a real
-cluster.
+gate runs in: it has the build tag `docker`, and the gate gives the socket of the
+engine only to the tests with that tag. `e2e/fakekube` is the API of a cluster. No test
+covers gVisor or a real cluster.
 
 ## Code Mode
 
