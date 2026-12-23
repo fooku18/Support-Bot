@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"lumi/cmd/lumi/inside"
@@ -16,6 +17,7 @@ import (
 const usage = `lumi serve          work: Slack, agent, settings
 lumi check          check the settings of the server, without database or network
 lumi migrate        bring the database schema up to date
+lumi import         take over the settings of the TypeScript version into an empty database; --dry-run only shows what would come over
 lumi admin <name>   create an administrator, or let one in again, and print a new password
 lumi token <name>   create an API token and print it
 lumi ask            answer one question on the terminal and show how; posts nothing to Slack
@@ -42,29 +44,32 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		})(ctx, log)
 	}
 	commands := map[string]func(context.Context, *slog.Logger) error{
-		"serve":   configured(app.Serve),
-		"check":   configured(app.Check),
-		"migrate": configured(app.Migrate),
-		"egress":  app.Egress,
+		"serve":            configured(app.Serve),
+		"check":            configured(app.Check),
+		"migrate":          configured(app.Migrate),
+		"import":           printed(func(ctx context.Context, c app.Config) (string, error) { return app.Import(ctx, c, log, false) }),
+		"import --dry-run": printed(func(ctx context.Context, c app.Config) (string, error) { return app.Import(ctx, c, log, true) }),
+		"egress":           app.Egress,
 	}
-	creates := map[string]func(context.Context, app.Config, string) (string, error){
-		"admin": app.Admin,
-		"token": app.Token,
+	if len(args) == 2 {
+		commands["admin "+args[1]] = printed(func(ctx context.Context, c app.Config) (string, error) { return app.Admin(ctx, c, args[1]) })
+		commands["token "+args[1]] = printed(func(ctx context.Context, c app.Config) (string, error) { return app.Token(ctx, c, args[1]) })
 	}
-	plain := len(args) == 1 && commands[args[0]] != nil
-	if !plain && (len(args) != 2 || creates[args[0]] == nil) {
+	command := commands[strings.Join(args, " ")]
+	if command == nil {
 		return fmt.Errorf("unknown command\n%s", usage)
 	}
-	if plain {
-		return commands[args[0]](ctx, log)
-	}
+	return command(ctx, log)
+}
+
+func printed(command func(context.Context, app.Config) (string, error)) func(context.Context, *slog.Logger) error {
 	return configured(func(ctx context.Context, config app.Config, _ *slog.Logger) error {
-		secret, err := creates[args[0]](ctx, config, args[1])
+		text, err := command(ctx, config)
 		if err == nil {
-			fmt.Println(secret)
+			fmt.Println(text)
 		}
 		return err
-	})(ctx, log)
+	})
 }
 
 func configured(command func(context.Context, app.Config, *slog.Logger) error) func(context.Context, *slog.Logger) error {

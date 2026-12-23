@@ -47,6 +47,7 @@ func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
 		}
 	}
 	env["DATABASE_URL"] = "postgres://lumi:looks-harmless@db.example.com/lumi"
+	env["ADMIN_DATABASE_URL"] = "postgres://lumi:looks-harmless-too@db.example.com/old"
 	env["ADMIN_PUBLIC_URL"], env["ADMIN_OIDC_ISSUER"], env["ADMIN_OIDC_EMAIL_DOMAINS"], env["ADMIN_PASSWORD_LOGIN"] = "https://lumi.example.com", "https://login.example.com", "example.com", "true"
 	c, _ = ReadConfig(func(name string) string { return env[name] }, nil)
 	c.holdSecrets()
@@ -56,7 +57,9 @@ func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
 			t.Errorf("%s: secret=%v, shown as %q", v.name, v.secret, got)
 		}
 	}
-	if got := redact.Secrets("the password looks-harmless"); got != "the password [redacted]" {
-		t.Error(got)
+	for _, password := range []string{"looks-harmless", "looks-harmless-too"} {
+		if got := redact.Secrets("the password " + password); got != "the password [redacted]" {
+			t.Error(got)
+		}
 	}
 }
