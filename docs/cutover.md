@@ -119,7 +119,7 @@ Gone, with nothing to do for it:
 | `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Fixed limits |
 | `WEB_LOOKUP_TAINT_MODE` | Always as with `enforce`. Where it was `log` or `off`, people notice that a thread cannot search the web any more once the bot has read private data there |
 | `FOLLOWUPS`, `WEBHOOKS`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
-| The switch for remote MCP servers in **Application settings** | A server is used where an administrator gives it to a channel. **Turn off** on its page stops it |
+| The switch for remote MCP servers in **Application settings** | A server is used where an administrator gives it to a channel. **Turn off** on its page stops it. When the switch was off, the servers come over turned off |
 | `THREAD_REPLY_DECIDER_URL`, `THREAD_REPLY_DECIDER_MODEL`, `THREAD_REPLY_DECIDER_CLIENT_ID` | A model of the catalog decides, `THREAD_REPLY_MODEL` |
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |
 | `NATIVE_LENGTH_RETRIES`, `NATIVE_DEFAULT_CODING_EFFORT`, `TOOL_INSTANCE_PROBE_MS`, `COST_RETENTION_DAYS` | Fixed values |
@@ -134,8 +134,7 @@ Gone, with nothing to do for it:
 | Secret | What happens |
 | --- | --- |
 | Slack app-level token, client ID, client secret | Taken over |
-| Bot token of each workspace, credentials of the connections | Imported, encrypted with the new key. The import needs `ADMIN_STORE_KEY` once |
-| Credentials of MCP servers | Entered again with the server; the import does not take them over yet |
+| Bot token of each workspace, credentials of the connections and the MCP servers | Imported, encrypted with the new key. The import needs `ADMIN_STORE_KEY` once |
 | Keys of the models, the page reader, single sign-on | Taken over |
 | `ENCRYPTION_KEY`, the password of the new database | New. Keep the key apart from the backups |
 | Login, certificate and key of the registry proxy | Taken over, now mounted into `lumi egress` |
@@ -159,7 +158,7 @@ Gone, with nothing to do for it:
 3. `lumi import` copies the settings and the usage records, see [how to run
    it](operations.md#import-from-the-typescript-version) and [what it takes
    over](../specs/import.md). `lumi import --dry-run` shows the same report and changes
-   nothing. Skills, budgets and MCP servers do not come over yet.
+   nothing.
 
 ### What people notice
 
@@ -170,8 +169,8 @@ Gone, with nothing to do for it:
 - In an old thread the bot remembers nothing. It reads the thread again when somebody
   mentions it there. Until then it leaves replies without a mention alone, and it does not
   know that a thread was muted.
-- The usage pages go on where they were. A monthly budget has to be set again, and then
-  counts what the old version spent this month too.
+- The usage pages go on where they were, and a monthly budget counts what the old version
+  spent this month too. The list of answers somebody voted on starts empty.
 - The bot is silent in a channel shared with another organization until an administrator
   confirms the channel once.
 - Merge requests that the old version opened are neither updated nor watched.

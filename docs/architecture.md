@@ -513,6 +513,9 @@ same work with a rollback at the end.
   tables go through `copy`.
 - `rest.go` names what does not come over, table by table, with the reason. A table
   that is in none of its lists is reported as unknown, so nothing is lost in silence.
+- The old store has the names and hashes of the tools of an MCP server, not their inputs.
+  Both versions hash a tool the same way, so a selection stays valid. The rows wait
+  without inputs until `ListTools` has the first list (`Server.Listed`).
 - `vacant` refuses a database with rows. It takes the lock of the working server
   (`db.Unused`), so neither a server nor a second import can write meanwhile.
 - A SQLite file without a `-wal` file is in use by nobody and is read as immutable,

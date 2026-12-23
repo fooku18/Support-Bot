@@ -10,7 +10,7 @@
 {{- if not .Data.ID}}
 <input type="hidden" name="kind" value="{{.Data.Kind.Name}}">
 {{- end}}
-<label class="field">Label <input name="label" value="{{.Data.Label}}" maxlength="64" autocomplete="off" required></label>
+<label class="field">Label <input name="label" value="{{.Data.Label}}" maxlength="80" autocomplete="off" required></label>
 {{- range .Data.Fields}}
 {{- $name := printf "field_%s" .Name}}
 <label class="field">{{.Label}}{{if .Optional}} (optional){{end}}

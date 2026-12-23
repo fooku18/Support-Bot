@@ -92,14 +92,14 @@
   "IMP-16": {
     "break": "the report does not name the channels that lose a connection",
     "file": "internal/settings/legacy/connections.go",
-    "old": "if channels := users[c.id]; len(channels) > 0 {",
-    "new": "if channels := users[c.id]; len(channels) > 100 {"
+    "old": "if channels := m.users[c.id]; len(channels) > 0 {",
+    "new": "if channels := m.users[c.id]; len(channels) > 100 {"
   },
   "IMP-17": {
     "break": "nobody learns that a connection lost its credential",
     "file": "internal/settings/legacy/connections.go",
-    "old": "\t\tcase !opens:",
-    "new": "\t\tcase !opens && c.sealed == \"\":"
+    "old": "\tcase !opens:",
+    "new": "\tcase !opens && c.sealed == \"\":"
   },
   "IMP-18": {
     "break": "a schedule that cannot be read looks switched on",
@@ -154,5 +154,35 @@
     "file": "internal/settings/legacy/source.go",
     "old": "c.relkind in ('r', 'p') order by 1",
     "new": "c.relkind in ('r', 'p') and has_table_privilege(c.oid, 'select') order by 1"
+  },
+  "IMP-27": {
+    "break": "a skill for all channels counts in none",
+    "file": "internal/settings/legacy/skills.go",
+    "old": "case when a.scope = 'all_channels' then 1 else 0 end",
+    "new": "case when a.scope = 'every_channel' then 1 else 0 end"
+  },
+  "IMP-28": {
+    "break": "a budget is a hundred times as large",
+    "file": "internal/settings/legacy/budgets.go",
+    "old": "$3::bigint / 100.0)",
+    "new": "$3::bigint / 1.0)"
+  },
+  "IMP-29": {
+    "break": "every selected tool needs a new review",
+    "file": "internal/settings/legacy/servers.go",
+    "old": "t.Allowed, t.Hash = a.Hash, ",
+    "new": "t.Allowed, t.Hash = \"selected\"+a.Hash, "
+  },
+  "IMP-30": {
+    "break": "the daily limits start from zero on the day of the import",
+    "file": "internal/settings/legacy/servers.go",
+    "old": "from mcp_usage where calls > 0",
+    "new": "from mcp_usage where calls < 0"
+  },
+  "IMP-31": {
+    "break": "servers that were switched off are used again",
+    "file": "internal/settings/legacy/servers.go",
+    "old": "enabled: on}",
+    "new": "enabled: on || true}"
   }
 }

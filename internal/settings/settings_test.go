@@ -323,11 +323,11 @@ func TestLimitsOfWhatIsEntered(t *testing.T) {
 	b.KnownModel = func(string) bool { return false }
 	b.must(b.choose(channel, func(c *settings.Choices) { c.Effort = "low" }))
 
-	for _, c := range []struct{ label, note, words string }{{"", "", "1 to 64"}, {strings.Repeat("l", 65), "", "1 to 64"}, {"ok", strings.Repeat("n", 501), "at most 500"}} {
+	for _, c := range []struct{ label, note, words string }{{"", "", "1 to 80"}, {strings.Repeat("l", 81), "", "1 to 80"}, {"ok", strings.Repeat("n", 501), "at most 500"}} {
 		_, err := b.SaveConnection(t.Context(), admin, team, "", plain, settings.Edit{Label: &c.label, Note: &c.note})
 		b.refused(err, c.words)
 	}
-	label, note := strings.Repeat("l", 64), strings.Repeat("n", 500)
+	label, note := strings.Repeat("l", 80), strings.Repeat("n", 500)
 	_, err = b.SaveConnection(t.Context(), admin, team, "", plain, settings.Edit{Label: &label, Note: &note})
 	b.must(err)
 }

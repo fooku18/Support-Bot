@@ -844,10 +844,10 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 
 ## Import from the TypeScript version
 
-`lumi import` takes the settings over: workspaces, channels, connections with their
-credentials, notes, webhooks, schedules, accounts, feedback, usage and the record of
-changes. Skills, budgets and MCP servers do not come over yet; enter them again. The
-[spec](../specs/import.md) says in detail what comes over and what does not.
+`lumi import` takes the settings over: workspaces, channels, connections and MCP servers
+with their credentials, skills, budgets, notes, webhooks, schedules, accounts, feedback,
+usage and the record of changes. The [spec](../specs/import.md) says in detail what comes
+over and what does not.
 
 1. Run the last TypeScript version once (0.3.0, commit `baecc6dc` or later), so that
    its settings service brings the old store up to date. For PostgreSQL that is

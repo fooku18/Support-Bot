@@ -118,6 +118,9 @@ func (m *remote) connect(c settings.Connection, credential settings.Credential) 
 }
 
 func (m *remote) probe(ctx context.Context, c settings.Connection, credential settings.Credential) error {
+	if len(credential) == 0 {
+		return tool.Refused("Signing in failed: the token or the client secret is missing. Enter it again.")
+	}
 	s, _, err := m.connect(c, credential)
 	if err != nil {
 		return err

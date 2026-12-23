@@ -13,7 +13,7 @@ data from outside.
 - **MCP-5** A server that worked before and does not answer now stays in use. Its next call says what is wrong. Only a clear refusal counts as not working: of the sign-in, of the address, or a protocol the bot does not speak.
 
 ## Signing in with client credentials
-- **MCP-6** The bot gets the access token from the token URL (RFC 6749, section 4.4, with HTTP Basic and no scope) and keeps it in memory only.
+- **MCP-6** The bot gets the access token from the token URL (RFC 6749, section 4.4, with HTTP Basic and no scope) and keeps it in memory only. Punctuation such as `!` and `*` in the client ID or the secret is sent as it is, because some servers do not decode it.
 - **MCP-7** After half of its lifetime the next request renews it in the background. Shortly before the end, a tenth of the lifetime and at most 30 seconds, requests wait for the new one. A renewal that fails changes nothing while the token is valid.
 - **MCP-8** When the server refuses a token with 401, the bot drops it. A list of tools is asked for again with a new one. A call is not repeated, the next one uses the new token.
 - **MCP-9** The bot asks for a token at most once in 15 seconds, or later when the server says so in `Retry-After`, up to an hour.
