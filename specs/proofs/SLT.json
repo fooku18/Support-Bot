@@ -1,0 +1,116 @@
+{
+  "SLT-1": {
+    "break": "the first message of the thread is marked instead of the linked one",
+    "file": "internal/integrations/slacktool/link.go",
+    "old": "m := message{view, i == at}",
+    "new": "m := message{view, i == 0}"
+  },
+  "SLT-2": {
+    "break": "a private channel is read from everywhere when the bot and the requester are in it",
+    "file": "internal/access/reads.go",
+    "old": " || there[\"is_mpim\"], !there.not(\"is_private\") && channel != s.Channel:",
+    "new": " || there[\"is_mpim\"]:"
+  },
+  "SLT-3": {
+    "break": "a refusal tells a private channel from one that does not exist",
+    "file": "internal/access/reads.go",
+    "old": "case !there.known() || ",
+    "new": "case !there.known():\n\t\treturn &Denied{BotNotThere}\n\tcase "
+  },
+  "SLT-4": {
+    "break": "somebody who leaves the channel during the read gets the messages",
+    "file": "internal/integrations/slacktool/link.go",
+    "old": "return out, s.Guard.Readable(ctx, r.Subject, link.Channel)",
+    "new": "return out, nil"
+  },
+  "SLT-5": {
+    "break": "the thread of the request is listed as an earlier one",
+    "file": "internal/integrations/slacktool/threads.go",
+    "old": "return m.TS != l.Thread && ",
+    "new": "return "
+  },
+  "SLT-6": {
+    "break": "replies are compared beyond 168 hours too",
+    "file": "internal/integrations/slacktool/threads.go",
+    "old": "l.rootsOnly = len(l.words) > 0 && hours > hoursOfReply",
+    "new": "l.rootsOnly = false"
+  },
+  "SLT-7": {
+    "break": "a search returns messages of private channels",
+    "file": "internal/slackapi/search.go",
+    "old": "[]string{\"public_channel\"}",
+    "new": "[]string{\"public_channel\", \"private_channel\"}"
+  },
+  "SLT-8": {
+    "break": "the token is stored with the event",
+    "file": "internal/bot/bot.go",
+    "old": "delete(v, actionToken)",
+    "new": "_ = actionToken"
+  },
+  "SLT-9": {
+    "break": "the model does not read how to find the message",
+    "file": "internal/integrations/slacktool/link.go",
+    "old": " && slices.Contains(r.InReach, Search) {",
+    "new": " && false {"
+  },
+  "SLT-10": {
+    "break": "a guest looks like a member",
+    "file": "internal/integrations/slacktool/user.go",
+    "old": "IsRestricted: u.Guest || u.Limited,",
+    "new": "IsRestricted: u.Limited,"
+  },
+  "SLT-11": {
+    "break": "a thread behind a link has no names",
+    "file": "internal/integrations/slacktool/link.go",
+    "old": "out.Names = s.People.Names(ctx, slack, r.Team, views(out.Messages, func(m message) slackapi.View { return m.View }))",
+    "new": "_ = slack"
+  },
+  "SLT-12": {
+    "break": "a schedule reads messages of Slack",
+    "file": "internal/app/tools.go",
+    "old": "return r.InChannel()",
+    "new": "return false"
+  },
+  "SLT-13": {
+    "break": "a token that Slack refused is kept",
+    "file": "internal/integrations/slacktool/search.go",
+    "old": "s.Actions.drop(r.Subject, by)",
+    "new": "_ = by"
+  },
+  "SLT-14": {
+    "break": "a thread that is deleted meanwhile ends the list",
+    "file": "internal/integrations/slacktool/threads.go",
+    "old": "if gone(err) {",
+    "new": "if gone(err) && ctx.Err() != nil {"
+  },
+  "SLT-15": {
+    "break": "a link to another host counts as one to Slack",
+    "file": "internal/slackapi/link.go",
+    "old": "strings.HasSuffix(u.Hostname(), \".slack.com\")",
+    "new": "strings.Contains(u.Hostname(), \".slack.com\")"
+  },
+  "SLT-16": {
+    "break": "one link gives ten times as much",
+    "file": "internal/integrations/slacktool/link.go",
+    "old": "mostBytes    = 24_000",
+    "new": "mostBytes    = 240_000"
+  },
+  "SLT-17": {
+    "break": "a list is ten times as long",
+    "file": "internal/integrations/slacktool/threads.go",
+    "old": "bytesOfList  = 23_000",
+    "new": "bytesOfList  = 230_000"
+  },
+  "SLT-18": {
+    "break": "lists take the time of Slack from the checks",
+    "file": "internal/integrations/slacktool/threads.go",
+    "old": "readsAMinute = 30",
+    "new": "readsAMinute = 3000"
+  },
+  "SLT-19": {
+    "break": "a hit is not cut",
+    "file": "internal/integrations/slacktool/search.go",
+    "old": "mostPerHit   = 2000",
+    "new": "mostPerHit   = 20000"
+  }
+}

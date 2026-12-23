@@ -128,6 +128,32 @@ script.
 Lost: the server must be allowed to start itself, which a container is. On other
 systems than Linux the memory of that process has no limit.
 
+## D16: One proxy, for sandboxes only
+
+The TypeScript version sent every request of the bot through one of three more
+proxies. The server now connects directly. What the proxies protected is kept like
+this: a sandbox still has `lumi egress` as its only way out; an address somebody else
+chose is checked in `internal/netguard`, at the moment of the connection; a credential
+is only used for the host it was stored with. Lost: a stolen credential of the server
+could be sent to any host, where the old proxies knew only a few. An operator who
+wants that back runs a second `lumi egress` for the server and names it in
+`HTTPS_PROXY`; a NetworkPolicy alone knows addresses, not hosts.
+
+`lumi egress` also holds the login of the private image registry, which was a proxy of
+its own. It answers for that one registry with a certificate only the sandboxes trust,
+and cannot read any other tunnel.
+
+## D17: New names for the allowed hosts
+
+`EGRESS_HOSTS` and `EGRESS_INTERNAL_HOSTS` replace `EXECUTOR_EGRESS_HOSTS` and
+`EXECUTOR_EGRESS_RUNTIME_HOSTS`, against the rule of D8, because they mean something
+else: an entry can name a port, and only a host in the second list may have a private
+address. Before, whoever controlled the DNS of a listed host could point it into the
+operator's network.
+
+`REFUSED_DESTINATIONS` replaces `MCP_DENY_CIDRS` and `MCP_MESH_ROUTED_HOSTS` and holds
+for web pages and links too. The `REGISTRY_PROXY_*` settings keep their names.
+
 ## D20: A sandbox can be thrown away
 
 The TypeScript version kept the disk of an idle sandbox for two days, compared a
@@ -216,3 +242,13 @@ its number, or by its branch when the number never arrived, and GitLab allows on
 that is open from one branch into another. So there is no journal of steps: `publish`
 always begins with what is on GitLab and does what is missing, after a crash as after an
 answer that never came.
+
+## D40: Webhooks need an address, not a switch
+
+`ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server
+answers under `/hooks/` and the model may offer webhooks, without it neither
+exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
+
+A delivery is stored as a run that waits, not in a queue of its own. So the
+limits count runs, a restart loses none, and a process that waits for its turn can
+take deliveries too: the one that works finds them in the database.

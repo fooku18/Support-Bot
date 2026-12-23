@@ -14,14 +14,14 @@ there is no work on code.
 | `SANDBOX_IMAGE` | Image of the sandbox, built from the same commit as the server: `docker build -f deploy/sandbox/Dockerfile .` |
 | `SANDBOX_POD_TEMPLATE_FILE` | Path of the template below. The sandboxes are then pods |
 | `SANDBOX_NETWORK` | Name of a Docker network. The sandboxes are then containers in it |
-| `SANDBOX_PROXY` | Address of the proxy that is their only way out, such as `http://egress:3128` |
+| `SANDBOX_PROXY` | Address of [their proxy](#the-proxy-of-the-sandboxes), such as `http://egress:3128`. They get it as `HTTPS_PROXY` and `HTTP_PROXY` |
 | `SANDBOX_MAX` | How many may exist at a time, default 5. Plan 8 GiB of memory for each |
 | `DOCKER_HOST` | With Docker: `unix://` or `tcp://` address of the engine, default `unix:///var/run/docker.sock` |
 
 The server needs a writable temporary directory with room for the projects it
 clones, 10 GiB is ample. It reaches every sandbox on port 17080.
 
-### Kubernetes
+### Sandboxes in Kubernetes
 
 The runtime class must hold back hostile code, as gVisor does. Give the sandboxes a
 namespace of their own: whoever may create pods in a namespace can read its secrets.
@@ -71,9 +71,96 @@ sandbox of the same project. The server fills in name, labels, image and key, an
 adds `SANDBOX_PROXY`. Its service account needs, in that namespace, `create`, `get`,
 `list` and `delete` on `pods` and `create` and `delete` on `persistentvolumeclaims`.
 
-Nothing in a pod keeps its code away from the cluster network, the metadata service of the
-cloud or the other sandboxes. A network policy does, and the cluster's network plugin has
-to enforce it. The names of the proxy and the server are examples:
+Nothing in a pod keeps its code away from the cluster network, the metadata service of
+the cloud or the other sandboxes. The [network policies](#the-proxy-in-kubernetes) do.
+
+### Sandboxes with Docker
+
+For development, on a machine that holds nothing else of value. It is no wall: a command
+in a sandbox can take over the machine ([D22](decisions.md)), and the server needs the
+Docker socket, which makes it root there too. The sandboxes share the
+[network](#the-proxy-with-docker) and reach each other's ports; the daemon in each
+accepts only the server.
+
+### When a sandbox fails
+
+The model tells the user the reason that Docker or Kubernetes gives, and the log has
+it in `sandbox ended`. Sandboxes carry the label `lumi.sandbox` in Docker and
+`support-agent/sandbox-owner` in Kubernetes, each with an ID that belongs to the
+database. After a crash the server removes those it does not know, so never let two
+databases with the same content use one cluster.
+
+## The proxy of the sandboxes
+
+`lumi egress` is the only way out of a sandbox ([spec](../specs/egress.md)). It
+runs from the same image as the server, needs no volume and no database, and one
+instance is enough. More than one also works.
+
+| Setting | Meaning |
+| --- | --- |
+| `EGRESS_HOSTS` | Hosts sandboxes may reach, `host` or `host:port`, separated by commas or line breaks. Without a port that is 443 |
+| `EGRESS_INTERNAL_HOSTS` | The same for hosts of your own network, whose addresses are private |
+| `LISTEN` | Default `:3128` |
+
+At least one host or a private registry is needed. The list is what keeps the code in
+a sandbox from leaving. Everything a listed host accepts can be sent there, so list
+hosts that serve packages, not general storage, and no port 80 where 443 will do: on
+other ports than 443 the proxy does not check which site of a CDN a tunnel is used
+for. A start for most projects: `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`,
+`proxy.golang.org`, `sum.golang.org`, `repo.packagist.org`. Images of Docker Hub need
+`registry-1.docker.io`, `auth.docker.io` and, because it sends downloads to either,
+`production.cloudfront.docker.com` and `production.cloudflare.docker.com`.
+
+**When a tool in a sandbox fails** with `403 Forbidden (egress denied example.org:443)`,
+the proxy refused the host. Its log says what to add to which setting:
+
+```json
+{"level":"WARN","msg":"egress denied","host":"example.org","port":443,"sandbox":"10.0.4.17","reason":"the host is not on the sandbox egress allowlist","advice":"add example.org:443 to EGRESS_HOSTS"}
+```
+
+`unrecognized name` in a TLS error means that a tool opened a tunnel to an allowed host
+and asked for another one in it; the log names both. `egress failed` means that the
+host is allowed and did not answer. A change of the
+settings needs a restart of the proxy, which cuts off running downloads.
+
+### The proxy with Docker
+
+The sandboxes stand in a network without a way out. The proxy is in that one and in
+one that has it. Put nothing else but the server into either: whoever reaches the proxy
+can use it, the private images included.
+
+```yaml
+services:
+  egress:
+    image: <image of the server>
+    command: [egress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    networks: [sandbox, outbound]
+    environment:
+      EGRESS_HOSTS: registry.npmjs.org, pypi.org, files.pythonhosted.org
+networks:
+  sandbox: { internal: true, name: lumi-sandboxes }
+  outbound: {}
+```
+
+The server joins `sandbox` as well, because it talks to the sandboxes, and gets
+`SANDBOX_NETWORK=lumi-sandboxes` and `SANDBOX_PROXY=http://egress:3128`. Use Docker 26
+or later: before, the DNS of an `internal` network also asked outside, and a query can
+carry data out.
+
+### The proxy in Kubernetes
+
+A Deployment with the argument `egress`, a Service on port 3128 and the probe
+`GET /livez` on the same port. It needs no service account token. Give it a memory limit
+of 1 GiB: at rest it uses about 10 MiB, but a hostile sandbox can make it use several
+hundred. In a service mesh name the port `tcp-proxy`, so that the mesh leaves it alone.
+
+NetworkPolicies make the proxy the only way out, if the network plugin of the cluster
+enforces them. Without them it is an offer. This example has the sandboxes in the
+namespace `sandboxes`, the server and the proxy in `lumi`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -90,54 +177,64 @@ spec:
   egress:
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
-          podSelector: { matchLabels: { app: egress } }
+          podSelector: { matchLabels: { app: lumi-egress } }
       ports: [{ port: 3128 }]
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
           podSelector: { matchLabels: { k8s-app: kube-dns } }
-      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: lumi-egress, namespace: lumi }
+spec:
+  podSelector: { matchLabels: { app: lumi-egress } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sandboxes } }
+          podSelector: { matchLabels: { support-agent/sandbox: "true" } }
+      ports: [{ port: 3128 }]
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53 }, { port: 443 }, { port: 80 }]
 ```
 
-The rule for DNS lets a sandbox send data out in the names it asks for. Leave it out when
-`SANDBOX_PROXY` is an IP address.
+The server gives each sandbox the label `support-agent/sandbox`. If a listed host has
+another port, add it to the last rule. The sandboxes are in another namespace than the
+proxy, so with a Service named `lumi-egress` they need
+`SANDBOX_PROXY=http://lumi-egress.lumi:3128`. DNS is only there to find it, but a query
+can carry data out. To close that, leave the rule for DNS out and put the cluster IP of
+the Service into `SANDBOX_PROXY`.
 
-### Docker
+### Images of a private registry
 
-For development, on a machine that holds nothing else of value. It is no wall: a command
-in a sandbox can take over the machine ([D22](decisions.md)), and the server needs the
-Docker socket, which makes it root there too. The sandboxes share the network and reach
-each other's ports; the daemon in each accepts only the server. Make the network internal,
-so that the proxy is the only way out. The server has to be in it too.
+The proxy pulls with its own login and answers under the registry's name, so image
+references stay as they are and no sandbox holds a login. All settings are needed:
 
-### When something fails
-
-The model tells the user the reason that Docker or Kubernetes gives, and the log has
-it in `sandbox ended`. Sandboxes carry the label `lumi.sandbox` in Docker and
-`support-agent/sandbox-owner` in Kubernetes, each with an ID that belongs to the
-database. After a crash the server removes those it does not know, so never let two
-databases with the same content use one cluster.
-
-### A private registry
-
-Its images come through the proxy. The sandbox trusts a certificate it finds at
-`/etc/sandbox/certs.d/<host>/ca.crt`. In Kubernetes mount it in the template; with
-Docker build an image from the sandbox's that contains it.
-
-### Coming from the TypeScript version
-
-| Before | Now |
+| Setting | Meaning |
 | --- | --- |
-| `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
-| `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache |
-| `SANDBOX_NAMESPACE` | `metadata.namespace` in the template |
-| `SUPPORT_AGENT_INSTANCE` | An ID in the database |
-| `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `CODING_WORKSPACE_TTL_DAYS` | Gone; the limits are in the spec |
-| `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `SANDBOX_RUNC_COMPAT` | Gone; `SANDBOX_NETWORK` makes a sandbox for each thread |
-| `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
-| `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
-| `NATIVE_CODING_STORE` and its volume | Gone; the work is in the database |
+| `REGISTRY_PROXY_HOST` | The registry as image references name it, such as `registry.example.com`. It need not be in `EGRESS_HOSTS` |
+| `REGISTRY_PROXY_ALLOWED_PREFIXES` | Repositories sandboxes may pull, such as `group/images, group/tools/base` |
+| `REGISTRY_PROXY_TOKEN_REALM` | Address of the registry's token service. `curl -i https://registry.example.com/v2/` shows it as `realm` |
+| `REGISTRY_PROXY_REDIRECT_HOSTS` | Hosts the registry sends downloads to, usually its object storage |
+| `REGISTRY_PROXY_CREDENTIALS_FILE` | A Docker `config.json` with the login under `auths`. Use an account that can only pull |
+| `REGISTRY_PROXY_TLS_CERT_FILE`, `REGISTRY_PROXY_TLS_KEY_FILE` | Certificate for the registry's name and its key, in PEM |
 
-The old pods and claims are not taken over. Delete them once the old version is off.
+The certificate comes from a CA of your own that only the sandboxes trust:
+
+```sh
+openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=Sandbox images" -keyout ca.key -out ca.crt
+openssl req -newkey rsa:3072 -nodes -subj "/CN=registry.example.com" -keyout tls.key -out tls.csr
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out tls.crt \
+  -extfile <(echo "subjectAltName=DNS:registry.example.com")
+```
+
+The proxy gets `tls.crt` and `tls.key`, the sandboxes get `ca.crt` as
+`/etc/sandbox/certs.d/registry.example.com/ca.crt`: in Kubernetes mount it in the
+template, with Docker build an image from the sandbox's that contains it. Keep `ca.key`
+offline. Files of the proxy that are replaced count at once. It warns in its log from
+30 days before the certificate ends. If the registry itself has a certificate of a
+private CA, mount that CA into the proxy and add its directory to `SSL_CERT_DIR`.
 
 ## Connections
 
@@ -150,6 +247,24 @@ and shows what is wrong with it.
 To renew a credential, create the new one, enter it, wait for the check, then
 revoke the old one. A field that stays empty keeps its credential. Note the date
 on which a credential expires: the bot cannot see it coming.
+
+### Slack
+
+The connection has no credential of its own: it uses the token of the installed app.
+With it the bot follows links to messages, lists earlier threads of its channel,
+searches public channels and looks up people. The
+[manifest](../deploy/slack-app-settings.json) has everything it needs:
+
+| What | Scopes |
+| --- | --- |
+| Links and threads | `channels:history`, `groups:history`, `channels:read`, `groups:read` |
+| People | `users:read`, and `users:read.email` for addresses |
+| Search | `search:read.public` and the feature **Agents & AI Apps** |
+
+Install the app again through the settings after a change of its scopes. A link is
+read only when the bot is a member of that channel, so invite it where people link to.
+Slack allows a search only after somebody has mentioned the bot, and the bot forgets
+that at a restart: a new mention brings the search back.
 
 ### GitLab
 
@@ -259,3 +374,75 @@ only those projects is the safest. The names and descriptions of the projects in
 Optimizely are what the model chooses by.
 
 The server needs HTTPS to `api.optimizely.com`.
+
+## Webhooks
+
+A webhook lets another system wake the bot in a channel. Set `ADMIN_PUBLIC_URL` to
+the public address of the server, such as `https://lumi.example.com`, without a
+path. Without it there are no webhooks.
+
+- The server speaks HTTP on `LISTEN`, so a proxy with a certificate stands in front
+  of it. It must pass `/hooks/` on and set `X-Forwarded-Proto: https` itself, never
+  the one of the sender: deliveries without it get a 403.
+- The address of a webhook holds its secret. Keep the path out of the access log of
+  the proxy. Whoever has the address can wake the bot; a new webhook replaces one
+  that has leaked.
+- 202 means that the delivery is stored and will run. A sender should repeat it after
+  a 429 or 503, with the same `Idempotency-Key`, `Webhook-Id` or
+  `X-GitHub-Delivery`, so that it never runs twice.
+- When a run fails, the channel reads nothing. Look for `nothing is posted` in the log;
+  the line has the ID of the webhook.
+
+## Cross-posts
+
+Cross-posting is off until an administrator turns it on for a whole workspace. It
+then holds for every public channel in which the bot is on. When it is turned off, a
+card that is open already posts nothing.
+
+The Slack app may post in public channels that it has not joined only with the scope
+`chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
+it, invite the bot to the destination. A new scope counts after the app was installed
+again through the settings, which store the new token.
+
+## Connections of the server
+
+The server connects directly to Slack, the models and the services of its
+connections. In Kubernetes its NetworkPolicy has to allow DNS, PostgreSQL, port 443,
+the sandboxes on port 17080, the API of the cluster, often on port 6443, and your own
+services.
+
+With `HTTPS_PROXY` set, the requests to Slack, the models and the services go through
+that proxy instead, and `NO_PROXY` names the exceptions. So to limit the server to a
+list of hosts, as `egress-agent` and `egress-tools` did, run a second `lumi egress`
+with those hosts and point the server at it.
+
+Where somebody else chooses the address, such as a web page or a remote MCP server,
+the server ignores `HTTPS_PROXY` and connects itself, on port 443 or 80. It needs that
+way out. It reaches public addresses only. If your
+network uses public addresses inside, or a service mesh sends certain names to inside
+services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
+`*.example.com`, separated by commas.
+
+## Coming from the TypeScript version
+
+| Before | Now |
+| --- | --- |
+| `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
+| `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
+| `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
+| `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache |
+| `SANDBOX_NAMESPACE` | `metadata.namespace` in the template |
+| `SUPPORT_AGENT_INSTANCE` | An ID in the database |
+| `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `CODING_WORKSPACE_TTL_DAYS` | Gone; the limits are in the spec |
+| `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `SANDBOX_RUNC_COMPAT` | Gone; `SANDBOX_NETWORK` makes a sandbox for each thread |
+| `NATIVE_CODING_STORE` and its volume | Gone; the work is in the database |
+| `EXECUTOR_EGRESS_HOSTS`, `EXECUTOR_EGRESS_RUNTIME_HOSTS` | `EGRESS_HOSTS`. A host with a private address now belongs to `EGRESS_INTERNAL_HOSTS` and is refused otherwise |
+| `EGRESS_PROXY_PORT` | `LISTEN` |
+| A Deployment `registry-proxy` with `REGISTRY_PROXY_*` | The same settings on `lumi egress`, without `REGISTRY_PROXY_TOKEN_SERVICE` and `REGISTRY_PROXY_PORT` |
+| `MCP_DENY_CIDRS`, `MCP_MESH_ROUTED_HOSTS` | `REFUSED_DESTINATIONS` on the server |
+| The proxies `egress`, `egress-agent`, `egress-tools`, `mcp-egress`, and `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS`, the `SUPPORT_AGENT_*_SUBNET` settings | Gone. The server connects itself, or through a proxy of yours, see [above](#connections-of-the-server) |
+| `WEBHOOKS`, `FOLLOWUPS` | Gone. [Webhooks](#webhooks) are there once `ADMIN_PUBLIC_URL` is set, follow-ups always |
+| `EGRESS_MODE`, `EGRESS_CONNECT_PASSTHROUGH`, `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Gone; the limits are fixed |
+
+The pods and claims of old sandboxes are not taken over. Delete them once the old
+version is off.

@@ -38,10 +38,10 @@ const (
 )
 
 const (
-	answerEvent   = "lumi_answer"
 	noticeEvent   = "lumi_notice"
 	questionEvent = "lumi_question"
 	surelyAbsent  = time.Minute
+	lookedThrough = 20
 	keepAnswer    = 6 * time.Hour
 	fileTries     = 6
 	fileShown     = 10 * time.Second
@@ -110,6 +110,10 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Outcome == outcomeCanceled {
 		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, origin: origin{Run: r.ID}, text: r.Answer})
 	}
+	if r.InChannel() {
+		line := render.Triggered(r.Kind, r.OriginName, r.UserID)
+		return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID}, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
+	}
 	text, long := render.Beginning(r.Answer)
 	file := ""
 	if long {
@@ -134,7 +138,7 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if e.Buttons != nil && (!long || file != "") {
 		below = append(below, e.Buttons(ctx, r)...)
 	}
-	return e.post(ctx, r, post{key: "answer:" + r.ID, event: answerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
+	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }
 
 func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
@@ -229,16 +233,22 @@ func (e *Engine) look(ctx context.Context, r Run, last time.Time, match func(m s
 	if err != nil {
 		return effect.Unknown, nil, err
 	}
-	messages, err := slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
+	var messages []slackapi.Message
+	complete := true
+	if r.InChannel() {
+		messages, complete, err = slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), "", lookedThrough)
+	} else {
+		messages, err = slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
+	}
 	if err != nil {
-		return effect.Unknown, nil, fmt.Errorf("read the thread: %w", err)
+		return effect.Unknown, nil, fmt.Errorf("read what is posted: %w", err)
 	}
 	for _, m := range messages {
 		if found, ok := match(m); ok {
 			return effect.Found, found, nil
 		}
 	}
-	if e.Now().Sub(last) > surelyAbsent {
+	if complete && e.Now().Sub(last) > surelyAbsent {
 		return effect.Absent, nil, nil
 	}
 	return effect.Unknown, nil, nil

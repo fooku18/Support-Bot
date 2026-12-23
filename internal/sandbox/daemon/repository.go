@@ -111,7 +111,7 @@ func (d *Daemon) importProject(ctx context.Context, raw []byte, r *http.Request)
 		}
 		return struct{}{}, nil
 	}
-	c := &checkout{name: in.Name, dir: filepath.Join(d.root, in.Name), store: d.hidden("stores", in.Name), base: in.Base, shown: map[string]bool{}}
+	c := &checkout{name: in.Name, dir: filepath.Join(d.root, in.Name), store: d.hidden("stores", in.Name), base: in.Base, shown: map[shown]bool{}}
 	if err := errors.Join(os.RemoveAll(c.dir), os.RemoveAll(c.store)); err != nil {
 		return nil, err
 	}

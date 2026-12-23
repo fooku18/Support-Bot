@@ -90,7 +90,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: b.watch, Buttons: b.below,
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			if b.box != nil {
-				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
+				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
 			}
 			tools := slices.Clone(b.tools)
 			for i := range tools {

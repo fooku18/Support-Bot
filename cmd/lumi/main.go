@@ -17,6 +17,7 @@ import (
 
 const usage = `lumi serve     work: Slack, agent, settings
 lumi migrate   bring the database schema up to date
+lumi egress    the way out of the sandboxes: a proxy to the allowed hosts
 lumi sandbox   the daemon inside a sandbox container`
 
 func main() {
@@ -62,16 +63,23 @@ func fail(err error) {
 }
 
 func run(ctx context.Context, args []string, log *slog.Logger) error {
-	commands := map[string]func(context.Context, app.Config, *slog.Logger) error{
-		"serve":   app.Serve,
-		"migrate": app.Migrate,
+	commands := map[string]func(context.Context, *slog.Logger) error{
+		"serve":   configured(app.Serve),
+		"migrate": configured(app.Migrate),
+		"egress":  app.Egress,
 	}
 	if len(args) != 1 || commands[args[0]] == nil {
 		return fmt.Errorf("unknown command\n%s", usage)
 	}
-	config, err := app.FromEnvironment()
-	if err != nil {
-		return err
+	return commands[args[0]](ctx, log)
+}
+
+func configured(command func(context.Context, app.Config, *slog.Logger) error) func(context.Context, *slog.Logger) error {
+	return func(ctx context.Context, log *slog.Logger) error {
+		config, err := app.FromEnvironment()
+		if err != nil {
+			return err
+		}
+		return command(ctx, config, log)
 	}
-	return commands[args[0]](ctx, config, log)
 }

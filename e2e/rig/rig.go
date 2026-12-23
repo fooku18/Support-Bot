@@ -76,6 +76,7 @@ func New(t testing.TB) *Rig {
 	}
 	r := &Rig{T: t, Slack: slack, DB: dbtest.New(t), Clock: &Clock{}, Transport: &slacktransport.Transport{HTTP: slack.Client(t), Base: slacktransport.DefaultBase}}
 	r.Settings = settings.New(r.DB, box)
+	r.Settings.Now = r.Clock.Now
 	r.Guard = access.NewGuard(r.Settings, r.Transport, r.Clock.Now)
 	var out io.Writer = io.Discard
 	if testing.Verbose() {

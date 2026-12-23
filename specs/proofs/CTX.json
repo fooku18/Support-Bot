@@ -8,8 +8,8 @@
   "CTX-2": {
     "break": "nobody remembers which part of the thread was read",
     "file": "internal/request/request.go",
-    "old": "and id <> $2 and thread_read",
-    "new": "and id <> $2 and not thread_read"
+    "old": "select coalesce(max(read_to), '') from",
+    "new": "select coalesce(max(read_to) filter (where false), '') from"
   },
   "CTX-3": {
     "break": "the bot's own posts are not marked",

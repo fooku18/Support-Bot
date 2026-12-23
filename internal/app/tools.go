@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"log/slog"
 
-	"lumi/internal/access"
 	"lumi/internal/codemode"
 	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
@@ -18,14 +16,16 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/trigger"
 )
 
-func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, log *slog.Logger) *tool.Toolbox {
+func toolbox(slack slacktool.Slack, board *progress.Board) *tool.Toolbox {
+	log := slack.Log
 	return &tool.Toolbox{
-		Settings: store,
+		Settings: slack.Settings,
 		Log:      log,
 		Kinds: []tool.Integration{
-			slacktool.Integration(guard),
+			slacktool.Integration(slack),
 			gitlabtool.Integration(httpClient()),
 			atlassian.Integration(httpClient()),
 			datadog.Integration(httpClient()),
@@ -46,11 +46,33 @@ func kinds(box *tool.Toolbox) []settings.Kind {
 	return out
 }
 
-func offer(box *tool.Toolbox, board *progress.Board) run.Offer {
-	return func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
+	return func(t tool.Tool) bool {
+		switch t.Name {
+		case progress.Checklist:
+			return r.Unattended()
+		case slacktool.Search:
+			return r.Unattended() || !searches.Allow(r.Subject())
+		case slacktool.Link, slacktool.Threads:
+			return r.InChannel()
+		}
+		return false
+	}
+}
+
+func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) run.Offer {
+	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		if r.Narrow() {
 			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
 		}
-		return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
+		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
+		if r.Unattended() {
+			return offered, err
+		}
+		offered.Tools = append(offered.Tools, timer.Tools()...)
+		if channel.CrossPost {
+			offered.Tools = append(offered.Tools, share)
+		}
+		return offered, err
 	}
 }

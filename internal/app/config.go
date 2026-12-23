@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"lumi/internal/coding"
 	"lumi/internal/llm"
+	"lumi/internal/netguard"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
 )
@@ -25,7 +27,10 @@ type Config struct {
 	ReaderURL     string
 	ReaderKey     string
 	Listen        string
+	PublicURL     string
 	Sandboxes     Sandboxes
+	Internal      string
+	refused       netguard.Destinations
 }
 
 type variable struct {
@@ -58,6 +63,8 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
+		{name: "ADMIN_PUBLIC_URL", into: &c.PublicURL},
+		{name: "REFUSED_DESTINATIONS", into: &c.Internal},
 		{name: "SANDBOX_IMAGE", into: &c.Sandboxes.Image},
 		{name: "SANDBOX_POD_TEMPLATE", into: &c.Sandboxes.PodTemplate},
 		{name: "SANDBOX_NETWORK", into: &c.Sandboxes.Network},
@@ -91,10 +98,23 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
+	c.PublicURL = strings.TrimSuffix(c.PublicURL, "/")
+	if u, err := url.Parse(c.PublicURL); c.PublicURL != "" && (err != nil || u.Host == "" || c.PublicURL != "https://"+u.Host) {
+		problems = append(problems, errors.New("ADMIN_PUBLIC_URL must be the address of this server, such as https://lumi.example.com, without a path"))
+	}
+	refused, err := netguard.ParseDestinations(c.Internal)
+	if err != nil {
+		problems = append(problems, fmt.Errorf("REFUSED_DESTINATIONS: %w", err))
+	}
+	c.refused = refused
 	if err := c.Sandboxes.read(); err != nil {
 		problems = append(problems, err)
 	}
 	return c, errors.Join(problems...)
+}
+
+func (c Config) Outside() *http.Client {
+	return &http.Client{Transport: netguard.Outside(c.refused).Transport()}
 }
 
 func FromEnvironment() (Config, error) {

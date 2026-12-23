@@ -166,11 +166,15 @@ func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
 }
 
 func (g *Guard) FullMember(ctx context.Context, s Subject) error {
+	return g.fullMember(ctx, s, memberDuringRun)
+}
+
+func (g *Guard) fullMember(ctx context.Context, s Subject, reuse time.Duration) error {
 	slack, err := g.Slack(ctx, s.Team)
 	if err != nil {
 		return err
 	}
-	return g.confirm("full member "+s.Team+" "+s.User, memberDuringRun, func() error {
+	return g.confirm("full member "+s.Team+" "+s.User, reuse, func() error {
 		user, err := slack.User(ctx, s.User)
 		if err != nil && slacktransport.Code(err) != "user_not_found" {
 			return err

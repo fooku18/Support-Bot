@@ -36,6 +36,7 @@ type sandboxRow struct {
 	SavedAt      time.Time `db:"saved_at"`
 	Command      string    `db:"command"`
 	Lost         string    `db:"lost"`
+	Epoch        int       `db:"epoch"`
 }
 
 type checkout struct {
@@ -60,7 +61,7 @@ type session struct {
 }
 
 const (
-	sandboxColumns  = "conversation_id, name, cache, coalesce(made_at, 'epoch') as made_at, used_at, saved_at, command, lost"
+	sandboxColumns  = "conversation_id, name, cache, coalesce(made_at, 'epoch') as made_at, used_at, saved_at, command, lost, (select epoch from conversations where id = conversation_id) as epoch"
 	checkoutColumns = "name, project, project_id, url, branch, base, placed, changes, tree, problem"
 )
 

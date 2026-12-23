@@ -16,8 +16,9 @@ import (
 )
 
 type Offered struct {
-	Tools  []Tool
-	System []string
+	Tools   []Tool
+	System  []string
+	InReach []string
 }
 
 const (
@@ -32,6 +33,7 @@ func Discover(all []Tool, history []llm.Message) Offered {
 	var out Offered
 	var hidden []Tool
 	for _, t := range all {
+		out.InReach = append(out.InReach, t.Name)
 		if t.Always {
 			out.Tools = append(out.Tools, t)
 		} else {

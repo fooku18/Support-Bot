@@ -52,8 +52,6 @@ func (t *Thread) Newest() *Run { return t.last(func(Run) bool { return true }) }
 
 func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
-func (t *Thread) Busy() bool { return t.last(func(r Run) bool { return r.State != stateDone }) != nil }
-
 func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 
 func (t *Thread) Held(ctx context.Context) (holds bool, err error) {

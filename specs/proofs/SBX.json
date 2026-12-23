@@ -74,8 +74,8 @@
   "SBX-13": {
     "break": "the rules come with every file",
     "file": "internal/sandbox/daemon/rules.go",
-    "old": "c.shown[file] = true",
-    "new": "c.shown[file] = false"
+    "old": "c.shown[once] = true",
+    "new": "c.shown[once] = false"
   },
   "SBX-14": {
     "break": "any key opens the sandbox",

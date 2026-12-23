@@ -60,11 +60,23 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 			form.Set(k, text)
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.Base+method, strings.NewReader(form.Encode()))
+	return t.send(ctx, token, method, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), out)
+}
+
+func (t *Transport) CallJSON(ctx context.Context, token, method string, params Params, out any) error {
+	body, err := json.Marshal(params)
+	if err != nil {
+		return &Error{Method: method, Code: "encode"}
+	}
+	return t.send(ctx, token, method, "application/json; charset=utf-8", bytes.NewReader(body), out)
+}
+
+func (t *Transport) send(ctx context.Context, token, method, kind string, content io.Reader, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.Base+method, content)
 	if err != nil {
 		return &Error{Method: method, Code: "request"}
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", kind)
 	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := t.HTTP.Do(req)
 	if err != nil {
