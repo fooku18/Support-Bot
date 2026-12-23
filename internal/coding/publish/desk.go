@@ -137,6 +137,16 @@ func Refused(err error) bool {
 	return ok && !no.Conflict()
 }
 
+func Limited(err error) bool {
+	read, reading := errors.AsType[*gitlabapi.Error](err)
+	written, writing := errors.AsType[*write.Refused](err)
+	return reading && read.Status == http.StatusTooManyRequests || writing && written.Status == http.StatusTooManyRequests
+}
+
+func (d *Desk) Commit(ctx context.Context, id string) (gitlabapi.Commit, error) {
+	return gitlabapi.One[gitlabapi.Commit](ctx, d.api, nil, "projects", d.number(), "repository", "commits", id)
+}
+
 func (d *Desk) Discussions(ctx context.Context, number int64) (all []gitlabapi.Discussion, err error) {
 	for page := 1; page <= mostPages; page++ {
 		some, at, err := gitlabapi.List[gitlabapi.Discussion](ctx, d.api, url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}, "projects", d.number(), "merge_requests", strconv.FormatInt(number, 10), "discussions")

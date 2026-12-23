@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -55,8 +56,8 @@ type Follower struct{ Config }
 func New(c Config) *Follower { return &Follower{c} }
 
 func (f *Follower) Tend(ctx context.Context) {
-	for ctx.Err() == nil {
-		if err := f.Pass(ctx); err != nil && ctx.Err() == nil {
+	for inbox := true; ctx.Err() == nil; inbox = !inbox {
+		if err := f.pass(ctx, inbox); err != nil && ctx.Err() == nil {
 			f.Log.Error("merge requests not followed", "error", err)
 		}
 		f.Sleep(ctx, passEvery)
@@ -122,11 +123,19 @@ func (r *request) name() string { return link(fmt.Sprintf("%s!%d", r.Project, r.
 
 func (r *request) place(commit string) int { return slices.Index(r.Commits, commit) }
 
-func (f *Follower) Pass(ctx context.Context) error {
-	return errors.Join(f.asked(ctx), f.follow(ctx))
+func (r *request) host() string {
+	host, _, _ := strings.Cut(r.ProjectID, ":")
+	return host
 }
 
-func (f *Follower) follow(ctx context.Context) error {
+func (f *Follower) Pass(ctx context.Context) error { return f.pass(ctx, true) }
+
+func (f *Follower) pass(ctx context.Context, inbox bool) error {
+	limited := map[string]bool{}
+	return errors.Join(f.asked(ctx, inbox, limited), f.follow(ctx, limited))
+}
+
+func (f *Follower) follow(ctx context.Context, atLimit map[string]bool) error {
 	now := f.Now()
 	due, err := db.All[request](ctx, f.DB, requests+` and not `+busy+` and p.pushed_at > $1 and (f.look_at is null or f.look_at <= $2 or f.commit <> p.commit)
 		order by f.look_at nulls first limit $3`, now.Add(-forgotten), now, mostAtOnce)
@@ -135,6 +144,9 @@ func (f *Follower) follow(ctx context.Context) error {
 	}
 	for i := range due {
 		r := &due[i]
+		if atLimit[r.host()] {
+			continue
+		}
 		if err := f.begin(ctx, r); err != nil {
 			return err
 		}
@@ -152,7 +164,7 @@ func (f *Follower) follow(ctx context.Context) error {
 			next = soon
 		case err != nil:
 			f.Log.Warn("merge request not read; the next look follows", "conversation", r.Conversation, "project", r.Project, "merge_request", r.Number, "error", err)
-			next = soon
+			next, atLimit[r.host()] = soon, publish.Limited(err)
 		}
 		if err := f.keep(ctx, f.DB, r, "look_at = $3, running = $4", f.Now().Add(next), waits); err != nil {
 			return err
@@ -191,7 +203,7 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	if err != nil {
 		return false, err
 	}
-	m, err := desk.Read(ctx, r.Number)
+	m, err := f.read(ctx, desk, r)
 	if err != nil {
 		return false, err
 	}
@@ -206,9 +218,27 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	case err != nil:
 		return v.waits, err
 	case v.ended != stillOpen:
-		return false, f.keep(ctx, f.DB, r, "ended = $3", v.ended)
+		return false, f.keep(ctx, f.DB, r, "ended = $3, comments = null", v.ended)
 	}
 	return v.waits, f.comments(ctx, desk, r, m)
+}
+
+func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publish.MergeRequest, error) {
+	m, err := d.Read(ctx, r.Number)
+	if err != nil || m == nil {
+		return m, err
+	}
+	if r.Draft == publish.DraftBegun && !m.IsDraft() {
+		if err := f.tell(ctx, r, "", func(tx pgx.Tx) error { return f.drafted(ctx, tx, r, "") }); err != nil {
+			return nil, err
+		}
+		r.Draft = ""
+	}
+	if counts, err := r.counts(ctx, d, m); err != nil || !counts {
+		m.Pipeline = nil
+		return m, err
+	}
+	return m, nil
 }
 
 func (r *request) next(now time.Time, waits bool) time.Duration {

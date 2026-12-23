@@ -36,10 +36,10 @@
     "new": "if false {"
   },
   "MEN-7": {
-    "break": "a comment is taken on while a question waits in the thread",
+    "break": "the newest comment is taken on first",
     "file": "internal/coding/follow/wish.go",
-    "old": "if t == nil || t.Busy() {",
-    "new": "if t == nil {"
+    "old": "ended_at is null order by note_id limit",
+    "new": "ended_at is null order by note_id desc limit"
   },
   "MEN-8": {
     "break": "the bot does not take on what a person pushed",
@@ -98,13 +98,31 @@
   "MEN-17": {
     "break": "a request that is stopped replies nothing",
     "file": "internal/coding/follow/answer.go",
-    "old": "\tif state != \"done\" {\n\t\treturn errLater",
-    "new": "\tif state != \"done\" || outcome == \"canceled\" {\n\t\treturn errLater"
+    "old": "select r.state = 'done' and g.run_id",
+    "new": "select r.state = 'done' and r.outcome <> 'canceled' and g.run_id"
   },
   "MEN-18": {
     "break": "a comment waits a day when the budget is used up",
     "file": "internal/coding/follow/wish.go",
     "old": "used {\n\t\treturn false, &refusal{noBudget}",
     "new": "used {\n\t\treturn false, errLater"
+  },
+  "MEN-19": {
+    "break": "the to-dos are read twice a minute",
+    "file": "internal/coding/follow/follow.go",
+    "old": "inbox = !inbox {",
+    "new": "inbox = true {"
+  },
+  "MEN-20": {
+    "break": "a to-do that GitLab does not mark as done hides the older ones",
+    "file": "internal/coding/follow/wish.go",
+    "old": "d.Done(ctx, t.ID)); publish.Limited(undone) {",
+    "new": "d.Done(ctx, t.ID)); undone != nil {"
+  },
+  "MEN-21": {
+    "break": "a comment waits for a channel that has GitLab no longer",
+    "file": "internal/coding/follow/wish.go",
+    "old": "if !errors.Is(err, publish.ErrUnreadable) {\n\t\treturn d, err",
+    "new": "if d == nil || err == nil {\n\t\treturn d, err"
   }
 }

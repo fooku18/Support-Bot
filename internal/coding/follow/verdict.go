@@ -48,12 +48,15 @@ func (f *Follower) judge(ctx context.Context, d *publish.Desk, r *request, m *pu
 	if v := f.over(ctx, d, r, m); v.ended != stillOpen {
 		return v, nil
 	}
+	if m.SHA == "" {
+		return verdict{}, errors.New("GitLab gave the merge request without its commit")
+	}
 	head, published := r.place(m.SHA), r.place(r.Commit)
 	if head < 0 {
 		return verdict{key: "pushed:" + m.SHA, line: fmt.Sprintf("Somebody else pushed to %s: %s. I repair nothing until this thread publishes again.", code(r.Branch), short(m.SHA))}, nil
 	}
 	age, p := f.Now().Sub(r.PushedAt), m.Pipeline
-	if head < published || !r.counts(m, p) {
+	if head < published || p == nil {
 		return f.missed(ctx, d, r, m, age)
 	}
 	key, where := fmt.Sprintf("%s:%d:%s", m.SHA, p.ID, p.Status), pipeline(p)
@@ -61,8 +64,6 @@ func (f *Follower) judge(ctx context.Context, d *publish.Desk, r *request, m *pu
 	switch {
 	case p.Status == "success":
 		return verdict{key: key, ready: true, line: fmt.Sprintf("CI passed: %s succeeded on %s%s.", where, short(m.SHA), after(r.Repairs))}, nil
-	case p.Status == "failed" && r.Judged == key:
-		return f.afterRepair(ctx, r, key, where)
 	case p.Status == "failed":
 		return f.failure(ctx, d, r, m, key)
 	case p.Status == "manual":
@@ -95,16 +96,30 @@ func (f *Follower) over(ctx context.Context, d *publish.Desk, r *request, m *pub
 	return v
 }
 
-func (r *request) counts(m *publish.MergeRequest, p *gitlabapi.Pipeline) bool {
-	if p == nil {
-		return false
+func (r *request) counts(ctx context.Context, d *publish.Desk, m *publish.MergeRequest) (bool, error) {
+	p := m.Pipeline
+	if p == nil || p.SHA == "" {
+		return false, nil
 	}
 	if p.SHA == m.SHA {
-		return true
+		return true, nil
 	}
 	made, err := time.Parse(time.RFC3339, p.CreatedAt)
 	of := fmt.Sprintf("refs/merge-requests/%d/", r.Number)
-	return err == nil && (p.Ref == of+"merge" || p.Ref == of+"train") && made.After(r.PushedAt.Add(-skew))
+	switch {
+	case err != nil, p.Ref != of+"merge" && p.Ref != of+"train", made.Before(r.PushedAt.Add(-skew)):
+		return false, nil
+	case r.place(r.Commit) == 0, made.After(r.PushedAt.Add(skew)):
+		return true, nil
+	}
+	merged, err := d.Commit(ctx, p.SHA)
+	if publish.Missing(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(merged.ParentIDs, func(id string) bool { return id != m.SHA && r.place(id) >= 0 }), nil
 }
 
 func (f *Follower) missed(ctx context.Context, d *publish.Desk, r *request, m *publish.MergeRequest, age time.Duration) (verdict, error) {
@@ -133,18 +148,26 @@ func (f *Follower) afterRepair(ctx context.Context, r *request, key, where strin
 		return v, err
 	}
 	if !ended {
-		return verdict{waits: true, line: fmt.Sprintf("The %s failed. %s", where, onHold)}, nil
+		return verdict{line: fmt.Sprintf("The %s failed. %s", where, onHold)}, nil
 	}
 	v.line = fmt.Sprintf("The %s failed, and the repair published no change. %sfix the failure, or mention me with how to go on.", where, person)
 	return v, nil
 }
 
 func (f *Follower) failure(ctx context.Context, d *publish.Desk, r *request, m *publish.MergeRequest, key string) (verdict, error) {
-	failed, where, v := fmt.Sprintf("The %s of %s failed", pipeline(m.Pipeline), r.name()), stays(m), verdict{key: key}
 	jobs, err := d.FailedJobs(ctx, m.Pipeline.ID)
+	if err != nil {
+		return verdict{}, err
+	}
+	newest := int64(0)
+	for _, job := range jobs {
+		newest = max(newest, job.ID)
+	}
+	if key = fmt.Sprintf("%s:%d", key, newest); r.Judged == key {
+		return f.afterRepair(ctx, r, key, pipeline(m.Pipeline))
+	}
+	failed, where, v := fmt.Sprintf("The %s of %s failed", pipeline(m.Pipeline), r.name()), stays(m), verdict{key: key}
 	switch {
-	case err != nil:
-		return v, err
 	case len(jobs) == 0:
 		return v.told(failed + " outside its jobs (a downstream pipeline or a configuration error), which a change here cannot repair. " + person + "fix the failure." + where), nil
 	case len(jobs) > mostFailed:
@@ -168,12 +191,12 @@ func (f *Follower) failure(ctx context.Context, d *publish.Desk, r *request, m *
 	if err != nil {
 		return v, err
 	}
-	now, err := f.stands(ctx, r, m.Pipeline.ID)
+	now, err := f.stands(ctx, r, m)
 	switch {
 	case err != nil:
 		return v, err
 	case now.asks:
-		return verdict{waits: true, line: failed + ". " + onHold}, nil
+		return verdict{line: failed + ". " + onHold}, nil
 	case now.unsaved:
 		return verdict{waits: true}, nil
 	case now.unfit == "":
@@ -204,14 +227,14 @@ type footing struct {
 	unfit   string
 }
 
-func (f *Follower) stands(ctx context.Context, r *request, pipeline int64) (now footing, err error) {
+func (f *Follower) stands(ctx context.Context, r *request, m *publish.MergeRequest) (now footing, err error) {
 	var planned, stopped, unpublished, before bool
 	err = f.DB.QueryRow(ctx, `select exists (select 1 from runs where conversation_id = $1 and state = 'waiting'),
 		exists (select 1 from sandboxes where conversation_id = $1 and name <> '' and used_at > saved_at),
 		exists (select 1 from plans_in_force p join planned_projects w on w.plan_id = p.id where p.conversation_id = $1 and w.project_id = $2 and w.published),
 		exists (select 1 from runs where conversation_id = $1 and retry),
 		exists (select 1 from checkouts where conversation_id = $1 and project_id = $2 and tree <> $3),
-		exists (select 1 from runs where event_key = $4)`, r.Conversation, r.ProjectID, r.Tree, r.repairKey(pipeline)).
+		exists (select 1 from runs where event_key = $4)`, r.Conversation, r.ProjectID, r.Tree, r.repairKey(m.Pipeline.ID)).
 		Scan(&now.asks, &now.unsaved, &planned, &stopped, &unpublished, &before)
 	if err != nil {
 		return now, err
@@ -232,6 +255,8 @@ func (f *Follower) stands(ctx context.Context, r *request, pipeline int64) (now 
 		now.unfit = "the last publication is more than a day ago"
 	case !planned:
 		now.unfit = "the plan of this thread is no longer in force"
+	case m.TargetBranch != r.Target:
+		now.unfit = fmt.Sprintf("it merges into %s now, not into %s as the plan says", code(m.TargetBranch), code(r.Target))
 	case stopped:
 		now.unfit = "a request in this thread stopped before it was done"
 	case unpublished:

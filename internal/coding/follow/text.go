@@ -66,7 +66,7 @@ func (r *request) status(m *publish.MergeRequest, v verdict) string {
 		}
 	}
 	if m != nil {
-		if p := m.Pipeline; r.counts(m, p) {
+		if p := m.Pipeline; p != nil {
 			parts = append(parts, "pipeline "+orElse(pipelines[p.Status], code(p.Status)))
 		}
 		parts = append(parts, count(m.UserNotesCount, "comment"))

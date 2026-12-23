@@ -84,12 +84,9 @@ func (f *Follower) drafted(ctx context.Context, tx pgx.Tx, r *request, state str
 }
 
 func (f *Follower) ready(ctx context.Context, d *publish.Desk, r *request, m *publish.MergeRequest, v *verdict) error {
-	if !m.IsDraft() && r.Draft == publish.DraftBegun {
-		return nil
-	}
 	if m.IsDraft() {
 		err := f.markReady(ctx, d, r, m)
-		if publish.Refused(err) {
+		if publish.Refused(err) && !publish.Limited(err) {
 			text := fmt.Sprintf("The merge request %s is still a draft: %s. %smark it as ready in GitLab.", r.name(), plain(err.Error()), person)
 			v.line, v.report = strings.TrimSpace(v.line+" "+text), text
 			return nil

@@ -165,6 +165,9 @@ func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, 
 		Caller: caller(r), Conversation: r.Conversation, Permitted: r.Permitted, Plan: row.ID, ProjectID: c.ProjectID, Target: c.Branch, Work: work, Title: one.hide(in.Title),
 		Report: publish.Report{What: one.hide(in.Description), Media: media, Checks: checks, Beyond: beyond, Secrets: secrets, Review: one.hide(reviewed.Section())},
 	})
+	if err == nil {
+		err = s.followAgain(ctx, r.Conversation, c.ProjectID)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -390,12 +393,17 @@ func (s *Service) turn(ctx context.Context, r tool.Request, project string, t pu
 	for _, k := range chosen {
 		lines = append(lines, s.Publisher.Turn(ctx, caller(r), r.Permitted, k, t))
 		if t == publish.Reopen {
-			if _, err := s.DB.Exec(ctx, "update followed set ended = '' where conversation_id = $1 and project_id = $2", r.Conversation, k.ProjectID); err != nil {
+			if err := s.followAgain(ctx, r.Conversation, k.ProjectID); err != nil {
 				return "", err
 			}
 		}
 	}
 	return strings.Join(lines, "\n"), ctx.Err()
+}
+
+func (s *Service) followAgain(ctx context.Context, conversation, project string) error {
+	_, err := s.DB.Exec(ctx, "update followed set ended = '' where conversation_id = $1 and project_id = $2", conversation, project)
+	return err
 }
 
 func (s *Service) Aside(ctx context.Context, r run.Run) string {

@@ -14,8 +14,8 @@
   "WCH-3": {
     "break": "a merge request is followed on after it was merged",
     "file": "internal/coding/follow/follow.go",
-    "old": "f.keep(ctx, f.DB, r, \"ended = $3\", v.ended)",
-    "new": "f.keep(ctx, f.DB, r, \"ended = $3\", stillOpen)"
+    "old": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", v.ended)",
+    "new": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", stillOpen)"
   },
   "WCH-4": {
     "break": "the bot looks while a request works in the thread",
@@ -25,9 +25,9 @@
   },
   "WCH-5": {
     "break": "any pipeline of the merge request counts",
-    "file": "internal/coding/follow/verdict.go",
-    "old": "if head < published || !r.counts(m, p) {",
-    "new": "if head < published || p == nil {"
+    "file": "internal/coding/follow/follow.go",
+    "old": "if counts, err := r.counts(ctx, d, m); err != nil || !counts {",
+    "new": "if _, err := r.counts(ctx, d, m); err != nil {"
   },
   "WCH-6": {
     "break": "a pipeline that passed posts a message",
@@ -188,7 +188,7 @@
   "WCH-32": {
     "break": "a merge request that cannot be read ends the look at all others",
     "file": "internal/coding/follow/follow.go",
-    "old": "\"error\", err)\n\t\t\tnext = soon",
+    "old": "\"error\", err)\n\t\t\tnext, atLimit[r.host()] = soon, publish.Limited(err)",
     "new": "\"error\", err)\n\t\t\treturn nil"
   },
   "WCH-33": {
@@ -202,5 +202,17 @@
     "file": "internal/request/thread.go",
     "old": "return m.BotID == rd.bot && m.Metadata.EventType != NewsEvent &&",
     "new": "return m.BotID == rd.bot &&"
+  },
+  "WCH-35": {
+    "break": "a job that failed again after somebody ran it again goes unnoticed",
+    "file": "internal/coding/follow/verdict.go",
+    "old": "newest = max(newest, job.ID)",
+    "new": "newest = min(newest, job.ID)"
+  },
+  "WCH-36": {
+    "break": "every merge request is asked for although the rate limit is reached",
+    "file": "internal/coding/follow/follow.go",
+    "old": "if atLimit[r.host()] {",
+    "new": "if atLimit[\"\"] {"
   }
 }

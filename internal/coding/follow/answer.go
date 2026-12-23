@@ -76,12 +76,18 @@ func (f *Follower) adopt(ctx context.Context, x *matter) error {
 }
 
 func (f *Follower) conclude(ctx context.Context, w *wish) error {
-	var state, outcome, said string
-	if err := f.DB.QueryRow(ctx, "select state, outcome, answer from runs where id = $1", w.Run).Scan(&state, &outcome, &said); err != nil {
+	var outcome, said string
+	var over bool
+	if err := f.DB.QueryRow(ctx, `select r.state = 'done' and g.run_id is not distinct from r.id and g.ended_at is null, r.outcome, r.answer, g.reply
+		from runs r join gitlab_comments g on g.host = $2 and g.note_id = $3 where r.id = $1`, w.Run, w.Host, w.Note).Scan(&over, &outcome, &said, &w.Reply); err != nil {
 		return err
 	}
-	if state != "done" {
+	if !over {
+		w.Reply = ""
 		return errLater
+	}
+	if w.Reply != "" {
+		return nil
 	}
 	r, err := db.One[request](ctx, f.DB, published+" and p.project_id = $1 and p.iid = $2 order by p.pushed_at desc limit 1", w.ProjectID, w.Number)
 	if err != nil {

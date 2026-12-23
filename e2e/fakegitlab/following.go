@@ -85,6 +85,15 @@ func (p *Project) pipeline(change Object, jobs []Object) Object {
 	return p.Pipelines[i]
 }
 
+func (g *GitLab) SetCommit(p *Project, change Object) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p.Commits == nil {
+		p.Commits = map[string][]Object{}
+	}
+	p.Commits[text(change, "id")] = []Object{Commit(change)}
+}
+
 func (g *GitLab) SetLog(p *Project, job int, text string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

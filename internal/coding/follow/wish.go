@@ -62,7 +62,20 @@ type refusal struct{ text string }
 func (r *refusal) Error() string { return r.text }
 
 func (w *wish) desk(ctx context.Context, f *Follower) (*publish.Desk, error) {
-	return f.GitLab.Desk(ctx, publish.Caller{Team: w.Team, Channel: w.Channel}, w.ProjectID)
+	d, err := f.GitLab.Desk(ctx, publish.Caller{Team: w.Team, Channel: w.Channel}, w.ProjectID)
+	if !errors.Is(err, publish.ErrUnreadable) {
+		return d, err
+	}
+	var by publish.Caller
+	lost := f.DB.QueryRow(ctx, "select r.team_id, r.channel_id from publications p join runs r on r.id = p.run_id where p.project_id = $1 and p.iid = $2 order by p.pushed_at desc limit 1", w.ProjectID, w.Number).
+		Scan(&by.Team, &by.Channel)
+	switch {
+	case errors.Is(lost, pgx.ErrNoRows):
+		return nil, err
+	case lost != nil:
+		return nil, lost
+	}
+	return f.GitLab.Desk(ctx, by, w.ProjectID)
 }
 
 func (f *Follower) set(ctx context.Context, in store, w *wish, set string, values ...any) error {
@@ -70,9 +83,11 @@ func (f *Follower) set(ctx context.Context, in store, w *wish, set string, value
 	return err
 }
 
-func (f *Follower) asked(ctx context.Context) error {
-	if err := f.collect(ctx); err != nil {
-		return err
+func (f *Follower) asked(ctx context.Context, inbox bool, atLimit map[string]bool) error {
+	if inbox {
+		if err := f.collect(ctx, atLimit); err != nil {
+			return err
+		}
 	}
 	open, err := db.All[wish](ctx, f.DB, wishes+"ended_at is null order by note_id limit $1", mostWishes)
 	if err != nil {
@@ -82,7 +97,7 @@ func (f *Follower) asked(ctx context.Context) error {
 	for i := range open {
 		w := &open[i]
 		at := fmt.Sprintf("%s!%d", w.ProjectID, w.Number)
-		if waits[at] {
+		if waits[at] || atLimit[w.Host] {
 			continue
 		}
 		limited, cancel := context.WithTimeout(ctx, longestLook)
@@ -94,7 +109,8 @@ func (f *Follower) asked(ctx context.Context) error {
 		if err == nil {
 			continue
 		}
-		if waits[at] = true; !errors.Is(err, errLater) {
+		waits[at], atLimit[w.Host] = true, publish.Limited(err)
+		if !errors.Is(err, errLater) {
 			f.Log.Warn("a GitLab comment waits for the next look", "project", w.ProjectID, "merge_request", w.Number, "note", w.Note, "error", err)
 		}
 		if f.Now().Sub(w.CreatedAt) > hopeless {
@@ -110,7 +126,7 @@ func (f *Follower) asked(ctx context.Context) error {
 	return nil
 }
 
-func (f *Follower) collect(ctx context.Context) error {
+func (f *Follower) collect(ctx context.Context, atLimit map[string]bool) error {
 	places, err := db.All[struct {
 		Team    string `db:"team_id"`
 		Channel string `db:"channel_id"`
@@ -121,12 +137,13 @@ func (f *Follower) collect(ctx context.Context) error {
 	var read []*publish.Desk
 	for _, p := range places {
 		d, err := f.GitLab.Inbox(ctx, publish.Caller{Team: p.Team, Channel: p.Channel})
-		if errors.Is(err, publish.ErrUnreadable) || err == nil && slices.ContainsFunc(read, d.Same) {
+		if errors.Is(err, publish.ErrUnreadable) || err == nil && (atLimit[d.Host()] || slices.ContainsFunc(read, d.Same)) {
 			continue
 		}
 		if err == nil {
 			read = append(read, d)
 			err = f.gather(ctx, d, p.Team, p.Channel)
+			atLimit[d.Host()] = publish.Limited(err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -143,6 +160,7 @@ func (f *Follower) gather(ctx context.Context, d *publish.Desk, team, channel st
 	if err != nil {
 		return err
 	}
+	var undone error
 	for _, t := range todos {
 		m := noteLink.FindStringSubmatch(t.URL)
 		if m == nil || t.Project == nil || t.Target == nil {
@@ -158,11 +176,11 @@ func (f *Follower) gather(ctx context.Context, d *publish.Desk, team, channel st
 		} else if !known {
 			continue
 		}
-		if err := d.Done(ctx, t.ID); err != nil {
-			return err
+		if undone = errors.Join(undone, d.Done(ctx, t.ID)); publish.Limited(undone) {
+			break
 		}
 	}
-	return nil
+	return undone
 }
 
 func (f *Follower) note(ctx context.Context, w wish, made string) (known bool, err error) {
@@ -230,6 +248,14 @@ type matter struct {
 }
 
 func (f *Follower) take(ctx context.Context, w *wish) (started bool, err error) {
+	var busy bool
+	if err := f.DB.QueryRow(ctx, `select exists (select 1 from runs where state <> 'done' and conversation_id =
+		(select conversation_id from publications where project_id = $1 and iid = $2 order by pushed_at desc limit 1))`, w.ProjectID, w.Number).Scan(&busy); err != nil {
+		return false, err
+	}
+	if busy {
+		return false, errLater
+	}
 	x, err := f.examine(ctx, w)
 	if err != nil {
 		return false, err
@@ -296,6 +322,9 @@ func (f *Follower) examine(ctx context.Context, w *wish) (*matter, error) {
 		return nil, &refusal{noAuthority}
 	} else if err != nil {
 		return nil, err
+	}
+	if x.m.TargetBranch != x.r.Target {
+		return nil, &refusal{unavailable}
 	}
 	return x, f.fit(ctx, x.r)
 }

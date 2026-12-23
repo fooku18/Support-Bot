@@ -198,6 +198,25 @@ func TestTheWatchEnds(t *testing.T) {
 	}
 }
 
+func TestTheWatchStaysEndedWhenTheMergeRequestIsReopened(t *testing.T) {
+	spec.Covers(t, "WCH-27")
+	w := newRead(t)
+	w.command(rig.Requester, "watch !1", watchesNow)
+	w.look(0)
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "closed", "closed_by": fakegitlab.Person(2, "reviewer")})
+	w.look(time.Minute)
+	w.once("was closed. Its new comments no longer come here.")
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "opened", "closed_by": nil})
+	w.again("one more thing", 2)
+	w.has("success")
+	w.look(0)
+	w.comment("", "Late", nil)
+	w.look(5 * time.Minute)
+	w.look(5 * time.Minute)
+	w.shows("pipeline passed, 1 comment.")
+	w.once("was closed.")
+}
+
 func TestNoCommentIsLostOrShownTwiceByARestart(t *testing.T) {
 	spec.Covers(t, "WCH-28")
 	for name, posted := range map[string]bool{"before the message is posted": false, "after it is posted": true} {

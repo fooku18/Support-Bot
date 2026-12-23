@@ -214,6 +214,45 @@ func TestOnlyThePipelineOfTheLastPublicationCounts(t *testing.T) {
 	w.hub.SetPipeline(w.app, 1, fakegitlab.Object{"id": 703, "status": "success", "sha": fakegitlab.SHA(5), "ref": "refs/merge-requests/1/merge"})
 	w.look(time.Minute)
 	w.shows("ready for review, pipeline passed", "pipeline 703 succeeded")
+	earlier := w.headOf()
+	w.again("one more thing", 2)
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, c := range []struct {
+		id, on, status, shows string
+	}{
+		{fakegitlab.SHA(6), earlier, "canceled", "ready for review, 0 comments"},
+		{fakegitlab.SHA(7), w.headOf(), "running", "ready for review, pipeline running"},
+	} {
+		w.hub.SetCommit(w.app, fakegitlab.Object{"id": c.id, "parent_ids": []string{fakegitlab.SHA(1), c.on}})
+		w.pipeline++
+		w.hub.SetPipeline(w.app, 1, fakegitlab.Object{"id": 710 + w.pipeline, "status": c.status, "sha": c.id, "ref": "refs/merge-requests/1/merge", "created_at": now})
+		w.look(time.Minute)
+		w.shows(c.shows)
+	}
+	w.silent()
+}
+
+func (w *followed) again(text string, commits int) {
+	w.T.Helper()
+	w.mention(rig.Requester, w.root, text)
+	rig.Eventually(w.T, "another publication", func() bool { return len(strings.Fields(w.git())) == commits })
+	w.quiet(w.root)
+}
+
+func TestAMergeRequestWithoutItsCommitIsReadAgain(t *testing.T) {
+	spec.Covers(t, "WCH-32")
+	w := newFollowed(t)
+	w.has("running")
+	w.hub.Freeze(w.app, 1, true)
+	head := w.request()["sha"]
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"sha": nil})
+	w.look(0)
+	if n := len(w.statuses()); n != 0 {
+		t.Errorf("%d status messages say something about a commit nobody named", n)
+	}
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"sha": head})
+	w.look(time.Minute)
+	w.shows("draft, pipeline running")
 }
 
 func TestWhatOnlyAPersonCanSettleIsToldOnce(t *testing.T) {
@@ -334,6 +373,23 @@ func TestADraftThatAPersonMadeStays(t *testing.T) {
 	}
 }
 
+func TestADraftThatAPersonBeginsAgainStays(t *testing.T) {
+	spec.Covers(t, "WCH-11")
+	w := newFollowed(t)
+	w.has("running")
+	w.look(0)
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Round prices", "draft": false})
+	w.look(time.Minute)
+	w.shows("ready for review, pipeline running")
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Draft: Round prices", "draft": true})
+	w.becomes("success")
+	w.look(time.Minute)
+	w.shows("draft, pipeline passed")
+	if w.request()["draft"] != true || w.puts() != 0 {
+		t.Error("the bot ended the draft of a person")
+	}
+}
+
 func (w *followed) git() string {
 	return w.forge.git.In("group/app", "git log --format=%H main.."+w.request()["source_branch"].(string))
 }
@@ -394,6 +450,23 @@ func TestARefusedEndOfTheDraftIsToldOnce(t *testing.T) {
 	w.look(5 * time.Minute)
 	w.once("group/app!1 is still a draft: GitLab refused it (HTTP 403)", "A person must act: mark it as ready in GitLab.")
 	w.shows("draft, pipeline passed")
+}
+
+func TestTheEndOfTheDraftWaitsForTheRateLimit(t *testing.T) {
+	spec.Covers(t, "WCH-13")
+	w := newFollowed(t)
+	w.has("success")
+	w.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
+		if c.Method == "PUT" {
+			return &fakegitlab.Fault{Status: 429, Body: `{"message":"429 Too Many Requests"}`}
+		}
+		return nil
+	})
+	w.look(0)
+	w.hub.SetFault(nil)
+	w.look(time.Minute)
+	w.shows("ready for review, pipeline passed", "It is ready for review now.")
+	w.silent()
 }
 
 func TestAnUnansweredEndOfTheDraftIsLookedAtFirst(t *testing.T) {
@@ -479,6 +552,22 @@ func TestAMergeRequestTheThreadClosedIsNotAnnouncedAndCanComeBack(t *testing.T) 
 	w.look(5 * time.Minute)
 	w.shows("ready for review, pipeline canceled")
 	w.once("was canceled")
+}
+
+func TestAMergeRequestAPersonReopenedIsFollowedFromTheNextPublication(t *testing.T) {
+	spec.Covers(t, "WCH-3")
+	w := newFollowed(t)
+	w.has("success")
+	w.look(0)
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "closed", "closed_by": fakegitlab.Person(2, "reviewer")})
+	w.look(5 * time.Minute)
+	w.once("The merge request group/app!1 was closed.")
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "opened", "closed_by": nil})
+	w.again("one more thing", 2)
+	w.has("failed", failing(1, "test"))
+	w.look(0)
+	w.published(3)
+	w.contains(w.begun().last, "repair 1 of 3")
 }
 
 func TestNothingHappensWhileARequestWorks(t *testing.T) {
