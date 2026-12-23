@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -116,11 +114,6 @@ func inContainer(mounts []string, script string) *exec.Cmd {
 	return exec.Command("docker", append(args, goImage(), "bash", "-c", copySources+script)...)
 }
 
-type event struct {
-	Action, Package, Test, Output string
-	ImportPath                    string
-}
-
 func testArgs(args []string) ([]string, string) {
 	var pkgs []string
 	name := ""
@@ -156,50 +149,15 @@ func runTests(pkgs []string, name string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	output := map[string]*strings.Builder{}
-	var order, bad []string
-	passed := 0
-	scan := bufio.NewScanner(stdout)
-	scan.Buffer(nil, 16<<20)
-	for scan.Scan() {
-		var e event
-		if json.Unmarshal(scan.Bytes(), &e) != nil {
-			stderr.Write(append(scan.Bytes(), '\n'))
-			continue
-		}
-		key := e.Package + e.ImportPath + " " + e.Test
-		if output[key] == nil {
-			output[key] = &strings.Builder{}
-		}
-		switch e.Action {
-		case "output", "build-output":
-			output[key].WriteString(e.Output)
-		case "pass":
-			if e.Test != "" {
-				passed++
-			}
-		case "fail", "build-fail":
-			order = append(order, key)
-		case "skip":
-			if e.Test != "" && !strings.HasPrefix(e.Test, "TestBaseline") {
-				bad = append(bad, key+" was skipped; a skipped test proves nothing\n"+tail(output[key].String(), 5))
-			}
-		}
+	got := readResults(stdout)
+	ended := cmd.Wait()
+	if err := got.problem(); err != nil {
+		return err
 	}
-	waitErr := cmd.Wait()
-	for _, key := range order {
-		if text := tail(output[key].String(), 60); text != "" {
-			bad = append(bad, "--- "+key+"\n"+text)
-		}
+	if ended != nil {
+		return fmt.Errorf("%w\n%s", ended, tail(stderr.String()+got.other.String(), 60))
 	}
-	if waitErr != nil && len(bad) == 0 {
-		bad = append(bad, tail(stderr.String(), 60))
-	}
-	if len(bad) > 0 {
-		bad = append(bad, "run one test again: go run ./cmd/check test ./internal/run -run TestName")
-		return errors.New(strings.Join(bad, "\n"))
-	}
-	fmt.Printf("     %d tests\n", passed)
+	fmt.Printf("     %d tests\n", got.passed)
 	return nil
 }
 

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const usage = `go run ./cmd/check                 the whole gate
+const usage = `go run ./cmd/check                 the whole gate, up to 20 minutes after a change that many packages see
 go run ./cmd/check fast            everything that needs no Docker
 go run ./cmd/check test ./internal/run/... [-run Name]
                                    tests in the gate's Linux container, with the race detector
@@ -43,12 +43,22 @@ func run(args []string) error {
 		{"lint", checkLint},
 		{"boundaries", checkBoundaries},
 		{"specs", checkSpecs},
+		{"links", checkLinks},
 		{"public content", checkPublic},
 	}
 	if len(args) == 0 {
+		var tested error
 		return steps(append(fast, step{"dead code", checkDeadCode}, step{"vulnerabilities", checkVulnerabilities}),
-			[]step{{"tests", func() error { return runTests(packages, "") }}},
-			[]step{{"proofs", proveChanged}})
+			[]step{{"tests", func() error {
+				tested = runTests(packages, "")
+				return tested
+			}}},
+			[]step{{"proofs", func() error {
+				if tested != nil {
+					return errors.New("not replayed: a proof means nothing while tests fail without it")
+				}
+				return proveChanged()
+			}}})
 	}
 	switch args[0] {
 	case "fast":
@@ -78,7 +88,11 @@ func steps(groups ...[]step) error {
 				print.Lock()
 				defer print.Unlock()
 				if err != nil {
-					failed = append(failed, s.name)
+					name := s.name
+					if tests, ok := errors.AsType[testsFailed](err); ok {
+						name += " (" + strings.Join(tests.names, ", ") + ")"
+					}
+					failed = append(failed, name)
 					fmt.Printf("FAIL %s (%s)\n%s\n\n", s.name, took, indent(err.Error()))
 					return
 				}

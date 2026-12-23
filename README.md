@@ -38,7 +38,7 @@ You can [attach files](docs/slack-files.md).
 
 Use `@Support Agent status` to inspect the current request, `@Support Agent cancel` to
 stop it, or `@Support Agent continue <your answer>` to answer an outstanding question.
-[Channel commands](docs/channel-commands.md) such as `!config` and `!memory`
+[Channel commands](specs/commands.md) such as `!config` and `!memory`
 manage the channel's settings and the bot's memory without starting a run.
 
 ## Architecture
