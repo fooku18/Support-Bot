@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"lumi/internal/llm"
+	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -17,7 +18,13 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if err != nil {
 		return tool.Offered{}, err
 	}
+	if j.skills, err = settings.ActiveSkills(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
+		return tool.Offered{}, err
+	}
 	tools := slices.Clone(all.Tools)
+	if len(j.skills) > 0 {
+		tools = append(tools, skillLoader(j.skills))
+	}
 	if j.kind().Asks {
 		tools = append(tools, e.ask)
 	}
@@ -93,7 +100,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	limits := j.stage.Limits
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
-		Messages: j.messages(),
+		Messages: withCurrentSkills(j.messages(), j.skills),
 		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2),
 		Effort:   j.Effort,
 		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},

@@ -197,6 +197,7 @@ type job struct {
 	model   llm.Model
 	turns   []turn
 	cut     int
+	skills  []settings.Skill
 	memory  string
 }
 

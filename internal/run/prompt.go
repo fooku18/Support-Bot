@@ -38,7 +38,7 @@ func (j *job) instructions() []string {
 	}
 	out := []string{fill(promptValues{MaxSteps: limits.Steps, Seconds: int(limits.Work / time.Second), Work: work},
 		role, "decide", "investigate", "ask", "owners", "reply")}
-	for _, tier := range [][2]string{{"workspace_instructions", j.channel.WorkspaceInstructions}, {"channel_instructions", j.channel.Instructions}, {"channel_memory", j.memory}} {
+	for _, tier := range [][2]string{{"workspace_instructions", j.channel.WorkspaceInstructions}, {"channel_instructions", j.channel.Instructions}, {"available_skills", skillList(j.skills)}, {"channel_memory", j.memory}} {
 		if text := strings.TrimSpace(tier[1]); text != "" {
 			out = append(out, "<"+tier[0]+">\n"+text+"\n</"+tier[0]+">")
 		}
