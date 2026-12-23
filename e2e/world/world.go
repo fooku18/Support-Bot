@@ -115,6 +115,8 @@ func New(t testing.TB) *World {
 	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Kind, "Slack", nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	w.Slack.Watch(t)
+	w.Model.Watch(t)
 	t.Cleanup(w.finish)
 	return w
 }
@@ -123,9 +125,6 @@ func (w *World) finish() {
 	w.mu.Lock()
 	all := w.all
 	w.mu.Unlock()
-	if broken := w.Model.Violations(); len(broken) > 0 {
-		w.T.Errorf("the provider found requests invalid: %v", broken)
-	}
 	for _, p := range all {
 		p.end(syscall.SIGTERM)
 		out := p.out.String()

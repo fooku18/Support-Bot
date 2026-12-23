@@ -76,6 +76,7 @@ type Rig struct {
 func New(t testing.TB) *Rig {
 	t.Helper()
 	slack := fakeslack.New()
+	slack.Watch(t)
 	slack.AddUser(fakeslack.User{ID: Requester, Name: "requester"})
 	slack.AddUser(fakeslack.User{ID: Colleague, Name: "colleague"})
 	slack.AddUser(fakeslack.User{ID: Outsider, Name: "outsider"})

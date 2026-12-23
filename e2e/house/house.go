@@ -64,6 +64,7 @@ func (h *House) Logged() string {
 func New(t testing.TB) *House {
 	t.Helper()
 	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
+	h.Model.Watch(t)
 	h.Log = slog.New(slog.NewTextHandler(h, nil))
 	h.Aside = func(context.Context, run.Run) string { return "" }
 	h.Tools = func(r run.Run) []tool.Tool {

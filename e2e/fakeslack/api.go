@@ -83,6 +83,10 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 	}
 	out := s.dispatch(method, p, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), r)
 	s.record(method, p, out)
+	switch code := out["error"]; code {
+	case "no_text", "invalid_blocks", "invalid_blocks_format", "invalid_attachments", "msg_blocks_too_long", "invalid_arguments":
+		s.refused = append(s.refused, fmt.Sprintf("%s: %s: %s%s", method, code, p.Get("blocks"), p.Get("view")))
+	}
 	if fault != nil {
 		writeFault(w, fault)
 		return

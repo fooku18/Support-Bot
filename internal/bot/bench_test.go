@@ -54,6 +54,7 @@ func newBench(t *testing.T, tools ...tool.Tool) *bench {
 
 func (b *bench) start(limits run.Limits) {
 	b.T.Helper()
+	b.model.Watch(b.T)
 	server := httptest.NewTLSServer(b.model.Handler())
 	b.T.Cleanup(server.Close)
 	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"},{"key":"haiku","route":"anthropic","model":"h","label":"Haiku"}]`, "sonnet",
