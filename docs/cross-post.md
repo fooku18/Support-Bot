@@ -31,6 +31,11 @@ every workspace. It clears the per-channel switches of
 as `channel.crossPost.clear`. Their table stays, unused, so an older image
 still starts after a rollback, with cross-posting off everywhere.
 
+After a rollback to an agent image from before cards for several channels, a
+card for several channels that still waits can't be posted: the older agent
+does not find its rows, so **Post** posts nothing and uses up the question.
+The requester has to ask again.
+
 The Slack app needs the `chat:write.public` scope to post in a public channel
 it has not joined. The scope is optional:
 
@@ -182,19 +187,21 @@ the destination are checked before every send.
 
 The channels get the message one after the other. Before each send the agent
 checks the run's authority and the workspace switch again. It starts a send
-only with at least 90 seconds left before the time it keeps for its answer. A
-channel that fails or that Slack does not confirm does not stop the others.
-When the switch goes off, the authority is lost or the time is over, the
-remaining channels get nothing, and the reply names them with that reason.
+only with at least 90 seconds left before the time it keeps for its answer,
+which it checks once more right before the send. A channel that fails or that
+Slack does not confirm does not stop the others. When the switch goes off, the
+authority is lost or the time is over, the remaining channels get nothing, and
+the reply names them with that reason.
 
 When Slack limits the rate and asks to wait at most 20 seconds, the agent
 waits once per channel, repeats every check, also those of the adapter, and
 sends again. Otherwise the channel is reported as not posted. Slack took
 nothing in this case; a send it did not confirm is never repeated.
 
-When the run is stopped or interrupted during the sends, its notice names
-every channel that may already have the message. Nothing sends the remaining
-ones later: the requester asks again for them, with a new card.
+When the run is stopped, also by a typed `stop`, or interrupted during the
+sends, its notice names every channel that may already have the message.
+Nothing sends the remaining ones later: the requester asks again for them,
+with a new card.
 
 ## Exactly once
 

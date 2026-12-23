@@ -1979,14 +1979,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         : stopped
           ? noAnswerNotice({
               reason: result.cause === 'length' ? 'length' : ending.forced,
-              comments: effectsNotice(
-                (
-                  await options.pool.query<{ action: string }>(
-                    'SELECT action FROM native_agents.actions WHERE run_id=$1',
-                    [r.run_id],
-                  )
-                ).rows,
-              ),
+              comments: await runEffects(r.run_id),
               ...(result.cause === 'length'
                 ? {
                     publications: confirmedStopPublications(
@@ -3887,15 +3880,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
   }
 
+  /** What a run may already have left outside the thread, for the notice that ends it. */
+  async function runEffects(runId: string) {
+    const { rows } = await options.pool.query<{ action: string }>(
+      'SELECT action FROM native_agents.actions WHERE run_id=$1 ORDER BY created_at, action',
+      [runId],
+    );
+    return effectsNotice(rows);
+  }
+
+  /**
+   * Cancels a run whose notice is the stop's own report. Whether the caller now
+   * owns that notice (`notice:cancel`): only then the report names the run's effects.
+   */
   async function recordStopCancellation(
     db: Pick<PoolClient, 'query'>,
     runId: string,
     actor: string,
   ) {
-    await db.query(
+    const { rowCount } = await db.query(
       "WITH claimed AS (INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2),($1,'notice:cancel',$2) ON CONFLICT DO NOTHING RETURNING action) INSERT INTO native_agents.actions(run_id,action,actor) SELECT $1,'ack:notice:cancel',$2 FROM claimed WHERE action='notice:cancel' ON CONFLICT DO NOTHING",
       [runId, actor],
     );
+    return Boolean(rowCount);
   }
 
   async function acceptItem(identity: NativeAgentInput, reference: string) {
@@ -4126,6 +4133,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const dir = options.coding?.storageDir;
     if (close && (!dir || !ciWatch)) fail('coding_publication_unavailable');
     const actor = inputIdentity(identity);
+    let effects = '';
     for (;;) {
       const r = await threadOwner(taskKey);
       if (!r) fail('thread_owner_required');
@@ -4145,6 +4153,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         (await continuationPending(r.run_id));
       const tx = await options.pool.connect();
       let cancel: boolean;
+      /** This stop's report is the notice of the run it cancelled. */
+      let cancelled = false;
       try {
         await tx.query('BEGIN');
         const owner = await tx.query(
@@ -4177,8 +4187,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const stop = await latestStop(tx, taskKey);
         if (stop?.open) {
           await consumeStop(tx, stop.run_id, actor.userId);
-          if (!close) await recordStopCancellation(tx, stop.run_id, actor.userId);
+          if (!close)
+            cancelled =
+              (await recordStopCancellation(tx, stop.run_id, actor.userId)) &&
+              stop.run_id === r.run_id;
         }
+        cancel = waiting || active.has(r.run_id);
+        // A run that already ended reported its own outcome.
+        cancelled =
+          cancel && ((await recordStopCancellation(tx, r.run_id, actor.userId)) || cancelled);
         if (ciWatch && dir) {
           const targets = new Set<string>();
           if (close) {
@@ -4202,10 +4219,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             if (!targets.size) fail('no_task_merge_request');
             if (close === 'one' && targets.size !== 1) fail('specify_task_project');
           }
-          recordStop(dir, workspaceId, r.run_id, actor, [...targets]);
+          recordStop(dir, workspaceId, r.run_id, actor, [...targets], cancelled);
         }
-        cancel = waiting || active.has(r.run_id);
-        if (cancel) await recordStopCancellation(tx, r.run_id, actor.userId);
         await tx.query('COMMIT');
       } catch (error) {
         await tx.query('ROLLBACK');
@@ -4214,23 +4229,33 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         tx.release();
       }
       if (cancel) await abortRun(r);
+      // Only now: a send recorded right before the abort counts, and none starts after it.
+      if (cancelled) effects = await runEffects(r.run_id);
       break;
     }
     if (!dir || !ciWatch)
       await watchReport(
         { thread: actor },
         `stop:${identity.messageTs}`,
-        `Stopped by <@${identity.userId}>.`,
+        [`Stopped by <@${identity.userId}>.`, effects].filter(Boolean).join(' '),
       );
     return { recorded: true };
   }
 
   async function reportStop(workspaceId: string, stop: WatchStop, observations: string[]) {
-    const text = [`Stopped by <@${stop.thread.userId}>.`, ...observations];
     const r = await threadOwner(buildTaskKey(stop.thread));
     if (!r) return;
+    let cancelled = stop.cancelled;
     if (r.run_id === stop.runId && (await openQuestion(r.run_id)))
-      await recordStopCancellation(options.pool, r.run_id, stop.thread.userId);
+      cancelled =
+        (await recordStopCancellation(options.pool, r.run_id, stop.thread.userId)) || cancelled;
+    // Under the task lock, so the stopped run has ended.
+    const effects = cancelled ? await runEffects(stop.runId) : '';
+    const text = [
+      `Stopped by <@${stop.thread.userId}>.`,
+      ...(effects ? [effects] : []),
+      ...observations,
+    ];
     if (stop.close.length) {
       try {
         const identity = { ...r.accepted, ...stop.thread };

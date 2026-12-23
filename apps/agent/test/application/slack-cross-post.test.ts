@@ -109,6 +109,7 @@ function fixture(
     left?: () => number;
     wait?: (ms: number) => Promise<unknown>;
     toolCallId?: string;
+    signal?: AbortSignal;
   } = {},
 ) {
   const { rows, events, db } = fakeDb();
@@ -154,7 +155,7 @@ function fixture(
     ...(search ? { search } : {}),
     ...(clicked ? { clicked } : {}),
     deadlineAt: () => Date.now() + (options.left?.() ?? 1_000_000),
-    signal: new AbortController().signal,
+    signal: options.signal ?? new AbortController().signal,
     wait,
     log: (line) => lines.push(line),
   });
@@ -783,11 +784,39 @@ describe('slack_cross_post for several channels', () => {
     expect(await result(revoked)).toContain(`- <#${B}>, <#${C}>: I could no longer confirm`);
     expect(targets(revoked)).toEqual([A]);
 
-    const times = [90_500, 89_000];
+    const times = [90_500, 90_500, 89_000];
     const late = fixture({ left: () => times.shift() ?? 0 });
     await late.run(three);
     expect(await result(late)).toContain(`- <#${B}>, <#${C}>: My time`);
     expect(targets(late)).toEqual([A]);
+  });
+
+  it('sends nothing when the time ends or the run is stopped while a channel is claimed', async () => {
+    const times = [90_500, 89_000];
+    const late = fixture({ left: () => times.shift() ?? 0 });
+    await late.run(three);
+    expect(await result(late)).toContain(`- <#${A}>, <#${B}>, <#${C}>: My time`);
+    expect(late.events).toEqual([`cross-post:${A}`, `claim:${A}`]);
+    expect((await late.stored()).map((row) => [row.outcome, row.failure])).toEqual(
+      Array(3).fill(['failed', 'no_time']),
+    );
+    expect(targets(late)).toEqual([]);
+
+    const stop = new AbortController();
+    const stopped = fixture({
+      signal: stop.signal,
+      left: () => {
+        // After the authority check, before the claim.
+        stop.abort();
+        return 1_000_000;
+      },
+    });
+    await stopped.run(three);
+    await result(stopped);
+    expect((await stopped.stored()).map((row) => row.failure)).toEqual(
+      Array(3).fill('authority_lost'),
+    );
+    expect(targets(stopped)).toEqual([]);
   });
 
   describe('a rate limit', () => {

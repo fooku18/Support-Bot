@@ -494,6 +494,7 @@ export function slackCrossPostTool(options: CrossPostOptions) {
   /** Sends the card's rows one after the other; every row ends with an outcome. */
   const post = async (rows: CrossPostRow[], toolCallId: string) => {
     const links = new Map<string, string>();
+    const late = () => options.deadlineAt() - Date.now() < SEND_MS;
     /** Why no further send may start; checked anew before every one. */
     const stop = async (): Promise<{ reason: string; error?: unknown } | undefined> => {
       try {
@@ -503,7 +504,7 @@ export function slackCrossPostTool(options: CrossPostOptions) {
       } catch (error) {
         return { reason: 'authority_lost', error };
       }
-      return options.deadlineAt() - Date.now() < SEND_MS ? { reason: 'no_time' } : undefined;
+      return late() ? { reason: 'no_time' } : undefined;
     };
     let attempted = false;
     for (const [index, row] of rows.entries()) {
@@ -544,6 +545,12 @@ export function slackCrossPostTool(options: CrossPostOptions) {
         continue;
       }
       row.outcome = 'claimed';
+      // The two writes above took time. A stop that came meanwhile reads the
+      // recorded channels after its abort: what it could not see is not sent.
+      if (options.signal.aborted || late()) {
+        await end({ reason: options.signal.aborted ? 'authority_lost' : 'no_time' });
+        break;
+      }
       attempted = true;
       let sent = await send(row, false);
       if (sent.outcome === 'refused' && sent.code === 'rate_limited') {

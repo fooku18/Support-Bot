@@ -580,6 +580,8 @@ export interface WatchStop {
   watches: Record<string, string>;
   pending: Record<string, string>;
   close: string[];
+  /** The stop cancelled `runId` and its report is that run's notice. */
+  cancelled?: boolean;
 }
 
 interface Stops {
@@ -602,6 +604,7 @@ export function recordStop(
   runId: string,
   thread: WatchThread,
   close: string[],
+  cancelled = false,
 ) {
   const state = readStops(storageDir, workspaceId);
   if (state.outstanding.some((stop) => stop.thread.messageTs === thread.messageTs)) return;
@@ -623,6 +626,7 @@ export function recordStop(
     watches,
     pending,
     close,
+    cancelled,
   });
   atomicWrite(stopFile(storageDir, workspaceId), JSON.stringify(state));
 }

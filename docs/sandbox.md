@@ -1292,8 +1292,9 @@ whether a fix run may follow, and the answer tells the thread.
 
 An authorized person can reply `stop`, with or without a mention, even
 while a fix run holds the task lock or a question is open. The agent records
-the actor, sequence, time, run, pending publications and watch generations in
-`workspaces/<id>/stop.json` and cancels the run. The next idle pass reads
+the actor, sequence, time, run, pending publications, watch generations and
+whether the stop cancelled the run in `workspaces/<id>/stop.json` and cancels
+the run. The next idle pass reads
 GitLab for the observed branch and MR state and reports the stop in the thread.
 A later request can start a fresh watch on the same checkout.
 

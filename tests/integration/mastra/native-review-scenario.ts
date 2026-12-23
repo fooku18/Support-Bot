@@ -565,10 +565,21 @@ export async function reviewScenario(c: any) {
         );
         const [saved, posted] = round % 2 ? settled.toReversed() : settled;
         if (posted!.status === 'fulfilled') await service.result(h.runId, 'UOWNER', h.owner);
-        // Never both: a list saved is not posted from the card that showed another one.
-        assert(!(saved!.status === 'fulfilled' && posted!.status === 'fulfilled'));
+        // Exactly one: a list saved is not posted from the card that showed another one.
+        assert.equal(settled.filter((s) => s.status === 'fulfilled').length, 1);
+        const code = (s: PromiseSettledResult<unknown>) =>
+          s.status === 'rejected' ? (s.reason.code ?? String(s.reason)) : undefined;
+        const refused = code(saved!) ?? code(posted!);
+        // `task_busy`: the other one held the task lock and had not finished yet.
+        assert(
+          [
+            'task_busy',
+            saved!.status === 'rejected' ? 'question_closed' : 'cross_post_card_changed',
+          ].includes(refused),
+          refused,
+        );
         assert.deepEqual(fixture.crossPosts, posted!.status === 'fulfilled' ? TARGETS : []);
-        outcomes.push([saved!.status, posted!.status]);
+        outcomes.push([saved!.status, posted!.status, refused]);
       }
       return { outcomes };
     });
@@ -635,6 +646,39 @@ export async function reviewScenario(c: any) {
         /The message may already be in <#C0TARGET01>, <#C0TARGET02>\.$/,
       );
       assert.deepEqual(fixture.crossPosts, TARGETS.slice(0, 2));
+    });
+    await check('cross-post-typed-stop-names-channels-only-for-the-run-it-cancelled', async () => {
+      const reports: string[] = [];
+      options.send = async ({ text }: { text: string }) => {
+        reports.push(text);
+        return { ts: '1794742000.000009' };
+      };
+      const stop = (h: any) =>
+        service.stopThread({
+          ...h.input,
+          eventId: `${h.input.eventId}-stop`,
+          messageTs: (Date.now() / 1000).toFixed(6),
+          text: 'stop',
+          canonicalText: 'stop',
+        });
+      try {
+        const working = await severalCard();
+        await postUntilSecond(working);
+        await stop(working);
+        assert.deepEqual(fixture.crossPosts, TARGETS.slice(0, 2));
+        const finished = await severalCard();
+        const { buttons } = await service.crossPostChannels(finished.input, finished.key);
+        await press(finished, 'Post', buttons.digest);
+        await service.result(finished.runId, 'UOWNER', finished.owner);
+        assert.deepEqual(fixture.crossPosts, TARGETS);
+        await stop(finished);
+        assert.deepEqual(reports, [
+          'Stopped by <@UOWNER>. The message may already be in <#C0TARGET01>, <#C0TARGET02>.',
+          'Stopped by <@UOWNER>.',
+        ]);
+      } finally {
+        delete options.send;
+      }
     });
     await check('review-reports-each-failed-comment-and-goes-on', async () => {
       const h = await card(4, comment(4, ['One', 'Two', 'Three']), summary);
