@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	_ "time/tzdata"
 
 	"lumi/internal/app"
 	"lumi/internal/redact"

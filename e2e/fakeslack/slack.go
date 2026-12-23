@@ -30,6 +30,7 @@ type User struct {
 	Admin                     bool
 	Team                      string
 	Grid                      []string
+	Flags                     map[string]any
 }
 
 type Channel struct {

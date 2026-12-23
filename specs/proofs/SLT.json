@@ -112,5 +112,11 @@
     "file": "internal/integrations/slacktool/search.go",
     "old": "mostPerHit   = 2000",
     "new": "mostPerHit   = 20000"
+  },
+  "SLT-20": {
+    "break": "the clock of the person changes a day late",
+    "file": "internal/integrations/slacktool/user.go",
+    "old": "now.In(zone)",
+    "new": "now.In(time.FixedZone(now.AddDate(0, 0, -1).In(zone).Zone()))"
   }
 }

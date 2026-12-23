@@ -13,9 +13,11 @@ not change it; port from it or drop it.
 
 1. Find the capability in [specs/README.md](specs/README.md) and read its spec.
 2. Change the spec first. Every requirement has an ID such as `RUN-7`.
-3. Write the test that names the ID, and see it fail. Then write the code.
-4. Run `go run ./cmd/check`. It needs only Go and Docker. When it passes, the
-   change is good; when it fails, the message says what to do.
+3. Write the test that names the ID, and see it fail. Then write the code, and
+   [prove the requirement](#how-to).
+4. Run `go run ./cmd/check`. It needs only Go and Docker, and about 5 minutes, on
+   a busy machine up to 20. When it passes, the change is good; when it fails, the
+   message says what to do.
 
 # Rules
 
@@ -62,8 +64,9 @@ outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 button under the exact change, and then a request without a mention gets it too;
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
-needs more than a minute to read or two to write; `Short` when the list of tools
-should not show the start of a long description. Return data with `tool.JSON`,
+needs more than a minute to read or two to write. The model picks a tool by its name
+and the first 150 characters of the description, so say there what it is for, or say
+it in `Short`. Return data with `tool.JSON`,
 or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
 much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
 write certainly did not happen. A tool of a service belongs to the `Tools` of its
