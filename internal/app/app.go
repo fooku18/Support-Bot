@@ -124,14 +124,22 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	var work *coding.Service
 	if c.Sandboxes.Image != "" {
-		if work, err = codingIn(ctx, c.Sandboxes, d, box, log); err != nil {
+		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
-		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
+		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}
+		config.Buttons, config.Aside = run.Below(work.Buttons, bot.VoteButtons), work.Aside
 	}
 	engine := run.New(ctx, config)
 	timer.Start = engine.Wake
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now})
+	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, MaySearch: searches.Keep, Log: log, Now: time.Now}
+	if work != nil {
+		listener.OnCode = coding.OnCode
+	}
+	intake := bot.New(ctx, listener)
+	if work != nil {
+		intake.OnClick(coding.CreateAction, createChange(work))
+	}
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

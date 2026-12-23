@@ -44,6 +44,5 @@ func (s Reads) Call(ctx context.Context, by Request, call, name string, input js
 func (s Reads) permitted(ctx context.Context, by Request) error {
 	s.asking.Lock()
 	defer s.asking.Unlock()
-	_, err := by.dispatcher.Guard.DuringRun(ctx, by.Subject)
-	return err
+	return by.Permitted(ctx)
 }

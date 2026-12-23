@@ -31,7 +31,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.Unattended() {
 		tools = append(tools, staySilent())
 	}
-	if j.before != "" || !j.kind().Changes {
+	if !j.MayChange() {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
 	}
 	offered := tool.Discover(tools, j.messages())
@@ -47,9 +47,10 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	left := j.limits.Work - j.worked
-	if j.Steps >= j.limits.Steps {
-		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, j.limits.Steps))
+	limits := j.stage.Limits
+	left := limits.Work - j.worked
+	if j.Steps >= limits.Steps {
+		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, limits.Steps))
 	}
 	if left <= 0 {
 		return e.stop(ctx, j, noticeTime)
@@ -96,10 +97,11 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	if err != nil {
 		return llm.Request{}, err
 	}
+	limits := j.stage.Limits
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
 		Messages: withCurrentSkills(j.messages(), j.skills),
-		NoTools:  j.Steps == j.limits.Steps-1 || left < min(lastStepNeeds, j.limits.Work/2),
+		NoTools:  j.Steps == limits.Steps-1 || left < min(lastStepNeeds, limits.Work/2),
 		Effort:   j.Effort,
 		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
 	}
@@ -118,7 +120,7 @@ func (e *Engine) take(ctx context.Context, j *job, t turn) error {
 		t.stop = llm.StopEnd
 	}
 	switch {
-	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < j.limits.Steps:
+	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < j.stage.Limits.Steps:
 		j.cut++
 		return nil
 	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && t.stop != llm.StopCalls:
@@ -141,7 +143,7 @@ func calls(t turn) []llm.Block {
 	return out
 }
 
-func (j *job) key(call llm.Block) string { return fmt.Sprintf("%d:%s", len(j.turns)-1, call.ID) }
+func (j *job) key(call llm.Block) string { return keyOf(len(j.turns)-1, call.ID) }
 
 func answerTo(call llm.Block, r tool.Result) llm.Block {
 	return llm.Block{Kind: llm.Result, ID: call.ID, Name: call.Name, Text: r.Text, Error: r.Error}
@@ -159,7 +161,7 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 		key := j.key(call)
 		result, ok := known[key]
 		if !ok {
-			if result, err = e.callTool(ctx, j, call, key, j.limits.Work-j.worked-e.Now().Sub(start)); err != nil {
+			if result, err = e.callTool(ctx, j, call, key, j.stage.Limits.Work-j.worked-e.Now().Sub(start)); err != nil {
 				return err
 			}
 			if result.Ask != nil {

@@ -22,12 +22,20 @@ var Kind = settings.Kind{Name: "gitlab", Title: "GitLab", About: "Reads projects
 	{Name: "token", Label: "Access token", Secret: true},
 }}
 
-func Client(web *http.Client, c settings.Connection, credential settings.Credential) (*gitlabapi.Client, error) {
+func Host(c settings.Connection) (string, error) {
 	var at struct{ Host string }
 	if err := c.Read(&at); err != nil || at.Host == "" {
-		return nil, errors.New("the connection has no host")
+		return "", errors.New("the connection has no host")
 	}
-	return gitlabapi.New(web, at.Host, credential["token"]), nil
+	return at.Host, nil
+}
+
+func Client(web *http.Client, c settings.Connection, credential settings.Credential) (*gitlabapi.Client, error) {
+	host, err := Host(c)
+	if err != nil {
+		return nil, err
+	}
+	return gitlabapi.New(web, host, credential["token"]), nil
 }
 
 func Integration(web *http.Client) tool.Integration {

@@ -116,8 +116,8 @@
   "SLK-20": {
     "break": "the buttons stand above the footer",
     "file": "internal/run/deliver.go",
-    "old": "below = append(below, e.Buttons(r)...)",
-    "new": "below = append(e.Buttons(r), below...)"
+    "old": "below = append(below, e.Buttons(ctx, r, !long || file != \"\")...)",
+    "new": "below = append(e.Buttons(ctx, r, !long || file != \"\"), below...)"
   },
   "SLK-21": {
     "break": "the run forgets its message",

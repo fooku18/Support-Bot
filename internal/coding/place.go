@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,11 @@ type place struct {
 	reached  atomic.Pointer[sandbox.Client]
 	admitted string
 	secrets  secrets
+	mu       sync.Mutex
+	refused  struct {
+		run   string
+		count int
+	}
 }
 
 type sandboxRow struct {
@@ -30,7 +36,6 @@ type sandboxRow struct {
 	SavedAt      time.Time `db:"saved_at"`
 	Command      string    `db:"command"`
 	Lost         string    `db:"lost"`
-	Epoch        int       `db:"epoch"`
 }
 
 type checkout struct {
@@ -55,7 +60,7 @@ type session struct {
 }
 
 const (
-	sandboxColumns  = "conversation_id, name, cache, coalesce(made_at, 'epoch') as made_at, used_at, saved_at, command, lost, (select epoch from conversations where id = conversation_id) as epoch"
+	sandboxColumns  = "conversation_id, name, cache, coalesce(made_at, 'epoch') as made_at, used_at, saved_at, command, lost"
 	checkoutColumns = "name, project, project_id, url, branch, base, placed, changes, tree, problem"
 )
 
@@ -141,7 +146,7 @@ func (s *Service) open(ctx context.Context, r tool.Request, project string) (*se
 	return one, one.bring(ctx, r)
 }
 
-func caller(r tool.Request) Caller { return Caller{r.Team, r.Channel, r.Run} }
+func caller(r tool.Request) Caller { return Caller{Team: r.Team, Channel: r.Channel, Run: r.Run} }
 
 func (one *session) admit(ctx context.Context, r tool.Request) error {
 	if one.admitted == r.Run {
@@ -162,8 +167,27 @@ func (one *session) admit(ctx context.Context, r tool.Request) error {
 		if err != nil {
 			return fmt.Errorf("whether this channel may still read %s is not known: %w", h.Project, err)
 		}
+		if now.Project != h.Project {
+			if err := one.moved(ctx, now); err != nil {
+				return err
+			}
+		}
 	}
 	one.admitted = r.Run
+	return nil
+}
+
+func (one *session) moved(ctx context.Context, now Repository) error {
+	for _, table := range []string{"checkouts", "git_dependencies"} {
+		if _, err := one.DB.Exec(ctx, "update "+table+" set project = $3, url = $4 where conversation_id = $1 and project_id = $2", one.row.Conversation, now.ID, now.Project, now.URL); err != nil {
+			return err
+		}
+	}
+	for i, c := range one.checkouts {
+		if c.ProjectID == now.ID {
+			one.checkouts[i].Project, one.checkouts[i].URL = now.Project, now.URL
+		}
+	}
 	return nil
 }
 

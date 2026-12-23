@@ -52,6 +52,21 @@ func (t *Thread) Newest() *Run { return t.last(func(Run) bool { return true }) }
 
 func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
+func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
+
+func (t *Thread) Approves(ctx context.Context) (bool, error) { return t.asks(ctx, "approval") }
+
+func (t *Thread) Held(ctx context.Context) (bool, error) { return t.asks(ctx, "holds") }
+
+func (t *Thread) asks(ctx context.Context, what string) (yes bool, err error) {
+	r := t.Asked()
+	if r == nil {
+		return false, nil
+	}
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from questions where run_id = $1 and answer is null and question->>$2 = 'true')", r.ID, what).Scan(&yes)
+	return yes, err
+}
+
 func (t *Thread) Stopped(user string) *Run {
 	if own := t.last(func(r Run) bool { return r.UserID == user && r.Retry }); own != nil {
 		return own
@@ -79,8 +94,6 @@ func (t *Thread) Correctable(user string, mentioned bool) *Run {
 	})
 }
 
-func (r Run) MayChange() bool { return r.kind().Changes }
-
 func (t *Thread) GiveWay(ctx context.Context) (interrupt []Run, err error) {
 	for i := range t.Runs {
 		r := &t.Runs[i]
@@ -96,11 +109,6 @@ func (t *Thread) GiveWay(ctx context.Context) (interrupt []Run, err error) {
 		interrupt = append(interrupt, *r)
 	}
 	return interrupt, nil
-}
-
-func (t *Thread) Approves(ctx context.Context, r *Run) (yes bool, err error) {
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from questions where run_id = $1 and answer is null and question->>'approval' = 'true')", r.ID).Scan(&yes)
-	return yes, err
 }
 
 func (r Run) Read(ts string) bool { return r.ReadTo() >= ts }
@@ -196,12 +204,12 @@ func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, public
 }
 
 func (t *Thread) Drop(ctx context.Context, r *Run) error {
-	_, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID)
+	_, err := t.tx.Exec(ctx, "update runs set retry = false, outcome = 'canceled' where id = $1", r.ID)
 	return err
 }
 
 func (t *Thread) Again(ctx context.Context, r *Run) error {
-	if err := t.Drop(ctx, r); err != nil {
+	if _, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID); err != nil {
 		return err
 	}
 	model, effort := "", ""
@@ -210,7 +218,7 @@ func (t *Thread) Again(ctx context.Context, r *Run) error {
 	}
 	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort)
 		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4 from runs where id = $1`,
-		r.ID, retryPrefix+strings.TrimPrefix(r.Request, retryPrefix), model, effort)
+		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix), model, effort)
 	return err
 }
 

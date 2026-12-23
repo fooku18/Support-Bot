@@ -361,6 +361,14 @@ Enter the host and an access token with the scope `read_api`. The bot reads ever
 project the token reaches. A personal token dies with the account of its owner; the
 token of a group or a project does not.
 
+To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
+which includes pushing, and the role Developer in each project that may be changed. The
+bot pushes only branches that begin with `support-agent/` and never merges, but only the
+token and the protection of your branches make sure of that. Commits carry the name and
+the commit address of its user. Without these rights the bot still answers from GitLab,
+and says what is missing before it plans a change. Whether somebody edited a merge
+request in the moment the bot updates it can be seen from GitLab 19.7 on.
+
 The server needs HTTPS to the host, on port 443.
 
 ### Jira and Confluence
@@ -507,6 +515,7 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 | Before | Now |
 | --- | --- |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
+| `CODING_PUBLISH` | Gone; with the scope `api` the bot publishes what a confirmed plan says |
 | `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
 | `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache |
 | `SANDBOX_NAMESPACE` | `metadata.namespace` in the template |

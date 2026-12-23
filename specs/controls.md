@@ -22,7 +22,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-11** The requester answers with the next message in the thread, no mention needed, or with a button. That message may also say `continue` or `retry`. Everybody else who may use the bot can answer with a mention and `continue <answer>`; a mention with only `continue` or `retry` is no answer of theirs. The model reads the answer, and who gave it if that was not the requester.
 - **CTL-12** A question takes one answer. The chosen option then stands where the buttons were. A later click gets a private note.
 - **CTL-13** When somebody else presses the button, that person is told privately that only the requester can answer. Unmentioned messages of others are no answer.
-- **CTL-14** A new request in the thread by mention ends an open question. The model reads that nobody answered it. A run that anything else starts in the thread waits until the question is answered or stopped.
+- **CTL-14** A new request in the thread by mention ends an open question. The model reads that nobody answered it. A run that anything else starts in the thread waits until the question is answered or stopped. A plan that waits for its confirmation is not ended this way (PLN-8).
 - **CTL-34** A reply with files and without a mention neither answers nor ends an open question. The requester is told privately that it waits. This needs the channel's automatic replies.
 - **CTL-15** While another request waits in the thread, nothing is asked: the model is told to answer with what it has and to name the open point.
 

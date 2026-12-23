@@ -36,7 +36,6 @@ const (
 var (
 	checkoutName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 	objectName   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	generated    = regexp.MustCompile(`(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|Gemfile\.lock|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|packages\.lock\.json|[^/]+\.min\.(js|css)|[^/]+\.map)$`)
 	hostName     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,252}$`)
 	projectPath  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$`)
 )
@@ -401,7 +400,7 @@ func (d *Daemon) references(ctx context.Context, in sandbox.References) (sandbox
 		}
 		for _, file := range split(raw) {
 			file = strings.TrimPrefix(file, c.base+":")
-			if generated.MatchString(file) {
+			if sandbox.Generated(file) {
 				continue
 			}
 			if out.Count++; len(out.Files) < mostReferences {
