@@ -141,8 +141,8 @@ const webhook = async (name, secretText) =>
     creatorUserId: user,
     secretHash: tokenHash(secretText),
   });
-const build = await webhook('Build', 'synthetic-secret-of-build');
-const off = await webhook('Off', 'synthetic-secret-of-off');
+const build = await webhook('Build', 'synthetic-secret-of-build-0123456789-abcdef');
+const off = await webhook('Off', 'synthetic-secret-of-off-0123456789-abcdefgh');
 await store.updateWebhook(admin, team, alerts, off.id, { enabled: false });
 await store.recordWebhookDelivery(build.id, '{"status":"failed"}', 'application/json', {
   perWebhook: 20,

@@ -91,6 +91,11 @@ func (d *DB) Lead(ctx context.Context, waiting func()) (*Leader, error) {
 	}
 }
 
+func Unused(ctx context.Context, tx pgx.Tx) (free bool, err error) {
+	err = tx.QueryRow(ctx, "select pg_try_advisory_xact_lock($1)", leaderKey).Scan(&free)
+	return free, err
+}
+
 func (l *Leader) Lost(ctx context.Context) error {
 	for {
 		check, cancel := context.WithTimeout(ctx, 10*time.Second)

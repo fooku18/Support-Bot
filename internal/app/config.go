@@ -14,6 +14,7 @@ import (
 	"lumi/internal/netguard"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
+	"lumi/internal/settings/legacy"
 )
 
 type Config struct {
@@ -30,6 +31,7 @@ type Config struct {
 	Pages         Pages
 	Sandboxes     Sandboxes
 	Internal      string
+	Old           legacy.Source
 	refused       netguard.Destinations
 }
 
@@ -78,6 +80,9 @@ func (c *Config) variables() []variable {
 		{name: "ADMIN_PASSWORD_LOGIN", into: &c.Pages.PasswordLogin, fallback: "true"},
 		{name: "SLACK_CLIENT_ID", into: &c.Pages.SlackID},
 		{name: "SLACK_CLIENT_SECRET", into: &c.Pages.SlackSecret, secret: true},
+		{name: "ADMIN_DATABASE_URL", into: &c.Old.DatabaseURL, secret: true},
+		{name: "ADMIN_DB", into: &c.Old.File},
+		{name: "ADMIN_STORE_KEY", into: &c.Old.Key, secret: true},
 	}
 }
 
@@ -133,8 +138,10 @@ func (c *Config) holdSecrets() {
 			redact.Hold(*v.into)
 		}
 	}
-	if address, err := url.Parse(c.DatabaseURL); err == nil && address.User != nil {
-		password, _ := address.User.Password()
-		redact.Hold(password)
+	for _, database := range []string{c.DatabaseURL, c.Old.DatabaseURL} {
+		if address, err := url.Parse(database); err == nil && address.User != nil {
+			password, _ := address.User.Password()
+			redact.Hold(password)
+		}
 	}
 }
