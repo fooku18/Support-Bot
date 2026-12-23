@@ -15,9 +15,9 @@ type Reads struct {
 	asking *sync.Mutex
 }
 
-func (b *Toolbox) reads(now assigned, team, channel, run string, by settings.Connection) Reads {
+func (b *Toolbox) reads(now assigned, team, channel, run string, without Without, by settings.Connection) Reads {
 	return Reads{Tools: inScripts(now.tools), asking: &sync.Mutex{}, now: func(ctx context.Context) ([]Tool, error) {
-		now, err := b.assigned(ctx, team, channel, run)
+		now, err := b.assigned(ctx, team, channel, run, without)
 		if err != nil || !slices.ContainsFunc(now.combining, func(c settings.Connection) bool { return c.ID == by.ID }) {
 			return nil, err
 		}

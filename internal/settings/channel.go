@@ -144,10 +144,14 @@ func (s *Store) ResetChannel(ctx context.Context, actor, team, channel string) e
 		if err != nil {
 			return err
 		}
+		detail := fields(was)
+		if err := recordTriggers(ctx, tx, team, channel, detail); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "delete from channels where team_id = $1 and channel_id = $2", team, channel); err != nil {
 			return err
 		}
-		return Record(ctx, tx, actor, "channel.delete", target(team, channel), fields(was))
+		return Record(ctx, tx, actor, "channel.delete", target(team, channel), detail)
 	})
 	return err
 }

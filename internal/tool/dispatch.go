@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,11 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	r.dispatcher = d
 	i := slices.IndexFunc(offered, func(t Tool) bool { return t.Name == name })
 	if i < 0 || offered[i].Writes {
-		if past, begun, err := d.Past(ctx, r.Run, r.Call); err != nil || begun {
+		unsure := ""
+		if i >= 0 {
+			unsure = offered[i].Unsure
+		}
+		if past, begun, err := d.past(ctx, r.Run, r.Call, unsure); err != nil || begun {
 			return past, err
 		}
 	}
@@ -48,11 +53,15 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 }
 
 func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result, begun bool, err error) {
+	return d.past(ctx, run, call, "")
+}
+
+func (d *Dispatcher) past(ctx context.Context, run, call, unsure string) (result Result, begun bool, err error) {
 	past, begun, err := d.Effects.Recall(ctx, key(run, call))
 	if err != nil || !begun {
 		return Result{}, false, err
 	}
-	result, err = told(past)
+	result, err = told(past, unsure)
 	return result, true, err
 }
 
@@ -131,12 +140,14 @@ func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, erro
 	if err != nil && refused == nil {
 		return Result{}, err
 	}
-	return told(outcome)
+	return told(outcome, t.Unsure)
 }
 
-func told(outcome effect.Outcome) (Result, error) {
+const cutOff = "It is unknown whether this took effect: the call was cut off. Do not repeat it. Check the current state, or tell the requester that it is unknown."
+
+func told(outcome effect.Outcome, unsure string) (Result, error) {
 	if outcome.State == effect.Uncertain {
-		return failure("It is unknown whether this took effect: the call was cut off. Do not repeat it. Check the current state, or tell the requester that it is unknown."), nil
+		return failure("%s", cmp.Or(unsure, cutOff)), nil
 	}
 	var result Result
 	err := json.Unmarshal(outcome.Result, &result)
@@ -175,7 +186,7 @@ func (r Request) clean(result Result) Result {
 func clean(r Result) Result {
 	r.Text = bound(harmless(r.Text))
 	if r.Ask != nil {
-		q := Question{Text: harmless(r.Ask.Text)}
+		q := Question{Text: harmless(r.Ask.Text), Frozen: r.Ask.Frozen}
 		for _, choice := range r.Ask.Choices {
 			q.Choices = append(q.Choices, harmless(choice))
 		}

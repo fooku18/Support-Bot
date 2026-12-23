@@ -21,6 +21,9 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.kind().Asks {
 		tools = append(tools, e.ask)
 	}
+	if j.Unattended() {
+		tools = append(tools, staySilent())
+	}
 	if j.before != "" || !j.kind().Changes {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
 	}
@@ -87,7 +90,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		return llm.Request{}, err
 	}
 	r := llm.Request{
-		System:   append(instructions(j.limits, j.channel, j.memory, j.before), offered.System...),
+		System:   append(j.instructions(), offered.System...),
 		Messages: j.messages(),
 		NoTools:  j.Steps == j.limits.Steps-1 || left < min(lastStepNeeds, j.limits.Work/2),
 		Effort:   j.Effort,
@@ -161,7 +164,7 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 				}
 				if asked {
 					j.State = stateAsking
-					e.Observer.Ended(ctx, j.Run)
+					e.observer(j.Run).Ended(ctx, j.Run)
 					return nil
 				}
 				result = tool.Result{Text: occupied, Error: true}
@@ -197,9 +200,9 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	if err != nil {
 		return tool.Result{}, err
 	}
-	e.Observer.Calling(ctx, j.Run, call)
+	e.observer(j.Run).Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Left: left,
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, Left: left, InReach: offered.InReach,
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)
@@ -209,6 +212,17 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	text := llm.JoinText(last.Blocks)
+	if j.silent(last) {
+		ended, err := e.store.endSilently(ctx, j.Run)
+		if err != nil {
+			return err
+		}
+		if ended {
+			e.Log.Info("run ended silently", "run", j.ID, "trigger", j.Origin)
+			j.State = stateDone
+			return nil
+		}
+	}
 	switch {
 	case last.stop == llm.StopLength:
 		return e.stop(ctx, j, noticeLength)

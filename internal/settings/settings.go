@@ -19,9 +19,13 @@ type Store struct {
 	db         *db.DB
 	box        *secretbox.Box
 	KnownModel func(key string) bool
+	Now        func() time.Time
+	Timed      func()
 }
 
-func New(d *db.DB, box *secretbox.Box) *Store { return &Store{db: d, box: box} }
+func New(d *db.DB, box *secretbox.Box) *Store {
+	return &Store{db: d, box: box, Now: time.Now, Timed: func() {}}
+}
 
 type Invalid struct{ Text string }
 

@@ -209,3 +209,13 @@ The image has what most repositories expect: Git, Docker with Compose and Buildx
 with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything
 else runs from its own image with `docker run`. There is no SSH client, because port 22
 is closed and a clone over SSH should fail at once.
+
+## D40: Webhooks need an address, not a switch
+
+`ADMIN_PUBLIC_URL` keeps its name and is the only setting: with it the server
+answers under `/hooks/` and the model may offer webhooks, without it neither
+exists (D6). `WEBHOOKS` is gone. The settings pages use the same address.
+
+A delivery is stored as a run that waits, not in a queue of its own. So the
+limits count runs, a restart loses none, and a process that waits for its turn can
+take deliveries too: the one that works finds them in the database.

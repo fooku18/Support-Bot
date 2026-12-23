@@ -13,8 +13,8 @@ import (
 	"lumi/internal/slackapi"
 )
 
-func composer(c Config, d *db.DB, guard *access.Guard, store *settings.Store, models *llm.Catalog, log *slog.Logger) *request.Composer {
-	out := &request.Composer{DB: d, Guard: guard, Settings: store, Models: models, People: slackapi.NewPeople(time.Now), Now: time.Now, Log: log}
+func composer(c Config, d *db.DB, guard *access.Guard, store *settings.Store, models *llm.Catalog, people *slackapi.People, log *slog.Logger) *request.Composer {
+	out := &request.Composer{DB: d, Guard: guard, Settings: store, Models: models, People: people, Now: time.Now, Log: log}
 	if c.ReaderModel != "" {
 		out.Watch = (&pagereader.Reader{HTTP: httpClient(), Base: c.ReaderURL, Model: c.ReaderModel, Key: c.ReaderKey}).Video
 	}

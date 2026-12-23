@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"lumi/internal/coding"
 	"lumi/internal/db"
 	"lumi/internal/effect"
+	"lumi/internal/integrations/crosspost"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -25,6 +28,7 @@ import (
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
+	"lumi/internal/trigger"
 	"lumi/internal/usage"
 )
 
@@ -62,12 +66,24 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
+	store := settings.New(d, box)
+	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
+	guard := access.NewGuard(store, transport, time.Now)
+	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Address: c.PublicURL, Log: log, Now: time.Now})
+	store.Timed = timer.Poke
 	var working, connected atomic.Bool
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return err
 	}
-	web := &http.Server{Handler: health(d, &working, &connected, c.SlackAppToken != ""), ReadHeaderTimeout: 10 * time.Second}
+	routes := health(d, &working, &connected, c.SlackAppToken != "")
+	if c.PublicURL != "" {
+		routes.Handle(trigger.HooksUnder, timer.Hooks())
+	} else {
+		log.Warn("ADMIN_PUBLIC_URL is not set; webhooks are off")
+	}
+	web := &http.Server{Handler: routes, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go web.Serve(listener)
 	defer web.Close()
 	log.Info("listening", "address", listener.Addr().String())
@@ -88,21 +104,19 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		}
 	}()
 
-	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
-	store := settings.New(d, box)
-	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
 	if err := store.HoldCredentials(ctx); err != nil {
 		return err
 	}
-	guard := access.NewGuard(store, transport, time.Now)
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := toolbox(store, guard, board, log)
+	people := slackapi.NewPeople(time.Now)
+	searches := slacktool.NewActions(time.Now)
+	tools := toolbox(slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}, board)
 	config := run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    composer(c, d, guard, store, models, log).Compose,
-		Offer:      offer(tools),
+		Compose:    composer(c, d, guard, store, models, people, log).Compose,
+		Offer:      offer(tools, searches, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
 	}
 	var work *coding.Service
@@ -113,7 +127,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
 	}
 	engine := run.New(ctx, config)
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
+	timer.Start = engine.Wake
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), MaySearch: searches.Keep, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}
@@ -125,9 +140,11 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go tools.Watch(ctx, tool.CheckEvery)
+	var beside sync.WaitGroup
+	beside.Go(func() { tools.Watch(ctx, tool.CheckEvery) })
+	beside.Go(func() { timer.Run(ctx) })
 	if work != nil {
-		go work.Tend(ctx)
+		beside.Go(func() { work.Tend(ctx) })
 		defer work.Wait()
 	}
 	working.Store(true)
@@ -141,6 +158,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	working.Store(false)
 	log.Info("stopping after the current writes")
+	beside.Wait()
 	intake.Wait()
 	engine.Wait()
 	board.Wait()
@@ -176,7 +194,7 @@ func catalog(c Config, d *db.DB, log *slog.Logger) (*llm.Catalog, error) {
 	return models, nil
 }
 
-func health(d *db.DB, working, connected *atomic.Bool, slack bool) http.Handler {
+func health(d *db.DB, working, connected *atomic.Bool, slack bool) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {

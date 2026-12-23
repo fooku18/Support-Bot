@@ -134,6 +134,11 @@ func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) 
 	inbox := make(chan *envelope, 1000)
 	h.mu.Lock()
 	h.inbox = inbox
+	for _, e := range h.envelopes {
+		if !e.acked {
+			inbox <- e
+		}
+	}
 	h.mu.Unlock()
 	go func() {
 		for e := range inbox {
@@ -141,7 +146,9 @@ func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) 
 			reply, err := handle(e.id, e.kind, payload)
 			ack, _ := json.Marshal(reply)
 			h.mu.Lock()
-			e.acked, e.ack = err == nil, ack
+			if err == nil {
+				e.acked, e.ack = true, ack
+			}
 			h.mu.Unlock()
 		}
 	}()
@@ -305,7 +312,8 @@ func (h *socketHub) message(c *Channel, m *Message, subtype string) {
 		}
 		delete(mention, "subtype")
 		delete(mention, "channel_type")
-		mention["type"] = "app_mention"
+		mention["type"], mention["action_token"] = "app_mention", h.slack.action(m.User)
+		mention["assistant_thread"] = reply{"action_token": h.slack.action(m.User)}
 		h.event(c.ID, mention)
 	}
 }
@@ -403,6 +411,7 @@ func (s *Slack) Click(user, channel, ts string, b Button) string {
 	container := reply{"type": "message", "message_ts": ts, "channel_id": channel, "is_ephemeral": m == nil}
 	payload := reply{"type": "block_actions", "container": container, "channel": reply{"id": channel, "name": s.channels[channel].Name},
 		"response_url": fmt.Sprintf("https://hooks.slack.com/actions/%s/%d", TeamID, s.sequence+1),
+		"action_token": s.action(user),
 		"actions":      []reply{{"action_id": b.ActionID, "block_id": b.BlockID, "value": b.Value, "type": "button", "action_ts": s.nextTS(), "text": reply{"type": "plain_text", "text": b.Text}}}}
 	if m != nil {
 		payload["message"] = s.messageView(m, true)
