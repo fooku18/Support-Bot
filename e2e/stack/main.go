@@ -41,14 +41,29 @@ const besides = `services:
 `
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "go run ./e2e/stack <image>   start the Compose stack of deploy/ with this image and the fakes, try it, remove it")
+	if len(os.Args) > 2 {
+		fmt.Fprintln(os.Stderr, "go run ./e2e/stack [image]   start the Compose stack of deploy/ with this image, or one built from here, and the fakes, try it, remove it")
 		os.Exit(2)
 	}
-	if err := try(context.Background(), os.Args[1]); err != nil {
+	var err error
+	if ctx := context.Background(); len(os.Args) == 2 {
+		err = try(ctx, os.Args[1])
+	} else {
+		err = built(ctx)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func built(ctx context.Context) error {
+	image, start := "lumi-stack:"+strings.ToLower(rand.Text()[:8]), time.Now()
+	if out, err := exec.CommandContext(ctx, "docker", "build", "--quiet", "-f", "deploy/Dockerfile", "--target", "lumi", "-t", image, ".").CombinedOutput(); err != nil {
+		return fmt.Errorf("docker build: %w\n%s", err, out)
+	}
+	fmt.Printf("ok   the image of the server (%.1fs)\n", time.Since(start).Seconds())
+	return errors.Join(try(ctx, image), exec.CommandContext(ctx, "docker", "image", "rm", image).Run())
 }
 
 type stack struct {

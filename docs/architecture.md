@@ -384,11 +384,12 @@ the requests to the model and the calls, and prints them.
 
 **A setting of the server** is one line in `variables` in `internal/app/config.go` or, for
 the proxy, `egress.go`, with its check, so that `lumi check` finds a wrong one. Name it in
-`docs/operations.md`, in `docs/cutover.md` when it takes the place of an old one, and in
-`deploy/.env.example`; `internal/app/deploy_test.go` insists on the first and the last, and
-that every setting the files in `deploy/` name exists. `go run ./e2e/stack <image>` starts
-`deploy/compose.yaml` with that image and the fakes, asks questions, restarts it, saves
-and restores the database, and removes everything.
+`docs/operations.md` and in `deploy/.env.example`; `internal/app/deploy_test.go` insists on
+both, and that every setting the files in `deploy/` name exists.
+
+`go run ./e2e/stack` builds the image of the server, starts `deploy/compose.yaml` with it
+and the fakes, asks questions, restarts it, saves and restores the database, and removes
+everything. With the name of an image it takes that one.
 
 **To break the running program,** `e2e/chaos` runs many threads at once while the
 process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose
