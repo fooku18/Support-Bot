@@ -12,6 +12,8 @@ import (
 	"lumi/internal/run"
 )
 
+const leftDraft = "It stays a draft, because `stop` ended my work on it."
+
 var errMeanwhile = errors.New("the thread went on meanwhile")
 
 func (f *Follower) alone(ctx context.Context, tx pgx.Tx, r *request) (*run.Thread, error) {
@@ -20,7 +22,7 @@ func (f *Follower) alone(ctx context.Context, tx pgx.Tx, r *request) (*run.Threa
 		return nil, err
 	}
 	var still bool
-	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and (f.halted = p.commit) = $4 from publications p join followed f using (conversation_id, project_id)
+	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and coalesce(f.stopped_at >= p.pushed_at, false) = $4 from publications p join followed f using (conversation_id, project_id)
 		where p.conversation_id = $1 and p.project_id = $2`, r.Conversation, r.ProjectID, r.Commit, r.Halted).Scan(&still)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (t == nil || !still) {
 		return nil, errMeanwhile
@@ -51,6 +53,9 @@ func (f *Follower) settle(ctx context.Context, d *publish.Desk, r *request, m *p
 		return f.repair(ctx, d, r, m, v)
 	}
 	ending := v.ready && r.Draft != ""
+	if ending && r.Halted && m.IsDraft() {
+		ending, v.line = false, strings.TrimSpace(v.line+" "+leftDraft)
+	}
 	if ending {
 		if err := f.ready(ctx, d, r, m, v); err != nil {
 			return err

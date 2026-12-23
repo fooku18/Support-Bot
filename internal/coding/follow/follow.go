@@ -107,7 +107,7 @@ type request struct {
 const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
 	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
-	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.halted = p.commit, false) as halted, f.comments
+	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.comments
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
 	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
 		and (g.ended_at is null or g.ended_at > p.pushed_at or r.kind = 'comment') order by g.ended_at is not null, g.note_id desc limit 1) g on true
@@ -191,9 +191,8 @@ func (f *Follower) begin(ctx context.Context, r *request) error {
 	repaired := r.Kind == run.Repair && r.Seen != ""
 	err := f.DB.QueryRow(ctx, `insert into followed (conversation_id, project_id, commit, look_at) values ($1, $2, $3, $4)
 		on conflict (conversation_id, project_id) do update set commit = excluded.commit, judged = '', line = '', repair = null,
-		repairs = case when $5 then followed.repairs else 0 end, halted = case when $5 and followed.halted = followed.commit then excluded.commit else followed.halted end
-		returning repairs, halted = commit`, r.Conversation, r.ProjectID, r.Commit, f.Now(), repaired).
-		Scan(&r.Repairs, &r.Halted)
+		repairs = case when $5 then followed.repairs else 0 end returning repairs`, r.Conversation, r.ProjectID, r.Commit, f.Now(), repaired).
+		Scan(&r.Repairs)
 	r.Seen, r.Judged, r.Line, r.Repair = r.Commit, "", "", ""
 	return err
 }

@@ -104,6 +104,85 @@ func TestStopCountsForWhatWasJustPublished(t *testing.T) {
 	}
 }
 
+func (w *followed) pushing(begin func()) (goOn func()) {
+	w.T.Helper()
+	hold, release := w.gate()
+	pushed := make(chan struct{}, 1)
+	w.forge.git.SetLost(func(done bool) bool {
+		if done {
+			pushed <- struct{}{}
+			<-hold
+		}
+		return false
+	})
+	begin()
+	<-pushed
+	return func() {
+		w.forge.git.SetLost(nil)
+		release()
+	}
+}
+
+func TestStopCountsForWhatIsOnItsWay(t *testing.T) {
+	spec.Covers(t, "WCH-21")
+	for kind, begin := range map[string]func(w *followed){
+		"a comment": func(w *followed) { w.comment("", "@lumi-bot please round up", nil) },
+		"a repair":  func(w *followed) { w.has("failed", failing(21, "test")) },
+	} {
+		t.Run(kind, func(t *testing.T) {
+			w := newAsked(t)
+			goOn := w.pushing(func() {
+				begin(w)
+				w.stored()
+				w.Clock.Advance(5 * time.Minute)
+				w.Must(w.pass())
+			})
+			before := w.runs("repair")
+			w.ends("stop")
+			goOn()
+			w.quiet(w.root)
+			w.has("failed", failing(22, "test"))
+			w.look(5 * time.Minute)
+			w.look(5 * time.Minute)
+			w.published(2)
+			if n := w.runs("repair"); n != before {
+				t.Errorf("%d repairs after `stop`", n-before)
+			}
+			w.once("`stop` ended the repairs of this thread")
+		})
+	}
+}
+
+func TestStopLeavesTheDraft(t *testing.T) {
+	spec.Covers(t, "WCH-40")
+	w := newFollowed(t)
+	w.has("running")
+	w.look(0)
+	w.mention(rig.Requester, w.root, "stop")
+	w.told(rig.Requester, "Stopped.")
+	w.becomes("success")
+	w.look(time.Minute)
+	w.look(5 * time.Minute)
+	w.shows("draft, pipeline passed", "It stays a draft, because `stop` ended my work on it.")
+	if w.request()["draft"] != true || w.puts() != 0 {
+		t.Error("the bot ended the draft after `stop`")
+	}
+	w.silent()
+	w.says(planner(w.publisher("Round prices")))
+	w.again("one more thing", 2)
+	w.has("success")
+	w.look(time.Minute)
+	w.shows("ready for review, pipeline passed", "It is ready for review now.")
+}
+
+func TestNoWatchIsNamedWithoutPipelines(t *testing.T) {
+	spec.Covers(t, "WCH-37")
+	w := newFollowed(t)
+	w.look(3 * time.Minute)
+	w.shows("ready for review")
+	w.during(func() { w.mention(rig.Requester, w.root, "one more thing") }, func() { w.note(activeNote) })
+}
+
 func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
 	spec.Covers(t, "WCH-38")
 	w := newFollowed(t)
