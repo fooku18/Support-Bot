@@ -32,7 +32,11 @@ import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js'
 import { botUserMention, withoutAttribution } from '../contracts/slack-message-content.js';
 import { planReplyFeedback } from '../contracts/plan-confirmation.js';
 import { parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from '../contracts/task-key.js';
-import { SLACK_READ_TS, type SlackThreadContext } from '../contracts/slack-messages.js';
+import {
+  SLACK_READ_TS,
+  type SlackChannelTopic,
+  type SlackThreadContext,
+} from '../contracts/slack-messages.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
 import {
@@ -365,8 +369,8 @@ function foreignPress(input: NativeAgentInput) {
  * recovery is off: a dead process needs a new explicit request, never a replay. */
 /**
  * The request as the run's model gets it, with the Slack channel's name, the
- * requester's mention and the current time. A mention run's names no Slack
- * channel or person: its model writes to GitLab.
+ * requester's mention, the current time and the channel's topic. A mention run's
+ * names no Slack channel, topic or person: its model writes to GitLab.
  */
 export function modelRequest(
   request: string,
@@ -375,6 +379,7 @@ export function modelRequest(
   mention: boolean,
   now: Date,
   timeZone?: string,
+  topic?: SlackChannelTopic,
 ): string {
   return withRequestContext(
     request,
@@ -382,6 +387,7 @@ export function modelRequest(
     mention ? null : requesterId,
     now,
     timeZone,
+    mention ? undefined : topic,
   );
 }
 
@@ -683,6 +689,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       signal.throwIfAborted();
       options.log.warn(`native thread context unavailable run_id=${r.run_id}`);
       return { seen: false, forkSeen, request: prompt, people: forkPeople };
+    }
+  }
+  /** The channel's topic as it is now, never stored with the request. A failed
+   * read is a stated gap in the request, not a failed run. */
+  async function channelTopic(
+    r: IdentityRow,
+    signal: AbortSignal,
+  ): Promise<SlackChannelTopic | undefined> {
+    if (!options.messages) return undefined;
+    try {
+      const topic = await options.messages.topic(r.accepted, signal);
+      if (topic.status === 'unavailable')
+        options.log.warn(`native channel topic unavailable run_id=${r.run_id}`);
+      return topic;
+    } catch {
+      signal.throwIfAborted();
+      options.log.warn(`native channel topic unavailable run_id=${r.run_id}`);
+      return { status: 'unavailable' };
     }
   }
   /**
@@ -1652,10 +1676,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // A mention inside a thread is often about what the thread already says.
       // The model gets each thread message once per conversation, as untrusted data.
       // Mentions reply on GitLab. CI repairs get the watch's requester snapshot.
-      const thread: Awaited<ReturnType<typeof threadContext>> =
-        'prompt' in input && !mention && !repairing
-          ? await threadContext(r, conversation, input.prompt, signal.signal)
-          : { seen: false, request: 'prompt' in input ? input.prompt : '' };
+      const slackRequest = 'prompt' in input && !mention && !repairing;
+      // Read together, so the topic adds no wait of its own to a thread read.
+      const [thread, topic]: [
+        Awaited<ReturnType<typeof threadContext>>,
+        SlackChannelTopic | undefined,
+      ] = slackRequest
+        ? await Promise.all([
+            threadContext(r, conversation, input.prompt, signal.signal),
+            channelTopic(r, signal.signal),
+          ])
+        : [{ seen: false, request: 'prompt' in input ? input.prompt : '' }, undefined];
       if ('prompt' in input && thread.request !== input.prompt) await guard();
       await webAccess.noteHuman(
         personLinkTexts({
@@ -1678,6 +1709,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               !!mention,
               new Date(),
               r.accepted.timeZone,
+              topic,
             )
           : '';
       let prompt: Parameters<typeof runtime.agent.stream>[0] = request;

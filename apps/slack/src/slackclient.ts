@@ -4,7 +4,10 @@ import {
   type FeedbackReason,
 } from '../../agent/src/contracts/answer-feedback.js';
 import { COMMAND_RECEIPT_TYPE } from '../../agent/src/contracts/channel-commands.js';
-import type { SlackUserNames } from '../../agent/src/contracts/slack-messages.js';
+import type {
+  SlackChannelTopic,
+  SlackUserNames,
+} from '../../agent/src/contracts/slack-messages.js';
 import { isRequesterId } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 /**
  * Typed wrappers around the Slack Web API calls the adapter makes, with
@@ -55,6 +58,8 @@ export interface SlackDeps {
   webClient: WebClient;
   /** Names of users for the messages the model reads (`user-names.ts`). */
   userNames?: (ids: string[]) => Promise<SlackUserNames>;
+  /** The current topic of a channel for the request the model gets (`channel-topics.ts`). */
+  channelTopic?: (channelId: string) => Promise<SlackChannelTopic>;
   /** Bounded transport: receipt retries belong to durable reconciliation. */
   receiptWebClient?: WebClient;
   botUserId: string | undefined;

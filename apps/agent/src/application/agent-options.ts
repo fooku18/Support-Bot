@@ -32,7 +32,7 @@ export interface NativeAgentOptions {
   inputs?: NativeInputClient;
   videoReader?: VideoReader;
   /** Reads the request's own thread through the adapter. */
-  messages?: Pick<NativeMessageClient, 'thread'>;
+  messages?: Pick<NativeMessageClient, 'thread' | 'topic'>;
   /** The run's status line. The request's message and author let the adapter
    * check, before a run's first line, that the request still exists.
    * `editOnly` lines only edit a shown message and never post one. */

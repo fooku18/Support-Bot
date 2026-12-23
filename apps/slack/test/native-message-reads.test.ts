@@ -4,6 +4,7 @@ import {
   parseSlackMessageLink,
   SLACK_READ_BYTES,
   SLACK_READ_MESSAGES,
+  type SlackChannelTopic,
 } from '../../agent/src/contracts/slack-messages.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
@@ -75,6 +76,7 @@ async function setup(
     historyPages?: Array<Array<Record<string, unknown>>>;
     threads?: Record<string, Array<Record<string, unknown>> | 'missing'>;
     userNames?: (ids: string[]) => Promise<Record<string, string>>;
+    channelTopic?: (channelId: string) => Promise<SlackChannelTopic>;
   } = {},
 ) {
   const reads: string[] = [];
@@ -159,6 +161,7 @@ async function setup(
     },
   );
   if (options.userNames) installation.slack.userNames = options.userNames;
+  if (options.channelTopic) installation.slack.channelTopic = options.channelTopic;
   fixtures.installation = installation;
   vi.stubGlobal(
     'fetch',
@@ -232,6 +235,71 @@ it('checks Studio sender authority without fetching a source thread or returning
   originChannel.is_ext_shared = true;
   expect((await post(route, sender)).status).toBe(503);
   expect(originReads).toEqual([]);
+});
+
+describe('channel topic reads', () => {
+  const route = '/native-messages/topic';
+  const topic = { status: 'set', text: 'First responder: <@U0123456789>' } as const;
+
+  it("returns the topic of the request's own channel, for a top-level request and a reply", async () => {
+    const channelTopic = vi.fn(async () => topic);
+    const { post, identity } = await setup({
+      channelTopic,
+      origin: [
+        { ts: rootTs, user: 'U1' },
+        { ts: mentionTs, user: 'U1' },
+      ],
+    });
+    // A channel beside the identity is ignored: nobody picks another channel.
+    for (const messageTs of [rootTs, mentionTs]) {
+      const response = await post(route, {
+        identity: { ...identity, messageTs },
+        channelId: 'C2',
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(topic);
+    }
+    expect(channelTopic.mock.calls).toEqual([['C1'], ['C1']]);
+  });
+
+  it('answers unavailable without a lookup of its own', async () => {
+    const { post, identity } = await setup();
+    expect(await (await post(route, { identity })).json()).toEqual({ status: 'unavailable' });
+  });
+
+  it('refuses without the credential, the source message or current authority', async () => {
+    const channelTopic = vi.fn(async () => topic);
+    const originChannel = { ...open };
+    const { post, identity } = await setup({ channelTopic, originChannel });
+    expect((await post(route, { identity }, 'wrong')).status).toBe(401);
+    for (const changes of [
+      { messageTs: undefined },
+      { rootTs: '', messageTs: '' },
+      { messageTs: '1792940009.100001' },
+      { userId: 'U9' },
+      { installationId: 'UOLD' },
+    ])
+      expect((await post(route, { identity: { ...identity, ...changes } })).status).toBe(503);
+    originChannel.is_ext_shared = true;
+    expect((await post(route, { identity })).status).toBe(503);
+    expect(channelTopic).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the installation is replaced during the lookup', async () => {
+    const { post, identity } = await setup({
+      channelTopic: async () => {
+        fixtures.installation = testInstallation({
+          teamId: 'T1',
+          installationId: 'UBOT',
+          botUserId: 'UBOT',
+          botId: 'B1',
+          trustedBotSenders: [],
+        });
+        return topic;
+      },
+    });
+    expect((await post(route, { identity })).status).toBe(503);
+  });
 });
 
 describe('linked message reads', () => {

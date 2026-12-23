@@ -4,6 +4,12 @@ import { z } from 'zod';
 import type { IntakeRequest } from '../contracts/dto.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
 import { acceptedOriginAllowed } from '../domain/authorization/trusted-intake.js';
+import type { SlackChannelTopic } from '../contracts/slack-messages.js';
+import {
+  channelTopicLine,
+  type NativeMessageClient,
+  type SlackChannelIdentity,
+} from '../integrations/slack/message-client.js';
 import { adminRequest } from '../infrastructure/admin-request.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
@@ -77,21 +83,16 @@ interface ChannelRun {
   prompt: string;
 }
 
-interface ChannelIdentity {
-  installationId: string;
-  teamId: string;
-  channelId: string;
-  userId: string;
-}
-
 export interface ChannelRunClient {
   claim(): Promise<WebhookDelivery | null>;
   claimSchedule(): Promise<ScheduleRun | null>;
   manage(body: Record<string, unknown>): Promise<Record<string, unknown>>;
   manageSchedules(body: Record<string, unknown>): Promise<Record<string, unknown>>;
-  authority(identity: ChannelIdentity): Promise<void>;
+  authority(identity: SlackChannelIdentity): Promise<void>;
+  /** The channel's current topic, read as the run's creator. */
+  topic(identity: SlackChannelIdentity, signal: AbortSignal): Promise<SlackChannelTopic>;
   post(
-    value: ChannelIdentity & {
+    value: SlackChannelIdentity & {
       kind: ChannelRunKind;
       deliveryId: string;
       name: string;
@@ -113,6 +114,7 @@ export function channelRunClient(options: {
   adminUrl: string;
   adminToken: string;
   adapter(route: string, body?: unknown): Promise<unknown>;
+  messages: Pick<NativeMessageClient, 'channelTopic'>;
 }): ChannelRunClient {
   const adapter = async (route: string, body: unknown) => {
     try {
@@ -160,6 +162,7 @@ export function channelRunClient(options: {
     async authority(identity) {
       await adapter('/native-authority/channel', identity);
     },
+    topic: (identity, signal) => options.messages.channelTopic(identity, signal),
     async post(value) {
       return (await adapter('/native-webhook-post', value)) as { ts?: string };
     },
@@ -357,6 +360,18 @@ export async function runChannel(
       throw error;
     }
   };
+  /** As for a thread's request: a failed read is a stated gap in the prompt, not a failed run. */
+  const channelTopic = async (): Promise<SlackChannelTopic> => {
+    let topic: SlackChannelTopic = { status: 'unavailable' };
+    try {
+      topic = await client.topic(who, stop.signal);
+    } catch {
+      stop.signal.throwIfAborted();
+    }
+    if (topic.status === 'unavailable')
+      options.log.warn(`native ${run.kind} topic unavailable ${run.kind}=${run.sourceId}`);
+    return topic;
+  };
   const timer = setTimeout(() => stop.abort(), limits.timeoutMs);
   timer.unref();
   try {
@@ -391,6 +406,7 @@ export async function runChannel(
     const codeMode = channelToolGranted(initial, identity, 'codeMode')
       ? nativeCodeModeTools(assignedReads(true), () => guard('codeMode'), options.codeMode)
       : undefined;
+    const topic = await channelTopic();
     const runId = randomUUID();
     const modelBinding = options.bindModel(model, identity, { runId, runSeq: 1 });
     const outputTokens = outputBudget(limits, 'answer', modelBinding.selection).outputTokens;
@@ -439,7 +455,7 @@ export async function runChannel(
     });
     try {
       const result = await runNativeSegment(
-        await runtime.agent.stream(run.prompt, {
+        await runtime.agent.stream(`${channelTopicLine(topic)}\n\n${run.prompt}`, {
           runId,
           abortSignal: stop.signal,
           prepareStep: answerBefore(Date.now() + limits.timeoutMs - FINAL_ANSWER_MS),

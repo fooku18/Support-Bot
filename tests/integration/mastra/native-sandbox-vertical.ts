@@ -3022,11 +3022,15 @@ async function client() {
             holds: async () => true,
           },
           {
-            // A Slack thread the mention run must never read.
+            // A Slack thread and channel topic the mention run must never read.
             messages: {
               thread: async (identity: { messageTs: string }) => {
                 threadReads.push(identity.messageTs);
                 throw new Error('SLACK_ONLY_THREAD_TEXT');
+              },
+              topic: async (identity: { messageTs: string }) => {
+                threadReads.push(identity.messageTs);
+                return { status: 'set', text: 'SLACK_ONLY_TOPIC' };
               },
             } as never,
           },

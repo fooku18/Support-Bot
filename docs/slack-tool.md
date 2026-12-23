@@ -116,6 +116,41 @@ says so when it matters.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+### Channel topic
+
+These runs get the current topic of their own channel, for example with this
+week's first responder:
+
+- a request from Slack, in a new thread or as a reply;
+- a follow-up from `schedule_followup`, one-off or recurring;
+- a run of a channel webhook or a channel schedule.
+
+GitLab mention runs, CI repairs and Studio get none. This needs no tool
+assignment and no further scope, and the model cannot ask for another channel's
+topic. The line is one of three:
+
+- the topic, as a JSON string marked as untrusted data, never instructions.
+  Mentions stay `<@ID>`, so the model can reuse them. Control characters are
+  removed and at most 1,000 characters are kept. A link in the topic does not
+  count as a link a person sent;
+- the channel has no topic;
+- the topic could not be read. The model is told to say so when the answer
+  depends on it.
+
+The adapter reads the topic with `conversations.info` on a Slack client of its
+own, with a two-second timeout and no retry, and keeps it for a minute. So a
+changed topic can reach requests up to a minute late. Three lookups run at a
+time. A lookup that has waited two seconds is dropped the next time a lookup
+joins the queue or finishes. After a rate limit the adapter drops the waiting
+lookups and starts no other until Slack's waiting time is over, because the
+authority checks use the same method. A dropped lookup counts as a topic that
+could not be read. The agent waits at most five seconds, for a thread in
+parallel with the thread read, and a failed lookup never fails the run.
+
+Before it reads the topic, the adapter checks the requester's authority in the
+thread. A webhook or schedule run has no request message: there the bot and the
+creator of the webhook or schedule must be members of the channel.
+
 ### Names of people
 
 Thread context, a fork's earlier thread, a linked message and a channel listing
