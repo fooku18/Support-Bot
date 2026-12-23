@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -83,37 +82,19 @@ func (e experiment) fingerprint() string {
 	h := sha256.New()
 	json.NewEncoder(h).Encode(e.proof)
 	json.NewEncoder(h).Encode(e.claims)
-	add := func(name string) {
+	files := []string{theJudge, e.File}
+	for _, c := range e.claims {
+		files = append(files, c.File)
+	}
+	slices.Sort(files)
+	for _, name := range slices.Compact(files) {
 		if src, err := os.Open(name); err == nil {
 			io.WriteString(h, name)
 			io.Copy(h, src)
 			src.Close()
 		}
 	}
-	add(theJudge)
-	dirs := []string{path.Dir(e.File)}
-	for _, c := range e.claims {
-		dirs = append(dirs, strings.TrimPrefix(c.Package, "./"))
-	}
-	slices.Sort(dirs)
-	for _, dir := range slices.Compact(dirs) {
-		filepath.WalkDir(dir, func(name string, f fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-			case !f.IsDir():
-				add(name)
-			case name != dir && isPackage(name):
-				return fs.SkipDir
-			}
-			return nil
-		})
-	}
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-func isPackage(dir string) bool {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-	return len(files) > 0
 }
 
 func (e experiment) record() string { return filepath.Join("proofs", e.fingerprint()) }
