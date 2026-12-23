@@ -308,8 +308,9 @@ to ask is the one thing the bot cannot know, so the connection has a field for i
 
 ## D61: A comment on GitLab is asked for by nobody in Slack
 
-A request from a comment has the access of the person whose request opened the merge
-request, because a run needs somebody whose access can be checked and taken away. The
+A request from a comment has the access of the person whose request published the merge
+request last, because a run needs somebody whose access can be checked and taken away.
+An app that asked for that change is no such person, so then the comment is refused. The
 author of the comment only decides that it happens, and needs write access to the
 project for that. The answer is readable for everyone in the project. That is why the
 run gets nothing of the thread, no notes of the channel and no other service: what it

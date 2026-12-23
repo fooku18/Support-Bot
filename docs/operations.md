@@ -410,7 +410,7 @@ every minute or less often; nothing has to be set up there.
   the project has its own rules.
 - Everybody with the role Developer in a project can ask for a change on the bot's merge
   requests there. It is made with the access of the person in Slack whose request
-  opened the merge request.
+  published the merge request last.
 - A comment on a line of code opens a thread. If a project demands that all threads are
   resolved, a review of the bot holds the merge back until somebody resolves them.
 
