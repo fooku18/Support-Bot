@@ -114,8 +114,13 @@ func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
 	if err := os.Chmod(filepath.Dir(tools), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tools, "docker"), []byte("#!/bin/sh\necho \"$@\"\n[ \"$*\" = 'pull -q registry.example.com/group/image:1' ]\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for name, script := range map[string]string{
+		"docker":  "echo \"$@\"\n[ \"$*\" = 'pull -q registry.example.com/group/image:1' ]\n",
+		"timeout": "case \"$*\" in *127.0.0.1/2*) echo no more processes; exit 126; esac\nexec /usr/bin/timeout \"$@\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tools, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sandboxes := boxes.New(t)
 	way := "http://" + proxy.Address()
@@ -130,7 +135,7 @@ func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
 		want   string
 		failed int
 	}{
-		{[]string{"-allowed", inside, "-image", "registry.example.com/group/image:1", "127.0.0.1:1"}, `ok    a sandbox starts
+		{[]string{"-allowed", inside, "-image", "registry.example.com/group/image:1", "127.0.0.1:1", "127.0.0.1:2"}, `ok    a sandbox starts
 ok    ` + inside + ` answers through the proxy
 ok    the proxy refuses a host on no list
 ok    the image registry.example.com/group/image:1 can be pulled
@@ -138,7 +143,8 @@ FAIL  no direct way to ` + inside + `: exit 0, it answers
 ok    no direct way to 169.254.169.254:80
 FAIL  no direct way to ` + at.Host + `: exit 0, it answers
 ok    no direct way to 127.0.0.1:1
-`, 2},
+FAIL  no direct way to 127.0.0.1:2: exit 126, no more processes
+`, 3},
 		{[]string{"-allowed", "other.example.com:80", "-image", "registry.example.com/group/other:1", "nowhere.invalid:1"}, `ok    a sandbox starts
 FAIL  other.example.com:80 answers through the proxy: exit 56, curl: (56) CONNECT tunnel failed, response 403 the proxy says 403
 ok    the proxy refuses a host on no list

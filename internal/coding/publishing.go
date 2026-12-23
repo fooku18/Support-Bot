@@ -24,7 +24,7 @@ const (
 	keptInside   = "nothing was published: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation"
 	notInPlan    = "nothing was published: the confirmed plan changes nothing in %s. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
 	stillFails   = "nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
-	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, or paths of files in <checkout>/.acceptance/, each once"
+	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot or record_video returned in this thread, or paths of recordings in <checkout>/.acceptance/, each once"
 	openedHere   = "this thread has no merge request; only the merge requests publish opened in this thread can be closed or reopened, any other one is for a person to change on GitLab"
 )
 
@@ -72,7 +72,7 @@ func (s *Service) publishTools() []staged {
 				schema.Need("title", text("The merge request title in the repository's own form (its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles); a ticket key only when the thread names one.", 240)),
 				schema.Need("description", text(`What changed and why. No verification section: publish adds "How I verified" from the verify results.`, publish.MostWhat)),
 				schema.May("media", schema.List("Screenshots and videos to show in the merge request description.", schema.Object(
-					schema.Need("name", text("The name screenshot or record_video returned, or the path of a PNG, WebM or MP4 file a script wrote: <checkout>/.acceptance/<file>.", 300)),
+					schema.Need("name", text("The name screenshot or record_video returned, or the path of a WebM or MP4 recording a script made: <checkout>/.acceptance/<file>.", 300)),
 					schema.Need("caption", text("What it shows, for example Before or After.", 80)),
 				)).Between(0, mostPictures)),
 				schema.May("planDeviations", schema.List("A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.", schema.Object(

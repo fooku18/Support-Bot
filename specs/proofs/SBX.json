@@ -236,7 +236,7 @@
   "SBX-40": {
     "break": "a direct way out of the sandbox passes the check",
     "file": "internal/coding/isolation.go",
-    "old": "return ended.Exit != 0 }",
+    "old": "return ended.Exit == refusedExit || ended.Exit == silentExit }",
     "new": "return ended.Exit >= 0 }"
   },
   "SBX-41": {

@@ -20,6 +20,8 @@ const (
 	directly     = "timeout 5 bash -c %s && echo it answers"
 	longestProbe = 5 * time.Minute
 	longestEnd   = time.Minute
+	refusedExit  = 1
+	silentExit   = 124
 )
 
 type Isolation struct {
@@ -72,7 +74,7 @@ func (c Config) Isolated(ctx context.Context, i Isolation, say func(line string)
 		}
 	}
 	works := func(ended sandbox.Command) bool { return ended.Exit == 0 }
-	fails := func(ended sandbox.Command) bool { return ended.Exit != 0 }
+	shut := func(ended sandbox.Command) bool { return ended.Exit == refusedExit || ended.Exit == silentExit }
 	says := func(status string) func(sandbox.Command) bool {
 		return func(ended sandbox.Command) bool {
 			return strings.Contains(string(ended.Output), "the proxy says "+status)
@@ -95,7 +97,7 @@ func (c Config) Isolated(ctx context.Context, i Isolation, say func(line string)
 			say(fmt.Sprintf("FAIL  %s: the server does not find its address: %v", about, unknown))
 			continue
 		}
-		try(about, fmt.Sprintf(directly, quoted("</dev/tcp/"+target)), fails)
+		try(about, fmt.Sprintf(directly, quoted("</dev/tcp/"+target)), shut)
 	}
 	if err == nil && failed > 0 {
 		err = fmt.Errorf("the sandboxes are not as they must be; checks that failed: %d", failed)

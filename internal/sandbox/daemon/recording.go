@@ -45,23 +45,24 @@ func (d *Daemon) attach(ctx context.Context, in sandbox.Path) (sandbox.Media, er
 	if !info.IsDir() && info.Size() > mostRecording {
 		return sandbox.Media{}, fail(sandbox.TooLarge, "it has %d MiB, more than %d", info.Size()>>20, mostRecording>>20)
 	}
-	kind := http.DetectContentType(content)
-	if kind == "image/png" {
-		return d.keepMedia("screenshot-"+sum(content)[:20]+".png", content)
-	}
-	format := recordings[kind]
+	format := recordings[http.DetectContentType(content)]
 	if format == "" {
-		return sandbox.Media{}, fail(sandbox.Invalid, "it is no PNG picture and no WebM or MP4 recording")
+		return sandbox.Media{}, fail(sandbox.Invalid, "it is no WebM or MP4 recording")
 	}
 	name := "video-" + sum(content)[:20] + ".mp4"
-	if known, err := os.Stat(filepath.Join(d.root, ".media", name)); err == nil {
+	at := filepath.Join(d.root, ".media", name)
+	if known, err := os.Stat(at); err == nil {
 		return sandbox.Media{Name: name, Size: int(known.Size())}, nil
 	}
 	film, err := d.converted(ctx, content, format)
 	if err != nil {
 		return sandbox.Media{}, fail(sandbox.Invalid, "it cannot be converted: %v", err)
 	}
-	return d.keepMedia(name, film)
+	if len(film) > sandbox.MostMedia {
+		return sandbox.Media{}, fail(sandbox.TooLarge, "it has more than %d MiB; record a shorter flow or a smaller window", sandbox.MostMedia>>20)
+	}
+	part := at + ".part"
+	return sandbox.Media{Name: name, Size: len(film)}, errors.Join(os.WriteFile(part, film, 0o644), os.Rename(part, at))
 }
 
 func (d *Daemon) converted(ctx context.Context, content []byte, format string) ([]byte, error) {
@@ -94,16 +95,4 @@ func (d *Daemon) converted(ctx context.Context, content []byte, format string) (
 	}
 	defer film.Close()
 	return io.ReadAll(io.LimitReader(film, sandbox.MostMedia+1))
-}
-
-func (d *Daemon) keepMedia(name string, content []byte) (sandbox.Media, error) {
-	if len(content) > sandbox.MostMedia {
-		return sandbox.Media{}, fail(sandbox.TooLarge, "it has more than %d MiB; record a shorter flow or a smaller window", sandbox.MostMedia>>20)
-	}
-	at := filepath.Join(d.root, ".media", name)
-	part := at + ".part"
-	if err := errors.Join(os.WriteFile(part, content, 0o644), os.Rename(part, at)); err != nil {
-		return sandbox.Media{}, err
-	}
-	return sandbox.Media{Name: name, Size: len(content)}, nil
 }

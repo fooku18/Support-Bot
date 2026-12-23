@@ -450,30 +450,25 @@ func TestPicturesAreShown(t *testing.T) {
 	}
 }
 
-func TestPicturesOfAScriptAreShown(t *testing.T) {
-	spec.Covers(t, "SBX-37", "PUB-9")
+func TestOnlyRecordingsOfAScriptAreShown(t *testing.T) {
+	spec.Covers(t, "SBX-37")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
-	s.sh(`mkdir -p .acceptance/run; printf '\x89PNG\r\n\x1a\nkey' > .acceptance/run/before.png; echo KEY=value > .acceptance/notes.png; cp .acceptance/run/before.png b.png; ln -s /etc/hostname .acceptance/link.png`)
+	s.sh(`mkdir -p .acceptance/run; printf '\x1a\x45\xdf\xa3KEY=value' > .acceptance/run/before.webm; printf '\x89PNG\r\n\x1a\nKEY=value' > .acceptance/notes.png; cp .acceptance/run/before.webm b.webm; ln -s /etc/hostname .acceptance/link.webm; mkfifo .acceptance/pipe.webm`)
 	if got := s.sh("git status --short"); strings.Contains(got, ".acceptance") {
-		t.Errorf("Git shows the pictures: %s", got)
+		t.Errorf("Git shows the recordings: %s", got)
 	}
-	shown := func(name string) object {
-		return object{"media": []object{{"name": name, "caption": "Before"}}}
+	for file, words := range map[string]string{
+		"b.webm": "it does not lie in app/.acceptance/", ".acceptance/../b.webm": "it does not lie in app/.acceptance/", ".acceptance/notes.png": "it is no WebM or MP4 recording",
+		".acceptance/run/before.webm": "it cannot be converted", ".acceptance/link.webm": "leads out of the checkout", ".acceptance/pipe.webm": "it is no regular file", ".acceptance/never.webm": "not found",
+	} {
+		s.stopped(object{"media": []object{{"name": "app/" + file, "caption": "Before"}}}, words)
 	}
-	s.stopped(shown("app/b.png"), "it does not lie in app/.acceptance/")
-	s.stopped(shown("app/.acceptance/../b.png"), "it does not lie in app/.acceptance/")
-	s.stopped(shown("app/.acceptance/notes.png"), "it is no PNG picture and no WebM or MP4 recording")
-	s.stopped(shown("app/.acceptance/link.png"), "leads out of the checkout")
-	s.stopped(shown("app/.acceptance/never.png"), "not found")
-	s.sh("rm b.png")
-	for range 2 {
-		s.publish(shown("app/.acceptance/run/before.png"))
-	}
-	if got := s.hub.Uploads(); len(got) != 1 || string(got[0].Data) != "\x89PNG\r\n\x1a\nkey" {
+	s.sh("rm b.webm")
+	s.publish(nil)
+	if got := s.hub.Uploads(); len(got) != 0 {
 		t.Errorf("the uploads are %v", got)
 	}
-	s.contains(s.described(), "**Before**\n\n![screenshot-")
 	if got := s.git("git ls-tree -r --name-only " + s.branch()); got != "a.txt\nb.txt" {
 		t.Errorf("the branch holds %q", got)
 	}
