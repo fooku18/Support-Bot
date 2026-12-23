@@ -96,14 +96,16 @@ var (
 func needsDocker(src []byte) bool { return dockerTag.Match(src) }
 
 type event struct {
-	Action, Package, Test, Output, ImportPath string
-	Elapsed                                   float64
+	Action, Package, Test, Output, OutputType, ImportPath string
+	Elapsed                                               float64
 }
 
 type outcome struct {
 	passed  int
 	failed  []string
+	reasons map[string]string
 	output  map[string]*strings.Builder
+	last    map[string]string
 	seconds map[string]float64
 	stray   bytes.Buffer
 	racing  string
@@ -115,7 +117,7 @@ func goTest(args ...string) (*outcome, error) {
 	if !slices.Contains(args, "-count=1") {
 		cmd.Env = append(os.Environ(), "LUMI_TEST_PATIENCE=1m")
 	}
-	o := &outcome{output: map[string]*strings.Builder{}, seconds: map[string]float64{}}
+	o := &outcome{reasons: map[string]string{}, output: map[string]*strings.Builder{}, last: map[string]string{}, seconds: map[string]float64{}}
 	cmd.Stderr = &o.stray
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -144,7 +146,15 @@ func (o *outcome) add(e event) {
 	}
 	switch e.Action {
 	case "output", "build-output":
-		o.output[key].WriteString(e.Output)
+		switch {
+		case strings.HasPrefix(e.OutputType, "error"):
+			o.reasons[key] += e.Output
+		case e.Test == "" || e.OutputType != "frame":
+			o.output[key].WriteString(e.Output)
+		}
+		if e.Test != "" {
+			o.last[e.Package] = key
+		}
 		if strings.Contains(e.Output, "WARNING: DATA RACE") {
 			o.racing = e.Package
 		}
@@ -163,6 +173,11 @@ func (o *outcome) add(e event) {
 			o.seconds[key] = e.Elapsed
 		}
 	case "fail", "build-fail":
+		diedIn := o.last[e.Package]
+		if e.Test == "" && diedIn != "" && !o.anyFailed(key+" ") {
+			o.reasons[key] = o.reasons[diedIn]
+			o.output[key].WriteString(o.output[diedIn].String())
+		}
 		o.failed = append(o.failed, key)
 	case "skip":
 		if e.Test != "" {
@@ -170,6 +185,33 @@ func (o *outcome) add(e event) {
 			o.output[key].WriteString("a skipped test proves nothing; let it run in the gate's container, or delete it\n")
 		}
 	}
+}
+
+func (o *outcome) anyFailed(within string) bool {
+	return slices.ContainsFunc(o.failed, func(key string) bool { return strings.HasPrefix(key, within) })
+}
+
+var (
+	routineLog = regexp.MustCompile(`(?m)^.*(level=|"level":")(DEBUG|INFO).*\n?`)
+	errorLog   = regexp.MustCompile(`(?m)^.*(level=|"level":")ERROR.*$`)
+	dying      = regexp.MustCompile(`(?m)^(panic|fatal error): `)
+)
+
+func (o *outcome) why(key string) string {
+	reason, rest := ends(o.reasons[key], 20, 40), routineLog.ReplaceAllString(o.output[key].String(), "")
+	if at := dying.FindStringIndex(rest); at != nil {
+		return strings.TrimSpace(reason + "\n" + ends(rest[at[0]:], 60, 0))
+	}
+	if reason != "" {
+		return strings.TrimSpace(reason + "\n" + tail(rest, 20))
+	}
+	if !o.anyFailed(key + "/") {
+		return tail(rest, 60)
+	}
+	if logged := errorLog.FindAllString(rest, 20); len(logged) > 0 {
+		return "only subtests failed, see above; the errors in the log they share:\n" + strings.Join(logged, "\n")
+	}
+	return ""
 }
 
 func (o *outcome) neverRan(j job) error {
@@ -216,7 +258,7 @@ func runTests(j job) error {
 	}
 	var bad []string
 	for _, key := range o.failed {
-		if text := tail(o.output[key].String(), 60); text != "" {
+		if text := o.why(key); text != "" {
 			bad = append(bad, "--- "+key+"\n"+text)
 		}
 	}
@@ -224,8 +266,7 @@ func runTests(j job) error {
 		bad = append(bad, tail(o.stray.String(), 60))
 	}
 	if o.race.Len() > 0 {
-		report := strings.SplitN(o.race.String(), "\n", 81)
-		bad = append(bad, "--- the race\n"+strings.Join(report[:min(len(report), 80)], "\n"))
+		bad = append(bad, "--- the race\n"+ends(o.race.String(), 80, 0))
 	}
 	bad = append(bad, o.again(args)...)
 	return errors.New(strings.Join(append(bad, rerun(o.failed)), "\n"))
@@ -342,10 +383,12 @@ func slowest(seconds map[string]float64) string {
 	return out.String()
 }
 
-func tail(s string, lines int) string {
+func tail(s string, lines int) string { return ends(s, 0, lines) }
+
+func ends(s string, first, last int) string {
 	list := strings.Split(strings.TrimSpace(s), "\n")
-	if len(list) > lines {
-		list = append([]string{fmt.Sprintf("… %d lines before", len(list)-lines)}, list[len(list)-lines:]...)
+	if between := len(list) - first - last; between > 0 {
+		list = slices.Concat(list[:first], []string{fmt.Sprintf("… %d lines left out", between)}, list[first+between:])
 	}
 	return strings.TrimSpace(strings.Join(list, "\n"))
 }
