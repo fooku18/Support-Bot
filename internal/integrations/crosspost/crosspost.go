@@ -118,7 +118,7 @@ func (p poster) note(r tool.Request, outcome, target string, more ...any) {
 	p.log.Info("cross-post", append([]any{"outcome", outcome, "run", r.Run, "source", r.Channel, "destination", target, "requester", r.User}, more...)...)
 }
 
-var reference = regexp.MustCompile(`^\s*<?#?(C[A-Z0-9]{2,})(?:\|[^>]*)?>?\s*$`)
+var reference = regexp.MustCompile(`^\s*<?#?(C[A-Z0-9]{8,})(?:\|[^>]*)?>?\s*$`)
 
 func (p poster) ask(ctx context.Context, r tool.Request, in input) (*tool.Question, error) {
 	target, outcome := "", "suggested"

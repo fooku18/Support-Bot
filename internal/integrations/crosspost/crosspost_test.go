@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
@@ -395,12 +396,26 @@ func TestAChannelNamedInWords(t *testing.T) {
 	}
 	h.Say(rig.Requester, root, "no, <#"+updates+"|incident-updates>")
 	h.Posted(root, `"answer":"no, <#`+updates+`|incident-updates>"`)
-	root, _ = offered(h, "updates-eu")
-	h.Mention(rig.Requester, root, share(more, "News."))
-	h.Posted(root, "Post this as a new message in <#"+more+">?")
-	h.Idle()
+	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		channel := "updates-eu"
+		if text := r.AllText(); strings.Contains(text, `"posted":true`) {
+			return fakemodel.Text("It is there.")
+		} else if strings.Contains(text, `"candidates"`) {
+			channel = "<#" + more + ">"
+		}
+		return fakemodel.Tool("slack_cross_post", map[string]string{"channel": channel, "text": "News."})
+	})
+	root = h.Mention(rig.Requester, "", "Tell the others.")
+	press(h, rig.Requester, h.Posted(root, "Which channel shall this go to?"), "#incident-updates-eu")
+	card := h.Posted(root, "Post this as a new message in <#"+more+">?")
 	if n := len(there(h, updates)) + len(there(h, more)); n != 0 {
 		t.Errorf("%d posts before Post", n)
+	}
+	press(h, rig.Requester, card, "Post")
+	h.Posted(root, "It is there.")
+	h.Idle()
+	if in, other := len(there(h, more)), len(there(h, updates)); in != 1 || other != 0 {
+		t.Errorf("%d posts in the chosen channel, %d in the other one", in, other)
 	}
 	log := h.Logged()
 	if n := strings.Count(log, "msg=cross-post outcome=suggested "); n != 3 || strings.Contains(log, "e2e-action") {
@@ -437,10 +452,12 @@ func TestWhichChannelsAreOffered(t *testing.T) {
 	for i := range 4 {
 		add(500+i, fmt.Sprint("team-", i), fakeslack.Channel{})
 	}
+	add(600, "checkout", fakeslack.Channel{})
 	for words, want := range map[string][]string{
-		"status":  {"#now", "#status-" + strings.Repeat("a", 67)},
-		"release": {"#release-9"},
-		"team":    {"#team-0", "#team-1", "#team-2"},
+		"CHECKOUT": {"#checkout"},
+		"status":   {"#now", "#status-" + strings.Repeat("a", 67)},
+		"release":  {"#release-9"},
+		"team":     {"#team-0", "#team-1", "#team-2"},
 	} {
 		root, question := offered(h, words)
 		if got := labels(question); !slices.Equal(got, want) {
