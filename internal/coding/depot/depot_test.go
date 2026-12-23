@@ -140,7 +140,7 @@ func TestOnlyTheChangeIsSent(t *testing.T) {
 	commit, err := w.Make(t.Context(), w.Base, "My change", depot.Person{Name: "Bot", Email: "bot@example.com"})
 	must(t, err)
 	must(t, w.Push(t.Context(), f.remote, "work", "", commit))
-	if git.Received > 3000 {
+	if git.Received > 1500 {
 		t.Errorf("the push of two small files took %d bytes", git.Received)
 	}
 	if files, err := w.Conflicts(t.Context(), into, commit); err != nil || fmt.Sprint(files) != "[dir1/file1]" {
