@@ -118,7 +118,7 @@ func (t *Trigger) fill(e TriggerEdit) error {
 			continue
 		}
 		if f.given != nil {
-			*f.to = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(*f.given))
+			*f.to = tidy(*f.given)
 		}
 		switch {
 		case *f.to == "":

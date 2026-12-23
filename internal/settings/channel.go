@@ -208,6 +208,13 @@ func (s *Store) ResetChannel(ctx context.Context, actor, team, channel string) e
 		if err := recordTriggers(ctx, tx, team, channel, detail); err != nil {
 			return err
 		}
+		var own []string
+		if err := tx.QueryRow(ctx, "select array_agg(slug order by slug) from skills where team_id = $1 and channel_id = $2", team, channel).Scan(&own); err != nil {
+			return err
+		}
+		if len(own) > 0 {
+			detail["skills"] = own
+		}
 		if _, err := tx.Exec(ctx, "delete from channels where team_id = $1 and channel_id = $2", team, channel); err != nil {
 			return err
 		}
