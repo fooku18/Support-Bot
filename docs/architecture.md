@@ -628,8 +628,9 @@ same work with a rollback at the end.
   because SQLite would otherwise leave files of this user next to it. If it changes
   during the import, nothing is imported.
 
-`testdata` holds one old store of each kind. `make.sh` made them with the image of
-the TypeScript version, `make.mjs` says what is in them; all values are synthetic.
+`testdata` holds one old store of each kind. `make.mjs` says what is in them; all values
+are synthetic. `make.sh` made them with the image `admin` of the TypeScript version, which
+the [cutover](cutover.md#the-typescript-version-in-this-repository) says how to build.
 
 ## A model request
 

@@ -1,8 +1,8 @@
 # Operations
 
 How to run the bot: set it up, start it, watch it, deploy it, save it. What each
-capability does stands in its [spec](../specs/README.md). Coming from the TypeScript
-version, follow the [cutover](cutover.md).
+capability does stands in its [spec](../specs/README.md). A deployment of the TypeScript
+version moves here with the [cutover](cutover.md).
 
 ## What runs
 
@@ -913,8 +913,8 @@ with their credentials, skills, budgets, notes, webhooks, schedules, accounts, f
 usage and the record of changes. The [spec](../specs/import.md) says in detail what comes
 over and what does not.
 
-1. Run the last TypeScript version once (0.3.0, commit `baecc6dc` or later), so that
-   its settings service brings the old store up to date. For PostgreSQL that is
+1. Run the [last TypeScript version](cutover.md#the-typescript-version-in-this-repository)
+   once, so that its settings service brings the old store up to date. For PostgreSQL that is
    `node apps/admin/dist/cli.js provision-postgres`.
 2. Create an empty PostgreSQL database and run `lumi migrate`.
 3. Give the command the environment of the server and the old store:
