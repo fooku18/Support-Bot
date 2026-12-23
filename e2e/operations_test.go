@@ -276,7 +276,7 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 	p := w.Start()
 	w.Await(channel, w.Say(channel, user, "", "STUB_REPLY hello"), 1)
 	p.Until("the end of the request", func() bool {
-		return strings.Contains(p.Log(), "request finished") && len(w.Slack.Calls("reactions.remove")) == 1
+		return strings.Contains(p.Log(), "request finished") && len(w.Slack.Calls("reactions.remove")) == 1 && rows(t, w)["progress"] == 0
 	})
 	posted, before := writes(w), rows(t, w)
 
