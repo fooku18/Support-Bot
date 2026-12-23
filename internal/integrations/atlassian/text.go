@@ -3,8 +3,9 @@ package atlassian
 import (
 	"bytes"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"lumi/internal/render"
 )
 
 const (
@@ -17,10 +18,7 @@ type piece struct {
 	block bool
 }
 
-var (
-	tooDeep   = []piece{{text: "[…]"}}
-	backticks = regexp.MustCompile("`{3,}")
-)
+var tooDeep = []piece{{text: "[…]"}}
 
 func inline(text string) []piece { return []piece{{text: text}} }
 
@@ -88,12 +86,7 @@ func quote(text string) []piece {
 }
 
 func code(language, text string) []piece {
-	longest := 2
-	for _, ticks := range backticks.FindAllString(text, -1) {
-		longest = max(longest, len(ticks))
-	}
-	fence := strings.Repeat("`", longest+1)
-	return block(fence + language + "\n" + strings.Trim(text, "\r\n") + "\n" + fence)
+	return block(render.Fence(language, strings.Trim(text, "\r\n")))
 }
 
 func row(cells []string) []piece {

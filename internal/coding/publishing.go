@@ -173,8 +173,9 @@ func (s *Service) publishOne(ctx context.Context, r tool.Request, one *session, 
 	if err != nil {
 		return "", err
 	}
-	missing, err := names(ctx, s.DB, `select checkout from planned_projects p where plan_id = $1 and published
+	missing, err := db.Strings(ctx, s.DB, `select checkout from planned_projects p where plan_id = $1 and published
 		and not exists (select 1 from publications where conversation_id = $2 and project_id = p.project_id and iid <> 0) order by checkout`, row.ID, r.Conversation)
+
 	if err != nil {
 		return "", err
 	}

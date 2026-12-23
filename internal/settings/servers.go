@@ -523,11 +523,7 @@ func (s *Store) ServersOf(ctx context.Context, team, channel string) (ids []stri
 }
 
 func serversOf(ctx context.Context, q db.Querier, team, channel string) ([]string, string, error) {
-	rows, err := q.Query(ctx, "select connection_id from channel_connections where team_id = $1 and channel_id = $2 and kind = $3 order by connection_id", team, channel, Remote)
-	if err != nil {
-		return nil, "", err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := db.Strings(ctx, q, "select connection_id from channel_connections where team_id = $1 and channel_id = $2 and kind = $3 order by connection_id", team, channel, Remote)
 	return ids, fingerprint(append([]string{team, channel}, ids...)), err
 }
 
@@ -540,11 +536,7 @@ func (s *Store) OpenServersOf(ctx context.Context, team, channel string) (open [
 }
 
 func openServers(ctx context.Context, q db.Querier, team, used string) ([]string, string, error) {
-	rows, err := q.Query(ctx, "select connection_id from mcp_servers join connections on id = connection_id where team_id = $1 and for_members order by connection_id", team)
-	if err != nil {
-		return nil, "", err
-	}
-	open, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	open, err := db.Strings(ctx, q, "select connection_id from mcp_servers join connections on id = connection_id where team_id = $1 and for_members order by connection_id", team)
 	return open, fingerprint([]any{used, open}), err
 }
 

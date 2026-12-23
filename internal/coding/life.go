@@ -85,7 +85,7 @@ func (one *session) reserve(ctx context.Context, r tool.Request, name, project s
 }
 
 func (s *Service) evict(ctx context.Context) (freed bool, err error) {
-	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and not "+atWork+" order by used_at")
+	idle, err := db.Strings(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and not "+atWork+" order by used_at")
 	if err != nil {
 		return false, err
 	}
@@ -332,14 +332,6 @@ func (one *session) take(ctx context.Context, c checkout, have string) (*depot.W
 	return work, packed, bundle, err
 }
 
-func names(ctx context.Context, q db.Querier, sql string, args ...any) ([]string, error) {
-	rows, err := q.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 func (one *session) atWork(ctx context.Context) (busy bool, err error) {
 	err = one.DB.QueryRow(ctx, "select "+atWork+" from sandboxes s where conversation_id = $1", one.row.Conversation).Scan(&busy)
 	return busy, err
@@ -409,8 +401,9 @@ func (s *Service) Sweep(ctx context.Context) {
 }
 
 func (s *Service) saveDue(ctx context.Context) error {
-	due, err := names(ctx, s.DB, `select conversation_id::text from sandboxes s where name <> ''
+	due, err := db.Strings(ctx, s.DB, `select conversation_id::text from sandboxes s where name <> ''
 		and (used_at > saved_at and not `+atWork+` or saved_at < $1 and `+atWork+")", s.Now().Add(-saveEvery))
+
 	if err != nil {
 		return err
 	}
@@ -429,9 +422,10 @@ func (s *Service) saveDue(ctx context.Context) error {
 }
 
 func (s *Service) retireIdle(ctx context.Context) error {
-	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork+`
+	idle, err := db.Strings(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork+`
 		and not exists (select 1 from followed f join publications p using (conversation_id, project_id) where f.conversation_id = s.conversation_id and f.running and p.pushed_at > $2)`,
 		s.Now().Add(-idleAfter), s.Now().Add(-longestPipeline))
+
 	for _, conversation := range idle {
 		if _, one := s.retire(ctx, conversation, forIdling, idleAfter); one != nil {
 			err = errors.Join(err, one)
@@ -445,7 +439,7 @@ func (s *Service) removeOrphans(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	known, err := names(ctx, s.DB, "select name from sandboxes where name <> ''")
+	known, err := db.Strings(ctx, s.DB, "select name from sandboxes where name <> ''")
 	if err != nil {
 		return err
 	}
@@ -469,8 +463,9 @@ func (s *Service) forgetOld(ctx context.Context) error {
 	if _, err := s.DB.Exec(ctx, "delete from sandboxes where name = '' and used_at < $1", s.Now().Add(-keepWork)); err != nil {
 		return err
 	}
-	old, err := names(ctx, s.DB, `select name from sandbox_caches c where used_at < $1
+	old, err := db.Strings(ctx, s.DB, `select name from sandbox_caches c where used_at < $1
 		and not exists (select 1 from sandboxes s where s.cache = c.name and s.name <> '')`, s.Now().Add(-keepCache))
+
 	if err != nil {
 		return err
 	}

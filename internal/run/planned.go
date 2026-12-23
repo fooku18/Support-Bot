@@ -3,7 +3,7 @@ package run
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5"
+	"lumi/internal/db"
 )
 
 func (t *Thread) Working(id string) bool {
@@ -15,11 +15,7 @@ func (t *Thread) Busy() bool {
 }
 
 func (t *Thread) Planned(ctx context.Context) (users []string, err error) {
-	rows, err := t.tx.Query(ctx, "select r.user_id from followups f join runs r on r.id = f.run_id where r.conversation_id = $1", t.conversation)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return db.Strings(ctx, t.tx, "select r.user_id from followups f join runs r on r.id = f.run_id where r.conversation_id = $1", t.conversation)
 }
 
 func (t *Thread) CancelPlanned(ctx context.Context) error {

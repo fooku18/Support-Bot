@@ -24,19 +24,11 @@ func Forget(ctx context.Context, d *db.DB, now time.Time) error {
 	}
 	const unused = ` not exists (select 1 from runs r where r.conversation_id = c.id and (r.state not in ('waiting', 'done') or r.created_at >= $1))`
 	return d.Tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, "select id::text from conversations c where created_at < $1 and exists (select 1 from messages m where m.conversation_id = c.id) and"+unused+" for update skip locked", old)
-		if err != nil {
-			return err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		ids, err := db.Strings(ctx, tx, "select id::text from conversations c where created_at < $1 and exists (select 1 from messages m where m.conversation_id = c.id) and"+unused+" for update skip locked", old)
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err = tx.Query(ctx, "update conversations c set epoch = epoch + 1 where id = any($2::uuid[]) and"+unused+" returning id::text", old, ids)
-		if err != nil {
-			return err
-		}
-		if ids, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		if ids, err = db.Strings(ctx, tx, "update conversations c set epoch = epoch + 1 where id = any($2::uuid[]) and"+unused+" returning id::text", old, ids); err != nil {
 			return err
 		}
 		for _, sql := range []string{

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"lumi/internal/db"
@@ -115,13 +114,9 @@ func Known(ctx context.Context, q db.Querier, conversation, run, address string)
 	if err := q.QueryRow(ctx, "select exists (select 1 from conversation_links where conversation_id = $1 and link = $2)", conversation, hash(address)).Scan(&sent); err != nil || sent {
 		return sent, err
 	}
-	rows, err := q.Query(ctx, `select s->>'url' from conversations c join messages m on m.conversation_id = c.id and m.epoch = c.epoch,
+	found, err := db.Strings(ctx, q, `select s->>'url' from conversations c join messages m on m.conversation_id = c.id and m.epoch = c.epoch,
 		json_array_elements(m.blocks) b, json_array_elements(b->'sources') s
 		where c.id = $1 and not c.private and m.run_id = $2 and b->>'kind' = 'search'`, conversation, run)
-	if err != nil {
-		return false, err
-	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	return slices.ContainsFunc(found, func(link string) bool {
 		one, ok := Public(link)
 		return ok && one == address

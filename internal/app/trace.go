@@ -11,6 +11,7 @@ import (
 
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/render"
 	"lumi/internal/run"
 )
 
@@ -228,10 +229,4 @@ func (t *trace) markdown() string {
 	return b.String()
 }
 
-func fenced(text string) string {
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
-	}
-	return fence + "\n" + strings.TrimSpace(text) + "\n" + fence + "\n"
-}
+func fenced(text string) string { return render.Fence("", strings.TrimSpace(text)) + "\n" }

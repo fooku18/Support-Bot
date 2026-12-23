@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"lumi/internal/access"
 	"lumi/internal/cron"
 	"lumi/internal/db"
@@ -114,27 +112,19 @@ func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
 }
 
 func (c *Composer) known(ctx context.Context, r run.Run, thread string) ([]string, error) {
-	rows, err := c.DB.Query(ctx, `with asked as (
+	return db.Strings(ctx, c.DB, `with asked as (
 			select r.id, r.source_ts, r.kind, r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id) as declined,
 				r.thread_ts = $4 and exists (select 1 from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch where m.run_id = r.id) as held
 			from runs r where r.team_id = $1 and r.channel_id = $2 and r.thread_ts = $3)
 		select source_ts from asked where declined and kind <> all($5)
 		union select c.source_ts from corrections c join asked a on a.id = c.run_id where c.read and (a.declined or a.held)`, r.TeamID, r.ChannelID, thread, r.ThreadTS, run.NoMessage)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (c *Composer) forgotten(ctx context.Context, r run.Run) ([]string, error) {
-	rows, err := c.DB.Query(ctx, `with old as (
+	return db.Strings(ctx, c.DB, `with old as (
 			select r.id, r.answer_ts from runs r join conversations c on c.id = r.conversation_id
 			where c.id = $1 and (select max(m.epoch) from messages m where m.conversation_id = c.id and m.run_id = r.id) < c.epoch)
 		select answer_ts from old union select q.message_ts from questions q join old on old.id = q.run_id`, r.ConversationID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func Opening(channel, user string, now time.Time, zone string) string {

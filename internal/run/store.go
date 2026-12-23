@@ -155,11 +155,7 @@ func (s store) next(ctx context.Context, conversation string) (Run, bool, error)
 }
 
 func (s store) open(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, "select distinct conversation_id from runs where kind <> $1 and state not in ('waiting', 'done')", Ask)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return db.Strings(ctx, s.db, "select distinct conversation_id from runs where kind <> $1 and state not in ('waiting', 'done')", Ask)
 }
 
 type stored struct {

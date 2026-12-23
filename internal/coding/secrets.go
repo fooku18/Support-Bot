@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -72,7 +73,7 @@ func (one *session) maskFile(file string, content []byte) masked {
 
 func (m masked) unmask(text string) string {
 	return marker.ReplaceAllStringFunc(text, func(mark string) string {
-		return orElse(m.shown[mark], mark)
+		return cmp.Or(m.shown[mark], mark)
 	})
 }
 
@@ -123,7 +124,7 @@ func (p *place) restoreSecrets(file string, before masked, text string) (string,
 	var missing, foreign string
 	text = marker.ReplaceAllStringFunc(text, func(mark string) string {
 		here := p.secrets.of[mark][plan.Checkout(plan.Path(file))]
-		switch secret := orElse(before.shown[mark], p.secrets.known[mark]); {
+		switch secret := cmp.Or(before.shown[mark], p.secrets.known[mark]); {
 		case secret != "" && (before.shown[mark] != "" || here):
 			return secret
 		case strings.Contains(before.text, mark):

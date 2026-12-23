@@ -116,8 +116,8 @@
   "REV-20": {
     "break": "the reviewer of a comment reads what was asked in Slack",
     "file": "internal/coding/reviewing.go",
-    "old": "parts = append(parts, plan.Text(checked), fromGitLab+fence(\"text\", request))",
-    "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+fence(\"text\", request))"
+    "old": "parts = append(parts, plan.Text(checked), fromGitLab+",
+    "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+"
   },
   "REV-21": {
     "break": "a call that a restart interrupted says that nothing was posted",

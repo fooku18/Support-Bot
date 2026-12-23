@@ -204,11 +204,7 @@ func (b *Bot) store(ctx context.Context, id, lane string, payload []byte) error 
 }
 
 func (b *Bot) Recover(ctx context.Context) (int, error) {
-	rows, err := b.DB.Query(ctx, "select distinct lane from slack_events where handled_at is null")
-	if err != nil {
-		return 0, err
-	}
-	lanes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	lanes, err := db.Strings(ctx, b.DB, "select distinct lane from slack_events where handled_at is null")
 	for _, lane := range lanes {
 		b.lanes.Wake(lane)
 	}

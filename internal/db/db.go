@@ -120,6 +120,14 @@ func All[T any](ctx context.Context, q Querier, sql string, args ...any) ([]T, e
 	return pgx.CollectRows(rows, pgx.RowToStructByName[T])
 }
 
+func Strings(ctx context.Context, q Querier, sql string, args ...any) ([]string, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 const leaderKey = 0x4c756d69
 
 type Leader struct {

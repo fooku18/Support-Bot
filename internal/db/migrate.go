@@ -119,9 +119,5 @@ func (d *DB) Newer(ctx context.Context) ([]string, error) {
 }
 
 func names(ctx context.Context, q Querier) ([]string, error) {
-	rows, err := q.Query(ctx, "select name from schema_migrations order by name")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return Strings(ctx, q, "select name from schema_migrations order by name")
 }

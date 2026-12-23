@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -184,7 +185,7 @@ func (f *Follower) failure(ctx context.Context, d *publish.Desk, r *request, m *
 			jobs[i].FailureReason = job.FailureReason
 		}
 		if job.FailureReason != inScript {
-			return v.told(fmt.Sprintf("%s in the job %s (%s). Its script did not fail, so a change cannot repair it. %sretry the job in GitLab, and check its log if it fails again.%s", failed, code(job.Name), code(orElse(job.FailureReason, "no reason given")), person, where)), nil
+			return v.told(fmt.Sprintf("%s in the job %s (%s). Its script did not fail, so a change cannot repair it. %sretry the job in GitLab, and check its log if it fails again.%s", failed, code(job.Name), code(cmp.Or(job.FailureReason, "no reason given")), person, where)), nil
 		}
 	}
 	before, err := f.failsOnTarget(ctx, d, r, jobs)
