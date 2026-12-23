@@ -341,7 +341,7 @@ func TestThePlaceOfTheOldestIdleSandboxIsTaken(t *testing.T) {
 		t.Errorf("the sandboxes are %q, want %q and a new one", got, all[0].name)
 	}
 	b.request()
-	b.refused("clone_repository", object{"project": "group/app"}, "all 2 sandboxes are in use by other threads right now")
+	b.refused("clone_repository", object{"project": "group/app"}, "all 2 sandboxes are in use by other threads right now. Try again in a few minutes, or tell the user that the work has to wait")
 	first := all[0].bench
 	first.end()
 	b.use("clone_repository", object{"project": "group/app"})

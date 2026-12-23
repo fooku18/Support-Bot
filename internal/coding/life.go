@@ -172,7 +172,7 @@ func (one *session) remote(c Caller, id, url string) depot.Remote {
 		return found.Login(ctx)
 	}, Lacks: func(ctx context.Context) string {
 		found, err := one.Find(ctx, c, id)
-		if err != nil || found.Lacks == nil {
+		if err != nil {
 			return ""
 		}
 		return found.Lacks(ctx)

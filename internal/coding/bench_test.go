@@ -51,7 +51,7 @@ func (f *forge) find(_ context.Context, _ coding.Caller, project string) (coding
 		if project == path || project == id {
 			return coding.Repository{ID: id, Project: path, URL: f.git.Address(path), Branch: "main", Login: func(context.Context) (string, string, error) {
 				return fakegit.User, fakegit.Password, nil
-			}}, f.shut[path]
+			}, Lacks: func(context.Context) string { return "" }}, f.shut[path]
 		}
 	}
 	return coding.Repository{}, coding.ErrUnreadable

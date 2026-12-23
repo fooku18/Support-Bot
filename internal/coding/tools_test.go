@@ -409,11 +409,14 @@ func TestLongRulesOfAnotherBranch(t *testing.T) {
 	b := newBench(t)
 	b.project("group/app", map[string]string{"AGENTS.md": "Rules of main.\n"})
 	long := strings.Repeat("Indent. ", 1000)
-	b.forge.git.Commit("group/app", "release/1", map[string]string{"AGENTS.md": "Rules of the release.\n" + long, "CLAUDE.md": "Second. " + long[8:], "CONTRIBUTING.md": "Third. " + long[7:], ".claude/rules/all.md": "Always lint.\n"})
+	b.forge.git.Commit("group/app", "release/1", map[string]string{"AGENTS.md": "Rules of the release.\n" + long, "CLAUDE.md": "Second. " + long[8:], "CONTRIBUTING.md": "Third. " + long[7:], ".claude/rules/all.md": "Always lint.\n", "docs/CONTRIBUTING.md": "Not at the top.\n"})
 	out := b.use("clone_repository", object{"project": "group/app", "ref": "release/1"})
 	b.contains(out, "## app/.claude/rules/all.md\nAlways lint.", "## app/AGENTS.md\nRules of the release.\nIndent.", "\n[cut: read the rest with read_file app/AGENTS.md]", "## app/CLAUDE.md\nSecond. Indent.", "## app/CONTRIBUTING.md\n[not shown for its size: read it with read_file]")
 	if n := strings.Count(out, "[cut:"); n != 1 || strings.Contains(out, "Rules of main") || len(out) > 17_000 {
 		t.Errorf("%d rules are cut and the result has %d characters", n, len(out))
+	}
+	if out := b.use("read_file", object{"path": "app/docs/CONTRIBUTING.md"}); strings.Contains(out, "<repository_rules>") {
+		t.Errorf("a guide below the top counts as a rule: %s", out)
 	}
 }
 
