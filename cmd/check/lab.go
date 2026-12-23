@@ -50,6 +50,8 @@ head -c "$1" | tar -xf -
 go build -o /tmp/check ./cmd/check
 exec /tmp/check inside "$2"`
 
+const keepNewest40GB = `find /root/.cache/go-build -type f -printf '%T@ %s %p\n' | sort -rn | awk '(size += $2) > 40e9 { print $3 }' | xargs -r rm -f`
+
 func sources() ([]byte, error) {
 	files, err := command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!apps", ":!tests")
 	if err != nil {
@@ -149,6 +151,7 @@ func inside(args []string) error {
 	if j.Report {
 		return report()
 	}
+	go command("bash", "-c", keepNewest40GB)
 	if len(j.Packages) > 0 {
 		if err := runTests(j); err != nil {
 			return err
