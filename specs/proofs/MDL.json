@@ -104,8 +104,8 @@
   "MDL-18": {
     "break": "a row does not name its run",
     "file": "internal/run/step.go",
-    "old": "Purpose: \"run\", Run: j.ID,",
-    "new": "Purpose: \"run\", Run: \"\","
+    "old": "Purpose: j.purpose(), Run: j.ID,",
+    "new": "Purpose: j.purpose(), Run: \"\","
   },
   "MDL-19": {
     "break": "a model without a known price costs nothing",

@@ -31,9 +31,9 @@
   },
   "OPS-6": {
     "break": "the server calls itself ready without its database",
-    "file": "internal/app/app.go",
-    "old": "if !state[\"database\"] {",
-    "new": "if len(state) == 0 {"
+    "file": "internal/app/web.go",
+    "old": "h.answer(w, usable, map[string]bool{\"database\": usable, \"working\"",
+    "new": "h.answer(w, true, map[string]bool{\"database\": usable, \"working\""
   },
   "OPS-7": {
     "break": "only answered requests are in the log",
@@ -116,8 +116,8 @@
   "OPS-20": {
     "break": "lumi ask offers the model tools that change something",
     "file": "internal/run/kinds.go",
-    "old": "Ask:     {Asks: true}",
-    "new": "Ask:     {Asks: true, Changes: true}"
+    "old": "Ask:      {Asks: true}",
+    "new": "Ask:      {Asks: true, Changes: true}"
   },
   "OPS-21": {
     "break": "the request of lumi ask stays in the database",

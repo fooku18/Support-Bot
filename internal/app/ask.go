@@ -33,7 +33,7 @@ import (
 )
 
 const askUsage = `lumi ask [-channel C0123456789] [-model key] [-effort low|medium|high|xhigh|max] [-json] "question"
-A question of - is read from the standard input.`
+with - as the question it is read from the standard input`
 
 type asked struct {
 	question, channel, model, effort string
