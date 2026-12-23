@@ -15,6 +15,7 @@ import (
 	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 const (
@@ -39,11 +40,17 @@ func (b *bench) server(label string) settings.Connection {
 	return settings.Connection{}
 }
 
-func (b *bench) check(c settings.Connection, web *http.Client) error {
+func (b *bench) remote(c settings.Connection, web *http.Client) (tool.Integration, settings.Credential) {
 	b.Helper()
 	held, err := b.store().Open(c)
 	b.must(err)
-	return remotemcp.Integration(b.store(), web, slog.New(slog.DiscardHandler)).Probe(b.Context(), c, held)
+	return remotemcp.Integration(b.store(), web, slog.New(slog.DiscardHandler)), held
+}
+
+func (b *bench) check(c settings.Connection, web *http.Client) error {
+	b.Helper()
+	kind, held := b.remote(c, web)
+	return kind.Probe(b.Context(), c, held)
 }
 
 func (b *bench) offers(c settings.Connection) (offered, news string) {
@@ -79,12 +86,16 @@ func TestServers(t *testing.T) {
 		offered, before := b.offers(docs)
 		b.same("offered before the server listed its tools", offered, "")
 		b.same("the news as they were", before, news)
-
-		tool := func(name, input, output string) fakemcp.Tool {
+		reads := func(name, input, output string) fakemcp.Tool {
 			return fakemcp.Tool{Name: name, InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: map[string]any{"readOnlyHint": true}}
 		}
-		server := fakemcp.New("synthetic-mcp-bearer", tool("search_docs", searchInput, searchOutput), tool("list_docs", listInput, ""), tool("new_docs", listInput, ""))
-		b.must(b.check(docs, fakehost.New(b.T, server)))
+		web := fakehost.New(b.T, fakemcp.New("synthetic-mcp-bearer", reads("search_docs", searchInput, searchOutput), reads("list_docs", listInput, ""), reads("new_docs", listInput, "")))
+		kind, held := b.remote(docs, web)
+		shared, err := kind.Together(b.Context(), []tool.Opened{{Connection: docs, Credential: held}})
+		b.must(err)
+		b.says(shared.System, "- docs (Docs): it has not listed its tools yet, so it cannot be used at the moment")
+
+		b.must(b.check(docs, web))
 		offered, after := b.offers(docs)
 		b.same("offered without a new review", offered, "search_docs")
 		b.same("the news after the first list", after, news)

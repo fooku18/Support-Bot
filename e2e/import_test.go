@@ -41,7 +41,7 @@ func oldFile(t *testing.T) string {
 
 func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "IMP-1", "IMP-2", "IMP-5", "IMP-10", "IMP-11")
+	spec.Covers(t, "IMP-1", "IMP-2", "IMP-5", "IMP-10", "IMP-11", "IMP-27", "IMP-28", "IMP-29")
 	w := world.New(t)
 	address := dbtest.URL(t)
 	fresh, err := db.Open(t.Context(), address)
@@ -66,8 +66,8 @@ func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 		}
 	}
 
-	var hook string
-	if err := fresh.QueryRow(t.Context(), "select id from triggers where name = 'Build'").Scan(&hook); err != nil {
+	var hook, server string
+	if err := fresh.QueryRow(t.Context(), "select t.id, c.id from triggers t, connections c where t.name = 'Build' and c.label = 'Docs'").Scan(&hook, &server); err != nil {
 		t.Fatal(err)
 	}
 	p := w.Launch()
@@ -76,15 +76,22 @@ func TestTheServerGoesOnWithTheImportedSettings(t *testing.T) {
 		return err == nil && code == http.StatusOK
 	})
 	r := &reader{t: t, p: p}
-	if res, body := r.ask(http.MethodGet, "/api/installations", nil, "Authorization", "Bearer cat_synthetic-deploy"); res.StatusCode != http.StatusOK || !strings.Contains(body, "Second") {
-		t.Errorf("the old API token: %s %s", res.Status, body)
+	for path, want := range map[string]string{"/api/installations": "Second", "/api/installations/T0123456789/mcp-servers/" + server: `"slug":"docs"`} {
+		if res, body := r.ask(http.MethodGet, path, nil, "Authorization", "Bearer cat_synthetic-deploy"); res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("%s with the old API token: %s %s", path, res.Status, body)
+		}
 	}
 	if res, body := r.ask(http.MethodPost, "/login", url.Values{"name": {"casey"}, "password": {"correct horse battery"}}); res.StatusCode != http.StatusSeeOther {
 		t.Errorf("the old password: %s %s", res.Status, body)
 	}
-	for path, want := range map[string]string{"/": "Third", "/audit": "lumi import", "/workspaces/T0000000003/channels": "Third"} {
+	for path, want := range map[string]string{
+		"/": "Third", "/audit": "lumi import", "/workspaces/T0000000003/channels": "Third", "/workspaces/T0123456789/defaults": `value="500.00"`,
+		"/workspaces/T0123456789/skills": "release-notes", "/workspaces/T0123456789/tools/" + server: "Questions about the product.",
+		"/workspaces/T0123456789/channels/C0123456789/tools": "alert-triage",
+		"/workspaces/T0123456789/channels/C0123456789/schedules": "open alerts", "/workspaces/T0123456789/channels/C0123456789/webhooks": "Build",
+	} {
 		if res, body := r.ask(http.MethodGet, path, nil); res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
-			t.Errorf("%s with a workspace that came over without its token: %s %s", path, res.Status, body)
+			t.Errorf("%s after the import: %s %s", path, res.Status, body)
 		}
 	}
 	res, body := r.ask(http.MethodPost, "/hooks/channel/"+hook+".synthetic-secret-of-build-0123456789-abcdef", nil, "Content-Type", "application/json")

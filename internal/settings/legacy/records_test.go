@@ -319,7 +319,7 @@ func TestCredentialsOfAnEarlierKey(t *testing.T) {
 	both(t, func(b *bench) {
 		b.change("update tool_instances set credential_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where kind = 'datadog'",
 			"update mcp_server_credentials set bearer_enc = (select credential_enc from tool_instances where label = 'Main GitLab') where auth_kind = 'bearer'")
-		b.says(b.run(),"The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.",
+		b.says(b.run(), "The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.",
 			`The credential of the connection "Lost" (Optimizely): it does not open, so it was stored with an earlier key or is damaged. Enter it again.`,
 			`The credential of the connection "Datadog EU" (Datadog): it does not open`, `The credential of the connection "Docs" (MCP server): it does not open`)
 		b.same("without credentials", b.rows("select label from connections where credential is null order by label"), "Code Mode\nDatadog EU\nDocs\nLost\nOn call\nPages\nSearch\nSlack")
