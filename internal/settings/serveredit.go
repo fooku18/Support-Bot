@@ -16,6 +16,7 @@ type ServerEdit struct {
 	Permissions *Permissions
 	Hints       map[string]string
 	NewChannels *bool
+	ForMembers  *bool
 }
 
 func (c Connection) Revision(s Server) int64 {
@@ -57,6 +58,9 @@ func (s *Store) EditServer(ctx context.Context, actor, team, id string, kind Kin
 		}
 		if e.NewChannels != nil {
 			changes = append(changes, giveToNew(*e.NewChannels))
+		}
+		if e.ForMembers != nil {
+			changes = append(changes, openToMembers(*e.ForMembers))
 		}
 		for _, do := range changes {
 			err := applyToServer(ctx, tx, actor, team, id, do)

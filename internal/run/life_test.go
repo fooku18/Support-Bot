@@ -260,13 +260,14 @@ func TestOneLineForEachRequest(t *testing.T) {
 	}
 	held := b.ask(e, "hold")
 	rig.Eventually(t, "the model request", func() bool { seen := b.model.seen(); return asks(seen[len(seen)-1], "hold") })
-	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
-		gone, err := run.Withdraw(t.Context(), tx, held)
-		for _, r := range gone {
-			defer e.Interrupt(t.Context(), r)
-		}
+	var gone []run.Run
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		gone, err = run.Withdraw(t.Context(), tx, held)
 		return err
 	}))
+	for _, r := range gone {
+		e.Interrupt(t.Context(), r)
+	}
 	if got := line(held.Source)["outcome"]; got != "canceled" {
 		t.Errorf("outcome %v of a withdrawn request", got)
 	}

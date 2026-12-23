@@ -45,6 +45,7 @@ func (s *site) furnish() {
 	s.Must(s.Settings.SavePermissions(ctx, "test", team, server.ID, settings.Permissions{Auto: true}))
 	s.Must(s.Settings.SaveHints(ctx, "test", team, server.ID, map[string]string{"read_page": hostile}))
 	s.Must(rig.GiveServers(ctx, s.Settings, rig.Channel, server.ID))
+	s.Must(s.Settings.OpenToMembers(ctx, "test", team, server.ID, true))
 	s.connect(settings.Kind{Name: "gone", Title: "Gone"}, "gone", nil, nil)
 	for _, c := range []fakeslack.Channel{{ID: "C0E2EC0002", Name: "partners " + hostile, Shared: true}, {ID: "C0E2EC0003", Name: "quiet"}, {ID: "C0E2EC0004", Name: "left " + hostile}} {
 		c.Members = []string{fakeslack.BotUser, rig.Requester}
@@ -132,6 +133,7 @@ func TestWhatAMemberMayDo(t *testing.T) {
 		"POST /workspaces/{team}/channels/refresh", "POST /workspaces/{team}/channels/{channel}",
 		"POST /workspaces/{team}/channels/{channel}/schedules", "POST /workspaces/{team}/channels/{channel}/schedules/{id}", "POST /workspaces/{team}/channels/{channel}/schedules/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/schedules/{id}/enabled", "POST /workspaces/{team}/channels/{channel}/schedules/{id}/run",
+		"POST /workspaces/{team}/channels/{channel}/servers",
 		"POST /workspaces/{team}/channels/{channel}/settings",
 		"POST /workspaces/{team}/channels/{channel}/skills", "POST /workspaces/{team}/channels/{channel}/skills/{id}", "POST /workspaces/{team}/channels/{channel}/skills/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/test", "POST /workspaces/{team}/channels/{channel}/tools", "POST /workspaces/{team}/channels/{channel}/tools/skills",

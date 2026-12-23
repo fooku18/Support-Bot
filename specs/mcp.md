@@ -1,7 +1,8 @@
 # Remote MCP servers
 
 An administrator connects a server that speaks the Model Context Protocol, decides
-which of its tools the bot may use and in which channels. The bot only reads. The
+which of its tools the bot may use and in which channels, or leaves the channels to
+their members. The bot only reads. The
 server is somebody else's: what it says about its tools, and what they return, is
 data from outside.
 
@@ -51,12 +52,15 @@ data from outside.
 - **MCP-33** The page shows the limits and the calls of today. Resetting a channel removes its limits, but its calls still count for the workspace. Taking a server out of a channel keeps them.
 
 ## Channels
-- **MCP-34** A channel can use several servers, at most 16. Only an administrator gives them to a channel or takes them away. Members see them on the page of the channel, and their save of the other tools does not touch them.
+- **MCP-34** A channel can use several servers, at most 16. Only an administrator gives them to a channel or takes them away, except those opened to the members of a channel (MCP-43). Members see the others on the page of the channel, and no save of theirs touches them.
 - **MCP-35** A new channel gets a server only if **Give to new channels** is on for it. It is off for a new server. A channel that is shared beyond the workspace gets none this way. At most 16 servers can have it on, so a new channel gets all of them (MCP-34); the next one is refused.
-- **MCP-36** Everything about a server is an administrator's: adding, changing, permissions, texts, limits, checking, deleting. Members read it.
+- **MCP-43** With **Channel members can add this server** on, the members of a channel give the server to it and take it away again, on its Tools page. The record names who did. The switch is off for every server until an administrator turns it on. It changes neither the permissions nor the channels that have the server, also when it is turned off again.
+- **MCP-44** Whoever does that uses single sign-on, and their Slack account with the same e-mail address is a full member of the workspace and in the channel at that moment. Guests of the Slack workspace, password accounts and people outside the channel change nothing, and neither does anybody while Slack does not say who they are. The page gives the reason. In a shared channel see UIX-42.
+- **MCP-45** What a member may change is read when they save, not from the page. When somebody changed the servers of the channel since the page was shown, or opened or closed one, the save changes nothing and the page shows what holds now. So a server that was opened meanwhile is not taken away because its box was locked, also when the person saves again after Slack did not answer.
+- **MCP-36** Everything else about a server is an administrator's: adding, changing, permissions, texts, limits, checking, deleting and both switches. Members read it.
 
 ## API
-- **MCP-37** A script manages servers, their permissions, sentences and limits and the servers of a channel with the paths and names of the TypeScript version. A change of a server names the `configRevision` it was made on, one of the servers of a channel its `fingerprint`, and is refused with 409 when that is no longer so. The revision changes with everything but the sentences and **Give to new channels**. A change counts as a whole or not at all.
+- **MCP-37** A script manages servers, their permissions, sentences and limits and the servers of a channel with the paths and names of the TypeScript version. A change of a server names the `configRevision` it was made on, one of the servers of a channel its `fingerprint`, and is refused with 409 when that is no longer so. The revision changes with everything but the sentences, **Give to new channels** and **Channel members can add this server** (`membersCanAssign`). A change counts as a whole or not at all.
 
 ## Failures
 - **MCP-38** A failed call tells the model what happened: signing in, refusal, too many requests, no answer in time, too large, or the tool's own error.
@@ -68,9 +72,10 @@ data from outside.
 - **MCP-42** The numbers of calls are kept for 30 days. Whether a call was approved is in the log, with server, tool and requester but without arguments.
 
 ## Dropped
-- The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and gives it to a channel. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
+- The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and allows some of its tools. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
 - Checking arguments and results against the server's schema in the bot. The server checks its arguments and its error reaches the model; the schema only told the model twice.
 - The proxy of its own (`mcp-egress`), its list of hosts and the notice about hosts of a cluster mesh. The server checks every connection itself; `REFUSED_DESTINATIONS` names internal hosts that look public.
+- The two switches in the form that adds a server. They are on the page that follows, and until an administrator has chosen tools there, the server offers none to anybody.
 - How many tools a server offers, in the list of connections. Its page lists them, and the list says when one does not work.
 - Looking for changes every minute. It is every 5 minutes, like for all connections, and at once with **Check now**.
 - The limit of 128 KB for the inputs of all tools of a channel. They no longer travel together; the model gets those of one tool when it asks.

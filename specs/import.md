@@ -26,7 +26,7 @@ SQLite file into an empty database of this version, credentials included.
 - **IMP-14** The model requests with time, channel, thread, person, outcome, tokens and cost, so that usage does not start at zero. The cost of each day, channel, model and run is what it was. A cost that was unknown stays unknown; a request that the provider refused cost nothing, as here.
 - **IMP-27** Skills, those of a channel too, with their state and revision, and which channels chose one.
 - **IMP-28** The monthly budgets of workspaces and channels. What the old version spent this month counts (BUD-2).
-- **IMP-29** MCP servers, like other connections (IMP-8), with their tool permissions, the tools that are new since the last save (MCP-16), the sentences under **When to use** and **Give to new channels**. A selected tool needs no new review as long as the server offers it unchanged (MCP-15), also when the old version had no list of the server at the end. A server signs in as before, with its token or its client ID and secret. Until it has listed its tools here, none of them is offered, and the model reads why.
+- **IMP-29** MCP servers, like other connections (IMP-8), with their tool permissions, the tools that are new since the last save (MCP-16), the sentences under **When to use** and the switches **Give to new channels** and **Channel members can add this server**. The second one is off when the old store is from before it. A selected tool needs no new review as long as the server offers it unchanged (MCP-15), also when the old version had no list of the server at the end. A server signs in as before, with its token or its client ID and secret. Until it has listed its tools here, none of them is offered, and the model reads why.
 - **IMP-30** The daily limits of MCP tools, and the calls that were made: those of today go on counting.
 
 ## What does not
@@ -41,7 +41,7 @@ SQLite file into an empty database of this version, credentials included.
 
 ## Failures
 - **IMP-20** A database that is not empty is refused, and the message names what is in it. So is one that a server works on, and one whose schema is not current.
-- **IMP-21** An old store that lacks a migration of the last TypeScript version is refused, and the message says which version to start first. One with later migrations comes over, and the report names them.
+- **IMP-21** An old store that lacks a migration of the last TypeScript version is refused, and the message says which version to start first. One with later migrations comes over, and the report names those this version does not know.
 - **IMP-22** When no credential opens, the key is wrong, and nothing is imported.
 - **IMP-23** A source that is missing, named twice or no old store is refused with what to set.
 - **IMP-26** For PostgreSQL a role that may only read is enough. A table it may not read stops the import and is named, whatever the table holds.
