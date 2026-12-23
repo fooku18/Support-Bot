@@ -79,7 +79,7 @@ func TestWhenAProofIsReplayed(t *testing.T) {
 		file    string
 		replays bool
 	}{
-		{"internal/sum/sum.go", true}, {"internal/sum/sum_test.go", true}, {theJudge, true},
+		{"internal/sum/sum.go", true}, {"internal/sum/sum_test.go", true}, {"e2e/runs_test.go", true}, {theJudge, true},
 		{"internal/sum/other.go", false}, {"internal/sum/other_test.go", false}, {"internal/spec/spec.go", false},
 	} {
 		before := print()
