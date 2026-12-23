@@ -10,6 +10,7 @@ import {
   omittedStepResult,
   rulesMessageChars,
 } from '../../src/mastra/runtime/context-budget.js';
+import { unavailableSearches } from '../../src/mastra/runtime/unavailable-search.js';
 import { RULES_HEADER } from '../../src/domain/publication/repository-rules.js';
 import { correctionText } from '../../src/mastra/runtime/corrections.js';
 import { DEFAULT_CONTEXT_TOKENS } from '../../src/contracts/model-catalog.js';
@@ -191,6 +192,45 @@ describe('context budget', () => {
     expect(text(fitted)).not.toContain('FIRST_RESULT');
     expect(fitted.at(-1)).toEqual(prompt.at(-1));
     expect(paired(fitted)).toBe(true);
+  });
+
+  it('keeps an unavailable web_search call recognisable, and no other search result', () => {
+    const search = (id: string, output: object): Message[] =>
+      [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', toolCallId: id, toolName: 'web_search', input: { query: id } },
+          ],
+        },
+        {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId: id, toolName: 'web_search', output }],
+        },
+      ] as Message[];
+    const long = 'x'.repeat(3000);
+    const missing = { type: 'error-text', value: `Tool "web_search" not found. ${long}` };
+    const hosted = { type: 'error-json', value: { errorCode: 'unavailable', long } };
+    const receipt = { type: 'text', value: `[Tool result left out] ${long}` };
+    const prompt: Prompt = [
+      system,
+      user('question'),
+      ...search('missing', missing),
+      ...search('hosted', hosted),
+      ...search('receipt', receipt),
+      ...search('latest', missing),
+    ];
+    expect([...unavailableSearches(prompt)]).toEqual(['missing', 'latest']);
+    const fitted = fitContext(prompt, 1_400);
+    expect(total(fitted)).toBeLessThanOrEqual(1_400);
+    expect(fitted.at(-1)).toEqual(prompt.at(-1));
+    expect(text(fitted.slice(0, -1))).not.toMatch(/xxx|errorCode/);
+    expect(paired(fitted)).toBe(true);
+    expect([...unavailableSearches(fitted)]).toEqual(['missing', 'latest']);
+    // The latest step shrinks too, instead of ending the run.
+    const latest = fitContext([system, user('question'), ...search('latest', missing)], 300);
+    expect(total(latest)).toBeLessThanOrEqual(300);
+    expect([...unavailableSearches(latest)]).toEqual(['latest']);
   });
 
   it('shrinks older smaller results before a newer large read', () => {
