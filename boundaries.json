@@ -18,7 +18,7 @@
     ["internal/access", "internal/accounts", "internal/effect"],
     ["internal/tool"],
     ["internal/integrations/...", "internal/codemode"],
-    ["internal/run/..."],
+    ["internal/run/...", "internal/coding/publish"],
     ["internal/progress", "internal/request", "internal/trigger", "internal/decide"],
     ["internal/coding/..."],
     ["internal/bot/...", "internal/ui/..."],

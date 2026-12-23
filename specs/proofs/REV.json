@@ -68,8 +68,8 @@
   "REV-12": {
     "break": "Create MR can start a review",
     "file": "internal/coding/review/review.go",
-    "old": "\tif r.Kind != run.Mention {\n",
-    "new": "\tif r.Kind != run.Mention && r.Kind != run.Change {\n"
+    "old": "\tif r.Kind != run.Mention && r.Kind != run.Again {\n",
+    "new": "\tif r.Kind != run.Mention && r.Kind != run.Again && r.Kind != run.Change {\n"
   },
   "REV-13": {
     "break": "a comment starts in the time that is kept for the answer",

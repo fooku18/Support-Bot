@@ -98,8 +98,8 @@
   "WCH-17": {
     "break": "a repair cannot ask",
     "file": "internal/run/kinds.go",
-    "old": "Repair:  {Asks: true, Correct: true,",
-    "new": "Repair:  {Correct: true,"
+    "old": "Repair:     {Asks: true, Correct: true,",
+    "new": "Repair:     {Correct: true,"
   },
   "WCH-18": {
     "break": "a fourth repair in a row starts",
@@ -110,8 +110,8 @@
   "WCH-19": {
     "break": "a repair that failed offers to try again",
     "file": "internal/run/kinds.go",
-    "old": "Repair:  {Asks: true,",
-    "new": "Repair:  {Retry: true, Asks: true,"
+    "old": "Repair:     {Asks: true,",
+    "new": "Repair:     {Retry: true, Asks: true,"
   },
   "WCH-20": {
     "break": "a repair starts on changes nobody published",

@@ -14,8 +14,8 @@
   "MEN-3": {
     "break": "a request from a comment gets the tools of a request in Slack",
     "file": "internal/run/kinds.go",
-    "old": "Comment:  {Asked: true, Changes: true, Narrow: true, Apart: true},",
-    "new": "Comment:  {Asked: true, Changes: true, Asks: true, Apart: true},"
+    "old": "Comment:    {Asked: true, Changes: true, Narrow: true, Apart: true},",
+    "new": "Comment:    {Asked: true, Changes: true, Asks: true, Apart: true},"
   },
   "MEN-4": {
     "break": "the model reads what was said in the thread",

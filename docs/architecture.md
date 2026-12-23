@@ -38,7 +38,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI and API |
 | 7 | `coding/...` | plans, sandboxes, publication, what becomes of a merge request, reviews |
 | 6 | `progress`, `request`, `trigger`, `decide` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message, and the webhooks that start them; whether a message is meant for the bot |
-| 5 | `run` | the agent loop, conversations, recovery, delivery |
+| 5 | `run`, `coding/publish` | the agent loop, conversations, recovery, delivery; what changes something in GitLab |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `accounts`, `effect` | who may do what now, and the only way to post; who may use the settings UI and the API; writing once |

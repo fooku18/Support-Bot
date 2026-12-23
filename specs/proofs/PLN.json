@@ -133,9 +133,9 @@
   },
   "PLN-23": {
     "break": "the new run does not know what was written since",
-    "file": "internal/request/thread.go",
-    "old": "if r.Kind == run.Change {",
-    "new": "if r.Kind == \"\" {"
+    "file": "internal/run/kinds.go",
+    "old": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},",
+    "new": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},"
   },
   "PLN-24": {
     "break": "nobody learns who can confirm a colleague's plan",

@@ -16,7 +16,7 @@ const (
 var (
 	atSign  = regexp.MustCompile(`(?i)(@|&(?:#0*64|#x0*40|commat);)` + joiner + `*`)
 	slashed = regexp.MustCompile(`(?m)^([ \t]*)/`)
-	control = regexp.MustCompile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]")
+	control = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]`)
 )
 
 func Quiet(text string, most int) string {

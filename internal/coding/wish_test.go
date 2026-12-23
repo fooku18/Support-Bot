@@ -416,7 +416,7 @@ func TestAReplyIsHarmless(t *testing.T) {
 	spec.Covers(t, "MEN-5")
 	w := newAsked(t)
 	w.says(func(asked) move {
-		return says("Done, @reviewer and &#64;all.\n/merge\n  /approve\ntoken=glpat-abcdefghijklmnopqrst " + strings.Repeat("long ", 3000))
+		return says("Done, @reviewer and &#64;all.\n/merge\n  /approve\ntoken=" + secret() + " " + strings.Repeat("long ", 3000))
 	})
 	commands, notified := len(w.hub.Commands()), len(w.hub.Notified())
 	thread, _ := w.comment("", "@lumi-bot please round up", nil)
