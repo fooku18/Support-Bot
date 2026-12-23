@@ -454,11 +454,15 @@ server smaller, but it would be a second image to build, scan and find.
 
 ## D61: The gate replays only the proofs that a change touches
 
-A proof is replayed when it, the package it breaks, the package of its test or the code
-that judges it (`cmd/check/proofs.go`) has changed. A change further away could still
-make a test stop noticing the break. Replaying every proof after each change took
-minutes, and a gate that slow gets run less often. `go run ./cmd/check prove` replays
-all.
+A proof is replayed when it, the file it breaks, the file of its test or the code that
+judges it (`cmd/check/proofs.go`) has changed. A gate that takes minutes gets run less
+often, and the replays took more of them than all tests together.
+
+The gate first replayed the proofs of every changed package. Over 293 commits that was a
+median of 115 of 988 proofs for a commit; by file it is 18. The price: a test that stops
+noticing its break because a helper or another file changed is not found by the gate, only
+by `go run ./cmd/check prove`, which replays all. Run that after a change that reaches far
+and before a release.
 
 A replay builds the test with `go test -overlay`, without the race detector: it asks
 whether a test notices a broken behaviour, not whether the code has races. A test of

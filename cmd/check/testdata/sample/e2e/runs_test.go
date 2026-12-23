@@ -1,5 +1,9 @@
 package e2e
 
-import "testing"
+import (
+	"testing"
 
-func TestRuns(*testing.T) {}
+	"lumi/internal/spec"
+)
+
+func TestRuns(t *testing.T) { spec.Covers(t, "SUM-1") }
