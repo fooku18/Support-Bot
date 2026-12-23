@@ -33,10 +33,7 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 		r.Outcome = outcomeWithheld
 		return e.close(ctx, r)
 	}
-	r.Outcome, r.Answer, r.Retry = outcomeFailed, noticeFailed, r.kind().Retry
-	if r.Retry {
-		r.Answer += "\n\n" + retryHint
-	}
+	r.Outcome, r.Answer, r.Retry = outcomeFailed, r.goesOn(noticeFailed), r.kind().Retry
 	return e.store.locked(ctx, r, func(tx pgx.Tx) error {
 		return moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $3, answer = $4, retry = $5 where id = $1 and state = $2", r.ID, r.State, r.Outcome, r.Answer, r.Retry))
 	})

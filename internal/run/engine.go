@@ -383,12 +383,18 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
-	if j.Retry = j.kind().Retry; j.Retry {
-		notice += "\n\n" + retryHint
-	} else if j.kind().Again {
-		notice += " " + mentionHint
+	j.Retry = j.kind().Retry
+	return e.finish(ctx, j, outcome, j.goesOn(notice))
+}
+
+func (r Run) goesOn(notice string) string {
+	switch {
+	case r.kind().Retry:
+		return notice + "\n\n" + retryHint
+	case r.kind().Again:
+		return notice + " " + mentionHint
 	}
-	return e.finish(ctx, j, outcome, notice)
+	return notice
 }
 
 func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) error {
