@@ -232,5 +232,11 @@
     "file": "internal/run/thread.go",
     "old": "func (r Run) open() bool { return r.State != stateDone && r.Outcome != outcomeCanceled }",
     "new": "func (r Run) open() bool { return r.State != stateDone && r.State != stateAnswered }"
+  },
+  "CTL-40": {
+    "break": "whoever answers a question goes on with the Slack search of the person who asked",
+    "file": "internal/run/store.go",
+    "old": "q.answer->>'by' <> runs.user_id",
+    "new": "q.answer->>'by' = ''"
   }
 }

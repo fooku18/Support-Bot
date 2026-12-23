@@ -58,9 +58,9 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 		case progress.Checklist:
 			return r.Unattended()
 		case slacktool.Search:
-			return r.Unattended() || r.Borrowed() || !searches.Allow(r.Subject())
+			return r.Unattended() || r.Borrowed() || r.Guided || !searches.Allow(r.Subject())
 		case slacktool.Link:
-			return r.InChannel() || r.Borrowed()
+			return r.InChannel() || r.Borrowed() || r.Guided
 		case slacktool.Threads, web.Fetch:
 			return r.InChannel()
 		}
@@ -77,7 +77,7 @@ func offer(box *tool.Toolbox, searches *slacktool.Actions, timer *trigger.Schedu
 		if r.Unattended() || r.Borrowed() || r.Subject().IsBot() {
 			return offered, err
 		}
-		offered.Tools = append(offered.Tools, timer.Tools()...)
+		offered.Tools = append(offered.Tools, slices.DeleteFunc(timer.Tools(), func(t tool.Tool) bool { return r.Guided && t.Name == trigger.Later })...)
 		if channel.CrossPost {
 			offered.Tools = append(offered.Tools, share)
 		}
