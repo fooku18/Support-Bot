@@ -62,11 +62,13 @@ func (b *bench) work(kind string, s script) (outcome, conversation string) {
 		return err
 	}))
 	e.Wake(conversation)
-	rig.Eventually(b.T, "the end of the run", func() bool {
-		var state string
-		b.Must(b.DB.QueryRow(ctx, "select state, answer from runs where conversation_id = $1", conversation).Scan(&state, &outcome))
-		return state == "done"
-	})
+	for done, results := false, 0; !done; {
+		rig.Eventually(b.T, "the next result of the run", func() bool {
+			before := results
+			b.Must(b.DB.QueryRow(ctx, "select state = 'done', answer, (select count(*) from tool_results where run_id = runs.id) from runs where conversation_id = $1", conversation).Scan(&done, &outcome, &results))
+			return done || results > before
+		})
+	}
 	e.Wait()
 	b.svc.Wait()
 	return outcome, conversation
