@@ -14,6 +14,7 @@ import (
 	"lumi/internal/integrations/web"
 	"lumi/internal/llm"
 	"lumi/internal/pagereader"
+	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -49,14 +50,43 @@ func TestSchedulesAndWebhooksStayOffTheWeb(t *testing.T) {
 	var id string
 	h.Must(h.DB.QueryRow(t.Context(), "select id::text from runs").Scan(&id))
 	without := func(context.Context, run.Run, settings.Channel) (tool.Offered, error) { return tool.Offered{}, nil }
-	for kind, thread := range map[string]string{run.Mention: "1.0", run.Reply: "1.0", run.Alert: "1.0", run.AgainOther: "1.0", run.FollowUp: "1.0", run.Schedule: "", run.Webhook: ""} {
-		offered, err := offers(offer(box, slacktool.NewActions(h.Clock.Now), h.Timer, tool.Tool{}), without)(t.Context(), run.Run{ID: id, TeamID: fakeslack.TeamID, ChannelID: rig.Channel, ThreadTS: thread, Kind: kind}, settings.Channel{})
+	board := progress.New(t.Context(), h.DB, h.Guard, h.Log)
+	for kind, may := range map[string]bool{run.Mention: true, run.Reply: true, run.Alert: true, run.AgainOther: true, run.FollowUp: true, run.Schedule: false, run.Webhook: false, run.Repair: false, run.Comment: false} {
+		thread := "1.0"
+		if kind == run.Schedule || kind == run.Webhook {
+			thread = ""
+		}
+		offered, err := offers(offer(box, board, slacktool.NewActions(h.Clock.Now), h.Timer, tool.Tool{}), without)(t.Context(), run.Run{ID: id, TeamID: fakeslack.TeamID, ChannelID: rig.Channel, ThreadTS: thread, Kind: kind}, settings.Channel{})
 		h.Must(err)
 		has := func(name string) bool {
 			return slices.ContainsFunc(offered.Tools, func(t tool.Tool) bool { return t.Name == name })
 		}
-		if may := thread != ""; has(web.Fetch) != may || (offered.Searches == 1) != may || has("execute_typescript") {
+		if has(web.Fetch) != may || (offered.Searches == 1) != may || has("execute_typescript") {
 			t.Errorf("%s: reads pages %t, searches %d, a script %t", kind, has(web.Fetch), offered.Searches, has("execute_typescript"))
 		}
+	}
+}
+
+func offeredTo(t *testing.T, kind string) (tool.Offered, *progress.Board, error) {
+	log := slog.New(slog.DiscardHandler)
+	board := progress.New(t.Context(), nil, nil, log)
+	box := &tool.Toolbox{Kinds: integrations(Config{}, nil, &llm.Catalog{}, slacktool.Slack{Log: log}), Own: own(board), Log: log}
+	offered, err := offer(box, board, nil, nil, tool.Tool{})(t.Context(), run.Run{Kind: kind}, settings.Channel{})
+	return offered, board, err
+}
+
+func TestACommentReachesNoService(t *testing.T) {
+	spec.Covers(t, "MEN-3")
+	offered, _, err := offeredTo(t, run.Comment)
+	if err != nil || len(offered.Tools) != 0 {
+		t.Errorf("a comment gets %d tools beside the sandbox (%v)", len(offered.Tools), err)
+	}
+}
+
+func TestARepairReachesNoService(t *testing.T) {
+	spec.Covers(t, "WCH-16")
+	offered, board, err := offeredTo(t, run.Repair)
+	if err != nil || len(offered.Tools) != 1 || offered.Tools[0].Name != board.Tool().Name {
+		t.Errorf("a repair gets %d tools beside the sandbox (%v)", len(offered.Tools), err)
 	}
 }

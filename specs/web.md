@@ -16,7 +16,7 @@ So most of this spec is about what may leave.
 ## Who has it
 - **WEB-5** Web fetch and web search are connections without a credential. A channel has them like any other tool. A connection says that it does not work, and why, while the page reader is not configured or no model of the deployment can search.
 - **WEB-6** Scripts cannot read pages. The run of a schedule or a webhook neither reads pages nor searches (SCH-2): nobody sends it a link, and its text can come from another system. A follow-up and the answer to an alert have what the channel has.
-- **WEB-17** A request that may change code (PLN-1, PLN-3) can search in a channel without web search too, because a plan often needs what a library or an error message means. WEB-11 holds there as well, so this ends with the first look into a repository.
+- **WEB-17** A request that may change code (PLN-1, PLN-3) can search in a channel without web search too, because a plan often needs what a library or an error message means. WEB-11 holds there as well, so this ends with the first look into a repository. What GitLab starts, the repair of a pipeline (WCH-16) and a request from a comment (MEN-3), neither searches nor reads pages.
 
 ## What may leave
 - **WEB-7** `web_fetch` reads a link only as a person sent it in this conversation: in a request, an earlier message of the thread, a correction or a typed answer to a question. A longer, shorter or otherwise changed address is refused before anything is sent, because a changed address can carry data out. The model is told to ask for the link.

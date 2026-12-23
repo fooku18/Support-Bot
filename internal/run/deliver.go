@@ -71,6 +71,10 @@ type post struct {
 }
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
+	if r.Apart() {
+		e.Log.Info("answer kept for GitLab", "run", r.ID, "outcome", r.Outcome)
+		return e.close(ctx, r)
+	}
 	if r.kind().Quiet && (r.Outcome == outcomeStopped || r.Outcome == outcomeFailed) {
 		e.Log.Warn("run ended without an answer; nothing is posted", "run", r.ID, "trigger", r.Origin, "why", r.Answer)
 		return e.close(ctx, r)

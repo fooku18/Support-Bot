@@ -56,8 +56,8 @@
   "JSM-10": {
     "break": "a tool takes a call from a script for a direct one",
     "file": "internal/tool/reads.go",
-    "old": "by.Call+\"/\"+call, input, nil, true",
-    "new": "by.Call+\"/\"+call, input, nil, false"
+    "old": "by.Script = true",
+    "new": "by.Script = false"
   },
   "JSM-11": {
     "break": "a canceled run waits for its script",

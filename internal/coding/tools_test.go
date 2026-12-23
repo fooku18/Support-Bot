@@ -364,4 +364,10 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
 		t.Errorf("a coding model reads the rules twice: %s", out)
 	}
+	b.exec("update runs set kind = 'comment'")
+	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
+	b.exec("update runs set kind = 'mention'")
+	if out := b.use("read_file", object{"path": "app/b.go"}); strings.Contains(out, "<repository_rules>") {
+		t.Errorf("a request from a comment changes what the thread has read: %s", out)
+	}
 }

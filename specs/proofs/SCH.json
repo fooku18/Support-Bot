@@ -8,8 +8,8 @@
   "SCH-2": {
     "break": "the run of a schedule may ask, although nobody can answer",
     "file": "internal/run/kinds.go",
-    "old": "Schedule:   {Unattended: true},",
-    "new": "Schedule:   {Unattended: true, Asks: true},"
+    "old": "Schedule:   {Late: true, Unattended: true},",
+    "new": "Schedule:   {Late: true, Unattended: true, Asks: true},"
   },
   "SCH-3": {
     "break": "a schedule runs with the access of anybody in the channel",
@@ -74,8 +74,8 @@
   "SCH-13": {
     "break": "a failed run of a schedule offers to try it again",
     "file": "internal/run/kinds.go",
-    "old": "Schedule:   {Unattended: true},",
-    "new": "Schedule:   {Unattended: true, Retry: true},"
+    "old": "Schedule:   {Late: true, Unattended: true},",
+    "new": "Schedule:   {Late: true, Unattended: true, Retry: true},"
   },
   "SCH-14": {
     "break": "the requester is asked to apply a change that is not possible",

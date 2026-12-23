@@ -17,8 +17,14 @@ import (
 
 type mergeRequest struct {
 	gitlabapi.MergeRequest
-	Lock     *int64            `json:"lock_version"`
-	ClosedBy *gitlabapi.Person `json:"closed_by"`
+	Lock     *int64              `json:"lock_version"`
+	ClosedBy *gitlabapi.Person   `json:"closed_by"`
+	Pipeline *gitlabapi.Pipeline `json:"head_pipeline"`
+	Refs     *struct {
+		Base  string `json:"base_sha"`
+		Start string `json:"start_sha"`
+		Head  string `json:"head_sha"`
+	} `json:"diff_refs"`
 }
 
 func (m *mergeRequest) name() string {

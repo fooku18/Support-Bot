@@ -22,10 +22,13 @@ import (
 	"lumi/internal/spec"
 )
 
+type object = map[string]any
+
 func codes(r fakemodel.Request) *fakemodel.Reply {
-	type object = map[string]any
 	said := string(r.Messages[len(r.Messages)-1].Content)
 	switch has := func(words string) bool { return strings.Contains(said, words) }; {
+	case r.HasTool("report_review"):
+		return fakemodel.Tool("report_review", object{"findings": []object{{"severity": "follow-up", "file": "app/price.txt", "line": 1, "reason": "The currency is missing."}}, "summary": "The price has cents."})
 	case has("Published group/app"):
 		_, link, _ := strings.Cut(said, "merge request ")
 		link, _, _ = strings.Cut(link, " into")
@@ -44,6 +47,8 @@ func codes(r fakemodel.Request) *fakemodel.Reply {
 		}})
 	case has("cents, please"):
 		return fakemodel.Tool("clone_repository", object{"project": "group/app"})
+	case has("Is that enough?"):
+		return fakemodel.Text("Two decimals are what was asked for.")
 	}
 	return fakemodel.Text("I do not know how to go on from: " + said)
 }
@@ -85,50 +90,90 @@ func TestASandboxNobodyStartedIsReplaced(t *testing.T) {
 	})
 }
 
-func TestAChangeSurvivesTheServer(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "PUB-21")
-	w := world.New(t)
-	git, gitlab := fakegit.New(t), fakegitlab.New()
-	gitlab.Host(git)
-	git.Project("group/app", map[string]string{"price.txt": "1.5\n"})
-	app := gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"path_with_namespace": "group/app"}})
-	w.Proxy.Handle(fakegitlab.Host, gitlab.Handler())
-	if _, err := rig.Connect(t.Context(), w.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password}); err != nil {
+type factory struct {
+	*world.World
+	git           *fakegit.Server
+	gitlab        *fakegitlab.GitLab
+	app           *fakegitlab.Project
+	channel, user string
+	server        atomic.Pointer[world.Process]
+}
+
+func newFactory(t *testing.T) *factory {
+	t.Helper()
+	f := &factory{World: world.New(t), git: fakegit.New(t), gitlab: fakegitlab.New()}
+	f.gitlab.Host(f.git)
+	f.git.Project("group/app", map[string]string{"price.txt": "1.5\n"})
+	f.app = f.gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"path_with_namespace": "group/app"}})
+	f.Proxy.Handle(fakegitlab.Host, f.gitlab.Handler())
+	if _, err := rig.Connect(t.Context(), f.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password}); err != nil {
 		t.Fatal(err)
 	}
-	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"] = "sandbox", boxes.Network, boxes.New(t).Docker()
-	channel, user := w.Channel("alerts")
-	w.Model.SetScript(codes)
-	var server atomic.Pointer[world.Process]
-	server.Store(w.Start())
-	died := make(chan string, 3)
-	dies := func(moment string) bool {
-		server.Load().Kill()
-		died <- moment
-		return true
-	}
-	var pushes atomic.Int32
-	git.SetLost(func(pushed bool) bool {
-		if !pushed {
-			return pushes.Add(1) == 1 && dies("before the push")
-		}
-		return dies("after the push")
-	})
-	gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
-		return done && c.Method == "POST" && dies("after the merge request was opened")
-	})
-	root := w.Say(channel, user, "", "cents, please")
+	f.Env["SANDBOX_IMAGE"], f.Env["SANDBOX_NETWORK"], f.Env["DOCKER_HOST"], f.Env["TMPDIR"] = "sandbox", boxes.Network, boxes.New(t).Docker(), t.TempDir()
+	f.channel, f.user = f.Channel("alerts")
+	f.Model.SetScript(codes)
+	f.again()
+	return f
+}
+
+func (f *factory) launch() *world.Process {
+	p := f.Launch()
+	f.server.Store(p)
+	return p
+}
+
+func (f *factory) again() *world.Process {
+	p := f.launch()
+	p.Until("the Slack connection", func() bool { return f.Slack.Connected() })
+	return p
+}
+
+func (f *factory) confirmed() (root string) {
+	f.T.Helper()
+	root = f.Say(f.channel, f.user, "", "cents, please")
 	var plan fakeslack.Message
-	server.Load().Until("the plan", func() bool {
-		for _, m := range w.Slack.Thread(channel, root) {
+	f.server.Load().Until("the plan", func() bool {
+		for _, m := range f.Slack.Thread(f.channel, root) {
 			if m.FromApp() && len(m.Buttons()) == 2 {
 				plan = m
 			}
 		}
 		return plan.TS != ""
 	})
-	w.Slack.Click(user, channel, plan.TS, plan.Buttons()[0])
+	f.Slack.Click(f.user, f.channel, plan.TS, plan.Buttons()[0])
+	return root
+}
+
+func (f *factory) request() fakegitlab.Object {
+	f.T.Helper()
+	all := f.gitlab.Requests(f.app)
+	if len(all) != 1 {
+		f.T.Fatalf("%d merge requests, want one", len(all))
+	}
+	return all[0]
+}
+
+func TestAChangeSurvivesTheServer(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PUB-21", "REV-16", "REV-19")
+	f := newFactory(t)
+	died := make(chan string, 3)
+	dies := func(moment string) bool {
+		f.server.Load().Kill()
+		died <- moment
+		return true
+	}
+	var pushes atomic.Int32
+	f.git.SetLost(func(pushed bool) bool {
+		if !pushed {
+			return pushes.Add(1) == 1 && dies("before the push")
+		}
+		return dies("after the push")
+	})
+	f.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
+		return done && c.Method == "POST" && dies("after the merge request was opened")
+	})
+	root := f.confirmed()
 	for _, want := range []string{"before the push", "after the push", "after the merge request was opened"} {
 		select {
 		case got := <-died:
@@ -138,20 +183,79 @@ func TestAChangeSurvivesTheServer(t *testing.T) {
 		case <-time.After(patience.For(time.Minute)):
 			t.Fatalf("the server did not die %s", want)
 		}
-		server.Store(w.Start())
+		f.launch()
 	}
-	answer := w.Await(channel, root, 1)[0].Plain()
+	answer := f.Await(f.channel, root, 1)[0].Plain()
 	if !strings.Contains(answer, "Prices show cents now, see !1 (https://gitlab.example.com/group/app/-/merge_requests/1).") {
 		t.Errorf("the answer is %s", answer)
 	}
-	all := gitlab.Requests(app)
-	if len(all) != 1 {
-		t.Fatalf("%d merge requests, want one", len(all))
-	}
-	if got := git.In("group/app", "git for-each-ref --format='%(refname)' | wc -l; git log --format=%s main.."+all[0]["source_branch"].(string)); got != "2\nShow cents" {
+	m := f.request()
+	if got := f.git.In("group/app", "git for-each-ref --format='%(refname)' | wc -l; git log --format=%s main.."+m["source_branch"].(string)); got != "2\nShow cents" {
 		t.Errorf("the project has %s", got)
 	}
-	if text := all[0]["description"].(string); !strings.Contains(text, "| `grep -F 1.50 price.txt` | passed | failed |") {
+	if text := m["description"].(string); !strings.Contains(text, "| `grep -F 1.50 price.txt` | passed | failed |") || !strings.Contains(text, "- **follow-up** `app/price.txt:1`: The currency is missing.") {
 		t.Errorf("the merge request says %s", text)
+	}
+	reviews := 0
+	for _, r := range f.Model.Requests() {
+		if r.HasTool("report_review") {
+			reviews++
+		}
+	}
+	if reviews != 1 {
+		t.Errorf("the change was reviewed %d times", reviews)
+	}
+}
+
+func TestAMergeRequestIsFollowedAcrossRestarts(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-1", "WCH-11", "MEN-1", "MEN-16")
+	f := newFactory(t)
+	root := f.confirmed()
+	f.Await(f.channel, root, 1)
+	f.server.Load().Stop()
+	f.gitlab.AddUser(2, "reviewer", nil)
+	f.gitlab.SetMember(f.app, 2, fakegitlab.Object{"access_level": 30})
+	f.gitlab.SetPipeline(f.app, 1, fakegitlab.Object{"id": 1, "status": "success"})
+	discussion, _ := f.gitlab.Say(f.app, 1, 2, "", "@lumi-bot Is that enough?", nil)
+	p := f.again()
+	p.Until("an answer to the comment", func() bool { return strings.Contains(p.Log(), "answer kept for GitLab") })
+	died := make(chan struct{}, 1)
+	f.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
+		if c.Method != "POST" || !strings.HasSuffix(c.Path, "/notes") || !done {
+			return false
+		}
+		f.server.Load().Kill()
+		died <- struct{}{}
+		return true
+	})
+	p.Stop()
+	f.launch()
+	select {
+	case <-died:
+	case <-time.After(patience.For(time.Minute)):
+		t.Fatal("the comment got no reply")
+	}
+	f.gitlab.SetLost(nil)
+	p = f.again()
+	p.Until("the end of the comment", func() bool { return strings.Contains(p.Log(), "a GitLab comment is answered") })
+	notes := f.gitlab.Discussion(f.app, 1, discussion)
+	if len(notes) != 2 || !strings.Contains(notes[1]["body"].(string), "Two decimals are what was asked for.") {
+		t.Errorf("the discussion has %v", notes)
+	}
+	if f.request()["draft"] != false {
+		t.Error("the merge request is still a draft")
+	}
+	var statuses []string
+	for _, m := range f.Slack.Thread(f.channel, root) {
+		if m.FromApp() && !m.Deleted && strings.Contains(m.Text, "ready for review") {
+			statuses = append(statuses, m.Text)
+		}
+	}
+	if len(statuses) != 1 {
+		t.Errorf("the thread shows %q", statuses)
+	}
+	if n := len(f.Answers(f.channel, root)); n != 1 {
+		t.Errorf("%d answers in the thread, want one", n)
 	}
 }

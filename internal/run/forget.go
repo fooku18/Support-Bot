@@ -43,6 +43,7 @@ func Forget(ctx context.Context, d *db.DB, now time.Time) error {
 			"delete from messages where conversation_id = any($1::uuid[])",
 			"delete from conversation_links where conversation_id = any($1::uuid[])",
 			"delete from tool_results t using runs r where r.id = t.run_id and r.conversation_id = any($1::uuid[])",
+			"delete from change_reviews v using runs r where r.id = v.run_id and r.conversation_id = any($1::uuid[])",
 			"update runs set state = 'done', outcome = 'unanswered', ended_at = now() where conversation_id = any($1::uuid[]) and state = 'waiting'",
 		} {
 			if _, err := tx.Exec(ctx, sql, ids); err != nil {

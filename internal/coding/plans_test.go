@@ -201,7 +201,7 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 			}
 			if !answer.yes {
 				f.waits(root)
-				rig.Eventually(t, "a thread with the plan and its next version only", func() bool { return len(f.Own(root)) == 2 })
+				rig.Eventually(t, "the plan and its next version alone", func() bool { return len(f.Own(root)) == 2 })
 			}
 		})
 	}

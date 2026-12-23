@@ -38,7 +38,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
 - **REP-19** What holds after the decision counts. When automatic replies, new messages or the channel are off by then, the thread is muted, the message deleted or its writer gone, nothing starts.
 - **REP-20** `stop` also ends the decisions that are open in the thread, and `cancel` those about the sender's messages.
-- **REP-21** When a later request of the thread was accepted meanwhile, the message starts no run of its own, corrects nothing, and nobody is told: that request reads it with the thread (CTX-2). The same holds for an answer that is tried again after the message, and when an edit added a mention to the message itself. A follow-up (FUP-2) that has read the message is no such request: the message still gets its answer.
+- **REP-21** When a later request of the thread was accepted meanwhile, the message starts no run of its own, corrects nothing, and nobody is told: that request reads it with the thread (CTX-2). The same holds for an answer that is tried again after the message, and when an edit added a mention to the message itself. A follow-up (FUP-2), a repair (WCH-14) or a request from a comment on GitLab is no such request: the message still gets its answer.
 - **REP-32** When a decision takes longer than the one about a later message, and both correct the same run, the model is told that the later one counts where they conflict.
 - **REP-22** A message whose decision a restart cut off is judged again. It starts at most one run.
 

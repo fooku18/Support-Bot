@@ -301,13 +301,21 @@ func (one *session) keep(ctx context.Context, c checkout, work *depot.Work, bund
 	return err
 }
 
+func (one *session) newest(ctx context.Context) (who Caller, err error) {
+	err = one.DB.QueryRow(ctx, "select team_id, channel_id, id::text from runs where conversation_id = $1 order by created_at desc limit 1", one.row.Conversation).Scan(&who.Team, &who.Channel, &who.Run)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return who, err
+}
+
 func (one *session) take(ctx context.Context, c checkout, have string) (*depot.Work, sandbox.Packed, []byte, error) {
 	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: have}, depot.MostBytes)
 	if err != nil || packed.Same || !packed.Changed {
 		return nil, packed, nil, one.lost(err)
 	}
-	var who Caller
-	if err := one.DB.QueryRow(ctx, "select team_id, channel_id, id::text from runs where conversation_id = $1 order by created_at desc limit 1", one.row.Conversation).Scan(&who.Team, &who.Channel, &who.Run); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	who, err := one.newest(ctx)
+	if err != nil {
 		return nil, packed, nil, err
 	}
 	base, err := one.Depot.Again(ctx, one.remote(who, c.ProjectID, c.URL), c.Branch, c.Base)
@@ -415,7 +423,9 @@ func (s *Service) saveDue(ctx context.Context) error {
 }
 
 func (s *Service) retireIdle(ctx context.Context) error {
-	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork, s.Now().Add(-idleAfter))
+	idle, err := names(ctx, s.DB, "select conversation_id::text from sandboxes s where name <> '' and used_at < $1 and not "+atWork+`
+		and not exists (select 1 from followed f join publications p using (conversation_id, project_id) where f.conversation_id = s.conversation_id and f.running and p.pushed_at > $2)`,
+		s.Now().Add(-idleAfter), s.Now().Add(-longestPipeline))
 	for _, conversation := range idle {
 		if _, one := s.retire(ctx, conversation, forIdling, idleAfter); one != nil {
 			err = errors.Join(err, one)

@@ -127,9 +127,9 @@
   },
   "PLN-23": {
     "break": "the new run does not know what was written since",
-    "file": "internal/run/unattended.go",
-    "old": "r.kind().Repeats || r.Kind == Change {",
-    "new": "r.kind().Repeats {"
+    "file": "internal/run/kinds.go",
+    "old": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},",
+    "new": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},"
   },
   "PLN-24": {
     "break": "nobody learns who can confirm a colleague's plan",
