@@ -162,7 +162,13 @@ const memory = { thread: 'locked-thread', resource: 'locked-resource' };
 function conversation(
   route: ModelRoute,
   fetchImpl: (body: never) => Response,
-  { search = true, studio = false } = {},
+  {
+    search = true,
+    studio = false,
+    contextTokens = 12000,
+    read = 'PRIVATE_FACT_433',
+    otherTools = 0,
+  } = {},
 ) {
   const settings = { search, latched: false };
   const storage = new InMemoryStore();
@@ -202,13 +208,19 @@ function conversation(
           id: 'gitlab_get_file',
           description: 'Synthetic private read',
           inputSchema: z.object({}),
-          execute: async () => 'PRIVATE_FACT_433',
+          execute: async () => read,
         }),
+        ...Object.fromEntries(
+          Array.from({ length: otherTools }, (_, index) => {
+            const id = `synthetic_tool_with_a_long_name_that_the_error_lists_${index}`;
+            return [id, createTool({ id, description: '', execute: async () => '' })];
+          }),
+        ),
       },
       beforeDispatch: async () => {},
       ...(settings.search ? { webSearch: { authorize: async () => {} } } : {}),
       webAccess: () => policy,
-      contextTokens: 12000,
+      contextTokens,
       outputTokens: 1000,
       maxSteps: 4,
       timeoutMs: 600000,
@@ -348,6 +360,93 @@ it('answers after a web_search call without a search assignment', async () => {
   expectLocked(c.requests);
 });
 
+// Without a search assignment Mastra puts the error in a tool message, which the
+// context budget could shrink to a receipt; with one it stays in the assistant's.
+// The budgets step from no room to room for everything. Mastra's error lists all
+// tools, so some budgets have room for it only once it shrinks.
+const BUDGETS = Array.from({ length: 14 }, (_, index) => 3000 + index * 250);
+
+async function underBudgets(
+  script: Block[][],
+  options: Parameters<typeof conversation>[2],
+  latch = false,
+) {
+  const runs = [];
+  for (const contextTokens of BUDGETS) {
+    const c = claude(structuredClone(script), 'anthropic', {
+      otherTools: 30,
+      contextTokens,
+      ...options,
+    });
+    const ask = () =>
+      c.ask('Search the web.').then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    let error = await ask();
+    if (latch) {
+      c.settings.latched = true;
+      error = await ask();
+    }
+    runs.push({ ...c, error });
+  }
+  return runs;
+}
+
+it('keeps the error of the latest step under any context budget', async () => {
+  const runs = await underBudgets(
+    [[text('Let me search.'), LOCKED], [text('No web search here.')]],
+    { search: false },
+  );
+  expect(runs.flatMap((r) => r.refused)).toEqual([]);
+  const sent = runs.filter((r) => r.requests.length > 1);
+  // Some budgets leave no room for the second request, the others send it whole.
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.length).toBeLessThan(runs.length);
+  for (const run of sent) {
+    expect(run.error).toBeUndefined();
+    expect(run.requests[1]!.messages.slice(-2)).toEqual(lockedPair);
+  }
+});
+
+it('keeps the error of an older step whose other results shrink', async () => {
+  const runs = await underBudgets(
+    [
+      [text('Let me search.'), LOCKED, READ],
+      [toolUse('toolu_read_2', 'gitlab_get_file')],
+      [text('No web search here.')],
+    ],
+    { search: false, read: 'x'.repeat(3000) },
+  );
+  expect(runs.flatMap((r) => r.refused)).toEqual([]);
+  const shrunk = runs
+    .flatMap((r) => r.requests.slice(2))
+    .map((body) => body.messages.flatMap((m) => m.content))
+    .filter((blocks) =>
+      blocks.some((b) => b.tool_use_id === READ.id && String(b.content).includes('left out')),
+    );
+  expect(shrunk.length).toBeGreaterThan(0);
+  for (const blocks of shrunk) {
+    expect(blocks).toContainEqual(expect.objectContaining(LOCKED));
+    expect(blocks).toContainEqual(
+      expect.objectContaining({ tool_use_id: LOCKED.id, content: UNAVAILABLE, is_error: true }),
+    );
+  }
+});
+
+it('removes a hosted search behind the lock under any context budget', async () => {
+  const runs = await underBudgets(
+    [[...HOSTED_SEARCH, text('x'.repeat(3000))], [text('Answer.')]],
+    {},
+    true,
+  );
+  expect(runs.flatMap((r) => r.refused)).toEqual([]);
+  const later = runs.flatMap((r) => r.requests.filter((body) => !offersSearch(body)));
+  expect(later.length).toBeGreaterThan(0);
+  expect(JSON.stringify(later.map((body) => body.messages))).not.toMatch(/web_search|srvtoolu_/);
+  expectLocked(later);
+});
+
 it.each([
   { stored: 'without an assignment', latched: false },
   { stored: 'behind the lock', latched: true },
@@ -385,7 +484,7 @@ it.each([
       text('The search failed.'),
     ],
   },
-  { search: 'interrupted', blocks: [text('Searching.'), searchCall('srvtoolu_1')] },
+  { search: 'was interrupted', blocks: [text('Searching.'), searchCall('srvtoolu_1')] },
 ])('still removes a hosted search that $search behind the lock', async ({ blocks }) => {
   const c = claude([blocks, [text('Answer.')]]);
   await c.ask('Search RFC 2606.');

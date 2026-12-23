@@ -5,6 +5,7 @@ import { isStandardSchemaWithJSON, standardSchemaToJSONSchema } from '@mastra/co
 import { TripWire } from '@mastra/core/agent';
 import { isCorrectionText } from './corrections.js';
 import { pdfPages } from './native-inputs.js';
+import { SHORT_NOT_FOUND, unavailableSearches } from './unavailable-search.js';
 import type {
   ProcessInputStepArgs,
   ProcessLLMRequestArgs,
@@ -132,21 +133,41 @@ function groupPrompt(prompt: Prompt): Group[] {
   return groups;
 }
 
-function shrinkToolResults(messages: PromptMessage[]): PromptMessage[] {
+/**
+ * What stands for a tool result that was left out. The error of an unavailable
+ * `web_search` call stays an error: with a receipt in its place, the request
+ * would lose the call as if it were a hosted search.
+ */
+function shrunkOutput(
+  part: ToolMessage['content'][number],
+  unavailable: Set<string>,
+  receipt: (tokens: number) => string,
+): ToolResultOutput {
+  return unavailable.has(part.toolCallId)
+    ? { type: 'error-text', value: SHORT_NOT_FOUND }
+    : { type: 'text', value: receipt(resultTokens(part.output)) };
+}
+
+function shrinkToolResults(messages: PromptMessage[], unavailable: Set<string>): PromptMessage[] {
   return messages.map((message) =>
     message.role === 'tool'
       ? {
           ...message,
           content: message.content.map((part) => ({
             ...part,
-            output: { type: 'text' as const, value: omittedToolResult(resultTokens(part.output)) },
+            output: shrunkOutput(part, unavailable, omittedToolResult),
           })),
         }
       : message,
   );
 }
 
-function shrinkLatest(group: Group, total: number, limit: number): number {
+function shrinkLatest(
+  group: Group,
+  total: number,
+  limit: number,
+  unavailable: Set<string>,
+): number {
   const parts = group.messages
     .flatMap((message, at) =>
       message.role === 'tool'
@@ -156,13 +177,13 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
     .sort((a, b) => b.tokens - a.tokens);
   const messages = [...group.messages];
   const before = total;
-  for (const { at, index, tokens } of parts) {
+  for (const { at, index } of parts) {
     if (total <= limit) break;
     const message = messages[at] as ToolMessage;
     const content = [...message.content];
     content[index] = {
       ...content[index]!,
-      output: { type: 'text' as const, value: omittedStepResult(tokens) },
+      output: shrunkOutput(content[index]!, unavailable, omittedStepResult),
     };
     const shrunk = { ...message, content };
     const saved = estimatePromptTokens(message) - estimatePromptTokens(shrunk);
@@ -206,6 +227,7 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const corrections = turns.slice(turns.indexOf(current!) + 1).filter(isCorrection);
   const pinned = new Set([opening, current, latest, ...corrections]);
   if (total <= limit && opening) return prompt;
+  const unavailable = unavailableSearches(prompt);
   const omitted = estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
   const drop = (group: Group) => {
     const at = groups.indexOf(group);
@@ -221,7 +243,7 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   for (const group of turns) {
     if (total <= limit) break;
     if (group === latest || !group.messages.some((message) => message.role === 'tool')) continue;
-    const messages = shrinkToolResults(group.messages);
+    const messages = shrinkToolResults(group.messages, unavailable);
     const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
     if (tokens >= group.tokens) continue;
     total -= group.tokens - tokens;
@@ -232,7 +254,7 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
     if (pinned.has(group)) continue;
     drop(group);
   }
-  if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
+  if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit, unavailable);
   if (total > limit && opening && opening !== current) drop(opening);
   if (total > limit)
     throw new TripWire(

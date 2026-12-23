@@ -7,6 +7,11 @@ import { askUserTool, createTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
+import {
+  SEARCH_UNAVAILABLE,
+  searchPart,
+  unavailableSearches,
+} from '../runtime/unavailable-search.js';
 import { correctionText } from '../runtime/corrections.js';
 import { createAnswerModel } from '../runtime/model.js';
 import { DEFAULT_LENGTH_RETRIES } from '../../application/output-budget.js';
@@ -432,47 +437,6 @@ function userTexts(messageList: MessageList): string[] {
 function offersSearch(tools: ReadonlyArray<{ type: string; id?: string }> | undefined) {
   return !!tools?.some(
     (tool) => tool.type !== 'function' && /(^|\.)web_search/.test(tool.id ?? ''),
-  );
-}
-
-/** What the model reads for a `web_search` call that was not available. */
-const SEARCH_UNAVAILABLE =
-  'Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest.';
-
-type SearchPart = {
-  type: 'tool-call' | 'tool-result';
-  toolCallId: string;
-  output?: { type?: unknown; value?: unknown };
-};
-
-function searchPart(part: unknown): part is SearchPart {
-  const { type, toolName } = (part ?? {}) as { type?: unknown; toolName?: unknown };
-  return (type === 'tool-call' || type === 'tool-result') && toolName === 'web_search';
-}
-
-/**
- * The IDs of the `web_search` calls that never ran: Mastra found no such tool
- * in the step and wrote this error itself. No provider writes it: a hosted
- * search fails with an object that holds an error code. Mastra also marks the
- * call `providerExecuted`, so that flag tells nothing. A call or a result
- * without its counterpart does not count.
- */
-function unavailableSearches(prompt: ReadonlyArray<{ content: unknown }>): Set<string> {
-  const parts = prompt
-    .flatMap(({ content }): unknown[] => (Array.isArray(content) ? content : []))
-    .filter(searchPart);
-  const calls = new Set(parts.filter((p) => p.type === 'tool-call').map((p) => p.toolCallId));
-  return new Set(
-    parts
-      .filter(
-        ({ type, toolCallId, output }) =>
-          type === 'tool-result' &&
-          calls.has(toolCallId) &&
-          (output?.type === 'error-text' || output?.type === 'error-json') &&
-          typeof output.value === 'string' &&
-          output.value.startsWith('Tool "web_search" not found.'),
-      )
-      .map((p) => p.toolCallId),
   );
 }
 
