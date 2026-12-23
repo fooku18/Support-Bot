@@ -136,5 +136,11 @@
     "file": "internal/integrations/gitlabtool/answer.go",
     "old": "same < len(kept) {",
     "new": "same < 0 {"
+  },
+  "GLB-24": {
+    "break": "the stored token goes to a host that was changed later",
+    "file": "internal/integrations/gitlabtool/integration.go",
+    "old": "Renews: true,",
+    "new": "Renews: false,"
   }
 }
