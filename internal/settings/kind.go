@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -10,11 +11,14 @@ type Field struct {
 	Name     string
 	Label    string
 	Must     string
+	Hint     string
 	Like     string
 	Lower    bool
 	List     bool
 	Secret   bool
 	Optional bool
+	Fixed    bool
+	Renews   bool
 }
 
 type Kind struct {
@@ -108,6 +112,11 @@ func (k Kind) merge(stored map[string]any, held Credential, e Edit, fresh bool) 
 			return nil, nil, err
 		}
 	}
+	if !fresh {
+		if err := k.moved(stored, settings, held, e.Credential); err != nil {
+			return nil, nil, err
+		}
+	}
 	if fresh || len(e.Settings) > 0 || len(e.Credential) > 0 {
 		if credential, err = k.mergeCredential(held, e.Credential); err != nil {
 			return nil, nil, err
@@ -119,6 +128,23 @@ func (k Kind) merge(stored map[string]any, held Credential, e Edit, fresh bool) 
 		}
 	}
 	return settings, credential, nil
+}
+
+func (k Kind) moved(was, now map[string]any, held, given Credential) error {
+	for _, f := range k.Fields {
+		if reflect.DeepEqual(was[f.Name], now[f.Name]) {
+			continue
+		}
+		if f.Fixed {
+			return invalid("%s stays as it was added. Add a new connection to change it.", f.Label)
+		}
+		for _, secret := range k.Fields {
+			if f.Renews && held[secret.Name] != "" && strings.TrimSpace(given[secret.Name]) == "" {
+				return invalid("Enter %s again: %s changed, and a stored one is never sent to another place.", secret.Label, f.Label)
+			}
+		}
+	}
+	return nil
 }
 
 func (k Kind) mergeSettings(was, given map[string]any) (map[string]any, error) {

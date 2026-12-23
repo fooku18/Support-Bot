@@ -14,9 +14,21 @@ import (
 
 type Integration struct {
 	settings.Kind
-	Tools   func(ctx context.Context, c settings.Connection, credential settings.Credential) ([]Tool, error)
-	Combine func(reads Reads) Tool
-	Probe   func(ctx context.Context, c settings.Connection, credential settings.Credential) error
+	Tools    func(ctx context.Context, c settings.Connection, credential settings.Credential) ([]Tool, error)
+	Together func(ctx context.Context, all []Opened) (Shared, error)
+	Combine  func(reads Reads) Tool
+	Searches bool
+	Probe    func(ctx context.Context, c settings.Connection, credential settings.Credential) error
+}
+
+type Opened struct {
+	settings.Connection
+	Credential settings.Credential
+}
+
+type Shared struct {
+	Tools  []Tool
+	System string
 }
 
 type refused struct {

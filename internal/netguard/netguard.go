@@ -103,7 +103,7 @@ func (d *Dialer) addresses(ctx context.Context, given string) (string, []netip.A
 	if !ok {
 		return given, nil, &Error{given, NotAHost}
 	}
-	if d.Refused.host(host) {
+	if d.Refused.Host(host) {
 		return host, nil, &Error{host, Excluded}
 	}
 	if !d.Internal && Local(host) {

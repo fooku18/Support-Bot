@@ -298,6 +298,34 @@ A delivery is stored as a run that waits, not in a queue of its own. So the
 limits count runs, a restart loses none, and a process that waits for its turn can
 take deliveries too: the one that works finds them in the database.
 
+## D45: An MCP server is a connection, and all of a channel make one set of tools
+
+A server is stored, encrypted, checked and assigned like every other connection. Two
+things differ. A channel can use several of them, so `channel_connections` and
+`run_connections` have one row for each `slot`: the connection for a server, the kind for
+everything else. And the model gets two tools for all servers together, because one tool
+for each remote one would put names and inputs of strangers into every request. An
+integration says that with `Together` instead of `Tools`.
+
+What a server offers, what of it is allowed and the sentences about it are rows of
+`mcp_tools`, written when the connection is checked. So a call, a script or a page asks
+the database what there is, and the server only to run a call.
+
+`configRevision` in the API is a number made from the state itself. There is no counter
+that a change could forget to raise.
+
+## D46: Links are stored as hashes, and an answer nobody knows counts as private
+
+`web_fetch` needs to know whether a person sent this address in this thread, nothing
+else. So `conversation_links` holds the SHA-256 of each address and not the address,
+which can hold private data.
+
+Whether a thread holds private data is a mark on its conversation. A thread that began
+under the TypeScript version has no mark, and neither has a post that another
+conversation left there. The thread itself shows both: an own post without a known run
+of an open conversation sets the mark. Lost: some old threads without private data can no
+longer use the web. A new thread can.
+
 ## D60: The gate replays only the proofs that a change touches
 
 A proof is replayed when it, the package it breaks or the package of its test has

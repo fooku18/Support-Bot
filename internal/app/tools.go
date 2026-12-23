@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"slices"
 
 	"lumi/internal/codemode"
+	"lumi/internal/db"
 	"lumi/internal/integrations/atlassian"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/integrations/cloudflare"
@@ -11,7 +13,10 @@ import (
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/integrations/optimizely"
+	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/integrations/slacktool"
+	"lumi/internal/integrations/web"
+	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -19,7 +24,7 @@ import (
 	"lumi/internal/trigger"
 )
 
-func integrations(slack slacktool.Slack) []tool.Integration {
+func integrations(c Config, d *db.DB, models *llm.Catalog, slack slacktool.Slack) []tool.Integration {
 	return []tool.Integration{
 		slacktool.Integration(slack),
 		gitlabtool.Integration(httpClient()),
@@ -28,6 +33,9 @@ func integrations(slack slacktool.Slack) []tool.Integration {
 		cloudflare.Integration(httpClient()),
 		opsgenie.Integration(httpClient()),
 		optimizely.Integration(httpClient()),
+		remotemcp.Integration(slack.Settings, c.Outside(), slack.Log),
+		web.Reading(web.Pages{Reader: c.pageReader(), DB: d, Refused: c.refused}),
+		web.Searching(slices.ContainsFunc(models.All(), func(m llm.Model) bool { return m.WebSearch })),
 		codemode.Integration(slack.Log),
 	}
 }
@@ -51,7 +59,7 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 			return r.Unattended()
 		case slacktool.Search:
 			return r.Unattended() || r.Borrowed() || !searches.Allow(r.Subject())
-		case slacktool.Link, slacktool.Threads:
+		case slacktool.Link, slacktool.Threads, web.Fetch:
 			return r.InChannel()
 		}
 		return false
@@ -61,6 +69,9 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 func offer(box *tool.Toolbox, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) run.Offer {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
+		if r.InChannel() {
+			offered.Searches = 0
+		}
 		if r.Unattended() || r.Borrowed() || r.Subject().IsBot() {
 			return offered, err
 		}

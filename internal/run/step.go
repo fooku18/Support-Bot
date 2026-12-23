@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"lumi/internal/access"
 	"lumi/internal/llm"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/weblink"
 )
 
 func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
@@ -35,7 +37,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
 	}
 	offered := tool.Discover(tools, j.messages())
-	offered.System = append(offered.System, all.System...)
+	offered.System, offered.Searches = append(offered.System, all.System...), all.Searches
 	return offered, nil
 }
 
@@ -104,6 +106,15 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		NoTools:  j.Steps == limits.Steps-1 || left < min(lastStepNeeds, limits.Work/2),
 		Effort:   j.Effort,
 		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
+	}
+	if offered.Searches > 0 {
+		private, err := e.store.private(ctx, j.ConversationID)
+		if err != nil {
+			return llm.Request{}, err
+		}
+		if !private {
+			r.Searches = offered.Searches
+		}
 	}
 	for _, t := range offered.Tools {
 		r.Tools = append(r.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
@@ -209,9 +220,14 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	if err != nil {
 		return tool.Result{}, err
 	}
+	if a := asked.Answer; a != nil && !a.Pressed && !access.IsBot(a.By) {
+		if err := weblink.Keep(ctx, e.DB, j.ConversationID, a.Text); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	e.observer(j.Run).Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, Left: left, InReach: offered.InReach,
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)

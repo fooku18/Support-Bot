@@ -43,6 +43,11 @@ func (d *Desk) By(s access.Subject) *Desk {
 
 func (d *Desk) Tools() []tool.Tool {
 	d.T.Helper()
+	if d.kind.Together != nil {
+		shared, err := d.kind.Together(d.T.Context(), []tool.Opened{{Connection: d.Connection, Credential: d.credential}})
+		d.Must(err)
+		return shared.Tools
+	}
 	tools, err := d.kind.Tools(d.T.Context(), d.Connection, d.credential)
 	d.Must(err)
 	return tools

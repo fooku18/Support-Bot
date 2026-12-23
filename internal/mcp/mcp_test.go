@@ -156,6 +156,28 @@ func TestAnEndedSessionIsOpenedAgain(t *testing.T) {
 	}
 }
 
+func TestACallThatMustNotBeSentTwice(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-29")
+	fake := fakemcp.New(token)
+	server := client(fakehost.New(t, fake))
+	if _, err := server.Call(t.Context(), "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	fake.EndSessions()
+	if result, err := server.CallOnce(t.Context(), "b", nil); err != nil || result.Text != "b answered" || fake.Opened() != 2 {
+		t.Fatalf("got %+v, %v with %d sessions", result, err, fake.Opened())
+	}
+	fake.Answer = func(fakemcp.Call) fakemcp.Answer {
+		return fakemcp.Answer{Status: http.StatusBadRequest, Message: "broken"}
+	}
+	before := len(fake.Calls())
+	_, err := server.CallOnce(t.Context(), "b", nil)
+	if n := len(fake.Calls()) - before; err == nil || mcp.Unsent(err) || n != 1 {
+		t.Errorf("%d calls, %v", n, err)
+	}
+}
+
 func TestAServerThatIsAskedTooOften(t *testing.T) {
 	spec.Covers(t, "DDG-15")
 	synctest.Test(t, func(t *testing.T) {

@@ -16,7 +16,7 @@ pipeline and take review requests from comments on it.
 
 Available tools and actions depend on the channel's configuration and your
 permissions. Connected services include GitLab, Jira, Confluence, Datadog,
-Cloudflare, Opsgenie, Optimizely, Slack and [remote MCP servers](docs/mcp.md),
+Cloudflare, Opsgenie, Optimizely, Slack and [remote MCP servers](specs/mcp.md),
 with optional web search and page fetching.
 
 ## Using the bot

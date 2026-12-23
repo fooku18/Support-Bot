@@ -16,6 +16,7 @@ import (
 	"lumi/internal/llm"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/weblink"
 )
 
 type Run struct {
@@ -233,6 +234,12 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 				prefix = overtakenPrefix
 			}
 			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: prefix + c.Text})
+			if r.Subject().IsBot() {
+				continue
+			}
+			if err := weblink.Keep(ctx, tx, r.ConversationID, c.Text); err != nil {
+				return err
+			}
 		}
 		return appendTurn(ctx, tx, r.ConversationID, seq, t)
 	})
@@ -333,4 +340,9 @@ func Latch(d *db.DB) func(ctx context.Context, conversation string) error {
 		_, err := d.Exec(ctx, "update conversations set private = true where id = $1 and not private", conversation)
 		return err
 	}
+}
+
+func (s store) private(ctx context.Context, conversation string) (private bool, err error) {
+	err = s.db.QueryRow(ctx, "select private from conversations where id = $1", conversation).Scan(&private)
+	return private, err
 }

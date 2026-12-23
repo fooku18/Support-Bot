@@ -219,6 +219,10 @@ func TestHeldCredentialsAreHiddenInEveryForm(t *testing.T) {
 	if got := redact.Text(`{"a":` + string(quoted) + `}`); got != `{"a":"[redacted]"}` {
 		t.Error(got)
 	}
+	redact.Hold("another held secret")
+	redact.Release(secret)
+	check(t, "a "+secret+" b", "a "+secret+" b")
+	check(t, "a another held secret b", "a [redacted] b")
 }
 
 func TestLongRunsTakeLinearTime(t *testing.T) {
