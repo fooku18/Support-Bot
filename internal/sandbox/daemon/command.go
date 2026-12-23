@@ -290,6 +290,9 @@ func (d *Daemon) listening(ctx context.Context, in sandbox.Listening) (bool, err
 }
 
 func (d *Daemon) directory(path string) (string, error) {
+	if path == "" {
+		return d.home(), nil
+	}
 	c, rel, err := d.locate(path)
 	if err != nil {
 		return "", err

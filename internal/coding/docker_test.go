@@ -8,19 +8,27 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/boxes"
+	"lumi/e2e/world"
+	"lumi/internal/coding"
 	"lumi/internal/coding/box/docker"
+	"lumi/internal/db/dbtest"
 	"lumi/internal/spec"
 )
 
@@ -97,7 +105,7 @@ func (e engine) image(name string) {
 	if err := w.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	status, out := e.ask("POST", "/build?t="+name, "application/x-tar", &files)
+	status, out := e.ask("POST", "/build?nocache=1&t="+name, "application/x-tar", &files)
 	if status != http.StatusOK || bytes.Contains(out, []byte(`"error"`)) {
 		e.t.Fatalf("build the image: %d %s", status, out)
 	}
@@ -233,13 +241,54 @@ func compiled(t *testing.T) string {
 	return string(raw)
 }
 
+func TestASandboxIsShutIn(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-40")
+	b, _, r := onDocker(t)
+	b.project("group/app", map[string]string{"a.txt": "one\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	own, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := net.LookupHost(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", addresses[0]+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.NotFoundHandler()}}
+	site.Start()
+	defer site.Close()
+	inside := fmt.Sprintf("%s:%d", own, listener.Addr().(*net.TCPAddr).Port)
+	proxy := world.Egress(t, map[string]string{"EGRESS_INTERNAL_HOSTS": inside, "LISTEN": ":0"})
+	proxy.Until("the proxy", func() bool { return proxy.Address() != "" })
+	_, port, _ := net.SplitHostPort(proxy.Address())
+	r.Proxy = "http://" + own + ":" + port
+	database, err := pgx.ParseConfig(dbtest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	config := coding.Config{Runtime: r, HTTP: http.DefaultClient, Key: func(string) string { return "the key" }, Now: time.Now, Sleep: soon}
+	err = config.Isolated(t.Context(), coding.Isolation{Allowed: inside, Closed: []string{fmt.Sprintf("%s:%d", database.Host, database.Port)}}, func(line string) { lines = append(lines, line) })
+	if err != nil || len(lines) != 6 {
+		t.Errorf("%v after\n%s", err, strings.Join(lines, "\n"))
+	}
+	if left, err := r.List(t.Context()); err != nil || len(left) > 0 {
+		t.Errorf("the check leaves %v, %v", left, err)
+	}
+}
+
 func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-11")
 	b, _, _ := onDocker(t)
 	b.project("group/app", map[string]string{
 		"server":     compiled(t),
-		"Dockerfile": "FROM scratch\nCOPY --chmod=755 server /server\nENTRYPOINT [\"/server\"]\n",
+		"Dockerfile": "FROM scratch\nCOPY --chmod=755 server /server\nRUN [\"/server\", \"ask\", \"http://localhost:1/\"]\nENTRYPOINT [\"/server\"]\n",
 		"compose.yaml": `services:
   web: {build: ., command: ["8080", "http://main-db:9000/"], ports: ["80:8080"], depends_on: [db]}
   db: {build: ., container_name: main-db, command: ["9000"], expose: ["9000"]}
@@ -262,17 +311,20 @@ func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 
 func TestTheModelSeesAPage(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SBX-12")
+	spec.Covers(t, "SBX-12", "SBX-37")
 	b, _, _ := onDocker(t)
-	b.project("group/site", map[string]string{"index.html": `<body style="margin:0;background:#00ff00"><script>
+	b.join()
+	b.project("group/site", map[string]string{"index.html": `<body style="margin:0;background:#00ff00"><button onclick="document.title = 'bought'">Buy</button><script>
 console.error("the cart is", "empty"); fetch("/missing");
 setInterval(() => document.body.style.background = document.body.style.background == "red" ? "blue" : "red", 200);
 setTimeout(() => { throw new Error("late") }, 0)</script>`, "steps.js": `(async () => {
 const browser = await require("/app/node_modules/playwright-core").chromium.launch()
-const context = await browser.newContext({ recordVideo: { dir: "videos" } }), page = await context.newPage()
+const context = await browser.newContext({ recordVideo: { dir: ".acceptance" } }), page = await context.newPage()
 await page.goto("http://localhost:3000/")
+await page.click("button")
+const title = await page.title()
 await context.close()
-console.log("filmed", require("fs").statSync(await page.video().path()).size > 1000)
+console.log(title, await page.video().path())
 await browser.close()
 })()`})
 	b.use("clone_repository", object{"project": "group/site"})
@@ -291,7 +343,19 @@ await browser.close()
 	if r, g, bl, _ := picture.At(320, 240).RGBA(); max(r, g, bl) != 0xffff || min(r, g, bl) != 0 {
 		t.Errorf("the page has the colour %x %x %x", r, g, bl)
 	}
-	b.contains(b.sh("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node steps.js"), "filmed true")
+	steps := b.sh("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node steps.js; ffmpeg -v error -f lavfi -i testsrc=duration=130:size=65x64:rate=5 .acceptance/long.mp4; echo changed > done.txt")
+	_, film, _ := strings.Cut(steps, "bought ")
+	film, _, _ = strings.Cut(film, "\n")
+	for range 2 {
+		b.use("publish", object{"title": "Sell", "description": "One can buy.", "media": []object{{"name": "site/.acceptance/" + filepath.Base(film), "caption": "After"}, {"name": "site/.acceptance/long.mp4", "caption": "Long"}}})
+	}
+	uploads := b.hub.Uploads()
+	if len(uploads) != 2 {
+		t.Fatalf("%d uploads after %s", len(uploads), steps)
+	}
+	for i, want := range []string{"h264,[0-9]+,[0-9]+,[0-9]\\.[0-9]+", "h264,64,64,120\\.0+"} {
+		b.contains(b.sh("ffprobe -v error -show_entries stream=codec_name,width,height,duration -of csv=p=0 /workspace/.media/"+uploads[i].Name+" | grep -Ex '"+want+"' && echo as wanted"), "as wanted")
+	}
 	b.refused("screenshot", object{"url": "http://localhost:3999/"}, "ERR_CONNECTION_REFUSED")
 	b.refused("screenshot", object{"url": "file:///etc/passwd"}, "http or https")
 	video := b.use("record_video", object{"url": "http://localhost:3000/", "seconds": 2, "width": 641, "height": 480})

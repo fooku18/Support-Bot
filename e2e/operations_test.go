@@ -90,7 +90,10 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 	channel, user := w.Channel("alerts")
 	w.Slack.AddUser(fakeslack.User{ID: "U0E2EP9999", Name: "marker-result"})
 	p := w.Start()
-	p.Until("the work to begin", func() bool { return strings.Contains(p.Log(), `"msg":"working"`) })
+	p.Until("the connection to Slack", func() bool {
+		_, got, _ := p.Read("/readyz")
+		return strings.Contains(got, `"slack":true`)
+	})
 	if alive, err := p.Get("/livez"); err != nil || alive != 200 {
 		t.Errorf("/livez: %d %v", alive, err)
 	}

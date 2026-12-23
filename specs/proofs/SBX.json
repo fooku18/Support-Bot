@@ -208,5 +208,41 @@
     "file": "internal/coding/box/docker/docker.go",
     "old": "return box.Found{Reason: cmp.Or(c.State.Error, \"its container was never started\")}, nil",
     "new": "return box.Found{State: box.Starting, Reason: \"its container was never started\"}, nil"
+  },
+  "SBX-36": {
+    "break": "a clone that lacks a scope shows what Git says",
+    "file": "internal/coding/publish/gitlab.go",
+    "old": "return noClones",
+    "new": "return \"\""
+  },
+  "SBX-37": {
+    "break": "what a script filmed becomes part of the change",
+    "file": "internal/sandbox/daemon/repository.go",
+    "old": "{\"config\", \"core.excludesFile\", d.hidden(\"excluded\")}",
+    "new": "{\"config\", \"core.excludesFile\", \"/dev/null\"}"
+  },
+  "SBX-38": {
+    "break": "a sandbox of another version is used",
+    "file": "internal/coding/place.go",
+    "old": "if err == nil && health.Protocol != sandbox.Protocol {",
+    "new": "if err == nil && health.Protocol < 0 {"
+  },
+  "SBX-39": {
+    "break": "nobody sees that a sandbox starts slowly",
+    "file": "internal/coding/coding.go",
+    "old": "slowBoot    = 10 * time.Second",
+    "new": "slowBoot    = 10 * time.Hour"
+  },
+  "SBX-40": {
+    "break": "a direct way out of the sandbox passes the check",
+    "file": "internal/coding/isolation.go",
+    "old": "return ended.Exit == refusedExit || ended.Exit == silentExit }",
+    "new": "return ended.Exit >= 0 }"
+  },
+  "SBX-41": {
+    "break": "a thread may have any number of checkouts",
+    "file": "internal/coding/projects.go",
+    "old": "mostCheckout = 10",
+    "new": "mostCheckout = 1000"
   }
 }

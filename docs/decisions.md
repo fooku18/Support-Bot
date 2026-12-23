@@ -218,7 +218,10 @@ the API directly, four calls on two kinds of objects.
 Docker is for development. Docker inside the sandbox needs `SYS_ADMIN` under both, which
 gVisor contains and runc does not. With runc every command of a sandbox can become root in
 it through its own Docker, mount `/proc` once more and write the settings of the machine's
-kernel: it can take over the machine. The server needs the Docker socket as well.
+kernel: it can take over the machine. The server needs the Docker socket as well. So
+these containers run without Docker's filter for system calls: it protects nothing here,
+and with it every `docker build` with a `RUN` fails, because BuildKit always asks for a
+key ring of its own. Pods keep the filter of their runtime.
 
 The daemon listens on port 17080, not on 8080 as before, because every service of a
 repository shares the network of the sandbox and 8080 is what many of them want.

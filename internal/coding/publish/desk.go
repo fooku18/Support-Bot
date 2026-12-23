@@ -179,8 +179,8 @@ func (d *Desk) Reply(ctx context.Context, number int64, discussion, body string)
 }
 
 func (d *Desk) MayWrite(ctx context.Context) (bool, error) {
-	token, err := gitlabapi.One[gitlabapi.Token](ctx, d.api, nil, "personal_access_tokens", "self")
-	return slices.Contains(token.Scopes, "api"), err
+	scopes, err := d.scopes(ctx)
+	return slices.Contains(scopes, "api"), err
 }
 
 func (d *Desk) Diffs(ctx context.Context, number int64, page int) (files []gitlabapi.Diff, next int, err error) {

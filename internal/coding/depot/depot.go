@@ -1,6 +1,7 @@
 package depot
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -31,8 +32,10 @@ const (
 )
 
 type Remote struct {
-	URL   string
-	Login func(ctx context.Context) (user, password string, err error)
+	URL     string
+	Login   func(ctx context.Context) (user, password string, err error)
+	Lacks   func(ctx context.Context) (reason string)
+	Longest time.Duration
 }
 
 type Depot struct {
@@ -98,8 +101,8 @@ func (d *Depot) Again(ctx context.Context, r Remote, branch, commit string) (Bas
 		return d.based(ctx, dir, b)
 	}
 	if err := fetch(ctx, dir, r, "--depth="+depth, commit); err != nil {
-		if more := fetch(ctx, dir, r, "--depth=2000", "refs/heads/"+branch); more != nil {
-			return Base{}, errors.Join(err, more)
+		if err := fetch(ctx, dir, r, "--depth=2000", "refs/heads/"+branch); err != nil {
+			return Base{}, err
 		}
 	}
 	if _, err := git(ctx, dir, "cat-file", "-e", commit+"^{tree}"); err != nil {
@@ -294,10 +297,13 @@ func (r Remote) command(ctx context.Context, dir string, args ...string) (*exec.
 	return cmd, nil
 }
 
+var refused = regexp.MustCompile(`Authentication failed|could not read Username|returned error: 40[13]`)
+
 func fetch(ctx context.Context, dir string, r Remote, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, longestClone)
+	longest := cmp.Or(r.Longest, longestClone)
+	limited, cancel := context.WithTimeout(ctx, longest)
 	defer cancel()
-	cmd, err := r.command(ctx, dir, append([]string{"fetch", "-q", "--no-tags", "--no-write-fetch-head", r.URL}, args...)...)
+	cmd, err := r.command(limited, dir, append([]string{"fetch", "-q", "--no-tags", "--no-write-fetch-head", r.URL}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -318,8 +324,15 @@ func fetch(ctx context.Context, dir string, r Remote, args ...string) error {
 	if _, err = output(cmd); err == nil {
 		return nil
 	}
-	if size(dir) > largestClone {
-		err = fmt.Errorf("the project is larger than %d GiB", largestClone>>30)
+	switch {
+	case size(dir) > largestClone:
+		err = fmt.Errorf("the project is larger than %d GiB, the most a clone may have", largestClone>>30)
+	case limited.Err() != nil && ctx.Err() == nil:
+		err = fmt.Errorf("the project did not arrive within %s, the longest a clone may take", longest)
+	case r.Lacks != nil && refused.MatchString(err.Error()):
+		if reason := r.Lacks(ctx); reason != "" {
+			err = errors.New(reason)
+		}
 	}
 	unfinished, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "tmp_*"))
 	for _, name := range unfinished {

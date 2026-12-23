@@ -52,7 +52,8 @@ published.
 | `admin-cli create-admin`, `set-password` | `admin <name>` |
 | `admin-cli create-api-token` | `token <name>` |
 | `/metrics` of `egress` on port 3129 | Gone. Its log names each refused host |
-| `admin-cli sandbox-check`, `gitlab-probe`, `code-mode-probe` | Gone. The first sandbox and the check of a connection say what is wrong |
+| `admin-cli sandbox-check` | [`sandbox-check`](operations.md#prove-that-they-are-shut-in), run in the server. The hosts are arguments instead of `SANDBOX_CHECK_…` |
+| `admin-cli gitlab-probe`, `code-mode-probe` | Gone. The check of a connection, a refused clone and a refused plan say what is wrong |
 | The daemon in a sandbox, 17080 | The same port |
 
 - **Probes.** `/livez` and `/healthz` need no token. The bearer token of the agent's
@@ -116,13 +117,15 @@ Gone, with nothing to do for it:
 | `GITLAB_HOSTS`, `ATLASSIAN_SITES`, `DATADOG_SITES`, `CLOUDFLARE_HOSTS` | The connection names the host |
 | `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `EGRESS_CONNECT_PASSTHROUGH`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` | One proxy, for the sandboxes. `HTTPS_PROXY` counts for the server |
 | `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Fixed limits |
-| `FOLLOWUPS`, `WEBHOOKS`, `WEB_LOOKUP_TAINT_MODE`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
+| `WEB_LOOKUP_TAINT_MODE` | Always as with `enforce`. Where it was `log` or `off`, people notice that a thread cannot search the web any more once the bot has read private data there |
+| `FOLLOWUPS`, `WEBHOOKS`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
 | The switch for remote MCP servers in **Application settings** | A server is used where an administrator gives it to a channel. **Turn off** on its page stops it |
 | `THREAD_REPLY_DECIDER_URL`, `THREAD_REPLY_DECIDER_MODEL`, `THREAD_REPLY_DECIDER_CLIENT_ID` | A model of the catalog decides, `THREAD_REPLY_MODEL` |
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |
 | `NATIVE_LENGTH_RETRIES`, `NATIVE_DEFAULT_CODING_EFFORT`, `TOOL_INSTANCE_PROBE_MS`, `COST_RETENTION_DAYS` | Fixed values |
 | `SLACK_SOCKET_MODE` | Without `SLACK_APP_TOKEN` the bot does not connect |
-| `NATIVE_CODING_STORE`, `CODING_WORKSPACE_TTL_DAYS`, `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_RUNC_COMPAT`, `SANDBOX_CHECK_…` | The work is in the database; the limits are in the spec |
+| `NATIVE_CODING_STORE`, `CODING_WORKSPACE_TTL_DAYS`, `SANDBOX_MAX_PARKED`, `SANDBOX_IDLE_TTL_SECONDS`, `SANDBOX_PARK_TTL_DAYS`, `SANDBOX_READY_TIMEOUT_SECONDS`, `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_RUNC_COMPAT` | The work is in the database; the limits are in the spec |
+| `SANDBOX_CHECK_…` | Arguments of [`sandbox-check`](operations.md#prove-that-they-are-shut-in) |
 | `SANDBOX_STATIC_URL`, `SANDBOX_STATIC_TOKEN`, `NATIVE_SANDBOX_TOKEN`, `NATIVE_TEST_…`, `NATIVE_MODEL_STUB`, `MODEL_STUB_PORT`, `SLACK_API_URL` | Belonged to test stacks |
 | `SUPPORT_AGENT_REVISION` | The label `org.opencontainers.image.revision` of the image |
 

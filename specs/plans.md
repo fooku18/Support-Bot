@@ -39,12 +39,12 @@ the run.
 - **PLN-21** While a run works on a confirmed plan, the status message shows how far it is: the change with its number of files, the checks, the merge request. The model's own checklist does not replace this one.
 
 ## Create MR
-- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a message without a mention started.
+- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a message without a mention started and in the answer to an alert (PLN-30). When GitLab says that the access token lacks the scope `api`, no answer offers it.
 - **PLN-23** Everybody who may use the bot in the channel can press it. That person becomes the requester of a new run, which plans the change the answer describes and knows what was written in the thread since. The press confirms no plan.
 - **PLN-24** After a colleague's press, the plan begins with a line that names the person who can confirm it. The one who asked the question cannot.
 - **PLN-25** An answer starts one run, however often and by however many people the button is pressed. Later presses get a private note.
-- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, when the channel cannot change code at the moment, and when a [budget](budgets.md) is used up.
-- **PLN-27** There is no button in a thread that has a confirmed plan or a merge request, on an answer of a run that plans or codes, and on a long answer whose file is missing.
+- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, when the channel cannot change code at the moment, when its access token can only read by now, and when a [budget](budgets.md) is used up.
+- **PLN-27** There is no button in a thread that has a confirmed plan or a merge request, on an answer of a run that plans or codes, on that of a follow-up, a schedule or a webhook, and on a long answer whose file is missing.
 
 ## Limits
 - **PLN-28** A plan has at most 20 changes with 6 symbols each, 8 checks and 2,500 characters in Slack. A larger one goes back to the model.
@@ -52,7 +52,7 @@ the run.
 ## Dropped
 - A second run for each change of the model, with a file that hands the request over. The run goes on with the other model, so nothing can get lost between the two, and the thread has one answer instead of three.
 - The message that another model takes over. The answer names its model (RUN-8).
-- The `acceptance` tool, its phases and its record. In 29 recorded runs it never found a defect, and half of them repeated a check. The plan still says how the result shows, and a check that ran before and after the change stands in the merge request with both results (PUB-10).
+- The `acceptance` tool, its phases and its record. In 29 recorded runs it never found a defect, and half of them repeated a check. The plan still says how the result shows, and a check that ran before and after the change stands in the merge request with both results (PUB-10). It also filmed the steps of a script in the browser; that stays, without the tool: what a script records goes into the merge request (SBX-37).
 - Counting confirmations of older versions that have no plan. Those threads start anew.
 - Asking for another message when a plan was confirmed but its run could not be started. Confirmation and work are one run now.
 - Reading only the clones that were recorded completely. A clone is stored before it is used.

@@ -21,6 +21,7 @@ flowchart LR
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
 | `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
+| `lumi sandbox-check` | makes a sandbox and proves that it is shut in | yes |
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
 
@@ -572,7 +573,9 @@ flowchart LR
 - **The daemon** is `lumi sandbox`. It answers calls on port 17080 and starts
   nothing by itself. Every call that changes something carries the ID of the tool
   call, and the daemon keeps the outcome, so a server that lost the answer or was
-  restarted asks again and gets it.
+  restarted asks again and gets it. Raise `Protocol` in `sandbox/wire.go` with every
+  release that adds or changes a call: only that number tells a server that a sandbox is
+  of another version (SBX-38).
 - **Commands** are started and then followed with long polls. The name of the last
   one is stored before it starts. After a restart the same call finds it running or
   finished; if the sandbox is gone, the model reads that nobody knows what the
@@ -581,7 +584,13 @@ flowchart LR
   container is made, so whatever a runtime lists beyond that is an orphan. Each tool
   call goes through `Service.open`: may the channel still read the projects, is the
   sandbox there, and if not, a new one with the stored work. One lock for each thread
-  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
+  keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds. `Config.boot`
+  waits for a sandbox; `lumi sandbox-check` uses it too, with an installation of its own,
+  so that no server takes that sandbox for an orphan (`isolation.go`).
+- **Recordings** of scripts lie in `.acceptance/` of a checkout, which the daemon hides
+  from its own Git and from that of the commands. `publish` has it `attach` one: the
+  daemon converts it as the user of the commands and keeps it under a name made from its
+  content, so asking again gives the same file.
 - **Secrets in files** go through `session.mask` on the way to the model and
   `place.restoreSecrets` on the way back (D21). A tool that shows output of the sandbox
   must use them. What goes to GitLab goes through `session.hide`, which leaves no

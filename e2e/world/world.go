@@ -164,10 +164,10 @@ func (w *World) Launch() *Process {
 func launch(t testing.TB, cmd *exec.Cmd, env map[string]string) *Process {
 	t.Helper()
 	p := &Process{t: t, cmd: cmd, out: &safeBuffer{}, done: make(chan struct{})}
+	p.cmd.Env = append(p.cmd.Env, "LISTEN=127.0.0.1:0")
 	for k, v := range env {
 		p.cmd.Env = append(p.cmd.Env, k+"="+v)
 	}
-	p.cmd.Env = append(p.cmd.Env, "LISTEN=127.0.0.1:0")
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
