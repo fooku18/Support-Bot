@@ -44,8 +44,8 @@
   "CTL-8": {
     "break": "the turn after a stopped run can change things",
     "file": "internal/run/step.go",
-    "old": "if j.before != \"\" || !j.kind().Changes {",
-    "new": "if !j.kind().Changes {"
+    "old": "if stopped := j.before != \"\"; stopped",
+    "new": "if stopped := false; stopped"
   },
   "CTL-9": {
     "break": "a question has no buttons",
