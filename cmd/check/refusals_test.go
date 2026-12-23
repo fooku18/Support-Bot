@@ -49,7 +49,12 @@ func TestWhatASpecNeeds(t *testing.T) {
 
 func TestWhatCountsAsPassed(t *testing.T) {
 	t.Chdir("testdata/sample")
-	for pkg, want := range map[string]string{"./internal/sum": "", "./cmd/skips": "a skipped test proves nothing", "./cmd/races": "--- the race\nWARNING: DATA RACE", "./e2e": "did not run"} {
+	for pkg, want := range map[string]string{
+		"./internal/sum": "", "./cmd/skips": "a skipped test proves nothing", "./cmd/races": "--- the race\nWARNING: DATA RACE", "./e2e": "did not run",
+		"./cmd/talks":  "--- cmd/talks TestTalks/aloud\ntalks_test.go:14: the reason\n--- cmd/talks TestTalks\nonly subtests failed, see above; the errors in the log they share:\n    talks_test.go:19: {\"level\":\"ERROR\",\"msg\":\"what went wrong\"}\n--- cmd/talks TestTalksForLong\ntalks_test.go:22: the reason, then\n",
+		"./cmd/dies":   "--- cmd/dies\npanic: the reason",
+		"./cmd/panics": "--- cmd/panics TestPanics\npanic: the reason",
+	} {
 		says(t, pkg, runTests(job{Packages: []string{pkg}}), want)
 	}
 }
