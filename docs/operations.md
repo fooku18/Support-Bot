@@ -195,6 +195,8 @@ the tokens and the size of each.
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
+| `the process ends` | `error` says why the server or the proxy did not start or could not go on, such as every wrong setting |
+| `the process ends` with `lost the lock that makes this the only working process` | the connection to the database broke, so another process may work now. This one ended with status 1, and whatever runs it has to start it again. If it happens often, look at PostgreSQL, the network to it and what stands between them |
 | `the process before this one ended without a stop` | it was killed, its machine was, or it lost the database |
 
 `lumi ask` runs one question the way the bot would and prints the answer with

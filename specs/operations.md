@@ -18,6 +18,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
 - **OPS-27** Before that the log has a line for each step, with the model, its tokens and its time, and one for each call of a tool, with its size, its time and whether it failed. All of them name the run. So whoever finds the run of a thread in Slack sees what it did, how long each part took and what it used.
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
+- **OPS-28** When `lumi serve` or `lumi egress` does not start, or ends without having been told to, the log says why in one line at level ERROR, so an alert on errors sees it. The other commands write their reason as text, for whoever typed them.
 
 ## While it runs
 - **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again, or below the message of an app to mention the bot (REP-17). For a webhook nothing is posted (HOK-13). Every other request goes on, and the log has the place in the code.

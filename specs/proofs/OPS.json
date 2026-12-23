@@ -160,5 +160,11 @@
     "file": "internal/db/db.go",
     "old": "set tcp_keepalives_idle = 30;",
     "new": "set tcp_keepalives_idle = 7200;"
+  },
+  "OPS-28": {
+    "break": "the reason why the server ended is plain text over several lines",
+    "file": "cmd/lumi/main.go",
+    "old": "slices.Equal(args, []string{\"serve\"})",
+    "new": "slices.Equal(args, []string{\"\"})"
   }
 }

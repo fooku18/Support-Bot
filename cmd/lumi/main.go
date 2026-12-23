@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -32,8 +33,13 @@ func main() {
 	log := app.NewLog(os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], log); err != nil {
-		fmt.Fprintln(os.Stderr, "lumi:", redact.Text(err.Error()))
+	args := os.Args[1:]
+	if err := run(ctx, args, log); err != nil {
+		if slices.Equal(args, []string{"serve"}) || slices.Equal(args, []string{"egress"}) {
+			log.Error("the process ends", "error", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "lumi:", redact.Text(err.Error()))
+		}
 		os.Exit(1)
 	}
 }
