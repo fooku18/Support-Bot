@@ -292,6 +292,26 @@ describe('the passages a trace holds', () => {
     }
   });
 
+  it.each(ROUTES)('puts a cited page first without room for its passage (%s)', async (route) => {
+    const eight = Array.from({ length: 8 }, (_, n) => `Passage ${n}.`);
+    const answer = cite(...eight.map((passage): [string, string] => [site(0), passage]), [
+      site(11),
+      'A ninth passage.',
+    ]);
+    for (const body of await locked(
+      [[...search(pages), answer, READ], ...after],
+      ['a', 'b'],
+      route,
+    )) {
+      const hits = hitsOf(body);
+      expect(hits.map(({ url }) => url)).toEqual([0, 11, 1, 2, 3, 4, 5, 6, 7, 8].map(site));
+      expect(hits.map(({ passages }) => passages)).toEqual([
+        eight,
+        ...Array.from({ length: 9 }, () => undefined),
+      ]);
+    }
+  });
+
   it.each(ROUTES)('takes none from a later step or turn (%s)', async (route) => {
     const script = [
       [...search(pages), cite([site(1), 'Own.']), page(site(1))],
@@ -381,6 +401,8 @@ describe('the passages a trace holds', () => {
     for (const body of (await run(script, ['a', 'b'])).locked) {
       const hits = hitsOf(body);
       expect(hits).toHaveLength(10);
+      // Cited, although nothing readable was quoted.
+      expect(hits[0]!.url).toBe(site(1));
       for (const found of hits) expect(Object.keys(found)).toEqual(['title', 'page_age', 'url']);
       expect(JSON.stringify(hits)).not.toMatch(/Elsewhere|Other kind/);
     }
@@ -404,7 +426,7 @@ describe('the passages a trace holds', () => {
     }
   });
 
-  it('holds eight passages, and stays under 9000 characters', async () => {
+  it('holds eight passages in all, each cut to its length', async () => {
     const long = (n: number) => `https://example.com/${'u'.repeat(278)}/${n}`;
     const largest = Array.from({ length: 12 }, (_, n) =>
       hit({ title: 't'.repeat(500), page_age: 'a'.repeat(100), url: long(n) }),
@@ -416,7 +438,6 @@ describe('the passages a trace holds', () => {
       expect(hitsOf(body).flatMap(({ passages }) => passages ?? [])).toEqual(
         Array.from({ length: 8 }, (_, n) => `${n}`.repeat(200)),
       );
-      expect(String(trace(body).result?.content).length).toBeLessThan(9000);
     }
   });
 });

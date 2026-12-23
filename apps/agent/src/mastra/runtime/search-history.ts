@@ -72,19 +72,25 @@ function citationsAfter(prompt: Prompt, id: string) {
     .filter(({ type }) => type === 'web_search_result_location');
 }
 
-/** The cited passages of `hits` by URL, each once, in the order the text cites them. */
-function passagesByUrl(citations: Record<string, unknown>[], hits: Record<string, unknown>[]) {
+/**
+ * The cited pages of `hits` by URL, each with its passages once, in the order
+ * the text cites them. A page counts as cited also when it has no passage:
+ * its text is empty, or the limit was reached before.
+ */
+function citedPages(citations: Record<string, unknown>[], hits: Record<string, unknown>[]) {
   const urls = new Set(hits.map(({ url }) => url));
-  const passages = new Map<unknown, Set<string>>();
+  const pages = new Map<unknown, Set<string>>();
   let count = 0;
   for (const { url, cited_text } of citations) {
+    if (!urls.has(url)) continue;
+    const passages = pages.get(url) ?? new Set();
+    pages.set(url, passages);
     const text = line(cited_text, MAX_PASSAGE_CHARS);
-    const known = passages.get(url) ?? new Set();
-    if (!text || !urls.has(url) || known.has(text)) continue;
-    if (++count > MAX_PASSAGES) break;
-    passages.set(url, known.add(text));
+    if (!text || passages.has(text) || count === MAX_PASSAGES) continue;
+    passages.add(text);
+    count++;
   }
-  return passages;
+  return pages;
 }
 
 function outcome(
@@ -100,24 +106,25 @@ function outcome(
   // Claude returns the hits, OpenAI an object with its sources. Anything else,
   // such as a receipt of the context budget, is not read as hits.
   const hits = (Array.isArray(value) ? value : Array.isArray(sources) ? sources : []).map(record);
-  const passages = passagesByUrl(citations, hits);
+  const pages = citedPages(citations, hits);
   const listed = hits
     .map((hit) => {
-      const cited = passages.get(hit.url);
-      // A page that is listed twice shows its passages once.
-      passages.delete(hit.url);
-      return {
+      const cited = pages.get(hit.url);
+      // A page that is listed twice counts and shows its passages once.
+      pages.delete(hit.url);
+      const shown = {
         title: line(hit.title, MAX_TITLE_CHARS),
         page_age: line(hit.pageAge, MAX_PAGE_AGE_CHARS),
         url: link(hit.url),
-        passages: cited && [...cited],
+        passages: cited?.size ? [...cited] : undefined,
       };
+      return { cited: !!cited, shown };
     })
-    .filter(({ title, url, passages }) => title || url || passages);
+    .filter(({ shown }) => shown.title || shown.url || shown.passages);
   // Cited pages come first, so that the limit does not cut them off.
-  const found = [...listed.filter((h) => h.passages), ...listed.filter((h) => !h.passages)]
+  const found = [...listed.filter((hit) => hit.cited), ...listed.filter((hit) => !hit.cited)]
     .slice(0, MAX_HITS)
-    .map((hit) => JSON.stringify(hit));
+    .map(({ shown }) => JSON.stringify(shown));
   const list = found.length
     ? [`${FINISHED} ${FOUND}`, ...found].join('\n')
     : Array.isArray(value) && !value.length
