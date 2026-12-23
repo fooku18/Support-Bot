@@ -39,6 +39,9 @@ The requester has to ask again. An agent that knows cards for several channels
 but not those for described channels does not know their keys and posts nothing
 either. An adapter without the send route for described or more than 20
 channels answers 404, so nothing is posted there and the reply says so.
+A waiting card with more than 20 named channels has keys the older agent
+knows: it sends the card through the plain route, which checks every single
+channel with `conversations.info`.
 
 The Slack app needs the `chat:write.public` scope to post in a public channel
 it has not joined. The scope is optional:
@@ -229,9 +232,17 @@ refuses the post, and the reply names them.
 A card runs the checks of the switch, the source and the requester once and
 reads the thread once, then checks each destination. Between two sends of one
 request, the adapter may reuse the checks of the source and the requester for
-at most 10 seconds, never those of the card; a channel list is reused with
-them. The switch, the installation and the destination are checked before every
-send.
+at most 10 seconds, never those of the card. The switch and the installation
+are checked before every send.
+
+How fresh the check of a destination is depends on the request:
+
+- Up to 20 named channels: each one is checked with `conversations.info` right
+  before its send, always fresh.
+- A described set, or more than 20 named channels: a destination in the channel
+  list is checked against that list, which is reused for the same at most 10
+  seconds. A channel that the bot left or that became shared within that time
+  can still get the post. This keeps 80 channels within Slack's rate limits.
 
 ## The sends
 

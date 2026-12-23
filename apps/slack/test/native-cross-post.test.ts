@@ -6,6 +6,7 @@ import {
   CROSS_POST_TYPE,
   crossPostFooter,
   frozenPayloadValid,
+  memberChannels,
   neutralizeBody,
   outgoingText,
   sendCrossPost,
@@ -818,6 +819,34 @@ describe('a cross-post to the bot’s own channels', () => {
       expect(output.join('')).not.toMatch(/C0ONE|C0TWO|name-/);
     },
   );
+
+  it.each([
+    ['accepts', 30_000],
+    ['refuses', 30_001],
+  ])('%s a list whose last page ends after %i ms', async (outcome, end) => {
+    let time = 0;
+    let page = 0;
+    // The second page starts in time and ends at the limit or after it.
+    const ends = [10_000, end];
+    const slack = {
+      webClient: {
+        users: {
+          conversations: async () => {
+            time = ends[page]!;
+            return {
+              ok: true,
+              channels: [listed(`C0N${page}`)],
+              response_metadata: { next_cursor: page++ ? '' : 'p2' },
+            };
+          },
+        },
+      },
+    } as unknown as SlackDeps;
+    const list = memberChannels(slack, () => time);
+    if (outcome === 'accepts') expect([...(await list).keys()]).toEqual(['C0N0', 'C0N1']);
+    else await expect(list).rejects.toMatchObject({ code: 'list_unavailable', reason: 'time' });
+    expect(page).toBe(2);
+  });
 
   it('reads exactly twenty pages', async () => {
     const { list } = await own(

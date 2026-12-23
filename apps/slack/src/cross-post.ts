@@ -35,7 +35,7 @@ const CHANNEL_ID = /^C[A-Z0-9]{2,}$/;
 const OPERATION_ID = /^[0-9a-f-]{36}$/;
 const THREAD_PAGES = 10;
 const LIST_PAGES = 20;
-/** No page of the channel list starts later than this after the first. */
+/** How long reading the whole channel list may take, waits for a rate limit included. */
 const LIST_MS = 30_000;
 /** How long a confirmed post waits for its optional permalink. */
 export const PERMALINK_TIMEOUT_MS = 5000;
@@ -208,7 +208,6 @@ export async function memberChannels(
   const until = now() + LIST_MS;
   let cursor: string | undefined;
   for (let page = 0; page < LIST_PAGES; page++) {
-    if (now() > until) throw unavailable('time');
     let result: Awaited<ReturnType<WebClient['users']['conversations']>>;
     try {
       result = await slack.webClient.users.conversations({
@@ -220,6 +219,8 @@ export async function memberChannels(
     } catch (error) {
       throw unavailable(`page_failed:${slackErrorCode(error) ?? 'unknown'}`);
     }
+    // Also after the last page: a list that took too long is refused, not used late.
+    if (now() > until) throw unavailable('time');
     if (!result.ok || !Array.isArray(result.channels)) throw unavailable('page_failed');
     for (const value of result.channels) {
       const channel = value as ChannelFlags & {
