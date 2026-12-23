@@ -640,11 +640,14 @@ async function client() {
       },
     },
   });
-  const checkedHandoffPlan = (reply?: string) =>
-    handoffPlan(
-      [{ path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' }],
-      reply,
-    );
+  const checkedHandoffPlan = () =>
+    handoffPlan([
+      { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
+    ]);
+  const unchangedPlan = (reply: string) => ({
+    name: 'propose_plan',
+    input: { plan: 'unchanged', reply },
+  });
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => handoffPlan([]),
@@ -652,7 +655,7 @@ async function client() {
     async () => {
       revisionStepReached = true;
       await revisionStep;
-      return checkedHandoffPlan('HANDOFF_REPLY_t3: the diagnostic stays in stdout.');
+      return unchangedPlan('HANDOFF_REPLY_t3: the diagnostic stays in stdout.');
     },
   ];
   const HCODE = [
@@ -844,11 +847,13 @@ async function client() {
     BFOLLOW: [babysitPublish],
     BSTART: [babysitPublish],
     // A thread on the second project only: its task merge request takes mentions.
-    // A question on the open plan is answered with the next plan, which is then confirmed.
+    // A question on the open plan is answered with the next plan, a second one without
+    // the plan, which is then confirmed.
     MPLAN: [
       () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
       () => mentionPlan([]),
       () => mentionPlan(ciOnlyChecks, 'MPLAN_REPLY_t3: composer runs in CI only.'),
+      () => unchangedPlan('MPLAN_UNCHANGED_t3: CI starts it on the push.'),
       () => babysat('BABYSIT_FACT\n'),
       babysitCheck,
       babysitCandidate,
@@ -1219,7 +1224,9 @@ async function client() {
       configuration,
       bindModel: (selection) =>
         testModel(`http://127.0.0.1:${modelPort}`, randomBytes(12).toString('hex'), selection),
-      instructions: nativeInstructions(limits, { coding: 'sandbox', publish: binding.publish }),
+      get instructions() {
+        return `${nativeInstructions(limits, { coding: 'sandbox', publish: binding.publish })}${releaseText}`;
+      },
       coding: binding,
       channelInstructions: async () => 'TRUSTED_CHANNEL_T3.',
       services: async () => ({
@@ -1240,6 +1247,8 @@ async function client() {
       }),
       limits,
     });
+  /** Built-in instructions only a later release has. */
+  let releaseText = '';
   const heldRequest = 'SANDBOX_T3_HOLD wait here';
   let service = agentService(coding, { requestText: async () => heldRequest });
 
@@ -2861,6 +2870,20 @@ async function client() {
       const planned = await service.start(input4('SANDBOX_T3_MPLAN one project', '750001'));
       const plan: any = await service.result(planned.runId, 'UOWNER', planned.owner);
       assert(plan.suspended?.toolCallId, JSON.stringify(plan));
+      // The release that asked stored no plan; the one that answers has other instructions.
+      const { rows: tasks } = await pool.query(
+        'SELECT task_key FROM native_agents.requests WHERE run_id=$1',
+        [planned.runId],
+      );
+      const planRun = path.join(
+        workspacePaths(storageDir, digest(tasks[0].task_key)).root,
+        'plan-run.json',
+      );
+      const record = JSON.parse(fs.readFileSync(planRun, 'utf8'));
+      assert(record.checked.plan);
+      delete record.checked.plan;
+      fs.writeFileSync(planRun, JSON.stringify(record));
+      releaseText = '\n\nRELEASE_T3.';
       await service.resume(
         planned.runId,
         'UOWNER',
@@ -2876,11 +2899,29 @@ async function client() {
         suspended?.question ?? '',
         /^MPLAN_REPLY_t3: composer runs in CI only\.\n\n\*Goal:\*[\s\S]*\*Changes\*[\s\S]*\*Checks in CI only:\* `composer test`/,
       );
+      // The confirmed post lets the answer to the next question leave the plan out.
+      await service.present(planned.runId, 'UOWNER', plan.owner, async () => ({
+        ts: `${baseTs}.750003`,
+      }));
       await service.resume(
         planned.runId,
         'UOWNER',
         plan.owner,
         answered.suspended.toolCallId,
+        'What starts CI?',
+        'reply',
+      );
+      const again: any = await service.result(planned.runId, 'UOWNER', plan.owner);
+      assert.notEqual(again.suspended?.toolCallId, answered.suspended.toolCallId);
+      assert.match(
+        (await service.inspect(planned.runId, 'UOWNER', plan.owner)).suspended?.question ?? '',
+        /^MPLAN_UNCHANGED_t3: CI starts it on the push\.\n\n\*Goal:\* [^\n]+\n\nThe plan is unchanged: it stays exactly as you saw it\.\n\nTo start, press \*Confirm plan\*/,
+      );
+      await service.resume(
+        planned.runId,
+        'UOWNER',
+        plan.owner,
+        again.suspended.toolCallId,
         'Confirm plan',
         'reply',
       );
@@ -2888,14 +2929,17 @@ async function client() {
       for (const [index, step] of callsOf('MPLAN').entries())
         assert.equal(step.result?.error, false, `MPLAN step ${index}: ${step.result?.text}`);
       assert.match(resultOf('MPLAN', 1).text, /Answer it first/);
+      assert.match(resultOf('MPLAN', 2).text, /Answer it first/);
       assert.match(
-        resultOf('MPLAN', 2).text,
+        resultOf('MPLAN', 3).text,
         /confirmed the plan[\s\S]*The sandbox can't run these\. Don't run them: leave them to CI[^`]*`composer test`/,
       );
       await service.present(planned.runId, 'UOWNER', plan.owner, async () => ({
         ts: `${baseTs}.750002`,
       }));
       assert.match(planDone.text, /^SANDBOX_T3_MPLAN_DONE/, JSON.stringify(planDone));
+      const planBodies = recorded.filter((b) => markerOf(b.messages) === 'MPLAN');
+      assert(!JSON.stringify(planBodies).includes('RELEASE_T3'), 'the run keeps its instructions');
       const opened = await pool.query(
         'SELECT run_id, task_key FROM native_agents.requests WHERE run_id=$1',
         [planned.runId],
@@ -3084,6 +3128,8 @@ async function client() {
       const mentionRequest = [...recorded]
         .reverse()
         .find((b) => markerOf(b.messages) === 'MENTION');
+      assert(JSON.stringify(mentionRequest).includes('RELEASE_T3'), 'a new run gets the new ones');
+      releaseText = '';
       // The user turns that carry text (the others carry tool results).
       const asked = mentionRequest.messages
         .filter(
@@ -3237,7 +3283,7 @@ async function client() {
       (await service.inspect(started.runId, 'UOWNER', asked.owner)).suspended?.question ?? '';
     assert.match(
       await questionOf(),
-      /^HANDOFF_REPLY_t3: the diagnostic stays in stdout\.\n\n\*Goal:\* [^\n]+\n\nThe plan is unchanged\.\n\nTo start, press \*Confirm plan\*/,
+      /^HANDOFF_REPLY_t3: the diagnostic stays in stdout\.\n\n\*Goal:\* [^\n]+\n\nThe plan is unchanged: it stays exactly as you saw it\.\n\nTo start, press \*Confirm plan\*/,
     );
     let release!: () => void;
     codingStep = new Promise((resolve) => (release = resolve));

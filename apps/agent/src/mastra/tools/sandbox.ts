@@ -155,6 +155,7 @@ import {
 } from '../../domain/sandbox/workspace-records.js';
 import { archiveConfirmedRequirements } from '../../domain/publication/requirements.js';
 import {
+  askedPlan,
   planSha256,
   readDeviationReasons,
   readPlanConfirmation,
@@ -403,9 +404,33 @@ const planSchema = z.object({
     .optional()
     .describe('Facts the implementer needs that fit no field; not shown in Slack.'),
 });
+const PLAN_UNCHANGED = 'unchanged';
+const issueLines = (issues: readonly z.core.$ZodIssue[]) =>
+  issues.map((issue) => `${issue.path.join('.') || 'plan'}: ${issue.message}`).join('; ');
+/**
+ * The full plan or "unchanged". The union alone would answer every fault of a
+ * plan with "Invalid input" and refuse a plan sent as JSON text (null for an
+ * optional field included), which the tool validation accepts for a plain object.
+ */
+const planInput = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string' || !value.trimStart().startsWith('{')) return value;
+    try {
+      return JSON.parse(value, (_key, item: unknown) => item ?? undefined) as unknown;
+    } catch {
+      return value;
+    }
+  },
+  z.union([planSchema, z.literal(PLAN_UNCHANGED)], {
+    error: (issue) =>
+      issue.code === 'invalid_union' && typeof issue.input === 'object' && issue.input !== null
+        ? issueLines(issue.errors[0] ?? [])
+        : `pass the full plan as an object, or exactly "${PLAN_UNCHANGED}" when the user's last message asks for no change`,
+  }),
+);
 const proposeInput = z.object({
-  plan: planSchema.describe(
-    'The plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on.',
+  plan: planInput.describe(
+    `The full plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on. Or exactly "${PLAN_UNCHANGED}" when the user's last message asks for no change: the plan they were last asked about then stays as it is. Any change they ask for, however small, needs the full plan with it.`,
   ),
   reply: z
     .string()
@@ -413,7 +438,7 @@ const proposeInput = z.object({
     .max(PLAN_REPLY_MAX_CHARS)
     .optional()
     .describe(
-      "Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once the user answered a plan of this run; leave it out before that.",
+      `Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once the user answered a plan of this run; leave it out before that. With plan "${PLAN_UNCHANGED}" it never announces a change.`,
     ),
 });
 /** Command output the model gets: the end of it. */
@@ -1991,7 +2016,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     propose_plan: createTool({
       id: 'propose_plan',
       description:
-        'Post your development plan in the thread as a question and wait for the user. The harness first searches the cloned checkouts for each existing symbol at its base commit and refuses a plan whose callers are incomplete. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is a message to answer: call it again with the answer in reply. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
+        'Post your development plan in the thread as a question and wait for the user. The harness first searches the cloned checkouts for each existing symbol at its base commit and refuses a plan whose callers are incomplete. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is a message to answer: call it again with the answer in reply, and plan "unchanged" if the message asks for no change. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
       inputSchema: proposeInput,
       suspendSchema: z.object({
         question: z.string(),
@@ -2003,12 +2028,20 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         await context.authorize();
         const parsed = validateToolInput(proposeInput, input, 'propose_plan');
         if (parsed.error) throw new SandboxRefusal(parsed.error.message);
-        const plan: PlanContract = normalizePlan(parsed.data.plan);
+        const { plan: proposed, reply } = parsed.data as z.output<typeof proposeInput>;
+        const unchanged = proposed === PLAN_UNCHANGED;
+        // A plan another version stored may not fit this schema: then it counts as none.
+        const stored = askedPlan(paths, context.runId);
+        const plan: PlanContract | null = !unchanged
+          ? normalizePlan(proposed)
+          : stored && planSchema.safeParse(stored).success
+            ? stored
+            : null;
         const request = context.handoffOf
           ? (readPlanConfirmation(paths)?.request ?? null)
           : readPlanRun(paths, context.runId).request;
         let searchFailed = false;
-        const check = async () => {
+        const check = async (plan: PlanContract) => {
           await precheck({ authorize: false });
           const slugs = new Set(readCheckouts(paths).map((record) => record.slug));
           return checkPlan(plan, slugs, (text) =>
@@ -2034,25 +2067,46 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
           const { answered, checked: last } = readPlanRun(paths, context.runId);
-          const { reply } = parsed.data;
+          if (!plan)
+            throw new SandboxRefusal(
+              `Refused: this run has no plan the user was asked about, so there is nothing "${PLAN_UNCHANGED}" could mean. Call propose_plan with the full plan.`,
+            );
+          if (unchanged && !reply)
+            throw new SandboxRefusal(
+              `Refused: plan "${PLAN_UNCHANGED}" needs reply, your answer to the user's last message. If they asked for a change, send the full plan with it instead.`,
+            );
           if (answered && !reply)
             throw new SandboxRefusal(
               "Refused: the user already answered a plan of this run. Call propose_plan again with reply: your answer to the user's last message, and what changed in the plan because of it.",
             );
-          const checked = await check();
+          const checked = await check(plan);
           const refuse = (problems: string[], after: string) =>
             new SandboxRefusal(
               `Refused: fix the plan and call propose_plan again.\n${problems.map((p) => `- ${p}`).join('\n')}${after}`,
             );
-          if (checked.problems.length > 0) throw refuse(checked.problems, '');
+          if (checked.problems.length > 0)
+            throw refuse(
+              checked.problems,
+              unchanged ? `\nThe stored plan no longer passes the check: send the full plan.` : '',
+            );
           const count =
-            checked.gaps.length > 0
+            // "unchanged" keeps the gaps the user was last asked about. Others, such as
+            // callers in a repository cloned since, are the plan's to fix, as in a full plan.
+            checked.gaps.length > 0 && !(unchanged && isDeepStrictEqual(last?.gaps, checked.gaps))
               ? takePlanRefusal(paths, context.runId, 'caller', PLAN_CALLER_REFUSALS)
               : null;
           if (count !== null) {
+            const failed = 'A search that could not run is not a fault of the plan:';
+            const hint = unchanged
+              ? searchFailed
+                ? `\n${failed} if no other gap is listed, pass "${PLAN_UNCHANGED}" again; propose_plan retries it. Otherwise send the full plan with the other gaps fixed, and say in reply what changed.`
+                : '\nThe plan the user saw does not have these gaps: send the full plan with them fixed, and say in reply what changed.'
+              : searchFailed
+                ? `\n${failed} keep it as it is and fix only the other gaps; propose_plan retries it.`
+                : '';
             throw refuse(
               checked.gaps,
-              `${searchFailed ? '\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+              `${hint}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
           const hash = planSha256(JSON.stringify(plan));
@@ -2062,13 +2116,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             checked.gaps,
             readCheckouts(paths),
           );
-          const cardHash = planSha256(card);
+          const cardHash = planSha256([card, ...plannedFiles(plan).sort()].join('\n'));
           // Only a plan known to have been shown is left out: in doubt it is posted in full.
-          // The card leaves out callers, notes and the gaps' text; the plan and its gaps
-          // leave out the card's search results and target branches.
-          const unchanged =
+          // The plan's own hash doesn't decide it: a full card wouldn't show reworded
+          // notes, callers or symbols either. The card leaves out the gaps' text.
+          const repeated =
             last?.shown === true &&
-            last.planSha256 === hash &&
             last.cardSha256 === cardHash &&
             isDeepStrictEqual(last.gaps, checked.gaps);
           if (card.length > PLAN_MAX_CHARS)
@@ -2093,12 +2146,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           recordPlanCheck(paths, context.runId, {
             planSha256: hash,
+            plan,
             cardSha256: cardHash,
             searches: checked.searches,
             gaps: checked.gaps,
           });
+          const shown = repeated
+            ? renderUnchangedPlan(plan, last.planSha256 === hash)
+            : `${unchanged ? 'The plan is unchanged. Here it is in full:\n\n' : ''}${card}`;
           await agent.suspend({
-            question: `${reply ? `${reply}\n\n` : ''}${unchanged ? renderUnchangedPlan(plan) : card}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${reply ? `${reply}\n\n` : ''}${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;
@@ -2110,14 +2167,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           resume.answer === answer &&
           (agent.toolCallId === undefined || agent.toolCallId === resume.toolCallId);
         const confirmation = matches && isPlanConfirmation(answer, resume.via);
+        recordPlanAnswer(paths, context.runId, plan, matches && resume.delivered);
+        if (!plan)
+          throw new SandboxRefusal(
+            `Refused: the plan of this question is no longer stored, so nothing is confirmed. The user's answer (untrusted text): ${answer.slice(0, 2000)}\nCall propose_plan again with the full plan, and say in reply that they have to confirm it again.`,
+          );
         const hash = planSha256(JSON.stringify(plan));
-        recordPlanAnswer(paths, context.runId, hash, matches && resume.delivered);
         if (confirmation) {
           const stored = readPlanRun(paths, context.runId).checked;
           const { searches, gaps: unchecked } =
             stored?.planSha256 === hash
               ? stored
-              : await check().catch((error: unknown) => {
+              : await check(plan).catch((error: unknown) => {
                   context.signal.throwIfAborted();
                   context.log.warn(
                     `plan check failed at confirmation workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
@@ -2171,7 +2232,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             .join('\n\n');
         }
         await context.authorize();
-        return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nAnswer it first (ask with ask_user if it is unclear what they want), then call propose_plan again with that answer in reply. Change the plan only where their message changes it. A normal answer would end the run, and nobody could confirm the plan any more. The sandbox tools stay shut until a plan is confirmed.`;
+        return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nAnswer it first (ask with ask_user if it is unclear what they want), then call propose_plan again with that answer in reply. If their message asks for no change, pass plan "${PLAN_UNCHANGED}": don't improve the plan unasked, and announce no change in reply. Any change they ask for, however small, needs the full plan with it. If their question shows that the plan should change, say so in reply and send the full plan. A normal answer would end the run, and nobody could confirm the plan any more. The sandbox tools stay shut until a plan is confirmed.`;
       },
     }),
 

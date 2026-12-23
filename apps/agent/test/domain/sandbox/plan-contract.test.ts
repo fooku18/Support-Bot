@@ -426,7 +426,10 @@ describe('rendering', () => {
 
   it('an unchanged plan is its goal and the note that nothing changed', () => {
     expect(renderUnchangedPlan(full)).toBe(
-      '*Goal:* Show prices in euros.\n\nThe plan is unchanged.',
+      '*Goal:* Show prices in euros.\n\nThe plan is unchanged: it stays exactly as you saw it.',
+    );
+    expect(renderUnchangedPlan(full, false)).toBe(
+      '*Goal:* Show prices in euros.\n\nThe plan you saw still applies. Only internal details for the implementation changed.',
     );
   });
 

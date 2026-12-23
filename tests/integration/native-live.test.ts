@@ -1509,6 +1509,8 @@ describe('native live driver', () => {
       steps: [ask.steps[0], { prompt: 'teal', mention: false, contains: ['teal'], resume: true }],
     };
     expect(validateScenario(plain)).toBe(plain);
+    const again = { ...ask, steps: [ask.steps[0], { ...ask.steps[1], question: true }] };
+    expect(validateScenario(again)).toBe(again);
     const files = {
       ...stub,
       steps: [{ prompt: 'x', contains: ['x'], attachments: [{ name: 'a.txt', data: 'eA==' }] }],
@@ -1716,6 +1718,134 @@ describe('native live driver', () => {
       }),
     ).rejects.toThrow('native_question_not_asked');
   });
+  it('accepts only a new question of the resumed run in a step that resumes and asks', async () => {
+    const run = async (repeated?: string) => {
+      const thread: Array<Record<string, unknown>> = [];
+      let observed = 0;
+      const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+      await runScenario({
+        scenario: {
+          ...scenario,
+          model: 'stub',
+          isolation: undefined,
+          steps: [
+            { prompt: 'Plan it', contains: ['the plan'], question: true },
+            {
+              prompt: 'Why?',
+              mention: false,
+              contains: ['the plan'],
+              excludes: ['in full'],
+              resume: true,
+              question: true,
+            },
+          ],
+        },
+        slack: async (method: string, body: Record<string, unknown> = {}) => {
+          if (method === 'auth.test')
+            return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
+          if (method === 'conversations.replies')
+            return { messages: [...thread], response_metadata: { next_cursor: '' } };
+          if (method !== 'chat.postMessage') throw Error('unexpected');
+          const first = thread.length === 0;
+          thread.push({ ts: first ? '1.1' : '2.1', user: 'USENDER', text: body.text });
+          if (first) thread.push({ ts: '1.5', user: 'UAPP', text: 'the plan' });
+          return { ts: first ? '1.1' : '2.1', channel: 'CTEST' };
+        },
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        // The run still counts as suspended on its first question at first.
+        inspect: async () => {
+          if (thread.length === 3 && ++observed === 8 && repeated)
+            thread.push({ ts: '2.5', user: 'UAPP', text: repeated });
+          return { runId: 'run-1', messageTs: '1.1', active: false, suspended: true };
+        },
+        timeoutMs: repeated ? 60_000 : 50,
+      });
+      return report.attempts;
+    };
+    expect(await run('Because. the plan')).toMatchObject([
+      { state: 'passed', runId: 'run-1', question: { ts: '1.5' } },
+      { state: 'passed', runId: 'run-1', question: { ts: '2.5' } },
+    ]);
+    await expect(run('Because. the plan in full')).rejects.toThrow(
+      'expected_question_fact_missing',
+    );
+    await expect(run()).rejects.toThrow('native_answer_timeout_no_retry');
+  });
+  it.each([0, 1, 2])(
+    'finds the handed-off run by the request that started it, after %i answered questions',
+    async (questions) => {
+      const thread: Array<Record<string, unknown>> = [];
+      const answer = 'done by the coder';
+      const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+      const open = { mention: false, contains: ['the plan'], resume: true, question: true };
+      await runScenario({
+        scenario: {
+          ...scenario,
+          model: 'stub',
+          isolation: undefined,
+          steps: [
+            { prompt: 'Plan it', contains: ['the plan'], question: true },
+            ...Array.from({ length: questions }, (_, i) => ({ ...open, prompt: `Why ${i}?` })),
+            {
+              prompt: 'Confirm plan',
+              mention: false,
+              contains: [answer],
+              resume: true,
+              handoff: true,
+            },
+          ],
+        },
+        slack: async (method: string, body: Record<string, unknown> = {}) => {
+          if (method === 'auth.test')
+            return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
+          if (method === 'conversations.replies')
+            return { messages: [...thread], response_metadata: { next_cursor: '' } };
+          if (method !== 'chat.postMessage') throw Error('unexpected');
+          const n = thread.length + 1;
+          const confirmed = body.text === 'Confirm plan';
+          thread.push({ ts: `${n}.1`, user: 'USENDER', text: body.text });
+          thread.push({
+            ts: `${n}.5`,
+            user: 'UAPP',
+            text: confirmed ? answer : 'the plan',
+            ...(confirmed
+              ? {
+                  metadata: {
+                    event_type: 'support_agent_delivery',
+                    event_payload: { operation_id: 'op-1', answer: true },
+                  },
+                }
+              : {}),
+          });
+          return { ts: `${n}.1`, channel: 'CTEST' };
+        },
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async () =>
+          thread.at(-1)?.text === answer
+            ? {
+                runId: 'run-coder',
+                messageTs: '1.1',
+                active: false,
+                delivery: {
+                  operation_id: 'op-1',
+                  outcome: 'delivered',
+                  slack_ts: thread.at(-1)!.ts,
+                  sha256: hash(answer),
+                  bytes: Buffer.byteLength(answer),
+                },
+              }
+            : { runId: 'run-plan', messageTs: '1.1', active: false, suspended: true },
+        timeoutMs: 200,
+      });
+      expect(report.attempts.at(-1)).toMatchObject({ state: 'passed', runId: 'run-coder' });
+    },
+  );
   it('enforces the live-scenario gate on gateway scenarios only', () => {
     const bare: Record<string, unknown> = { ...scenario };
     delete bare.covers;
