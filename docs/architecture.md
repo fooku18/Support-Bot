@@ -558,7 +558,9 @@ flowchart LR
 - **The daemon** is `lumi sandbox`. It answers calls on port 17080 and starts
   nothing by itself. Every call that changes something carries the ID of the tool
   call, and the daemon keeps the outcome, so a server that lost the answer or was
-  restarted asks again and gets it.
+  restarted asks again and gets it. Raise `Protocol` in `sandbox/wire.go` with every
+  release that adds or changes a call: only that number tells a server that a sandbox is
+  of another version (SBX-38).
 - **Commands** are started and then followed with long polls. The name of the last
   one is stored before it starts. After a restart the same call finds it running or
   finished; if the sandbox is gone, the model reads that nobody knows what the
