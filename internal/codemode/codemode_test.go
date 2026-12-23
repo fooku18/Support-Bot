@@ -309,7 +309,7 @@ func TestReadsRunAtTheSameTime(t *testing.T) {
 	spec.Covers(t, "JSM-6", "JSM-17")
 	var running, most atomic.Int32
 	full, last, alone := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	giveUp := sync.OnceFunc(func() { close(alone) })
+	giveUp, goOn := sync.OnceFunc(func() { close(alone) }), sync.OnceFunc(func() { close(full) })
 	b := newBench(t, func(ctx context.Context, _ tool.Request, in query) (tool.Result, error) {
 		now := running.Add(1)
 		defer running.Add(-1)
@@ -323,7 +323,7 @@ func TestReadsRunAtTheSameTime(t *testing.T) {
 			close(last)
 			return tool.Result{Text: "1"}, nil
 		case now == readsAtOnce:
-			time.AfterFunc(200*time.Millisecond, func() { close(full) })
+			time.AfterFunc(200*time.Millisecond, goOn)
 		}
 		select {
 		case <-wait:
