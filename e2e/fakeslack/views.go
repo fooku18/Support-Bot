@@ -17,6 +17,8 @@ func userView(u *User) reply {
 	if len(u.Grid) > 0 {
 		view["enterprise_user"] = reply{"id": u.ID, "enterprise_id": "E0E2EGRID1", "teams": u.Grid}
 	}
+	maps.Copy(view, u.Flags)
+	maps.DeleteFunc(view, func(_ string, v any) bool { return v == nil })
 	return view
 }
 
