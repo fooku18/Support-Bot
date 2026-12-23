@@ -45,7 +45,7 @@
     "break": "a confirmation is only sent, not stored",
     "file": "internal/bot/bot.go",
     "old": "\t\t\treturn then.Say.keep(ctx, tx, id)\n",
-    "new": "\t\t\t_, err = tx.Exec(ctx, closeEvent, id)\n\t\t\tgo b.postReply(ctx, id, *then.Say)\n\t\t\treturn err\n"
+    "new": "\t\t\t_, err = tx.Exec(ctx, closeEvent, id)\n\t\t\tgo func() {\n\t\t\t\tif ctx.Err() == nil {\n\t\t\t\t\tb.postReply(ctx, id, *then.Say)\n\t\t\t\t}\n\t\t\t}()\n\t\t\treturn err\n"
   },
   "CMD-9": {
     "break": "the text of a note reaches Slack unescaped",
