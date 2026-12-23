@@ -65,9 +65,10 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	spec.Covers(t, "FUP-1", "FUP-2", "FUP-3")
 	h := house.New(t)
 	due := h.Clock.Now().Add(2 * time.Hour)
-	planned := h.Clock.Now()
 	root := h.Mention(rig.Requester, "", ask(wish{"at": iso(due), "instruction": "STUB_REPLY the deploy is done"}))
 	h.Posted(root, `{"scheduled":"`+date(due)+`"}`)
+	var planned time.Time
+	h.Must(h.DB.QueryRow(t.Context(), "select created_at from followups").Scan(&planned))
 	h.Say(rig.Colleague, root, "The deploy began at noon.")
 	h.Idle()
 	if h.Due(); runs(h) != 0 {
@@ -171,15 +172,16 @@ func TestARepeatedFollowUp(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FUP-5", "FUP-10")
 	h := house.New(t)
-	hour := h.Clock.Now().UTC().Truncate(time.Hour).Add(time.Hour)
-	ends := h.Clock.Now().Add(4 * time.Hour)
+	began := h.Clock.Now()
+	ends := began.Add(4 * time.Hour)
 	root := plan(h, "", wish{"cron": "0 * * * *", "timezone": "UTC", "until": iso(ends), "instruction": "STUB_REPLY still open"})
 	next := func() (at time.Time) {
 		h.Must(h.DB.QueryRow(t.Context(), "select due_at from followups").Scan(&at))
 		return at.UTC()
 	}
-	if got := next(); got != hour {
-		t.Fatalf("first at %s, want %s", got, hour)
+	hour := next()
+	if hour != hour.Truncate(time.Hour) || hour.Before(began) || hour.Sub(h.Clock.Now()) > time.Hour {
+		t.Fatalf("first at %s, planned at %s", hour, began)
 	}
 	h.Clock.Advance(hour.Sub(h.Clock.Now()) + time.Minute)
 	h.Due()
@@ -404,6 +406,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FUP-1", "FUP-12", "FUP-14")
 	h := house.New(t)
+	toNextHour(h)
 	now := h.Clock.Now()
 	day := 24 * time.Hour
 	at := func(d time.Duration) wish { return wish{"at": iso(now.Add(d)), "instruction": "x"} }
@@ -430,7 +433,6 @@ func TestWhatCannotBePlanned(t *testing.T) {
 		"too soon":         {at(50 * time.Second), "The time must be at least one minute from now."},
 		"past":             {at(-time.Hour), "The time must be at least one minute from now."},
 		"too far":          {at(7*day + time.Hour), "The time must be at most 7 days from now."},
-		"soon enough":      {at(2 * time.Minute), date(now.Add(2 * time.Minute))},
 		"a week":           {at(7*day - time.Minute), date(now.Add(7*day - time.Minute))},
 		"without seconds":  {wish{"at": now.In(time.FixedZone("", 3600)).Add(time.Hour).Format("2006-01-02T15:04-07:00"), "instruction": "x"}, "scheduled"},
 		"no zone":          {wish{"cron": "0 9 * * *", "instruction": "x"}, "Give the `timezone`"},
@@ -452,6 +454,7 @@ func TestWhatCannotBePlanned(t *testing.T) {
 			t.Errorf("%s: %s\nwant %s", name, got, c.want)
 		}
 	}
+	plan(h, "", in(h, 2*time.Minute, "x"))
 	if n := pending(h); n != 6 {
 		t.Errorf("%d planned, want the 6 that are possible", n)
 	}
