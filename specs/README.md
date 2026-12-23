@@ -45,7 +45,7 @@ Most used first.
 | ACC | [access](access.md) | who may use what, checked at every step |
 | SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts |
 | CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions |
-| CTX | [context](context.md) | the thread of a request, names of people |
+| CTX | [context](context.md) | the thread of a request, names of people, the topic of the channel |
 | FIL | [files](files.md) | attachments for the model |
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction |

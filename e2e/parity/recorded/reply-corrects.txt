@@ -38,6 +38,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #reply-corrects. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY ready
  request to claude-sonnet-5-5:
@@ -47,6 +48,7 @@
      ready
    user:
      Slack channel: #reply-corrects. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Find the outage of May.
      STUB_WAIT reply-corrects-1
@@ -59,6 +61,7 @@
 +    found
 +  user:
 +    Slack channel: #reply-corrects. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
++    This Slack channel currently has no topic.
 +
 +    Was it the database, lumi? STUB_REPLY perhaps
 +

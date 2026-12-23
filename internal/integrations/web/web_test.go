@@ -142,6 +142,7 @@ func TestOnlyALinkAPersonSentIsRead(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WEB-1", "WEB-7", "WEB-8", "WEB-9")
 	h := newHome(t)
+	h.Slack.SetTopic(rig.Channel, "Runbook: https://runbook.example.com/topic")
 	root := h.Say(rig.Colleague, "", "I read <https://docs.example.com/guide?a=1&amp;b=2#ports|the guide>.")
 	h.Slack.Send(fakeslack.Draft{BotID: "B0E2EA0009", BotName: "status", Channel: rig.Channel, Thread: root, Text: "https://status.example.com/bot"})
 	h.mention(root, "What is the port? See (https://www.example.org/request).", fetch(docs+"#other"))
@@ -152,7 +153,7 @@ func TestOnlyALinkAPersonSentIsRead(t *testing.T) {
 	if text := h.last(root); !strings.Contains(text, "END 2 ") {
 		t.Fatalf("the link of the request: %s", text)
 	}
-	for _, other := range []string{docs + "&secret=1", "https://docs.example.com/guide", "https://docs.example.com/guide?a=1", "http://docs.example.com/guide?a=1&b=2", "https://status.example.com/bot", "https://www.example.org/request)"} {
+	for _, other := range []string{docs + "&secret=1", "https://docs.example.com/guide", "https://docs.example.com/guide?a=1", "http://docs.example.com/guide?a=1&b=2", "https://status.example.com/bot", "https://www.example.org/request)", "https://runbook.example.com/topic"} {
 		h.mention(root, "again", fetch(other))
 		if text := h.last(root); !strings.Contains(text, "END 2 "+refused) {
 			t.Errorf("%s: %s", other, text)

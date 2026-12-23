@@ -162,7 +162,7 @@ func askEngine(ctx context.Context, c Config, a asked, t *trace, d *db.DB, store
 	return run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
 		Compose: func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
-			text := request.Opening(channel.Name, r.UserID, time.Now(), "") + r.Request
+			text := request.Opening(channel.Name, r.UserID, time.Now(), "") + "\n\n" + r.Request
 			return []llm.Block{{Kind: llm.Text, Text: text}}, weblink.Keep(ctx, d, r.ConversationID, r.Request)
 		},
 		Parts: []run.Part{{Calling: t.calling, Ended: t.ended, Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {

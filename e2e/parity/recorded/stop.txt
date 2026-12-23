@@ -72,6 +72,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_WAIT stop-1
      STUB_REPLY one
@@ -79,6 +80,7 @@
    the conversation before, then
    user:
      Slack channel: #stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Go on. STUB_REPLY three
  
@@ -93,6 +95,7 @@
      three
    user:
      Slack channel: #stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_WAIT stop-2
      STUB_REPLY four
@@ -111,6 +114,7 @@
 +  the conversation before, then
 +  user:
 +    Slack channel: #stop. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
++    This Slack channel currently has no topic.
  
 @ CTL-1: cancel counts with an exclamation mark, so the next mention is a request and corrects nothing
 -  Newest message, from Writer:

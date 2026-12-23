@@ -69,6 +69,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY one
  request to claude-sonnet-5-5:
@@ -77,6 +78,7 @@
      one
    user:
      Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY two
  
@@ -91,6 +93,7 @@
      two
    user:
      Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Still quiet? STUB_REPLY never
  request to claude-sonnet-5-5:
@@ -99,6 +102,7 @@
      never
    user:
      Slack channel: #mute. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      And now? STUB_REPLY three
 @ CMD-10: commands and their answers are no part of the thread that the model reads

@@ -56,6 +56,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #no-more-tries. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_FAIL 400
  request to claude-sonnet-5-5:
@@ -66,6 +67,7 @@
 -  the conversation before, then
 -  user:
 -    Slack channel: #no-more-tries. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+-    This Slack channel currently has no topic.
 -
 -    <@lumi> retry
 -
@@ -79,6 +81,7 @@
 -    STUB_OK
    user:
      Slack channel: #no-more-tries. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      So? STUB_REPLY so
  

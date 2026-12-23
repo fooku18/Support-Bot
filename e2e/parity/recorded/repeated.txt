@@ -51,6 +51,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post update_steps
    user:
      Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * 1-5","instruction":"Count the open alerts. STUB_REPLY none","timezone":"Europe/Berlin"}
  request to claude-sonnet-5-5:
@@ -68,6 +69,7 @@
      STUB_TOOL_RESULT {"scheduled":"<!date^TIME^{date_short_pretty} at {time}|TIME>","until":"<!date^TIME^{date_short_pretty} at {time}|TIME>"}
    user:
      Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Scheduled follow-up: the requester <@ada> asked on TIME for this on the schedule `0 9 * * 1-5` (Europe/Berlin) until TIME; this run was due at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
  
@@ -82,6 +84,7 @@
      none
    user:
      Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Scheduled follow-up: the requester <@ada> asked on TIME for this on the schedule `0 9 * * 1-5` (Europe/Berlin) until TIME; this run was due at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
  
@@ -97,5 +100,6 @@
      none
    user:
      Slack channel: #repeated. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Thanks. STUB_REPLY you are welcome
