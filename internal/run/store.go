@@ -43,6 +43,7 @@ type Run struct {
 	Origin         string        `db:"origin"`
 	OriginName     string        `db:"origin_name"`
 	Instructions   string        `db:"instructions"`
+	Guided         bool          `db:"guided"`
 	worked         time.Duration `db:"-"`
 	declined       bool          `db:"-"`
 	before         string        `db:"-"`
@@ -66,7 +67,8 @@ const (
 	outcomeReplaced = "replaced"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, crashes, created_at, origin, origin_name, instructions`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, crashes, created_at, origin, origin_name, instructions,
+	exists (select 1 from questions q where q.run_id = runs.id and q.answer->>'by' <> runs.user_id) as guided`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}

@@ -266,8 +266,12 @@ func (j *job) standing(ctx context.Context) error {
 	case m.TargetBranch != j.Target:
 		return fmt.Errorf("%s merges into %s now, and the confirmed plan says %s. A person decides how to go on", m.name(), plain(m.TargetBranch), j.Target)
 	}
-	if _, ok := replaced(j.mr.Description, ""); !ok {
+	theirs, ok := replaced(j.mr.Description, "")
+	if !ok {
 		return fmt.Errorf("in the description of %s the marks around the bot's section (%s and %s) are broken or doubled, so the bot cannot tell its text from a person's. Ask a person to remove the marks and what the bot wrote between them", j.mr.name(), sectionStart, sectionEnd)
+	}
+	if line := command(theirs); line != "" {
+		return fmt.Errorf("in the description of %s, outside of the bot's section, a line starts with %s. GitLab would carry out such a line with the bot's rights when the bot updates the text, also when it stands in a code block now. Ask a person to change or remove the line", j.mr.name(), line)
 	}
 	return nil
 }

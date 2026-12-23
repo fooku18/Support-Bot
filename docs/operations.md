@@ -582,7 +582,8 @@ that at a restart: a new mention brings the search back.
 
 Enter the host and an access token with the scope `read_api`. The bot reads every
 project the token reaches. A personal token dies with the account of its owner; the
-token of a group or a project does not.
+token of a group or a project does not. Another host needs the token again: the stored
+one is never sent to it.
 
 To open merge requests ([spec](../specs/publish.md)) the token needs the scope `api`,
 which includes pushing, and the role Developer in each project that may be changed. The

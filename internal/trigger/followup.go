@@ -28,6 +28,8 @@ const (
 	mostInstruction = 1000
 )
 
+const Later = "schedule_followup"
+
 type wish struct {
 	At          string
 	Cron        string
@@ -45,7 +47,7 @@ type plan struct {
 
 func (s *Scheduler) FollowUp() tool.Tool {
 	return tool.New(tool.Spec{
-		Name:        "schedule_followup",
+		Name:        Later,
 		Description: fmt.Sprintf("Schedule a follow-up in this thread when the requester asks you to do something later (\"in 2 hours\", \"tomorrow at 9\") or repeatedly (\"every weekday at 9\", \"every hour until Friday\"). When it is due, you run again in this thread as the requester and post the result. For one run, work out `at` from the current time in the request, at most 7 days ahead. For a repeating one, give `cron` and the requester's `timezone` instead; runs are at least 10 minutes apart and end at `until` (default 7 days, at most 30) or after %d runs, so every 10 minutes ends after about 8 hours. At most %d pending per thread. Write `instruction` so it stands on its own for one run: what to check or do, whom to mention, and, for a check that should report only a change (\"tell me once it is deployed\"), when to post and when to post nothing; a run that posts nothing stays silent, and each run reads the thread, so it can see what was already reported. Mention only people the requester named, as <@USERID>; for the requester themselves (\"tag me\") write \"mention the requester\", since the follow-up is given their mention, when available, when it runs. Confirm with the returned `scheduled` (the first run) and `until` texts, which Slack shows in each reader's time zone, and say that replying `stop` in the thread cancels pending follow-ups.", mostRepeated, mostPending),
 		Public:      true,
 		Always:      true,
