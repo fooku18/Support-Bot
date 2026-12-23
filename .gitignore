@@ -4,6 +4,17 @@
 !.env.example
 secrets/
 
+# What the TypeScript version left in a checkout, with credentials and evidence in it
+/apps/
+/node_modules/
+/artifacts/
+/reports/
+/.run/
+/.husky/
+.dev.vars
+.authorization-policy.*.json
+.repo-registry.*
+
 # Databases, database backups, and local key material
 *.db
 *.db-*
