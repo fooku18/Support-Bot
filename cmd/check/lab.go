@@ -145,8 +145,12 @@ func (j job) run() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	withoutAskingDNS, err := command("docker", "inspect", "-f", labPostgres+`:{{(index .NetworkSettings.Networks "`+labNetwork+`").IPAddress}}`, labPostgres)
+	if err != nil {
+		return "", errors.New(withoutAskingDNS)
+	}
 	args := []string{
-		"run", "--rm", "--init", "--interactive", "--network", labNetwork,
+		"run", "--rm", "--init", "--interactive", "--network", labNetwork, "--add-host", strings.TrimSpace(withoutAskingDNS),
 		"-v", "lumi-check-build:/root/.cache/go-build",
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-v", "lumi-check-state:" + records,
