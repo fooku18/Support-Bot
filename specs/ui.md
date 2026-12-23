@@ -16,7 +16,7 @@ show.
 - **UIX-8** Nothing but the health checks answers a request that did not arrive over HTTPS.
 
 ## Accounts
-- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
+- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools, and its schedules and webhooks where UIX-44 allows it. Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash, in the form the TypeScript version used.
@@ -28,6 +28,7 @@ show.
 - **UIX-16** When Slack does not list the channels, the page shows the last list with its age, or the channels with settings, and says so.
 - **UIX-17** Turning a channel on asks Slack first: the bot has to be in it. Only an administrator turns on a channel that is shared beyond the workspace.
 - **UIX-18** The defaults page holds the instructions, models and effort a channel starts from, the trusted bots with their names, and the switch for cross-posting. A save of the first three that a colleague overtook is refused like one of a channel (UIX-20).
+- **UIX-50** The defaults page says when the Slack app lacks the scope `chat:write.public`: the bot then posts a summary only in channels it was invited to (XPO-13).
 
 ## Channels
 - **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart.
@@ -37,6 +38,16 @@ show.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
 - **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find.
 
+## Schedules, webhooks and notes of a channel
+- **UIX-43** The pages **Schedules** and **Webhooks** list what the channel has: the name, whether it is on, as whom it runs, and for a schedule its times and its next run on the clock of its zone. The page of each one shows its instructions, changes it, turns it on and off and deletes it. A schedule can also run at once while it and its channel are on (SCH-9).
+- **UIX-44** They are changed by administrators and by the members of the channel: people who use single sign-on and whose Slack account with the same e-mail address is in the channel at that moment. What such a person adds runs as them (SCH-7, HOK-6). Everybody else reads them, and the page says why not more.
+- **UIX-45** An administrator enters the Slack user as whom a new one runs. That person has to be in the channel.
+- **UIX-46** The address of a new webhook is on the page that follows, and on no other.
+- **UIX-47** Saving a schedule or a webhook that a colleague changed meanwhile changes nothing. The page then shows what holds now and keeps the instructions the person had edited.
+- **UIX-48** The page **Notes** lists the notes of the channel (CMD-19) with their number and text, and when and by whom they were last confirmed. They are changed in Slack only (CMD-22).
+- **UIX-49** On these pages people have their name in Slack next to their ID, or the ID alone when Slack does not give it.
+- **UIX-51** When Slack does not say whether somebody is in the channel, nothing is changed. The page gives the reason, and a form comes back with what was typed.
+
 ## Connections
 - **UIX-24** The form of a connection is drawn from what its integration describes, with what each field must be. A stored credential is never shown, only that there is one.
 - **UIX-25** A connection is checked at once when it is saved, turned on or when somebody asks for it, and its page shows the result. Without an answer of the service within 20 seconds it counts as not checked.
@@ -44,7 +55,7 @@ show.
 
 ## Overview and record
 - **UIX-27** The first page lists what keeps the bot from answering or using a tool: connections that are refused or lack their credential, channels that wait because they are shared, and channels the bot was removed from.
-- **UIX-28** The audit log shows the latest 200 changes with who made them, when and what changed. Sign-ins, sign-outs and refused sign-ins of existing accounts are in it too.
+- **UIX-28** The audit log shows the latest 200 changes with who made them, when and what changed from what to what. Sign-ins, sign-outs and refused sign-ins of existing accounts are in it too.
 
 ## API
 - **UIX-29** A script uses `/api/` with a token that an administrator or `lumi token <name>` creates. It is shown once and stored as a hash, has the rights of an administrator, is named in the record and ends when it is deleted. A session of a browser is no token.
