@@ -134,7 +134,8 @@ address with those. The dispatcher marks the conversation as private before any 
 that is not `Public` runs, and from then on `run` offers no search and `weblink.Known`
 knows no search result. `request.seen` sets the same mark when the thread shows an
 answer that the database cannot place. A post of the bot in a new kind of place should
-therefore carry `run_id` in its metadata.
+therefore carry `run_id` in its metadata, or an event type that `seen` leaves out,
+like the greeting's `lumi_greeting`.
 
 **What the model reads.** `request` builds the user message once, when a run
 begins, and it is stored with its files, so later requests and a restart read

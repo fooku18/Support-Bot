@@ -264,6 +264,11 @@ func TestAThreadWithForeignAnswersIsPrivate(t *testing.T) {
 			t.Errorf("%s: the model may search: %t", name, got[len(got)-1])
 		}
 	}
+	h.Slack.Join(rig.Channel, fakeslack.BotUser, rig.Requester)
+	h.mention(h.InChannel("I'm on in this channel now").TS, "What is new?")
+	if got := h.maySearch(); !got[len(got)-1] {
+		t.Error("below the greeting the model cannot search")
+	}
 }
 
 func TestInternalAddressesAreRefused(t *testing.T) {

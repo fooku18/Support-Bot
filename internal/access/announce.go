@@ -15,7 +15,7 @@ func (g *Guard) Present(ctx context.Context, team, channel string) (slackapi.Cha
 	return present(ctx, slack, channel)
 }
 
-func (g *Guard) Announce(ctx context.Context, team, channel, text string) (string, error) {
+func (g *Guard) Announce(ctx context.Context, team, channel string, m Message) (string, error) {
 	token, err := g.settings.BotToken(ctx, team)
 	if err != nil {
 		return "", notPosted{err}
@@ -23,5 +23,5 @@ func (g *Guard) Announce(ctx context.Context, team, channel, text string) (strin
 	if _, err := present(ctx, slackapi.New(g.transport, token), channel); err != nil {
 		return "", notPosted{err}
 	}
-	return write.New(g.transport, token).Post(ctx, Message{Text: text}.params(Subject{Channel: channel}))
+	return write.New(g.transport, token).Post(ctx, m.params(Subject{Channel: channel}))
 }

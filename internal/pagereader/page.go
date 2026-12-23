@@ -27,7 +27,7 @@ var pageInstructions = strings.Join([]string{
 }, " ")
 
 var (
-	link      = regexp.MustCompile(`(?i)https?://|\bwww\.`)
+	link      = regexp.MustCompile(`(?i)://|\bwww\.|\w\.[a-z][a-z0-9-]+\.?(?::\d+)?(?:/\w|/?[?#]\S*=)`)
 	notOnPage = regexp.MustCompile(`^NOT_ON_PAGE\b`)
 	failed    = regexp.MustCompile(`^RETRIEVAL_FAILED\b`)
 )

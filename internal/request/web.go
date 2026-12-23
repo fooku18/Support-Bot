@@ -23,7 +23,7 @@ func (c *Composer) seen(ctx context.Context, r run.Run, bot string, read []slack
 		switch {
 		case m.User != "" && m.BotID == "":
 			links = append(links, m.Read(false))
-		case m.BotID == bot && m.Metadata.EventType != ForkEvent && strings.TrimSpace(m.Read(true)) != "":
+		case m.BotID == bot && m.Metadata.EventType != ForkEvent && m.Metadata.EventType != GreetingEvent && strings.TrimSpace(m.Read(true)) != "":
 			var from struct {
 				Run string `json:"run_id"`
 			}

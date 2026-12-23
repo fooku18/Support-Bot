@@ -98,8 +98,13 @@ func TestOnlyARetrievedPageCounts(t *testing.T) {
 
 func TestAQuestionHasNoLink(t *testing.T) {
 	spec.Covers(t, "WEB-14")
-	for _, question := range []string{"Compare it with HTTPS://example.org/x", "What does www.example.org say?"} {
+	for _, question := range []string{"Compare it with HTTPS://example.org/x", "What does www.example.org say?", "Open example.org/x too", "Then example.org:443/?note=1", "And example.org?note=1"} {
 		if _, calls, err := readPage(t.Context(), question, nil); err == nil || calls != 0 || !strings.Contains(err.Error(), "must not contain a URL") {
+			t.Errorf("%s: %d calls, %v", question, calls, err)
+		}
+	}
+	for _, question := range []string{"Is TCP/IP or version 1.2/1.3 needed?", "What changed in config.json? (and why?)", "Who runs example.org?"} {
+		if _, calls, err := readPage(t.Context(), question, func(*http.Request, int) (*http.Response, error) { return found("fine", "STOP", page), nil }); err != nil || calls != 1 {
 			t.Errorf("%s: %d calls, %v", question, calls, err)
 		}
 	}

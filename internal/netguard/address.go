@@ -66,7 +66,7 @@ func plain(a netip.Addr) netip.Addr {
 var (
 	name   = regexp.MustCompile(`^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$`)
 	number = regexp.MustCompile(`(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)$`)
-	local  = regexp.MustCompile(`^[^.]*$|\.(?:localhost|local|internal|localdomain|svc|lan|home|corp|arpa)$`)
+	local  = regexp.MustCompile(`^[^.]*$|\.(?:localhost|local|internal|intranet|localdomain|svc|lan|home|corp|arpa)$`)
 )
 
 func Local(host string) bool { return local.MatchString(host) }

@@ -23,9 +23,9 @@ So most of this spec is about what may leave.
 - **WEB-9** These are nobody's links: what a bot or the bot itself wrote, an option a person pressed, a request the model or another system wrote. A trusted bot that asks in place of a person counts for its request, not for its other messages.
 - **WEB-10** Before a tool brought private data into the conversation, `web_fetch` also reads a link from the web search of the same run.
 - **WEB-11** After that (TOL-11) the model can no longer search in this conversation, and links from searches no longer count. The answer still comes, without the web. This lasts for the whole thread, also after `!restart`, with another model and in a fork.
-- **WEB-12** A thread that holds a post of the bot which this database does not know, such as an answer of the TypeScript version, counts as private from the first request on. So does one with a post from a private conversation, such as a cross-post or the answer of a schedule.
+- **WEB-12** A thread that holds a post of the bot which this database does not know, such as an answer of the TypeScript version, counts as private from the first request on. So does one with a post from a private conversation, such as a cross-post or the answer of a schedule. A thread below the bot's greeting in a channel does not.
 - **WEB-13** An address that is not public is refused without telling the provider: one with a login in it, an IP address, another port than 80 and 443, a name that exists only inside networks, and a host in `REFUSED_DESTINATIONS`.
-- **WEB-14** A question with a link in it is refused, because the reader could open that one too.
+- **WEB-14** A question with a link in it is refused, because the reader could open that one too. An address without `https://` counts as well when it has a path or a query; a bare name such as `example.com` does not.
 
 ## Failures
 - **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.

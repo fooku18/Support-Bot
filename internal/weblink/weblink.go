@@ -18,8 +18,8 @@ import (
 const longest = 2048
 
 var (
-	marked  = regexp.MustCompile(`(?i)<(https?://[^<>|\s]+)(?:\|[^<>]*)?>`)
-	bare    = regexp.MustCompile("(?i)https?://[^\\s<>\"'`|]+")
+	marked  = regexp.MustCompile(`(?i)<(https?://[^<>|\s\pZ]+)(?:\|[^<>]*)?>`)
+	bare    = regexp.MustCompile("(?i)https?://[^\\s\\pZ\u200b\ufeff<>\"'`|]+")
 	nothing = regexp.MustCompile(`(?i)^https?://$`)
 	opening = map[byte]string{')': "(", ']': "[", '}': "{"}
 	usual   = map[string]string{"http": "80", "https": "443"}

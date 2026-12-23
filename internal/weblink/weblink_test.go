@@ -20,6 +20,7 @@ func TestWhereALinkBeginsAndEnds(t *testing.T) {
 		"<https://example.com/?q=value!>":                             {"https://example.com/?q=value!"},
 		"(see https://example.com/a_(b)).":                            {"https://example.com/a_(b)"},
 		"(see https://example.com/a)":                                 {"https://example.com/a"},
+		"https://example.com/a\u00a0and https://example.com/b\u3000.": {"https://example.com/a", "https://example.com/b"},
 		"[https://example.com/x] *HTTPS://example.com/y*":             {"https://example.com/x", "HTTPS://example.com/y"},
 	} {
 		if got := weblink.In(text); !slices.Equal(got, want) {
@@ -45,6 +46,7 @@ func TestOneFormOfAnAddress(t *testing.T) {
 		"http://[::1]/":                                    "",
 		"http://localhost./":                               "",
 		"http://admin-app/":                                "",
+		"https://wiki.intranet/":                           "",
 		"http://metadata.google.internal/":                 "",
 		"https://example.com\\@internal.example/":          "",
 		"https://example.com/" + strings.Repeat("x", 2030): "",
