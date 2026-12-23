@@ -238,5 +238,11 @@
     "file": "internal/coding/follow/settle.go",
     "old": "if ending && r.Halted && m.IsDraft() {",
     "new": "if ending && r.Halted && !m.IsDraft() {"
+  },
+  "WCH-41": {
+    "break": "after !restart a repair does not know what was asked last",
+    "file": "internal/request/thread.go",
+    "old": "!r.Unattended() && !r.Narrow()",
+    "new": "!r.Unattended()"
   }
 }

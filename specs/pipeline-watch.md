@@ -36,6 +36,7 @@ requester" is the person whose request published last.
 - **WCH-40** After `stop` the bot leaves its own draft a draft and asks nobody for a review, until somebody publishes again. The status message says why.
 - **WCH-37** `cancel` ends only the request that works, also when that is a repair. The merge request is followed as before, and the next pipeline that fails gets its repair, unless the plan ended with the request (PLN-10). The private note that a run is active (CTL-35) says that `stop` ends the CI watch too, as long as there is something it would end: not after the pipeline has passed, and not in a project without pipelines.
 - **WCH-38** After `!restart` the merge requests of the thread are followed and repaired as before, in the same status message.
+- **WCH-41** A repair that is the first to work after `!restart` reads the thread again (CMD-31), also the request that published last.
 - **WCH-39** A thread that `!fork` started follows none of the merge requests of the old thread. They stay there.
 - **WCH-22** After `publish` the model knows that the pipeline is followed and repaired, so the answer can say so.
 - **WCH-35** A job that was run again in GitLab and failed again is a new failure: the thread is told, or it is repaired, like the first time. The pipeline still gets only one repair.

@@ -184,15 +184,17 @@ func TestNoWatchIsNamedWithoutPipelines(t *testing.T) {
 }
 
 func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
-	spec.Covers(t, "WCH-38")
+	spec.Covers(t, "WCH-38", "WCH-41")
 	w := newFollowed(t)
 	w.has("running")
 	w.look(0)
 	before := w.shows("pipeline running").TS
+	w.again("and round half even", 2)
 	w.command(rig.Requester, "!restart", "Restarted by")
 	w.has("failed", failing(21, "test"))
 	w.look(time.Minute)
-	w.published(2)
+	w.published(3)
+	w.contains(w.begun().all(), "show cents", "and round half even")
 	w.has("success")
 	w.look(time.Minute)
 	if after := w.shows("pipeline passed").TS; after != before {
