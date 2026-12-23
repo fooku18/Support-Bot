@@ -13,6 +13,7 @@ import (
 )
 
 func TestACrashOfTheStatusLineEndsNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-9")
 	var out bytes.Buffer
 	board := progress.New(context.Background(), nil, nil, slog.New(slog.NewTextHandler(&out, nil)))

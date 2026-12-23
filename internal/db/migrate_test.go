@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/patience"
 	"lumi/internal/db/dbtest"
 	"lumi/internal/spec"
 )
@@ -36,7 +37,7 @@ func TestAMigrationDoesNotWaitForABusyTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	limited, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+	limited, cancel := context.WithTimeout(t.Context(), patience.For(18*time.Second))
 	defer cancel()
 	_, err = d.Migrate(limited)
 	if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "nothing was changed, so run it again") || took < 9*time.Second {

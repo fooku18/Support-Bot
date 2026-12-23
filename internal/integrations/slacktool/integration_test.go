@@ -13,6 +13,7 @@ import (
 )
 
 func TestAScopeTheSlackAppLacks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-21")
 	r := rig.New(t)
 	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard, Settings: r.Settings})
@@ -36,6 +37,7 @@ func TestAScopeTheSlackAppLacks(t *testing.T) {
 }
 
 func TestTheSlackConnectionIsCheckedWithTheBotToken(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-17")
 	r := rig.New(t)
 	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard, Settings: r.Settings})

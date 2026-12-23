@@ -57,6 +57,7 @@ func (b bench) budget(channel string) settings.Budget {
 }
 
 func TestWhatABudgetCounts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-2")
 	b := newBench(t)
 	b.budgets()
@@ -78,6 +79,7 @@ func TestWhatABudgetCounts(t *testing.T) {
 }
 
 func TestWhenABudgetIsUsedUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-11")
 	b := newBench(t)
 	b.budgets()
@@ -109,6 +111,7 @@ func TestWhenABudgetIsUsedUp(t *testing.T) {
 }
 
 func TestChangingABudget(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-3", "BUD-12", "BUD-13")
 	b := newBench(t)
 	b.budgets()
@@ -157,6 +160,7 @@ func TestChangingABudget(t *testing.T) {
 }
 
 func TestABudgetBesideAChangeOfSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-3")
 	b := newBench(t)
 	b.budgets()
@@ -182,6 +186,7 @@ func TestABudgetBesideAChangeOfSkills(t *testing.T) {
 }
 
 func TestABudgetGoesWithItsPlace(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-4")
 	b := newBench(t)
 	b.budgets()

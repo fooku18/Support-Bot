@@ -88,6 +88,7 @@ func (b bench) changes() string {
 }
 
 func TestAWrongPasswordAnUnknownNameAndADisabledAccountLookAlike(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-2")
 	b := newBench(t)
 	first := b.add("first", true)
@@ -117,8 +118,10 @@ func TestAWrongPasswordAnUnknownNameAndADisabledAccountLookAlike(t *testing.T) {
 }
 
 func TestSessionsEnd(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-6", "UIX-39")
 	b := newBench(t)
+	began := time.Now()
 	admin := b.add("admin", true)
 	one, two := b.add("member", false), b.signIn("member", good)
 
@@ -143,10 +146,10 @@ func TestSessionsEnd(t *testing.T) {
 		t.Fatalf("%d sessions after disabling the account", n)
 	}
 
-	var lasts time.Duration
-	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from sessions").Scan(&lasts))
-	if lasts > 12*time.Hour || lasts < 12*time.Hour-time.Minute {
-		t.Errorf("a session lasts %v", lasts)
+	var left time.Duration
+	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from sessions").Scan(&left))
+	if left > 12*time.Hour || left+time.Since(began) < 12*time.Hour {
+		t.Errorf("%v are left of a session that began within the last %v", left, time.Since(began))
 	}
 	token, err := b.SignIn(t.Context(), "admin", good)
 	b.must(err)
@@ -158,6 +161,7 @@ func TestSessionsEnd(t *testing.T) {
 }
 
 func TestAPasswordIsChangedOnlyWithTheCurrentOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-12")
 	b := newBench(t)
 	who := b.add("member", false)
@@ -179,6 +183,7 @@ func TestAPasswordIsChangedOnlyWithTheCurrentOne(t *testing.T) {
 }
 
 func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-10", "UIX-12", "UIX-39")
 	b := newBench(t)
 	admin := b.add("admin", true)
@@ -235,6 +240,7 @@ func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
 }
 
 func TestAForgottenPasswordIsReplaced(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-54")
 	b := newBench(t)
 	const next = good + " 2"
@@ -270,6 +276,7 @@ func TestAForgottenPasswordIsReplaced(t *testing.T) {
 }
 
 func TestAnImportedPasswordWorksAndNoneIsStoredReadable(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-12")
 	b := newBench(t)
 	_, err := b.db.Exec(t.Context(), "insert into accounts (name, password, admin) values ('old', $1, true)",
@@ -289,6 +296,7 @@ func TestAnImportedPasswordWorksAndNoneIsStoredReadable(t *testing.T) {
 }
 
 func TestTheTerminalLetsSomebodyInAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-11")
 	b := newBench(t)
 	password, err := b.Rescue(t.Context(), "terminal", "first")
@@ -314,6 +322,7 @@ func TestTheTerminalLetsSomebodyInAgain(t *testing.T) {
 }
 
 func TestFiveFailuresLockAName(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-38")
 	b := newBench(t)
 	b.must(b.Add(t.Context(), "test", "admin", good, true))
@@ -349,6 +358,7 @@ func TestFiveFailuresLockAName(t *testing.T) {
 }
 
 func TestFourPasswordsAreCheckedAtATime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-38")
 	b := newBench(t)
 	const people = 40
@@ -380,6 +390,7 @@ func TestFourPasswordsAreCheckedAtATime(t *testing.T) {
 }
 
 func TestATokenIsShownOnceAndEndsWhenItIsDeleted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-29")
 	b := newBench(t)
 	token, err := b.NewToken(t.Context(), "admin", "harness")
@@ -421,14 +432,16 @@ func TestATokenIsShownOnceAndEndsWhenItIsDeleted(t *testing.T) {
 }
 
 func TestAnInstallationLinkWorksOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-13", "UIX-39")
 	b := newBench(t)
+	began := time.Now()
 	link, err := b.NewInstallLink(t.Context())
 	b.must(err)
-	var lasts time.Duration
-	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from install_links").Scan(&lasts))
-	if lasts > 10*time.Minute || lasts < 9*time.Minute {
-		t.Errorf("a link lasts %v", lasts)
+	var left time.Duration
+	b.must(b.db.QueryRow(t.Context(), "select expires_at - now() from install_links").Scan(&left))
+	if left > 10*time.Minute || left+time.Since(began) < 10*time.Minute {
+		t.Errorf("%v are left of a link that is at most %v old", left, time.Since(began))
 	}
 	for i, want := range []bool{true, false} {
 		if ok, err := b.UseInstallLink(t.Context(), link); err != nil || ok != want {

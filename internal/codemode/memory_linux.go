@@ -1,9 +1,11 @@
 package codemode
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 )
 
 func reserve() (*block, error) {
@@ -17,7 +19,7 @@ func (b *block) empty() {
 	}
 }
 
-func takeAtMost(more uint64) error {
+func takeAtMost(more uint64, work time.Duration) error {
 	pages, err := os.ReadFile("/proc/self/statm")
 	if err != nil {
 		return err
@@ -27,5 +29,9 @@ func takeAtMost(more uint64) error {
 		return err
 	}
 	most := data*uint64(os.Getpagesize()) + more
-	return syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: most, Max: most})
+	seconds := uint64(work / time.Second)
+	return errors.Join(
+		syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: most, Max: most}),
+		syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: seconds, Max: seconds}),
+	)
 }

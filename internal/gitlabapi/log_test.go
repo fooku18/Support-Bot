@@ -8,6 +8,7 @@ import (
 )
 
 func TestALogReadsLikeText(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-12")
 	for log, want := range map[string]string{
 		"\x1b[0KRunning \x1b[32;1mtest\x1b(B\x1b[m\r\nnext\x00\x07\n": "Running test\nnext\n",

@@ -43,6 +43,7 @@ func ago(days int) string {
 }
 
 func TestExpiredLogsAreNotSearched(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-10")
 	s, fake := logsOf(t, short)
 	for _, arguments := range []map[string]any{
@@ -63,6 +64,7 @@ func TestExpiredLogsAreNotSearched(t *testing.T) {
 }
 
 func TestPartlyExpiredLogsAreNoted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-11")
 	s, fake := logsOf(t, kept)
 	from := ago(5)
@@ -78,6 +80,7 @@ func TestPartlyExpiredLogsAreNoted(t *testing.T) {
 }
 
 func TestAQueryThatCannotBeJudgedRuns(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-12")
 	old := map[string]any{"from": "now-20d", "to": "now-10d"}
 	with := func(name string, value any) map[string]any {

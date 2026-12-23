@@ -97,6 +97,7 @@ func proxy(env func(string) string) error {
 }
 
 func TestTheFilesOfTheOperatorFitTheProgram(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-23")
 	example := map[string]string{}
 	for line := range strings.Lines(string(deployed(t, ".env.example"))) {

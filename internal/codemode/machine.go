@@ -49,7 +49,7 @@ type machine struct {
 var theMachine = sync.OnceValues(func() (*machine, error) {
 	ctx := context.Background()
 	m := &machine{
-		runtime: wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(memoryPages).WithCloseOnContextDone(true)),
+		runtime: wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(memoryPages).WithCloseOnContextDone(true).WithDebugInfoEnabled(false)),
 		blocks:  make(chan *block, scriptsAtOnce),
 	}
 	for range scriptsAtOnce {

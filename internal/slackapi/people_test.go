@@ -61,6 +61,7 @@ func people(count, from int) []string {
 }
 
 func TestNamesComeFromTheProfile(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-7", "CTX-14")
 	answers := map[string]string{
 		"U1": profile("Alex\x01 Example\n", "x"),
@@ -86,6 +87,7 @@ func TestNamesComeFromTheProfile(t *testing.T) {
 }
 
 func TestNameIsKeptForAnHour(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-9")
 	now := time.Now()
 	fails := true

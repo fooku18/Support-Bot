@@ -25,6 +25,7 @@ spec:
 `
 
 func TestAThreadWorksInAPod(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-32")
 	template, err := kubernetes.Parse([]byte(podTemplate))
 	if err != nil {

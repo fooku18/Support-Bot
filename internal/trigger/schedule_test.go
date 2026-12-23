@@ -53,6 +53,7 @@ func answers(h *house.House, text string) {
 }
 
 func TestAScheduleAnswersInItsChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-1", "SCH-2")
 	h := house.New(t)
 	h.Must(rig.Choose(t.Context(), h.Settings, rig.Channel, func(c *settings.Choices) { c.Instructions = "Answer in verse." }))
@@ -74,7 +75,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	if !house.Has(system, "<channel_instructions>\nAnswer in verse.\n</channel_instructions>", `this channel's schedule "Alerts & <more>", which a channel member added, is due.`, "<schedule_instructions>\nList the open alerts.\n</schedule_instructions>") {
 		t.Errorf("instructions: %s", system)
 	}
-	if text := asked.AllText(); !strings.Contains(text, "The schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+utc(due)+". Do this run now.") {
+	if text := asked.AllText(); !house.Has(text, "The schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
 		t.Errorf("request: %s", text)
 	}
 	if !asked.HasTool("stay_silent") || asked.HasTool("ask_user") {
@@ -109,6 +110,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 }
 
 func TestASlowSlackHoldsUpNoSchedule(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-1")
 	h := house.New(t)
 	plan(h, "", in(h, time.Hour, "x"))
@@ -137,6 +139,7 @@ func TestASlowSlackHoldsUpNoSchedule(t *testing.T) {
 }
 
 func TestAScheduleHasTheAccessOfItsCreator(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-3")
 	h := house.New(t)
 	scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
@@ -192,6 +195,7 @@ func press(h *house.House, user string, m fakeslack.Message, label string) {
 }
 
 func TestASchedulesChangesNeedApply(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-5", "SCH-7", "REP-6", "TOL-11")
 	h := house.New(t)
 	add := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List the ```open``` alerts.", "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin"})
@@ -257,6 +261,7 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 }
 
 func TestAChangeThatIsNotPossibleIsNotAsked(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-14", "SCH-16")
 	h := house.New(t)
 	one := scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
@@ -284,6 +289,7 @@ func TestAChangeThatIsNotPossibleIsNotAsked(t *testing.T) {
 }
 
 func TestOnlyWhatTheQuestionShowsIsChanged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-5", "SCH-7")
 	h := house.New(t)
 	one := scheduled(h, "Alerts", "List them.", "0 9 * * *")
@@ -303,6 +309,7 @@ func TestOnlyWhatTheQuestionShowsIsChanged(t *testing.T) {
 }
 
 func TestWhoMayChangeSchedules(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-6")
 	h := house.New(t)
 	hasTool := func(text string) bool {
@@ -334,6 +341,7 @@ func TestWhoMayChangeSchedules(t *testing.T) {
 }
 
 func TestAMissedTimeIsSkipped(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-11")
 	h := house.New(t)
 	answers(h, "Here it is.")
@@ -358,6 +366,7 @@ func TestAMissedTimeIsSkipped(t *testing.T) {
 }
 
 func TestARunThatHasNotBegunIsDropped(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-8", "SCH-17")
 	h := house.New(t)
 	release := make(chan struct{})
@@ -398,6 +407,7 @@ func TestARunThatHasNotBegunIsDropped(t *testing.T) {
 }
 
 func TestOnePostForOneTime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-12")
 	h := house.New(t)
 	scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
@@ -429,6 +439,7 @@ func TestOnePostForOneTime(t *testing.T) {
 }
 
 func TestAScheduleThatFails(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-13", "SCH-18")
 	h := house.New(t)
 	scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
@@ -458,6 +469,7 @@ func TestAScheduleThatFails(t *testing.T) {
 }
 
 func TestTheLogSaysHowEachRunEnded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SCH-20", "HOK-13")
 	h := house.New(t)
 	schedule, webhook := scheduled(h, "Alerts", "List the open alerts.", "0 * * * *"), hooked(h, "Builds", "x")

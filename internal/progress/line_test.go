@@ -10,6 +10,7 @@ import (
 )
 
 func TestWhatALineSays(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-4", "SLK-9")
 	for _, c := range []struct{ tool, input, want string }{
 		{"get_merge_request", `{"merge_request_iid":123}`, "Reading merge request !123…"},
@@ -45,6 +46,7 @@ func TestWhatALineSays(t *testing.T) {
 }
 
 func TestAChecklistQuotesTitlesSafely(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-9")
 	steps, ok := clean([]Step{
 		{"Check <!here> <https://example.com|spoof> *bold*\n_now_", "in_progress"},

@@ -77,6 +77,7 @@ func found(t *testing.T, s desk, query string) []string {
 }
 
 func TestWhatAnAdministratorEnters(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-1")
 	s, fake := connect(t, map[string]any{"site": " US3.datadoghq.com ", "toolsets": "core, apm", "denyTools": ""}, logs)
 	s.ask("datadog_call", call{Tool: logs.Name})
@@ -113,6 +114,7 @@ func TestWhatAnAdministratorEnters(t *testing.T) {
 }
 
 func TestTheCheckSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-3", "DDG-19")
 	s, fake := connect(t, map[string]any{"denyTools": monitors.Name}, logs)
 	for _, c := range []struct {
@@ -153,6 +155,7 @@ func TestTheCheckSaysWhatToDo(t *testing.T) {
 }
 
 func TestToolsAreFoundAndDescribed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-4", "DDG-17")
 	s, fake := connect(t, nil, logs, monitors, events)
 	names := []string{}
@@ -198,6 +201,7 @@ func TestToolsAreFoundAndDescribed(t *testing.T) {
 }
 
 func TestASearchReturnsTheBestMatches(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-5")
 	s, _ := connect(t, nil, events, monitors, logs)
 	if got := found(t, s, "Monitor alerts, alert!"); !slices.Equal(got, []string{monitors.Name, events.Name}) {
@@ -222,6 +226,7 @@ func TestASearchReturnsTheBestMatches(t *testing.T) {
 }
 
 func TestOnlyReadsAreFoundAndCalled(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-6", "DDG-7")
 	s, fake := connect(t, map[string]any{"denyTools": []string{events.Name}},
 		logs, events,
@@ -253,6 +258,7 @@ func TestOnlyReadsAreFoundAndCalled(t *testing.T) {
 }
 
 func TestDatadogChangesItsTools(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-8")
 	s, fake := connect(t, nil, logs, events)
 	s.ask("datadog_call", call{Tool: events.Name})
@@ -278,6 +284,7 @@ func TestDatadogChangesItsTools(t *testing.T) {
 }
 
 func TestDatadogsReasonReachesTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "DDG-13")
 	s, fake := connect(t, nil, logs)
 	for _, c := range []struct {
@@ -300,6 +307,7 @@ func TestDatadogsReasonReachesTheModel(t *testing.T) {
 }
 
 func TestANewTokenServesAtOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-3")
 	s, fake := connect(t, nil, logs)
 	s.ask("datadog_call", call{Tool: logs.Name})

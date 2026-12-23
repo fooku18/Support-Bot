@@ -8,6 +8,7 @@ import (
 )
 
 func TestAChannelCountsAsSharedUnlessSlackDeniesIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-10")
 	for raw, want := range map[string]bool{
 		`{"is_ext_shared":false,"is_pending_ext_shared":false,"is_org_shared":false}`: false,

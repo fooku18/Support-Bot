@@ -28,6 +28,7 @@ const forward = `{"is_share":true,"is_msg_unfurl":true,"from_url":"https://examp
 	{"type":"text","text":"Replicas are lagging & "},{"type":"text","text":"main"},{"type":"text","text":" is under load"}]}]}]}}]}`
 
 func TestMessageIsReadAsAPersonSeesIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-5", "CTX-6")
 	for name, c := range map[string]struct{ message, want string }{
 		"alert in attachments": {`{"text":"","attachments":[{"fallback":"New alert","pretext":"New alert created","title":"#4711: High error rate","title_link":"https://example.com/alert/abc",
@@ -74,6 +75,7 @@ func TestMessageIsReadAsAPersonSeesIt(t *testing.T) {
 }
 
 func TestOwnAnswerIsReadWithoutItsFooter(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-3")
 	for name, c := range map[string]struct{ message, want string }{
 		"rich text": {`{"text":"Fact: one Steps: • read","blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"Fact: one\nSteps:"}]},
@@ -89,6 +91,7 @@ func TestOwnAnswerIsReadWithoutItsFooter(t *testing.T) {
 }
 
 func TestLongTextIsCut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-13")
 	for name, text := range map[string]string{"one byte": strings.Repeat("x", 20_000), "two bytes": "y" + strings.Repeat("ä", 20_000)} {
 		got := slackapi.Message{Text: text}.Content()

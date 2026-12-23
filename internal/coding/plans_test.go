@@ -23,6 +23,7 @@ func (f *flow) models(answers, plans, codes string) {
 }
 
 func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-16", "PLN-17", "PLN-18", "PLN-19", "PLN-20", "PLN-21")
 	var f *flow
 	f = newFlow(t, func(q asked) move {
@@ -78,6 +79,7 @@ func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 }
 
 func TestWhichModelPlansAndCodes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-16", "PLN-18")
 	for name, c := range map[string]struct{ plans, codes, planner, coder string }{
 		"none":     {"", "", "sonnet", "sonnet"},
@@ -114,6 +116,7 @@ func TestWhichModelPlansAndCodes(t *testing.T) {
 }
 
 func TestAModelChosenByAVotePlansAndCodes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-16", "FBK-12")
 	f := newFlow(t, func(asked) move { return says("hello") })
 	root := f.mention(rig.Requester, "", "hi")
@@ -134,6 +137,7 @@ func TestAModelChosenByAVotePlansAndCodes(t *testing.T) {
 }
 
 func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-16", "PLN-11")
 	f := newFlow(t, planner(func(q asked) move {
 		if q.model != "haiku" {
@@ -156,6 +160,7 @@ func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
 }
 
 func TestOnlyTheRequesterConfirms(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-2", "PLN-5", "PLN-6", "PLN-7")
 	for name, answer := range map[string]struct {
 		give func(f *flow, root string, plan fakeslack.Message)
@@ -210,6 +215,7 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 }
 
 func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-8", "REP-6")
 	f := newFlow(t, planner(written))
 	root := f.mention(rig.Requester, "", "Please round the prices.")
@@ -237,6 +243,7 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 }
 
 func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-9", "PLN-10")
 	begin := func(t *testing.T) (*flow, string) {
 		f := newFlow(t, planner(written))
@@ -276,6 +283,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 			f.says(fails)
 			f.mention(rig.Requester, root, "more")
 			f.posted(root, "I stopped before writing an answer.")
+			f.quiet(root)
 			f.says(func(q asked) move { return says(fmt.Sprintf("again, may write: %v", q.has("write_file"))) })
 			f.reply(rig.Requester, root, "retry")
 			f.posted(root, "again, may write: true")
@@ -284,6 +292,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 			f.says(fails)
 			f.mention(rig.Requester, root, "more")
 			f.posted(root, "I stopped before writing an answer.")
+			f.quiet(root)
 			f.reply(rig.Requester, root, "cancel")
 			f.told(rig.Requester, "Stopped.")
 		}, false},
@@ -313,6 +322,7 @@ func TestAConfirmedPlanHoldsForTheThread(t *testing.T) {
 }
 
 func TestNothingSlipsPastAPlanThatWaits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-2", "PLN-6", "PLN-11")
 	f := newFlow(t, planner(written))
 	root := f.mention(rig.Requester, "", "Please round the prices.")
@@ -351,6 +361,7 @@ func TestNothingSlipsPastAPlanThatWaits(t *testing.T) {
 }
 
 func TestANewPlanTakesThePlaceOfTheOldOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-4", "PLN-11")
 	f := newFlow(t, planner(written))
 	f.project("group/api", map[string]string{"b.txt": "b\n"})
@@ -388,6 +399,7 @@ func TestANewPlanTakesThePlaceOfTheOldOne(t *testing.T) {
 }
 
 func TestWhoCannotPlan(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-1", "PLN-2", "PLN-3")
 	f := newFlow(t, func(asked) move { return says("read") })
 	newest := func(words string, start func()) asked {
@@ -424,6 +436,7 @@ func TestWhoCannotPlan(t *testing.T) {
 }
 
 func TestWhatHoldsAPlanBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-13", "PLN-15", "PLN-28")
 	gaps := proposal(func(p object) { p["changes"].([]object)[0]["symbols"].([]object)[0]["callers"] = []object{} })
 	propose := func(in object) func(q asked) move {

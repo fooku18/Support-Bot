@@ -39,6 +39,7 @@ func (s *site) held(c settings.Connection) settings.Credential {
 }
 
 func TestTheFormOfAConnection(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-24", "UIX-34", "UIX-35")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -94,6 +95,7 @@ func TestTheFormOfAConnection(t *testing.T) {
 }
 
 func TestAConnectionIsCheckedAtOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-25")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -134,6 +136,7 @@ func TestAConnectionIsCheckedAtOnce(t *testing.T) {
 }
 
 func TestTheListOfConnections(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-26")
 	s := open(t)
 	good, bad, off := s.forge("A good one"), s.forge("The bad one"), s.forge("One turned off")
@@ -163,6 +166,7 @@ func TestTheListOfConnections(t *testing.T) {
 }
 
 func TestWhatNeedsAttention(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-27")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -194,6 +198,7 @@ func TestWhatNeedsAttention(t *testing.T) {
 }
 
 func TestTheAuditLog(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-28")
 	s := open(t)
 	b := s.visitor()
@@ -228,6 +233,7 @@ func TestTheAuditLog(t *testing.T) {
 }
 
 func TestAccountsAndTheirRoles(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-10", "UIX-29", "UIX-54")
 	s := open(t)
 	b, other := s.signedIn(boss), s.signedIn(worker)

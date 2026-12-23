@@ -51,6 +51,7 @@ func (s *site) colleague() *browser {
 }
 
 func TestTheLibraryOfSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-10", "SKL-17", "UIX-40")
 	s := open(t)
 	chief, b := s.signedIn(boss), s.signedIn(worker)
@@ -102,6 +103,7 @@ func TestTheLibraryOfSkills(t *testing.T) {
 }
 
 func TestTheSkillsOfAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-2", "SKL-12")
 	s := open(t)
 	b := s.colleague()
@@ -129,6 +131,7 @@ func TestTheSkillsOfAChannel(t *testing.T) {
 }
 
 func TestWhoWritesTheSkillsOfAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-12", "SKL-16")
 	s := open(t)
 	k := s.skill(rig.Channel, "triage")
@@ -222,6 +225,7 @@ func (s *site) chosen() []string {
 }
 
 func TestChoosingSkillsForAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-11")
 	s := open(t)
 	b := s.signedIn(worker)
@@ -259,6 +263,7 @@ func TestChoosingSkillsForAChannel(t *testing.T) {
 }
 
 func TestASkillThatAColleagueOvertook(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-13")
 	s := open(t)
 	chief := s.signedIn(boss)
@@ -285,6 +290,7 @@ func TestASkillThatAColleagueOvertook(t *testing.T) {
 }
 
 func TestTheAPIForSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-15")
 	s := open(t)
 	c := s.script()
@@ -370,6 +376,7 @@ func TestTheAPIForSkills(t *testing.T) {
 }
 
 func TestOnlyAnAdministratorChoosesSkillsWhereOthersRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-11")
 	s := open(t)
 	one := s.skill("", "one")

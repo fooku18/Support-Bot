@@ -15,6 +15,7 @@ func zonesBy(filter string) string {
 func literal(id string) string { return fmt.Sprintf("{zoneTag: %q}", id) }
 
 func TestOnlyTheConnectionsZonesAreRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-6")
 	const no = "one of the zones this channel exposes"
 	f := newFake()
@@ -81,6 +82,7 @@ func TestOnlyTheConnectionsZonesAreRead(t *testing.T) {
 }
 
 func TestAccountDataNeedsTheAccount(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-7")
 	const none = "this channel exposes zone-level Cloudflare data only (no account is configured)"
 	f := newFake()
@@ -114,6 +116,7 @@ func TestAccountDataNeedsTheAccount(t *testing.T) {
 }
 
 func TestOnlyOneQueryIsSent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-8")
 	f := newFake()
 	f.graphql = `{"data":{}}`
@@ -148,6 +151,7 @@ func TestOnlyOneQueryIsSent(t *testing.T) {
 }
 
 func TestResourcesWithCredentialsAreRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-9")
 	d := connect(t, newFake(), map[string]any{"accountId": account})
 	const why = "the bot does not read Logpush jobs and tunnel tokens, because they carry credentials"
@@ -160,6 +164,7 @@ func TestResourcesWithCredentialsAreRefused(t *testing.T) {
 }
 
 func TestCloudflaresReasonReachesTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-11")
 	f := newFake()
 	d := connect(t, f, nil)
@@ -180,6 +185,7 @@ func TestCloudflaresReasonReachesTheModel(t *testing.T) {
 }
 
 func TestAFailureWithTheStatusOfASuccess(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-14")
 	f := newFake()
 	d := connect(t, f, nil)
@@ -198,6 +204,7 @@ func TestAFailureWithTheStatusOfASuccess(t *testing.T) {
 }
 
 func TestARequestIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-12")
 	f := newFake()
 	f.graphql = `{"data":{}}`

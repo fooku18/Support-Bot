@@ -71,6 +71,7 @@ func (b *bench) restart(thread string) {
 }
 
 func TestAForkKnowsTheOldThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-4", "FRK-13", "CMD-31")
 	b := newBench(t)
 	old := b.say("", "the shop is slow", file("trace.txt", "text/plain", []byte("trace")))
@@ -108,6 +109,7 @@ func TestAForkKnowsTheOldThread(t *testing.T) {
 }
 
 func TestALaterConversationOfAForkKnowsTheWholePrompt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-14")
 	b := newBench(t)
 	oldest, _ := b.ask("", "the oldest thread")
@@ -126,6 +128,7 @@ func TestALaterConversationOfAForkKnowsTheWholePrompt(t *testing.T) {
 }
 
 func TestAnswersOfTheOldConversationAreNotLost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-31")
 	b := newBench(t)
 	root, _ := b.ask("", "one")
@@ -141,6 +144,7 @@ func TestAnswersOfTheOldConversationAreNotLost(t *testing.T) {
 }
 
 func TestAForkOfALongThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-4")
 	b := newBench(t)
 	old, _ := b.ask("", "the first")
@@ -155,6 +159,7 @@ func TestAForkOfALongThread(t *testing.T) {
 }
 
 func TestAForkWithoutTheOldThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FRK-11")
 	b := newBench(t)
 	old, _ := b.ask("", "the shop is slow")
@@ -186,6 +191,7 @@ func TestAForkWithoutTheOldThread(t *testing.T) {
 }
 
 func TestARestartReadsFilesAndMessagesAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-31")
 	b := newBench(t)
 	root, first := b.ask("", "one", file("log.txt", "text/plain", []byte("log")))

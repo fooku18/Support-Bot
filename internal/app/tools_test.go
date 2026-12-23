@@ -21,6 +21,7 @@ import (
 )
 
 func TestEveryKindOfToolHasAQuestionToTry(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-11")
 	for _, k := range described(integrations(Config{}, nil, &llm.Catalog{}, slacktool.Slack{Log: slog.New(slog.DiscardHandler)})) {
 		if k.Ask == "" || k.Title == "" {
@@ -33,6 +34,7 @@ func TestEveryKindOfToolHasAQuestionToTry(t *testing.T) {
 }
 
 func TestSchedulesAndWebhooksStayOffTheWeb(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-6")
 	h := house.New(t)
 	box := &tool.Toolbox{Settings: h.Settings, Log: h.Log, Kinds: []tool.Integration{

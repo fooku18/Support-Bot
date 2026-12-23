@@ -20,6 +20,7 @@ import (
 )
 
 func TestClickCountsOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-24")
 	b := newBench(t)
 	b.stop()
@@ -54,6 +55,7 @@ func TestClickCountsOnce(t *testing.T) {
 }
 
 func TestFormAnswersWhileSlackWaits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-25")
 	b := newBench(t)
 	b.stop()
@@ -98,6 +100,7 @@ func note(ctx context.Context, s bot.Submission) (any, error) {
 }
 
 func TestMessagesAndClicksWaitForTheDatabase(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-32")
 	b := newBench(t)
 	b.model.SetScript(ask("staging", "production"))

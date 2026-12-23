@@ -11,6 +11,7 @@ import (
 )
 
 func TestAChangeMayLookThingsUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-17", "WEB-11")
 	f := newFlow(t, func(asked) move { return says("hello") })
 	root := f.mention(rig.Requester, "", "Hello.")
@@ -31,6 +32,7 @@ func TestAChangeMayLookThingsUp(t *testing.T) {
 }
 
 func TestARunChangesCode(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-1", "SBX-16")
 	f := newFlow(t, planner(written))
 	root := f.mention(rig.Requester, "", "Please round the prices.")

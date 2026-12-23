@@ -98,6 +98,7 @@ func (h *home) counted() int {
 }
 
 func TestTheRequesterRunsAnExpensiveCall(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-25", "MCP-26", "MCP-31")
 	h := newHome(t)
 	root, card := h.carded(map[string]any{"sql": statement, "limit": 10, "note": "hidden\u200bspace", "who": "<!here>"})
@@ -142,6 +143,7 @@ func TestTheRequesterRunsAnExpensiveCall(t *testing.T) {
 }
 
 func TestACharacterTheDatabaseRefusesReachesTheCard(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-25", "MCP-26")
 	h := newHome(t)
 	root, card := h.carded(map[string]any{"sql": "SELECT 1", "note": "a\x00b"})
@@ -160,6 +162,7 @@ func TestACharacterTheDatabaseRefusesReachesTheCard(t *testing.T) {
 }
 
 func TestNothingRunsWithoutTheClick(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-26", "REP-6")
 	h := newHome(t)
 	const declined = "The call was not run: the requester did not press Run."
@@ -182,6 +185,7 @@ func TestNothingRunsWithoutTheClick(t *testing.T) {
 }
 
 func TestWhatChangedSinceTheCardStopsTheCall(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-27", "MCP-32")
 	h := newHome(t)
 	none := 0
@@ -223,6 +227,7 @@ func TestWhatChangedSinceTheCardStopsTheCall(t *testing.T) {
 }
 
 func TestWhoeverCannotBeAskedReadsTheAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-23", "MCP-28")
 	h := newHome(t)
 	const nobody = "nobody can be asked to confirm it here"
@@ -260,6 +265,7 @@ func TestWhoeverCannotBeAskedReadsTheAnswer(t *testing.T) {
 }
 
 func TestAColleaguesTryAsksNobody(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-28", "FBK-11")
 	h := newHome(t)
 	root, card := h.carded(map[string]any{"sql": "SELECT 1"})
@@ -279,6 +285,7 @@ func TestAColleaguesTryAsksNobody(t *testing.T) {
 }
 
 func TestACallWithAnUnknownEndIsNotRepeated(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-29")
 	h := newHome(t)
 	status := 0
@@ -320,6 +327,7 @@ func TestACallWithAnUnknownEndIsNotRepeated(t *testing.T) {
 }
 
 func TestACardThatDoesNotFitIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-41")
 	h := newHome(t)
 	root := h.Mention(rig.Requester, "", calling(map[string]any{"sql": strings.Repeat("SELECT 1; ", 800)}))

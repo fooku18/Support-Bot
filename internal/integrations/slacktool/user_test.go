@@ -11,6 +11,7 @@ import (
 )
 
 func TestPeople(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-10")
 	b := newBench(t)
 	b.Slack.AddUser(fakeslack.User{ID: "U0E2EP0010", Name: "sam", RealName: "Sam Sample", Title: "Engineer", Email: "sam@example.com", Admin: true})
@@ -48,6 +49,7 @@ func TestPeople(t *testing.T) {
 }
 
 func TestSlackDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLT-14")
 	b := newBench(t)
 	link := fakeslack.Permalink(elsewhere, b.Slack.Send(fakeslack.Draft{Channel: elsewhere, User: rig.Requester, Text: "a"}), "")

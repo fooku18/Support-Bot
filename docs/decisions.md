@@ -124,7 +124,7 @@ for some programs: 18 nested conditionals in 170 bytes take two seconds, 40 take
 months. Deep nesting overflows its stack, which ends the whole process. It also
 computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
 the server starts its own binary again for each script, with an empty
-environment, to remove the types. It is killed after 5 seconds, and Linux gives
+environment, to remove the types. It is killed after 5 seconds of work, and Linux gives
 it no more than 64 MiB on top of what a Go program needs. That costs 10 ms per
 script.
 
@@ -397,3 +397,28 @@ operator copies them. Only the import reads them.
 
 SQLite adds 4.4 MB to a program of 29 MB (D7). A command of its own would keep the
 server smaller, but it would be a second image to build, scan and find.
+
+## D61: The gate replays only the proofs that a change touches
+
+A proof is replayed when it, the package it breaks, the package of its test or the code
+that judges it (`cmd/check/proofs.go`) has changed. A change further away could still
+make a test stop noticing the break. Replaying every proof after each change took
+minutes, and a gate that slow gets run less often. `go run ./cmd/check prove` replays
+all.
+
+A replay builds the test with `go test -overlay`, without the race detector: it asks
+whether a test notices a broken behaviour, not whether the code has races. A test of
+the whole program builds the program again each time, so a proof takes the test nearest
+to the code first and stops at the first one that fails.
+
+The race detector leaves out the compiler of wazero, scrypt and the C code of SQLite
+that was translated to Go. They compute and start no goroutine of their own. With it the
+first script of a test took 6 seconds instead of one, a password half a second and the
+import of a large SQLite file 23 seconds instead of 14, on a machine that has other work.
+Go compiles packages left out like this with an allocator that the race detector does not
+see, and then reports races that do not exist: memory that one goroutine had freed and
+another got. `GOEXPERIMENT` in `cmd/check/lab.go` keeps them on the usual allocator.
+
+A test runs again only when what it is built from has changed, also one that starts
+containers. The gate does not notice a newer image behind the same tag;
+`go run ./cmd/check test <package> -run <name>` always runs the test.

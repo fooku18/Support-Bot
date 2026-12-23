@@ -219,9 +219,11 @@ func TestABackupIsCompleteAndRepeatsNothing(t *testing.T) {
 	p := w.Start()
 	before := w.Say(channel, user, "", "STUB_REPLY the code is 4711")
 	w.Await(channel, before, 1)
-	open := w.Say(channel, user, "", "STUB_HOLD 3\nSTUB_REPLY finished after the backup")
+	resume := w.Model.Pause()
+	open := w.Say(channel, user, "", "STUB_REPLY finished after the backup")
 	p.Until("the open request", func() bool { return w.Asked("finished after the backup") })
 	p.Kill()
+	resume()
 	for _, table := range tables(t, w) {
 		var content string
 		if err := w.DB.QueryRow(t.Context(), "select coalesce(string_agg(t::text, ''), '') from "+table+" t").Scan(&content); err != nil {
@@ -284,7 +286,7 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 	p := w.Start()
 	w.Await(channel, w.Say(channel, user, "", "STUB_REPLY hello"), 1)
 	p.Until("the end of the request", func() bool {
-		return strings.Contains(p.Log(), "request finished") && len(w.Slack.Calls("reactions.remove")) == 1
+		return strings.Contains(p.Log(), "request finished") && len(w.Slack.Calls("reactions.remove")) == 1 && rows(t, w)["progress"] == 0
 	})
 	posted, before := writes(w), rows(t, w)
 

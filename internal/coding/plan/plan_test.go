@@ -46,6 +46,7 @@ func lacks(t *testing.T, what string, got []string, wanted ...string) {
 }
 
 func TestWhatAPlanLacksIsNamedAtOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-12")
 	p := price()
 	p.Changes = append(p.Changes,
@@ -67,6 +68,7 @@ func TestWhatAPlanLacksIsNamedAtOnce(t *testing.T) {
 }
 
 func TestEveryCallerIsNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-13")
 	p := price()
 	p.Changes[0].Symbols[0].Callers[0].NeedsChange = true
@@ -80,6 +82,7 @@ func TestEveryCallerIsNamed(t *testing.T) {
 }
 
 func TestATextFoundEverywhereIsTooBroad(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-14")
 	files := func(n int) (out []string) {
 		for i := range n {
@@ -100,6 +103,7 @@ func TestATextFoundEverywhereIsTooBroad(t *testing.T) {
 }
 
 func TestThePlanAsItIsShown(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-5")
 	p := price()
 	p.Changes[0].What = "round\n<!here> to `cents`"
@@ -127,6 +131,7 @@ func TestThePlanAsItIsShown(t *testing.T) {
 }
 
 func TestTheImplementerReadsEverything(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-18")
 	p := price()
 	p.Changes[0].Symbols[0].Callers[0].Why = "a | b"
@@ -142,6 +147,7 @@ func TestTheImplementerReadsEverything(t *testing.T) {
 }
 
 func TestWhatConfirms(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-6")
 	for answer, want := range map[string]bool{
 		"Confirm plan": true, "confirm PLAN": true, "`Confirm plan`": true, "\n <@U0E2EP0001>  Confirm plan\nand use yarn": true, "Confirm plan *Sent using* <@U0E2EP0009|app>": true, "Confirm plan.": true,
@@ -157,6 +163,7 @@ func TestWhatConfirms(t *testing.T) {
 }
 
 func TestWhatIsBeyondThePlan(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-11")
 	p := price()
 	got := p.Beyond([]string{"app/src/old.ts"}, "app", []string{"src/price.ts", "src/new.ts", "src/old.ts", "package-lock.json", "dist/x.min.js"})

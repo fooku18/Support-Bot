@@ -12,6 +12,7 @@ import (
 )
 
 func TestARestoredCopySkipsWhatIsDue(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-17")
 	h := house.New(t)
 	planned := h.Clock.Now()

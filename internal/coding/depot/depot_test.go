@@ -29,6 +29,7 @@ func must(t *testing.T, err error) {
 }
 
 func TestTheServerClonesWithItsLogin(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
 	git := fakegit.New(t)
 	first := git.Project("group/app", map[string]string{"a.txt": "one"})
@@ -114,6 +115,7 @@ echo $commit`)
 }
 
 func TestOnlyTheChangeIsSent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-25")
 	git := fakegit.New(t)
 	files := map[string]string{}
@@ -160,6 +162,7 @@ func TestOnlyTheChangeIsSent(t *testing.T) {
 func line(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
 
 func TestOnlyARefusalCountsAsOne(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-22")
 	report := func(lines string) string { return line("\x01"+line("unpack ok\n")+lines+"0000") + "0000" }
 	whole := func(text string) func([]byte) ([]byte, bool) {
@@ -210,6 +213,7 @@ func named(directory string) string {
 }
 
 func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-18", "SBX-19")
 	git := fakegit.New(t)
 	git.Project("group/app", map[string]string{"a.txt": "one", "dir/b.txt": "two", "old": "x"})

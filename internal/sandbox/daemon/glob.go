@@ -9,8 +9,6 @@ import (
 	"lumi/internal/sandbox"
 )
 
-func globbed(p string) bool { return strings.ContainsAny(p, "*?[{") }
-
 func splitGlob(p string) (base, pattern string) {
 	at := strings.IndexAny(p, "*?[{")
 	if at < 0 {
