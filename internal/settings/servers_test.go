@@ -140,6 +140,23 @@ func TestWhichToolsAServerMayOffer(t *testing.T) {
 	offers("later read")
 }
 
+func TestWhatChangesTheRevisionOfAServer(t *testing.T) {
+	spec.Covers(t, "MCP-37")
+	server := settings.Connection{ID: "con_1", Version: 1, Label: "Docs", Enabled: true}
+	before := server.Revision(settings.Server{})
+	for name, change := range map[string]func(c *settings.Connection){
+		"the label": func(c *settings.Connection) { c.Label = "Wiki" },
+		"the note":  func(c *settings.Connection) { c.Note = "Ask it first." },
+		"on or off": func(c *settings.Connection) { c.Enabled = false },
+	} {
+		changed := server
+		change(&changed)
+		if changed.Revision(settings.Server{}) == before {
+			t.Errorf("%s changed and the revision did not", name)
+		}
+	}
+}
+
 func TestNewsOfAServer(t *testing.T) {
 	spec.Covers(t, "MCP-16", "MCP-17")
 	b := newBench(t)
