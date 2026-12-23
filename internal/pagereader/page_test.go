@@ -41,6 +41,7 @@ func found(text, finish string, pages ...string) *http.Response {
 }
 
 func TestAPageIsReadForOneQuestion(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-1", "WEB-16")
 	text, _, err := readPage(t.Context(), "What is the port?", func(r *http.Request, _ int) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
@@ -66,6 +67,7 @@ func TestAPageIsReadForOneQuestion(t *testing.T) {
 }
 
 func TestAPageWithoutTheAnswerIsNoEvidence(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-3")
 	text, _, err := readPage(t.Context(), "why", func(*http.Request, int) (*http.Response, error) {
 		return found("NOT_ON_PAGE The page lists incidents from July on.", "STOP", page), nil
@@ -76,6 +78,7 @@ func TestAPageWithoutTheAnswerIsNoEvidence(t *testing.T) {
 }
 
 func TestOnlyARetrievedPageCounts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-2")
 	for name, res := range map[string]*http.Response{
 		"no report":       found("Invented.", "STOP"),
@@ -97,6 +100,7 @@ func TestOnlyARetrievedPageCounts(t *testing.T) {
 }
 
 func TestAQuestionHasNoLink(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-14")
 	for _, question := range []string{"Compare it with HTTPS://example.org/x", "What does www.example.org say?", "Open example.org/x too", "Then example.org:443/?note=1", "And example.org?note=1"} {
 		if _, calls, err := readPage(t.Context(), question, nil); err == nil || calls != 0 || !strings.Contains(err.Error(), "must not contain a URL") {

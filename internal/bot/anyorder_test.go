@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +41,7 @@ func (p *problems) all() string {
 }
 
 func TestAnyOrderOfMessagesAndClicks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-33")
 	for seed := range uint64(12) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -134,6 +134,14 @@ func anyOrder(t *testing.T, seed uint64) {
 	root := b.mention(people[0], "", "begin")
 	typed := []string{root}
 	var story []string
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		var runs string
+		b.DB.QueryRow(context.Background(), "select string_agg(concat_ws(' ', kind, event_key, user_id, state, outcome), E'\\n' order by created_at) from runs").Scan(&runs)
+		t.Logf("what happened\n%s\nthe runs\n%s\nerrors\n%s", strings.Join(story, "\n"), runs, bad.all())
+	})
 	for range 40 {
 		who := people[roll(2)]
 		text := []string{"go", "go", "go", "one", "one", "one", "two", "two", "continue", "continue one", "retry", "status", "cancel", "stop"}[roll(14)]
@@ -177,12 +185,12 @@ func anyOrder(t *testing.T, seed uint64) {
 		return open == 0
 	})
 	b.Slack.SetFault(nil)
-	var asked atomic.Bool
-	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
-		if asked.CompareAndSwap(false, true) {
-			return fakemodel.Tool("ask_user", map[string]any{"question": "Which?", "options": []map[string]string{{"label": "one"}, {"label": "two"}}})
+	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		const question = "Which one at last?"
+		if strings.Contains(string(r.Raw), question) {
+			return fakemodel.Text("final")
 		}
-		return fakemodel.Text("final")
+		return fakemodel.Tool("ask_user", map[string]any{"question": question, "options": []map[string]string{{"label": "one"}, {"label": "two"}}})
 	})
 	last := b.mention(people[0], root, "go")
 	b.until(last, "waiting")
@@ -223,8 +231,5 @@ func anyOrder(t *testing.T, seed uint64) {
 	}
 	if text := bad.all(); text != "" {
 		t.Errorf("errors: %s", text)
-	}
-	if t.Failed() {
-		t.Log(strings.Join(story, "\n"))
 	}
 }

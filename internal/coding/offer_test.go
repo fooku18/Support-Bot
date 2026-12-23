@@ -40,6 +40,7 @@ func offers(m fakeslack.Message) bool {
 }
 
 func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-22", "PLN-23", "PLN-24", "PLN-25")
 	f, root, answer := suggested(t)
 	if q := f.requests()[1]; !strings.Contains(q.last, "The answer gets a Create MR button.") {
@@ -78,6 +79,7 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 }
 
 func TestAReplyIsOfferedAChangeToo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-22", "PLN-24")
 	f := newFlow(t, func(asked) move { return says("hello") })
 	root := f.mention(rig.Requester, "", "hi")
@@ -95,6 +97,7 @@ func TestAReplyIsOfferedAChangeToo(t *testing.T) {
 }
 
 func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-26")
 	f, root, answer := suggested(t)
 	held := make(chan struct{})
@@ -131,6 +134,7 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 }
 
 func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-8", "BUD-9", "BUD-17")
 	const spent = "This channel has used its monthly budget."
 	f, root, answer := suggested(t)
@@ -179,6 +183,7 @@ func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
 }
 
 func TestWhichAnswersOfferNoChange(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-27")
 	t.Run("plan", func(t *testing.T) {
 		f := newFlow(t, func(q asked) move {
@@ -219,6 +224,7 @@ func TestWhichAnswersOfferNoChange(t *testing.T) {
 }
 
 func TestAMutedThreadTakesAPress(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-29", "PLN-23")
 	f, root, answer := suggested(t)
 	f.mention(rig.Requester, root, "!mute")
@@ -232,6 +238,7 @@ func TestAMutedThreadTakesAPress(t *testing.T) {
 }
 
 func TestAnAppProposesNoPlan(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-29", "REP-33")
 	const app = "B0E2EALERT"
 	for name, plans := range map[string]string{"one model": "", "a planning model": "opus"} {
@@ -266,6 +273,7 @@ func TestAnAppProposesNoPlan(t *testing.T) {
 }
 
 func TestNobodyAskedForCode(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PLN-30")
 	b := newBench(t)
 	for _, c := range []struct {
@@ -298,6 +306,7 @@ func TestNobodyAskedForCode(t *testing.T) {
 }
 
 func TestAThreadThatWorksOnCodeIsNotAnsweredAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-8")
 	for name, plans := range map[string]string{"planned": "", "handed over": "opus"} {
 		t.Run(name, func(t *testing.T) {

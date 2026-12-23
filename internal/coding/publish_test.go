@@ -125,6 +125,7 @@ func (s *shop) writes() (out []string) {
 }
 
 func TestAChangeBecomesAMergeRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-1", "PUB-2", "PUB-4", "PUB-9", "PUB-13")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -161,6 +162,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 }
 
 func TestOnlyWhatThePlanPublishes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-3")
 	s := newShop(t)
 	s.stopped(nil, "the files of group/app are as they were cloned")
@@ -184,6 +186,7 @@ func TestOnlyWhatThePlanPublishes(t *testing.T) {
 }
 
 func TestEachWriteAsksAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-5")
 	for name, take := range map[string]func(s *shop){
 		"the person left the channel": func(s *shop) {
@@ -238,6 +241,7 @@ func TestEachWriteAsksAgain(t *testing.T) {
 }
 
 func TestNoSecretIsPublished(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-6")
 	s := newShop(t)
 	secret := "glpat-" + strings.Repeat("a1B2c3", 4)
@@ -260,6 +264,7 @@ func TestNoSecretIsPublished(t *testing.T) {
 }
 
 func TestAKnownSecretIsHiddenInEveryForm(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-6")
 	s := newShop(t)
 	secret := "hunter2-Zx81Qw"
@@ -281,6 +286,7 @@ func TestAKnownSecretIsHiddenInEveryForm(t *testing.T) {
 }
 
 func TestANewSecretHoldsThePublicationBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-30")
 	s := newShop(t)
 	known, made, foreign := "hunter2-Zx81Qw", "glpat-"+strings.Repeat("a1B2c3", 4), "hunter3-Yw92Rv"
@@ -317,6 +323,7 @@ func (s *shop) hook(script string) {
 }
 
 func TestTheTextOfAPersonStays(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-7", "PUB-8")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -352,6 +359,7 @@ func TestTheTextOfAPersonStays(t *testing.T) {
 }
 
 func TestTheModelHidesNothingBelowItsText(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-7")
 	s := newShop(t)
 	for i, c := range [][2]string{
@@ -373,6 +381,7 @@ func TestTheModelHidesNothingBelowItsText(t *testing.T) {
 }
 
 func TestTheTextIsReadRightBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-8", "PUB-17")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -420,6 +429,7 @@ func (s *shop) picture(name, content string) string {
 }
 
 func TestPicturesAreShown(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-9", "PUB-26")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -452,6 +462,7 @@ func TestPicturesAreShown(t *testing.T) {
 var row = regexp.MustCompile("(?m)^\\| `.*$")
 
 func TestHowItWasVerified(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-10", "PUB-12")
 	s := newShop(t)
 	s.planned(`{"checks":[{"cwd":"app","command":"grep changed a.txt"},{"cwd":"app/lib","command":"make lint"}]}`)
@@ -482,6 +493,7 @@ func TestHowItWasVerified(t *testing.T) {
 }
 
 func TestTheResultOfTheseFilesCounts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-10", "PUB-12")
 	s := newShop(t)
 	verify := func(command, cwd string) { s.T.Helper(); s.result("verify", object{"command": command, "cwd": cwd}) }
@@ -521,6 +533,7 @@ func TestTheResultOfTheseFilesCounts(t *testing.T) {
 }
 
 func TestWhatThePlanDidNotSay(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-11", "PUB-26")
 	s := newShop(t)
 	s.planned(`{"changes":[{"file":"app/a.txt"},{"file":"app/b.txt"}]}`)
@@ -543,6 +556,7 @@ func TestWhatThePlanDidNotSay(t *testing.T) {
 }
 
 func TestAConflictWithTheTargetIsTold(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-14")
 	s := newShop(t)
 	s.write("a.txt", "mine\n")
@@ -551,6 +565,7 @@ func TestAConflictWithTheTargetIsTold(t *testing.T) {
 }
 
 func TestWhatAPersonChangedStopsIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-16", "PUB-17", "PUB-19", "PUB-20")
 	for name, c := range map[string]struct {
 		change func(s *shop)
@@ -624,6 +639,7 @@ func TestWhatAPersonChangedStopsIt(t *testing.T) {
 }
 
 func TestACommitOnTopOfOursIsTold(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-16")
 	pushed := func(t *testing.T, crash bool) (*shop, string) {
 		s := newShop(t)
@@ -685,6 +701,7 @@ func TestACommitOnTopOfOursIsTold(t *testing.T) {
 }
 
 func TestThePlanCountsUntilThePush(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-3")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -701,6 +718,7 @@ func TestThePlanCountsUntilThePush(t *testing.T) {
 }
 
 func TestAProjectThatMovedIsPublished(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-18")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -714,6 +732,7 @@ func TestAProjectThatMovedIsPublished(t *testing.T) {
 }
 
 func TestANewCloneTakesNothingBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-27")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -727,6 +746,7 @@ func TestANewCloneTakesNothingBack(t *testing.T) {
 }
 
 func TestWhatIsTooLargeIsNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-28")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -738,6 +758,7 @@ func TestWhatIsTooLargeIsNamed(t *testing.T) {
 }
 
 func TestACutPublicationIsFinished(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-21")
 	for moment := 1; ; moment++ {
 		s := newShop(t)
@@ -779,6 +800,7 @@ func TestACutPublicationIsFinished(t *testing.T) {
 }
 
 func TestABrokenPublicationIsNotDenied(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-21")
 	for name, c := range map[string]struct {
 		lose  func(s *shop, cut func())
@@ -832,6 +854,7 @@ func TestABrokenPublicationIsNotDenied(t *testing.T) {
 }
 
 func TestAChangeThatWasTakenBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-1")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -841,6 +864,7 @@ func TestAChangeThatWasTakenBack(t *testing.T) {
 }
 
 func TestPublishedFilesSurviveTheSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-29")
 	s := newShop(t)
 	s.write("a.txt", "stored\n")
@@ -857,6 +881,7 @@ func TestPublishedFilesSurviveTheSandbox(t *testing.T) {
 }
 
 func TestAnUnknownOutcomeIsLookedUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-22")
 	push := func(after bool) func(s *shop) {
 		return func(s *shop) { s.forge.git.SetLost(func(done bool) bool { return done == after }) }
@@ -914,6 +939,7 @@ func TestAnUnknownOutcomeIsLookedUp(t *testing.T) {
 }
 
 func TestOnlyOwnRequestsAreClosed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-23")
 	s := newShop(t)
 	s.refused("close_merge_request", object{}, "no tool named")
@@ -944,6 +970,7 @@ func TestOnlyOwnRequestsAreClosed(t *testing.T) {
 }
 
 func TestARequestWithoutAnAnswerIsClosed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-23")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -964,6 +991,7 @@ func TestARequestWithoutAnAnswerIsClosed(t *testing.T) {
 }
 
 func TestARefusedPushIsNoPublication(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-15")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -980,6 +1008,7 @@ func TestARefusedPushIsNoPublication(t *testing.T) {
 }
 
 func TestMissingRightsAreNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-24")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
@@ -996,6 +1025,7 @@ func TestMissingRightsAreNamed(t *testing.T) {
 }
 
 func TestANoticeNamesWhatWasPublished(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "PUB-15", "PLN-21")
 	begin := func(t *testing.T) (*flow, *fakegitlab.Project) {
 		var f *flow

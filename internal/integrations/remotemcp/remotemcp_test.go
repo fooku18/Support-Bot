@@ -59,6 +59,7 @@ func permit(r *rig.Rig, c settings.Connection, auto bool, picked ...string) {
 }
 
 func TestWhereAServerMayBe(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-1", "MCP-2")
 	r := rig.New(t)
 	kind := remotemcp.Integration(r.Settings, http.DefaultClient, r.Log).Kind
@@ -99,6 +100,7 @@ func TestWhereAServerMayBe(t *testing.T) {
 }
 
 func TestThePageSaysWhichCheckFailed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-4", "MCP-5")
 	server := fakemcp.New(token, offers("read_page", reads, plain))
 	var broken error
@@ -153,6 +155,7 @@ type roundTrip func(r *http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWhichToolsAreNeverOffered(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-13", "MCP-14", "MCP-24")
 	yes := map[string]any{"readOnlyHint": true, "destructiveHint": true}
 	task := offers("read_later", reads, plain)
@@ -195,6 +198,7 @@ func TestWhichToolsAreNeverOffered(t *testing.T) {
 }
 
 func TestWhatTheModelReadsOfAServer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-18", "MCP-19", "MCP-22", "MCP-24", "MCP-38")
 	server := fakemcp.New(token, offers("read_page", reads, plain), offers("estimate", reads, query), offers("list_pages", nil, plain))
 	d := desk(t, fakehost.New(t, server))
@@ -250,6 +254,7 @@ func TestWhatTheModelReadsOfAServer(t *testing.T) {
 }
 
 func TestACallThatCannotBeCountedIsNotSent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-31")
 	server := fakemcp.New(token, offers("read_page", reads, plain))
 	d := desk(t, fakehost.New(t, server))
@@ -264,6 +269,7 @@ func TestACallThatCannotBeCountedIsNotSent(t *testing.T) {
 }
 
 func TestAServerThatIssuesTokens(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-6", "MCP-8", "MCP-11")
 	server := fakemcp.New("synthetic-access-token-1", offers("read_page", reads, plain))
 	issued := 0
@@ -290,6 +296,7 @@ func TestAServerThatIssuesTokens(t *testing.T) {
 }
 
 func TestTheListForTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MCP-20", "MCP-21", "MCP-39", "MCP-40")
 	r := rig.New(t)
 	var tools []fakemcp.Tool

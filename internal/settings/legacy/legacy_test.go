@@ -12,12 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/patience"
+	"lumi/e2e/rig"
+	"lumi/internal/db"
 	"lumi/internal/settings/legacy"
 	"lumi/internal/spec"
 )
 
 func TestTheOldStoreStaysAsItIs(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-1")
 	b := newBench(t, sqlite)
 	folder := filepath.Dir(b.from.File)
@@ -38,6 +43,7 @@ func TestTheOldStoreStaysAsItIs(t *testing.T) {
 }
 
 func TestOneStateOfAStoreInUse(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-1")
 	both(t, func(b *bench) {
 		b.change("update tool_instances set label = 'Fresh' where label = 'Main GitLab'")
@@ -52,6 +58,7 @@ func TestOneStateOfAStoreInUse(t *testing.T) {
 }
 
 func TestAFileThatChangesUnderTheImport(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-1")
 	b := newBench(t, sqlite)
 	b.says(b.refused(meanwhile(func() { b.change("delete from admin_users") })), "was changed during the import; run it again")
@@ -59,6 +66,7 @@ func TestAFileThatChangesUnderTheImport(t *testing.T) {
 }
 
 func TestAFileWithChangesNextToIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-1")
 	b := newBench(t, sqlite)
 	b.change("pragma journal_mode = wal", "pragma wal_autocheckpoint = 0", "update tool_instances set label = 'Fresh' where label = 'Main GitLab'")
@@ -85,6 +93,7 @@ func TestAFileWithChangesNextToIt(t *testing.T) {
 }
 
 func TestARoleThatOnlyReads(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-26")
 	b := newBench(t, postgres)
 	role := "reader_" + strings.ToLower(rand.Text())
@@ -102,6 +111,7 @@ func TestARoleThatOnlyReads(t *testing.T) {
 }
 
 func TestADryRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-2")
 	both(t, func(b *bench) {
 		before := b.contents()
@@ -119,6 +129,7 @@ func TestADryRun(t *testing.T) {
 }
 
 func TestTheReport(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-3", "IMP-15", "IMP-19")
 	want, err := os.ReadFile("testdata/report.txt")
 	if err != nil {
@@ -137,6 +148,7 @@ var secrets = []string{
 }
 
 func TestNoSecretIsShown(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-3")
 	both(t, func(b *bench) {
 		b.change(
@@ -155,6 +167,7 @@ func TestNoSecretIsShown(t *testing.T) {
 }
 
 func TestWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-4")
 	both(t, func(b *bench) {
 		b.change("update agent_step_estimates set day = 'damaged' where day = '2026-12-02'")
@@ -172,6 +185,7 @@ func TestWholeOrNotAtAll(t *testing.T) {
 }
 
 func TestASecondRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-5")
 	both(t, func(b *bench) {
 		b.run()
@@ -194,13 +208,20 @@ func TestASecondRun(t *testing.T) {
 }
 
 func TestADatabaseThatIsNotEmpty(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-20")
 	b := newBench(t, sqlite)
 	leader, err := b.db.Lead(b.Context(), func() {})
 	b.must(err)
 	b.says(b.refused(), "another process works with the database", "`lumi serve`")
 	leader.Release()
-	time.Sleep(50 * time.Millisecond)
+	rig.Eventually(t, "the end of the other process", func() (free bool) {
+		b.must(b.db.Tx(b.Context(), func(tx pgx.Tx) (err error) {
+			free, err = db.Unused(b.Context(), tx)
+			return err
+		}))
+		return free
+	})
 
 	_, err = b.db.Exec(b.Context(), "insert into accounts (name) values ('somebody'); insert into audit (actor, action, target) values ('terminal', 'admin.password', 'somebody')")
 	b.must(err)
@@ -209,6 +230,7 @@ func TestADatabaseThatIsNotEmpty(t *testing.T) {
 }
 
 func TestVersionsOfTheOldStore(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-21")
 	both(t, func(b *bench) {
 		b.change("insert into schema_migrations (id, applied_at) values ('0032-something-later', 1), ('0033-more', 1)", "drop table cost_runs")
@@ -224,6 +246,7 @@ func TestVersionsOfTheOldStore(t *testing.T) {
 }
 
 func TestAWrongKey(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-22")
 	both(t, func(b *bench) {
 		b.from.Key = strings.Repeat("d4", 32)
@@ -234,6 +257,7 @@ func TestAWrongKey(t *testing.T) {
 }
 
 func TestSources(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-23")
 	b := newBench(t, sqlite)
 	folder := t.TempDir()
@@ -260,6 +284,7 @@ func TestSources(t *testing.T) {
 }
 
 func TestABusyDeployment(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-24")
 	both(t, func(b *bench) {
 		const count = "with recursive n(i) as (select 1 union all select i + 1 from n where i < "
@@ -281,6 +306,7 @@ func TestABusyDeployment(t *testing.T) {
 }
 
 func TestADatabaseThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-23")
 	b := newBench(t, sqlite)
 	refused := b.refused(func(i *legacy.Import) {

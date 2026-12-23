@@ -46,6 +46,7 @@ func (b *bench) refusedIn(thread, notice string, times, runs int) {
 }
 
 func TestAUsedUpBudgetStartsNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-8", "BUD-11")
 	b := newBench(t)
 	b.silentOn("dinner", 0)
@@ -83,6 +84,7 @@ func TestAUsedUpBudgetStartsNothing(t *testing.T) {
 }
 
 func TestABudgetRefusesAButtonPrivately(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-8", "BUD-9")
 	b := newBench(t)
 	b.climbs("high")
@@ -116,6 +118,7 @@ func TestABudgetRefusesAButtonPrivately(t *testing.T) {
 }
 
 func TestARefusedForkPostsNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-8", "BUD-9")
 	b := newBench(t)
 	root := b.finished("one")
@@ -128,6 +131,7 @@ func TestARefusedForkPostsNothing(t *testing.T) {
 }
 
 func TestAForkIsNotLeftWithoutItsRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-7", "BUD-9")
 	b := newBench(t)
 	root := b.finished("one")
@@ -143,6 +147,7 @@ func TestAForkIsNotLeftWithoutItsRequest(t *testing.T) {
 }
 
 func TestARefusalChangesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-9", "BUD-10")
 	b := newBench(t)
 	muted := b.finished("one")
@@ -174,6 +179,7 @@ func TestARefusalChangesNothing(t *testing.T) {
 }
 
 func TestABudgetAmongBots(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-14")
 	b := newBench(t)
 	b.trust(alerts)
@@ -187,6 +193,7 @@ func TestABudgetAmongBots(t *testing.T) {
 }
 
 func TestWhatIsMeantForTheBotIsStillDecided(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-15")
 	b := newBench(t)
 	root := b.finished("one")
@@ -202,6 +209,7 @@ func TestWhatIsMeantForTheBotIsStillDecided(t *testing.T) {
 }
 
 func TestAFloodOfAlertsWithoutBudget(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-15")
 	b := newBench(t)
 	b.trust(alerts)
@@ -229,6 +237,7 @@ func TestAFloodOfAlertsWithoutBudget(t *testing.T) {
 }
 
 func TestOnlyWhatWouldStartIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "BUD-8", "BUD-10")
 	b := newBench(t)
 	root := b.finished("one")

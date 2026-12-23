@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ func (b *bench) names() []string {
 }
 
 func TestChangesOutliveTheirSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-16", "SBX-17", "SBX-19", "SBX-25")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", "old.txt": "x\n", ".gitignore": "ignored\n", "run.sh": "echo\n"})
@@ -88,6 +90,7 @@ func (b *bench) sh2(project, command string) string {
 }
 
 func TestALongRunIsStoredOnTheWay(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-16")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -104,6 +107,7 @@ func TestALongRunIsStoredOnTheWay(t *testing.T) {
 }
 
 func TestChangesThatCannotBeStoredAreTold(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-19")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -145,6 +149,7 @@ func (b *bench) appears(p string) {
 }
 
 func TestACommandGoesOnWhileTheServerRestarts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-20")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -185,6 +190,7 @@ func TestACommandGoesOnWhileTheServerRestarts(t *testing.T) {
 }
 
 func TestCancelingEndsTheCommand(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-21")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -221,6 +227,7 @@ func alive(seconds string) bool {
 }
 
 func TestASandboxThatDiesDuringACommand(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-22")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -240,6 +247,7 @@ func TestASandboxThatDiesDuringACommand(t *testing.T) {
 }
 
 func TestSandboxesNobodyKnowsAreRemoved(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-23")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -255,6 +263,7 @@ func TestSandboxesNobodyKnowsAreRemoved(t *testing.T) {
 }
 
 func TestAProjectTheChannelLosesClosesTheSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-24")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -277,6 +286,7 @@ func TestAProjectTheChannelLosesClosesTheSandbox(t *testing.T) {
 }
 
 func TestChangesThatCannotBeStoredNowKeepTheirSandbox(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-25")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -309,6 +319,7 @@ func TestChangesThatCannotBeStoredNowKeepTheirSandbox(t *testing.T) {
 }
 
 func TestThePlaceOfTheOldestIdleSandboxIsTaken(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-26")
 	b := newBench(t)
 	b.most = 2
@@ -346,24 +357,25 @@ func TestThePlaceOfTheOldestIdleSandboxIsTaken(t *testing.T) {
 }
 
 func TestASandboxThatDoesNotStart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-33")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
 	b.boxes.Stuck = "the image cannot be pulled"
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 7 {
+	ctx, stop := context.WithTimeout(t.Context(), patience.For(20*time.Second))
+	defer stop()
+	var clock sync.WaitGroup
+	clock.Go(func() {
+		for ctx.Err() == nil {
 			time.Sleep(100 * time.Millisecond)
 			b.Clock.Advance(time.Minute)
 		}
-	}()
-	ctx, stop := context.WithTimeout(t.Context(), patience.For(20*time.Second))
-	defer stop()
+	})
 	if out, err := b.try(ctx, b.key(), "clone_repository", object{"project": "group/app"}); err != nil || !strings.Contains(out.Text, "the sandbox did not start: it is not ready in time: the image cannot be pulled") {
 		t.Errorf("the model reads %+v, %v", out, err)
 	}
-	<-done
+	stop()
+	clock.Wait()
 	if got := b.names(); len(got) > 0 {
 		t.Errorf("the sandbox stays: %q", got)
 	}
@@ -378,10 +390,21 @@ func TestASandboxThatDoesNotStart(t *testing.T) {
 	}
 }
 
-func TestTheDiskOfASandboxIsFull(t *testing.T) {
-	spec.Covers(t, "SBX-29")
+var smallDisk sync.Mutex
+
+func onASmallDisk(t *testing.T) *bench {
+	t.Helper()
+	smallDisk.Lock()
+	t.Cleanup(smallDisk.Unlock)
 	b := newBench(t)
 	b.boxes.Parent = "/dev/shm"
+	return b
+}
+
+func TestTheDiskOfASandboxIsFull(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-29")
+	b := onASmallDisk(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "junk\n"})
 	b.use("clone_repository", object{"project": "group/app"})
 	b.sh("echo two > a.txt; head -c 100000 /dev/urandom > new.bin")
@@ -400,6 +423,7 @@ func (b *bench) cache() string {
 }
 
 func TestPackagesAreKeptForTheProject(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-30")
 	b := newBench(t)
 	for _, name := range []string{"app", "api", "web"} {

@@ -41,6 +41,7 @@ func fill(p *fakegitlab.Project) {
 }
 
 func TestAnAnswerCanReadGitLab(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-5", "GLB-6")
 	b := newBench(t)
 	fill(b.project)
@@ -126,6 +127,7 @@ func TestAnAnswerCanReadGitLab(t *testing.T) {
 }
 
 func TestMergeRequestsAndIssuesOfAProjectAGroupOrTheHost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-7")
 	b := newBench(t)
 	ann, ben := fakegitlab.Person(3, "ann"), fakegitlab.Person(4, "ben")
@@ -181,6 +183,7 @@ func TestMergeRequestsAndIssuesOfAProjectAGroupOrTheHost(t *testing.T) {
 }
 
 func TestWhatChangedInAWindow(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-8")
 	b := newBench(t)
 	b.project.MergeRequests = []object{
@@ -231,6 +234,7 @@ func TestWhatChangedInAWindow(t *testing.T) {
 }
 
 func TestProjectsAreListedByActivity(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-9")
 	b := newBench(t)
 	for i := range 59 {
@@ -257,6 +261,7 @@ func TestProjectsAreListedByActivity(t *testing.T) {
 var goOn = regexp.MustCompile(`page (\d+)(?: and per_page (\d+))?(?: \(its first \d+ rows repeat\))? before treating the list as complete`)
 
 func TestEveryRowCanBeReached(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-14", "GLB-21")
 	b := newBench(t)
 	var all []object

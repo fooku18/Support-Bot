@@ -45,6 +45,7 @@ func (b *bench) configure(user, thread string) (string, fakeslack.Ephemeral) {
 }
 
 func TestConfigSaysWhatHoldsHere(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-12", "CMD-18")
 	b := newBench(t)
 	b.stop()
@@ -87,6 +88,7 @@ func TestConfigSaysWhatHoldsHere(t *testing.T) {
 }
 
 func TestTheFormShowsWhatHolds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-13", "CMD-14", "CMD-40")
 	b := newBench(t)
 	_, entry := b.configure(rig.Requester, "")
@@ -133,6 +135,7 @@ func TestTheFormShowsWhatHolds(t *testing.T) {
 }
 
 func TestASavedFormSaysWhatChanged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-15", "CMD-16", "CMD-9")
 	b := newBench(t)
 	b.assign("gitlab")
@@ -173,6 +176,7 @@ func TestASavedFormSaysWhatChanged(t *testing.T) {
 }
 
 func TestTheFormSaysWhatIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-17")
 	b := newBench(t)
 	root, entry := b.configure(rig.Requester, "")
@@ -189,6 +193,7 @@ func TestTheFormSaysWhatIsRefused(t *testing.T) {
 }
 
 func TestAFormThatDoesNotOpen(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-36")
 	b := newBench(t)
 	_, entry := b.configure(rig.Requester, "")

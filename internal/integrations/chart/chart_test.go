@@ -14,6 +14,7 @@ import (
 )
 
 func TestTheToolReturnsABlockThatIsDrawn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-14")
 	r := rig.New(t)
 	d := &tool.Dispatcher{Guard: r.Guard, Effects: effect.New(r.DB), Log: r.Log}

@@ -33,6 +33,7 @@ func withFile(data string) func(context.Context, run.Run, settings.Channel) ([]l
 }
 
 func TestRefusedFileDoesNotEndTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-18")
 	bad := "bad:"
 	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
@@ -56,6 +57,7 @@ func TestRefusedFileDoesNotEndTheThread(t *testing.T) {
 }
 
 func TestOldFileThatIsRefusedGoesToo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-18")
 	refuses := false
 	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
@@ -78,6 +80,7 @@ func TestOldFileThatIsRefusedGoesToo(t *testing.T) {
 }
 
 func TestRefusalForAnotherReasonKeepsTheFiles(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-18")
 	refuses := true
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
@@ -101,6 +104,7 @@ func TestRefusalForAnotherReasonKeepsTheFiles(t *testing.T) {
 }
 
 func TestFilesStayWhenTheProviderFailsInBetween(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-18")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		switch n {

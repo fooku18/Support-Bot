@@ -10,6 +10,7 @@ import (
 )
 
 func TestARestartLosesNoEvent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-2", "RUN-3")
 	h := house.New(t)
 	var roots []string

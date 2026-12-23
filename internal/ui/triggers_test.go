@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -41,6 +42,7 @@ func (s *site) triggers(kind string) []settings.Trigger {
 }
 
 func TestTheSchedulesOfAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-43", "UIX-45", "UIX-49")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -129,6 +131,7 @@ func TestTheSchedulesOfAChannel(t *testing.T) {
 }
 
 func TestTheAddressOfANewWebhook(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-46", "HOK-4")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -156,6 +159,7 @@ func TestTheAddressOfANewWebhook(t *testing.T) {
 }
 
 func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-52")
 	s := open(t)
 	b := s.signedIn(boss)
@@ -191,7 +195,7 @@ func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
 	if _, err := b.http.Do(req); err == nil {
 		t.Error("the browser got an answer")
 	}
-	for wait := time.Now().Add(5 * time.Second); s.latest().Action != "webhook.delete" && time.Now().Before(wait); {
+	for wait := time.Now().Add(patience.For(5 * time.Second)); s.latest().Action != "webhook.delete" && time.Now().Before(wait); {
 		time.Sleep(20 * time.Millisecond)
 	}
 	removed("after the browser left")
@@ -206,6 +210,7 @@ func TestAWebhookWhoseAddressNobodySaw(t *testing.T) {
 }
 
 func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-44", "UIX-51")
 	s := open(t)
 	b := s.colleague()
@@ -297,6 +302,7 @@ func TestMembersOfAChannelChangeItsSchedulesAndWebhooks(t *testing.T) {
 }
 
 func TestASaveOfAScheduleThatAColleagueOvertook(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-47", "SCH-7")
 	s := open(t)
 	one := s.planned(settings.Schedule, "Alerts", "List them.")

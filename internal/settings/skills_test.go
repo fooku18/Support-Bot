@@ -73,6 +73,7 @@ func (b bench) latest() (settings.Change, map[string]any) {
 }
 
 func TestWhichSkillsAChannelHas(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-1", "SKL-2", "SKL-3")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -112,6 +113,7 @@ func TestWhichSkillsAChannelHas(t *testing.T) {
 }
 
 func TestSkillsGoWithTheirChannelAndWorkspace(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-4")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -145,6 +147,7 @@ func TestSkillsGoWithTheirChannelAndWorkspace(t *testing.T) {
 }
 
 func TestTheRecordOfSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-14")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -176,6 +179,7 @@ func TestTheRecordOfSkills(t *testing.T) {
 }
 
 func TestASkillThatAColleagueChanged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-13")
 	b := newBench(t)
 	k := b.skill("", triage("shared"))
@@ -192,6 +196,7 @@ func TestASkillThatAColleagueChanged(t *testing.T) {
 }
 
 func TestWhatASkillMayHold(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-17")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -230,6 +235,7 @@ func TestWhatASkillMayHold(t *testing.T) {
 }
 
 func TestAtMostSixteenSkillsCountInAChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-18")
 	b := newBench(t)
 	b.turnOn(channel)
@@ -271,6 +277,7 @@ func TestAtMostSixteenSkillsCountInAChannel(t *testing.T) {
 }
 
 func TestSkillsChangedAtTheSameTime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-17", "SKL-18")
 	b := newBench(t)
 	b.turnOn(channel)

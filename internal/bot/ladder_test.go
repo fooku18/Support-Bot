@@ -23,6 +23,7 @@ func ladderModels(t *testing.T) *llm.Catalog {
 }
 
 func TestWaysToTryAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-7", "FBK-18")
 	models := ladderModels(t)
 	const both = `{"a":["small","mid","big"],"b":["other"]}`
@@ -55,6 +56,7 @@ func TestWaysToTryAgain(t *testing.T) {
 }
 
 func TestAWrongLadder(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FBK-16", "FBK-18")
 	models := ladderModels(t)
 	for raw, want := range map[string]string{

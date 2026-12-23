@@ -21,6 +21,7 @@ func (p pagesOf) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestEveryPageOfTheChannelsCountsOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "UIX-15")
 	own := func(pages pagesOf) (string, error) {
 		c := slackapi.New(&slacktransport.Transport{HTTP: &http.Client{Transport: pages}, Base: "https://slack.example.com/api/"}, "synthetic")

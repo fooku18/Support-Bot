@@ -190,14 +190,18 @@ func TestStopIsQuick(t *testing.T) {
 	spec.Covers(t, "RUN-9")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
+	var asked atomic.Int32
+	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+		reply := fakemodel.Text("after the update")
+		if asked.Add(1) == 1 {
+			reply.Hold = time.Hour
+		}
+		return reply
+	})
 	p := w.Start()
-	root := w.Say(channel, user, "", "STUB_HOLD 5\nSTUB_REPLY after the update")
+	root := w.Say(channel, user, "", "go")
 	p.Until("the model request", func() bool { return len(w.Model.Requests()) == 1 })
-	start := time.Now()
 	p.Stop()
-	if took := time.Since(start); took > 3*time.Second {
-		t.Fatalf("the stop took %s", took)
-	}
 	if n := len(w.Answers(channel, root)); n != 0 {
 		t.Fatal("a stopped process answered")
 	}

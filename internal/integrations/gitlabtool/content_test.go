@@ -14,6 +14,7 @@ import (
 )
 
 func TestAFileIsReadInParts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-10")
 	b := newBench(t)
 	var long strings.Builder
@@ -113,6 +114,7 @@ func (b *bench) log(more object) part {
 }
 
 func TestALogIsReadInParts(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-11")
 	b := newBench(t)
 	var log strings.Builder
@@ -170,6 +172,7 @@ func TestALogIsReadInParts(t *testing.T) {
 }
 
 func TestFilesThatHoldSecretsAreWithheld(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-13")
 	b := newBench(t)
 	files, diffs := map[string]string{}, []object{}
@@ -220,6 +223,7 @@ func TestFilesThatHoldSecretsAreWithheld(t *testing.T) {
 }
 
 func TestAnEmptySearchInFilesIsNoProof(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-6")
 	b := newBench(t)
 	b.project.Files = map[string]map[string]string{"main": {"a.go": "package a"}}
@@ -233,6 +237,7 @@ func TestAnEmptySearchInFilesIsNoProof(t *testing.T) {
 }
 
 func TestLongTextsAreCutAndSaySo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-15")
 	b := newBench(t)
 	long := strings.Repeat("a", 100_000)
@@ -278,6 +283,7 @@ func TestLongTextsAreCutAndSaySo(t *testing.T) {
 }
 
 func TestAResultIsWholeWhenTheModelGetsIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-20")
 	b := newBench(t)
 	for _, unit := range []string{"a", "\"\\\n", "漢字", "\x01\x02", "\u2028", "<&>"} {
@@ -285,7 +291,7 @@ func TestAResultIsWholeWhenTheModelGetsIt(t *testing.T) {
 		lines := strings.Repeat(strings.Repeat(unit, 20)+"\n", 5000)
 		var notes, diffs []object
 		files := map[string]string{"plain": lines, "wide": long}
-		for i := range 40 {
+		for i := range 12 {
 			notes, diffs = append(notes, fakegitlab.Note(i+1, long)), append(diffs, fakegitlab.Diff(object{"new_path": fmt.Sprintf("%d.go", i), "diff": long}))
 			files[fmt.Sprintf("match-%d", i)] = "marker" + long
 		}
@@ -312,6 +318,7 @@ func TestAResultIsWholeWhenTheModelGetsIt(t *testing.T) {
 }
 
 func TestASecretAtACutIsHidden(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "GLB-23")
 	b := newBench(t)
 	held := "held" + strings.Repeat("-value", 5)

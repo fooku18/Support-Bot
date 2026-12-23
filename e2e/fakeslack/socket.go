@@ -207,10 +207,12 @@ func (h *socketHub) deliver(e *envelope) {
 	}
 }
 
-func (s *Slack) Connected() bool {
+func (s *Slack) Connected() bool { return s.Connections() > 0 }
+
+func (s *Slack) Connections() int {
 	s.sockets.mu.Lock()
 	defer s.sockets.mu.Unlock()
-	return len(s.sockets.conns) > 0
+	return len(s.sockets.conns)
 }
 
 func (s *Slack) Delivered() int {

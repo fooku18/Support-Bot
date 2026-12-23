@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/settings"
@@ -139,7 +140,7 @@ func TestAMentionWaitsShortlyForTheInvitation(t *testing.T) {
 		return w.DB.QueryRow(t.Context(), "select extract(epoch from handled_at - received_at) from slack_events where id = $1 and handled_at is not null",
 			"mention:"+fakeslack.TeamID+":"+channel+":"+root).Scan(&waited) == nil && len(w.Slack.Ephemerals(user)) == 1
 	})
-	if waited < 3 || waited > 4.5 {
+	if waited < 3 || waited > patience.For(4500*time.Millisecond).Seconds() {
 		t.Errorf("the mention waited %.1f seconds", waited)
 	}
 	if got := w.Answers(channel, root); len(got) != 0 {

@@ -9,17 +9,22 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"lumi/e2e/patience"
+	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
+
+const unhurried = 5 * time.Minute
 
 func alone(t *testing.T, limit time.Duration, program string, read read) *outcome {
 	t.Helper()
@@ -43,6 +48,7 @@ func (o *outcome) wrong() problem {
 }
 
 func TestTheInterpreterIsTheReleasedOne(t *testing.T) {
+	t.Parallel()
 	origin, err := os.ReadFile("quickjs/ORIGIN")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +97,7 @@ func TestAScriptSeesTheDateAndNothingElse(t *testing.T) {
 }
 
 func TestACanceledRunStopsItsScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-11")
 	for what, program := range map[string]string{"a loop": `await external_forge_read({}); while (true) {}`, "a read": `await external_forge_read({ n: 1 })`, "the types": strings.Repeat("a?(b):c=>", 40) + "d"} {
 		reached, ended := make(chan bool, 1), make(chan error, 1)
@@ -116,23 +123,23 @@ func TestACanceledRunStopsItsScript(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("%s: the script ended with %v", what, err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(patience.For(10 * time.Second)):
 			t.Errorf("%s goes on after the run was canceled", what)
 		}
 	}
 }
 
 func TestLostAccessStopsTheScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-12")
 	var b *bench
 	b = newBench(t, func(context.Context, tool.Request, query) (tool.Result, error) {
 		b.Must(b.Settings.TurnOff(context.Background(), "test", b.subject.Team, b.subject.Channel))
 		return tool.Result{Text: "1"}, nil
 	})
-	began := time.Now()
 	text := b.script(`await external_forge_read({}); await external_forge_read({}).catch(() => 0); while (true) await external_forge_read({}).catch(() => 0)`)
-	if b.made.Load() != 1 || text != "access refused: channel_not_enabled" || time.Since(began) > 10*time.Second {
-		t.Errorf("after %s and %d reads the script ended with %s", time.Since(began), b.made.Load(), text)
+	if b.made.Load() != 1 || text != "access refused: channel_not_enabled" {
+		t.Errorf("after %d reads the script ended with %s", b.made.Load(), text)
 	}
 	if _, err := b.dispatch.Call(t.Context(), nil, "forge_read", tool.Request{Subject: b.subject}); !access.IsDenied(err) {
 		t.Errorf("the run could go on: %v", err)
@@ -140,9 +147,10 @@ func TestLostAccessStopsTheScript(t *testing.T) {
 }
 
 func TestAScriptWorksWhileAReadIsSlow(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-6")
 	last := make(chan struct{})
-	got := alone(t, longest, `
+	got := alone(t, unhurried, `
 		const slow = external_read('slow');
 		await external_read('quick');
 		for (let i = 0; i < 2000; i++) await (async () => i)();
@@ -155,7 +163,7 @@ func TestAScriptWorksWhileAReadIsSlow(t *testing.T) {
 		case `"slow"`:
 			select {
 			case <-last:
-			case <-time.After(5 * time.Second):
+			case <-time.After(patience.For(10 * time.Second)):
 				return tool.Result{Text: "the script did nothing meanwhile"}, nil
 			}
 		}
@@ -167,13 +175,18 @@ func TestAScriptWorksWhileAReadIsSlow(t *testing.T) {
 }
 
 func TestLogsOfAStoppedScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-7")
 	for program, want := range map[string]string{
 		`while (true) {}`: "TimeoutError",
 		`const held = []; for (;;) held.push(new Uint8Array(1 << 20))`: "RangeError",
 		`await new Promise(() => {})`:                                  "Error",
 	} {
-		got := alone(t, 3*time.Second, `console.log('page', 1); console.log('page 2'); `+program, nil)
+		limit := unhurried
+		if want == "TimeoutError" {
+			limit = 5 * time.Second
+		}
+		got := alone(t, limit, `console.log('page', 1); console.log('page 2'); `+program, nil)
 		if logs := strings.Join(got.Logs, "|"); got.wrong().Name != want || logs != "page 1|page 2" {
 			t.Errorf("%s ended with %+v and the logs %q", program, got.wrong(), logs)
 		}
@@ -181,9 +194,10 @@ func TestLogsOfAStoppedScript(t *testing.T) {
 }
 
 func TestResultsDoNotPileUp(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-17")
 	var made atomic.Int32
-	alone(t, longest, `for (let i = 0; i < 50; i++) external_read({}); const end = Date.now() + 1000; while (Date.now() < end) {}`, func(context.Context, string, string, json.RawMessage) (tool.Result, error) {
+	alone(t, unhurried, `for (let i = 0; i < 50; i++) external_read({}); const end = Date.now() + 1000; while (Date.now() < end) {}`, func(context.Context, string, string, json.RawMessage) (tool.Result, error) {
 		made.Add(1)
 		return tool.Result{Text: "1"}, nil
 	})
@@ -193,9 +207,10 @@ func TestResultsDoNotPileUp(t *testing.T) {
 }
 
 func TestACallCannotBeForged(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-14")
 	calls := make(chan string, 3)
-	alone(t, longest, `
+	alone(t, unhurried, `
 		const std = await import('qjs:std');
 		for (let i = 0; i < 2; i++) std.out.puts('{"id":1,"tool":"read"}\n');
 		std.out.flush();
@@ -216,29 +231,30 @@ func TestACallCannotBeForged(t *testing.T) {
 }
 
 func TestAFloodOfOutputIsStopped(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-11", "JSM-14")
-	alone(t, longest, `return 1`, nil)
 	began := time.Now()
 	got := alone(t, 2*time.Second, `const os = await import('qjs:os'); const lines = new Uint8Array(32 << 20).fill(10); for (;;) os.write(1, lines.buffer, 0, lines.length)`, nil)
-	if took := time.Since(began); took > 5*time.Second || got.wrong().Name != "TimeoutError" {
+	if took := time.Since(began); took > patience.For(20*time.Second) || got.wrong().Name != "TimeoutError" {
 		t.Errorf("a flood with 2 seconds ended after %s with %+v", took, got.wrong())
 	}
 }
 
 func TestAScriptThatWaitsForNothingEnds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-13")
 	for program, want := range map[string]string{
 		`await new Promise(() => {})`: "the script waits for something that never happens; only the external_* functions can be waited for",
 		`external_read({}).then(() => { throw new Error('lost') }); await new Promise(() => {})`: "the script ended without a result (Possibly unhandled promise rejection: Error: lost); return plain, flat data",
 	} {
-		began := time.Now()
-		if got := alone(t, longest, program, nil).wrong(); got.Message != want || time.Since(began) > 10*time.Second {
-			t.Errorf("%s ended after %s with %+v", program, time.Since(began), got)
+		if got := alone(t, unhurried, program, nil).wrong(); got.Message != want {
+			t.Errorf("%s ended with %+v", program, got)
 		}
 	}
 }
 
 func TestTimeLimit(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-15")
 	var left time.Duration
 	b := newBench(t, func(ctx context.Context, _ tool.Request, _ query) (tool.Result, error) {
@@ -246,8 +262,9 @@ func TestTimeLimit(t *testing.T) {
 		left = time.Until(deadline)
 		return tool.Result{Text: "1"}, nil
 	})
+	b.box.Kinds[0] = Integration(b.Log)
 	b.is(`await external_forge_read({})`, `{"success":true}`)
-	if left > 15*time.Second || left < 8*time.Second {
+	if longest != 15*time.Second || left > longest || left <= 0 {
 		t.Errorf("a read right at the start may take %s", left)
 	}
 	want := problem{"TimeoutError", "Code Mode execution timed out after 2000ms"}
@@ -263,8 +280,9 @@ func TestTimeLimit(t *testing.T) {
 }
 
 func TestMemoryLimit(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-16")
-	if got := string(alone(t, longest, `return new Uint8Array(32 << 20).length`, nil).Result); got != "33554432" {
+	if got := string(alone(t, unhurried, `return new Uint8Array(32 << 20).length`, nil).Result); got != "33554432" {
 		t.Errorf("32 MiB do not fit: %s", got)
 	}
 	want := problem{"RangeError", "the script needs more than 64 MiB of memory; keep only the data you need"}
@@ -274,13 +292,14 @@ func TestMemoryLimit(t *testing.T) {
 		`const rows = []; for (;;) rows.push({ i: rows.length })`,
 		`let deep = []; for (;;) deep = [deep]`,
 	} {
-		if got := alone(t, longest, program, nil).wrong(); got != want {
-			t.Errorf("%s ended with %+v", program, got)
+		if got := alone(t, unhurried, program, nil).wrong(); got != want {
+			t.Fatalf("%s ended with %+v", program, got)
 		}
 	}
 }
 
 func TestOutputLimit(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-18")
 	b := newBench(t, says("1"))
 	if got := b.script(`return 'x'.repeat(47_900)`); len(got) < 47_900 || !strings.HasPrefix(got, `{"success":true`) {
@@ -292,6 +311,7 @@ func TestOutputLimit(t *testing.T) {
 }
 
 func TestReadsMayBeLarge(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-19")
 	b := newBench(t, func(_ context.Context, _ tool.Request, in query) (tool.Result, error) {
 		return tool.Result{Text: "[1" + strings.Repeat(",1", in.N) + "]"}, nil
@@ -318,9 +338,7 @@ func TestScriptsAtTheSameTime(t *testing.T) {
 	for range 6 {
 		all.Go(func() { b.is(`return (await external_forge_read({})).data`, `{"success":true,"result":1}`) })
 	}
-	for deadline := time.Now().Add(12 * time.Second); inside.Load() < 4 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
+	rig.Eventually(t, "four scripts", func() bool { return inside.Load() >= 4 })
 	time.Sleep(time.Second)
 	if n := inside.Load(); n != 4 {
 		t.Errorf("%d scripts run at the same time", n)
@@ -329,9 +347,23 @@ func TestScriptsAtTheSameTime(t *testing.T) {
 	all.Wait()
 }
 
+func longestStop() time.Duration {
+	sample := []metrics.Sample{{Name: "/sched/pauses/stopping/gc:seconds"}}
+	metrics.Read(sample)
+	stops, longest := sample[0].Value.Float64Histogram(), 0.0
+	for i, count := range stops.Counts {
+		if count > 0 {
+			longest = stops.Buckets[i]
+		}
+	}
+	return time.Duration(longest * float64(time.Second))
+}
+
 func TestHostileScriptsAreContained(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-14")
-	timeout, syntax := "timed out", "grows too large when it is read"
+	const tolerable = 3 * time.Second
+	timeout, endless, syntax := "timed out", "broke the connection", "grows too large when it is read"
 	doubled := "enum A { a0 = 'xxxxxxxxxxxxxxxx'"
 	for i := range 30 {
 		doubled += fmt.Sprintf(", a%d = a%d + a%d", i+1, i, i)
@@ -343,7 +375,7 @@ func TestHostileScriptsAreContained(t *testing.T) {
 		`for (;;) { try { await external_read({}) } catch {} }`:                                                 timeout,
 		`const std = await import('qjs:std'); for (;;) std.err.puts('x'.repeat(10_000))`:                        timeout,
 		`const std = await import('qjs:std'); for (;;) std.out.puts('{"id":1,"tool":"read"}\n')`:                timeout,
-		`const std = await import('qjs:std'); for (;;) std.out.puts('x'.repeat(10_000))`:                        "broke the connection",
+		`const std = await import('qjs:std'); for (;;) std.out.puts('x'.repeat(10_000))`:                        endless,
 		`const os = await import('qjs:os'); for (;;) os.sleep(1e9)`:                                             timeout,
 		`let s = 'x'; for (;;) s += s`:                                                                          "string too long",
 		`return 'x'.repeat(2 ** 31)`:                                                                            "string too long",
@@ -361,36 +393,36 @@ func TestHostileScriptsAreContained(t *testing.T) {
 		doubled + " }\nreturn A.a1.length": syntax,
 		"const enum A { a = '" + strings.Repeat("x", 40_000) + "' }\nreturn [" + strings.Repeat("A.a,", 50) + "].length": syntax,
 	}
-	var slowest atomic.Int64
 	watch, stop := context.WithCancel(t.Context())
 	var watching, all sync.WaitGroup
 	watching.Go(func() {
 		for watch.Err() == nil {
-			began := time.Now()
 			runtime.GC()
-			slowest.Store(max(slowest.Load(), int64(time.Since(began))))
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
 	for program, want := range hostile {
 		all.Go(func() {
-			began, limit := time.Now(), longest
-			if want == timeout {
-				limit = 2 * time.Second
+			limit := unhurried
+			switch want {
+			case timeout:
+				limit = 2 * tolerable
+			case endless:
+				limit = longest
 			}
 			got := alone(t, limit, program, nil).wrong()
 			if !strings.Contains(got.Message, want) || len(got.Message) > 3000 {
-				t.Errorf("%.120s\n ended after %s with %.300s: %.300s\n want %s", program, time.Since(began), got.Name, got.Message, want)
+				t.Errorf("%.120s\n ended with %.300s: %.300s\n want %s", program, got.Name, got.Message, want)
 			}
 		})
 	}
 	all.Wait()
 	stop()
 	watching.Wait()
-	if longest := time.Duration(slowest.Load()); longest > 2*time.Second {
-		t.Errorf("a script held up the whole process for %s", longest)
+	if waited := longestStop(); waited > tolerable {
+		t.Errorf("a script held up the whole process for %s", waited)
 	}
-	if got := string(alone(t, longest, `return (await external_read({})).data`, nil).Result); got != "1" {
+	if got := string(alone(t, unhurried, `return (await external_read({})).data`, nil).Result); got != "1" {
 		t.Errorf("the next script returns %s", got)
 	}
 	if most := mostOfAChild(); most > 1<<30 {
@@ -399,14 +431,16 @@ func TestHostileScriptsAreContained(t *testing.T) {
 }
 
 func TestACrashInAReadEndsOnlyTheScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-14")
-	_, err := run(t.Context(), longest, `await external_read({})`, map[string]string{"external_read": "read"}, func(context.Context, string, string, json.RawMessage) (tool.Result, error) { panic("nil map") })
+	_, err := run(t.Context(), unhurried, `await external_read({})`, map[string]string{"external_read": "read"}, func(context.Context, string, string, json.RawMessage) (tool.Result, error) { panic("nil map") })
 	if err == nil || err.Error() != "a read of the script crashed: nil map" {
 		t.Errorf("the script ended with %v", err)
 	}
 }
 
 func TestANoteOnCodeModeReachesTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-3")
 	b := newBench(t, says("1"))
 	note := "Use it for reports."

@@ -11,6 +11,7 @@ import (
 const podTemplate = `{apiVersion: v1, kind: Pod, spec: {runtimeClassName: gvisor, containers: [{name: sandbox}], volumes: [{name: workspace}]}}`
 
 func TestSandboxSettingsThatDoNotFitAreRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-26", "SBX-32")
 	needed := map[string]string{"DATABASE_URL": "postgres://db.example.com/lumi", "ENCRYPTION_KEY": "x", "MODEL_CATALOG": "[]", "MODEL_DEFAULT_KEY": "x"}
 	for _, c := range []struct {

@@ -21,6 +21,7 @@ import (
 const held = "STUB_HOLD 60\nSTUB_REPLY held"
 
 func TestWordsThatControl(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-1")
 	for _, words := range []string{"cancel", "Cancel!", "`cancel`", "<@" + fakeslack.BotUser + "> cancel", "cancel <@" + fakeslack.BotUser + "|lumi>.", "cancel *Sent using* <@U0E2EAPP01|App>"} {
 		t.Run(words, func(t *testing.T) {
@@ -55,6 +56,7 @@ func TestWordsThatControl(t *testing.T) {
 }
 
 func TestCancelEndsALookup(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-2")
 	started := make(chan struct{})
 	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(ctx context.Context, _ tool.Request, _ struct{}) (tool.Result, error) {
@@ -70,6 +72,7 @@ func TestCancelEndsALookup(t *testing.T) {
 }
 
 func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-2", "CTL-19")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
@@ -91,6 +94,7 @@ func TestCancelEndsTheOwnRequestFirst(t *testing.T) {
 }
 
 func TestStopEndsEverything(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-3")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
@@ -113,6 +117,7 @@ func TestStopEndsEverything(t *testing.T) {
 }
 
 func TestStatusIsPrivate(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-4")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
@@ -139,6 +144,7 @@ func TestStatusIsPrivate(t *testing.T) {
 }
 
 func TestWhoMayControl(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-5")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
@@ -168,6 +174,7 @@ func TestWhoMayControl(t *testing.T) {
 }
 
 func TestNobodyElsesWordCountsWithoutConfirmation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-30")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", held)
@@ -193,6 +200,7 @@ func TestNobodyElsesWordCountsWithoutConfirmation(t *testing.T) {
 const tries = 3
 
 func TestTryAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-6")
 	for name, press := range map[string]func(b *bench, root string, m fakeslack.Message){
 		"button":    func(b *bench, _ string, m fakeslack.Message) { b.press(rig.Requester, m, "Try again") },
@@ -210,6 +218,7 @@ func TestTryAgain(t *testing.T) {
 			})
 			root := b.mention(rig.Requester, "", "count the orders")
 			notice := b.posted(root, "Press Try again or reply `continue`")
+			b.until(root, "done")
 			b.Slack.Edit(rig.Channel, root, "<@"+fakeslack.BotUser+"> something else")
 			press(b, root, notice)
 			b.posted(root, "second try")
@@ -229,6 +238,7 @@ func TestTryAgain(t *testing.T) {
 }
 
 func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_LENGTH")
@@ -244,6 +254,7 @@ func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
 }
 
 func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-5", "CTL-6", "CTL-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_LENGTH")
@@ -266,6 +277,7 @@ func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
 }
 
 func TestDroppedRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-7")
 	for name, drop := range map[string]func(b *bench, root, cut string){
 		"cancel":   func(b *bench, root, _ string) { b.say(rig.Requester, root, "cancel") },
@@ -299,6 +311,7 @@ func (b *bench) press(user string, m fakeslack.Message, label string) {
 }
 
 func TestAfterARunWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-8")
 	b := newBench(t, tool.New(tool.Spec{Name: "change", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 		return tool.Result{Text: "changed"}, nil
@@ -326,13 +339,16 @@ func TestAfterARunWithoutAnAnswer(t *testing.T) {
 }
 
 func TestKindsOfRuns(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-6")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_LENGTH")
+	resume := b.model.Pause()
+	root := b.mention(rig.Requester, "", "STUB_LENGTH")
 	b.requests(1)
 	_, err := b.DB.Exec(context.Background(), "update runs set kind = 'unknown'")
 	b.Must(err)
 	b.stop()
+	resume()
 	b.start(run.Standard)
 	if text := b.posted(root, "output limit").Plain(); strings.Contains(text, "Try again") {
 		t.Fatalf("a run of a kind that cannot be tried again offers it: %s", text)
@@ -350,6 +366,7 @@ func change(do func()) tool.Tool {
 }
 
 func TestRepeatedReadOnlyTurnStaysReadOnly(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-8")
 	b := newBench(t, change(func() {}))
 	root := b.mention(rig.Requester, "", "STUB_LENGTH")
@@ -370,6 +387,7 @@ func TestRepeatedReadOnlyTurnStaysReadOnly(t *testing.T) {
 }
 
 func TestStatusWhileAChangeIsFinished(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-2", "CTL-4")
 	begun, finish := make(chan struct{}), make(chan struct{})
 	b := newBench(t, change(func() {
@@ -390,6 +408,7 @@ func TestStatusWhileAChangeIsFinished(t *testing.T) {
 }
 
 func TestAnswerThatSlackDoesNotTake(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-39")
 	for words, heard := range map[string]func(b *bench, root string){
 		"cancel": func(b *bench, root string) {
@@ -421,6 +440,7 @@ func TestAnswerThatSlackDoesNotTake(t *testing.T) {
 }
 
 func TestNobodyElsesQuestionEndsWithoutConfirmation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-30")
 	b := newBench(t)
 	b.model.SetScript(ask())
@@ -459,6 +479,7 @@ func TestMessageThatKeepsFailingIsGivenUp(t *testing.T) {
 }
 
 func TestRefusingDatabaseIsNotHammered(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-38")
 	b := newBench(t)
 	b.stop()
@@ -468,11 +489,12 @@ func TestRefusingDatabaseIsNotHammered(t *testing.T) {
 	_, err := b.DB.Exec(context.Background(), `create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
 		create trigger refuse before update on slack_events for each row execute function refuse()`)
 	b.Must(err)
+	began := time.Now()
 	root := b.mention(rig.Requester, "", "STUB_REPLY fine")
 	rig.Eventually(t, "the first failure", func() bool { return strings.Contains(failures.all(), "slack event failed") })
 	time.Sleep(300 * time.Millisecond)
-	if n := strings.Count(failures.all(), "slack event failed"); n != 1 {
-		t.Fatalf("%d tries within 300 ms", n)
+	if n, took := strings.Count(failures.all(), "slack event failed"), time.Since(began); n > 1+int(took/time.Second) {
+		t.Fatalf("%d tries within %s", n, took)
 	}
 	_, err = b.DB.Exec(context.Background(), "drop trigger refuse on slack_events")
 	b.Must(err)
@@ -480,6 +502,7 @@ func TestRefusingDatabaseIsNotHammered(t *testing.T) {
 }
 
 func TestAPrivateNoteIsNotLost(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-40")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY first")

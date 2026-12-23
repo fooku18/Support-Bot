@@ -2,9 +2,7 @@ package db
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,39 +20,27 @@ const (
 )
 
 //go:embed migrations/*.sql
-var migrations embed.FS
+var Migrations embed.FS
 
 type migration struct {
 	Name, SQL string
 }
 
 func list() ([]migration, error) {
-	files, err := fs.Glob(migrations, "migrations/*.sql")
+	files, err := fs.Glob(Migrations, "migrations/*.sql")
 	if err != nil {
 		return nil, err
 	}
 	slices.Sort(files)
 	out := make([]migration, 0, len(files))
 	for _, f := range files {
-		sql, err := migrations.ReadFile(f)
+		sql, err := Migrations.ReadFile(f)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, migration{strings.TrimSuffix(strings.TrimPrefix(f, "migrations/"), ".sql"), string(sql)})
 	}
 	return out, nil
-}
-
-func Fingerprint() (string, error) {
-	all, err := list()
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	for _, m := range all {
-		fmt.Fprintf(h, "%s\n%s\n", m.Name, m.SQL)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
 func (d *DB) Migrate(ctx context.Context) ([]string, error) {

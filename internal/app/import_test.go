@@ -11,6 +11,7 @@ import (
 )
 
 func TestNoImportIntoAnOlderSchema(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "IMP-20")
 	address := dbtest.URL(t)
 	d, err := db.Open(t.Context(), address)

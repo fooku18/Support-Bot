@@ -139,6 +139,7 @@ func (h *home) last(root string) string {
 }
 
 func TestOnlyALinkAPersonSentIsRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-1", "WEB-7", "WEB-8", "WEB-9")
 	h := newHome(t)
 	root := h.Say(rig.Colleague, "", "I read <https://docs.example.com/guide?a=1&amp;b=2#ports|the guide>.")
@@ -166,6 +167,7 @@ func TestOnlyALinkAPersonSentIsRead(t *testing.T) {
 }
 
 func TestLinksOfCorrectionsAndAnswers(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-7", "WEB-9")
 	h := newHome(t)
 	question := func(options ...string) *fakemodel.Reply {
@@ -200,6 +202,7 @@ func TestLinksOfCorrectionsAndAnswers(t *testing.T) {
 }
 
 func TestLinksOfATrustedBot(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-9")
 	const app = "B0E2EALERT"
 	h := newHome(t)
@@ -231,6 +234,7 @@ func TestLinksOfATrustedBot(t *testing.T) {
 }
 
 func TestPrivateDataEndsWebLookups(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-4", "WEB-5", "WEB-10", "WEB-11", "TOL-11")
 	h := newHome(t)
 	const found = "https://found.example.com/a"
@@ -263,6 +267,7 @@ func TestPrivateDataEndsWebLookups(t *testing.T) {
 }
 
 func TestAThreadWithForeignAnswersIsPrivate(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-12")
 	h := newHome(t)
 	says := func(thread, event, payload, text string) {
@@ -304,6 +309,7 @@ func TestAThreadWithForeignAnswersIsPrivate(t *testing.T) {
 }
 
 func TestInternalAddressesAreRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-13", "WEB-14", "WEB-16")
 	r := rig.New(t)
 	internal, err := netguard.ParseDestinations("*.corp.example.com")
@@ -322,6 +328,7 @@ func TestInternalAddressesAreRefused(t *testing.T) {
 }
 
 func TestTheConnectionsSayWhatIsMissing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "WEB-5")
 	r := rig.New(t)
 	for _, c := range []struct {

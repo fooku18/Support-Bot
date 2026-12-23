@@ -52,6 +52,7 @@ func describe(ctx context.Context, serve server) (string, int, error) {
 }
 
 func TestVideoIsSentInlineWithFixedInstructions(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-3")
 	text, _, err := describe(t.Context(), func(r *http.Request, _ int) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
@@ -74,6 +75,7 @@ func TestVideoIsSentInlineWithFixedInstructions(t *testing.T) {
 }
 
 func TestDescriptionIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-17")
 	long, _, err := describe(t.Context(), func(*http.Request, int) (*http.Response, error) {
 		return says(strings.Repeat("ä", 20_000), "STOP"), nil
@@ -139,6 +141,7 @@ func TestReaderFailuresHaveFixedWords(t *testing.T) {
 }
 
 func TestReaderStopsWithItsCaller(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "FIL-11")
 	ctx, cancel := context.WithCancel(t.Context())
 	_, _, err := describe(ctx, func(r *http.Request, _ int) (*http.Response, error) {

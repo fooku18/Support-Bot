@@ -12,6 +12,7 @@ import (
 )
 
 func TestASharedChannelIsServedOnceAnAdministratorAgreed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-11", "ACC-12")
 	r := rig.New(t)
 	s := r.Ask(rig.Requester, "", "hello")
