@@ -59,7 +59,9 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 			return r.Unattended()
 		case slacktool.Search:
 			return r.Unattended() || r.Borrowed() || !searches.Allow(r.Subject())
-		case slacktool.Link, slacktool.Threads, web.Fetch:
+		case slacktool.Link:
+			return r.InChannel() || r.Borrowed()
+		case slacktool.Threads, web.Fetch:
 			return r.InChannel()
 		}
 		return false
