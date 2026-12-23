@@ -68,8 +68,8 @@
   "SLT-12": {
     "break": "a schedule reads messages of Slack",
     "file": "internal/app/tools.go",
-    "old": "return r.InChannel()",
-    "new": "return false"
+    "old": "case slacktool.Threads, web.Fetch:\n\t\t\treturn r.InChannel()",
+    "new": "case slacktool.Threads, web.Fetch:\n\t\t\treturn false"
   },
   "SLT-13": {
     "break": "a token that Slack refused is kept",
