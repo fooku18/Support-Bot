@@ -135,6 +135,14 @@ func anyOrder(t *testing.T, seed uint64) {
 	root := b.mention(people[0], "", "begin")
 	typed := []string{root}
 	var story []string
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		var runs string
+		b.DB.QueryRow(context.Background(), "select string_agg(concat_ws(' ', kind, event_key, user_id, state, outcome), E'\\n' order by created_at) from runs").Scan(&runs)
+		t.Logf("what happened\n%s\nthe runs\n%s\nerrors\n%s", strings.Join(story, "\n"), runs, bad.all())
+	})
 	for range 40 {
 		who := people[roll(2)]
 		text := []string{"go", "go", "go", "one", "one", "one", "two", "two", "continue", "continue one", "retry", "status", "cancel", "stop"}[roll(14)]
@@ -224,8 +232,5 @@ func anyOrder(t *testing.T, seed uint64) {
 	}
 	if text := bad.all(); text != "" {
 		t.Errorf("errors: %s", text)
-	}
-	if t.Failed() {
-		t.Log(strings.Join(story, "\n"))
 	}
 }

@@ -50,6 +50,7 @@ func loadedSkills(r llm.Request) []string {
 }
 
 func TestTheModelSeesAndLoadsSkills(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-5", "SKL-6", "SKL-7", "SKL-9")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		switch n {
@@ -109,6 +110,7 @@ func TestTheModelSeesAndLoadsSkills(t *testing.T) {
 }
 
 func TestWithoutSkillsThereIsNothingToLoad(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-6")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("done") })
 	e, _ := b.engine()
@@ -121,6 +123,7 @@ func TestWithoutSkillsThereIsNothingToLoad(t *testing.T) {
 }
 
 func TestALoadedSkillCountsUntilItChanges(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SKL-8")
 	const gone = "This skill was changed or taken away after you loaded it"
 	for name, take := range map[string]func(b *bench, k settings.Skill){
