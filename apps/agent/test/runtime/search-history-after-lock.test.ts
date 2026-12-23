@@ -85,7 +85,7 @@ function trace(body: Body) {
   const messages = plain(body);
   const at = messages.findIndex((m) => m.content.some((b) => b.name === 'earlier_search'));
   const call = messages[at]?.content.find((b) => b.name === 'earlier_search');
-  const result = messages[at + 1]?.content.find((b) => b.tool_use_id === call?.id);
+  const result = call && messages[at + 1]?.content.find((b) => b.tool_use_id === call.id);
   return { at, call, result };
 }
 
@@ -479,6 +479,66 @@ function openaiStream(search: object | undefined, answer: string) {
   ]);
 }
 
+// The budgets step from no room for a request to room for everything.
+const BUDGETS = Array.from({ length: 14 }, (_, index) => 2750 + index * 125);
+const LONG = 'x'.repeat(3000);
+
+/** Every trace is whole, or left out with its message, never shortened to a receipt. */
+function expectWhole(traces: { said?: string; body: string }[], says: string) {
+  const kept = traces.flatMap(({ said }) => said ?? []);
+  expect(kept.length).toBeGreaterThan(0);
+  for (const said of kept) expect(said).toContain(says);
+  const left = traces.filter(({ said }) => said === undefined);
+  for (const { body } of left) expect(body).toContain('left out here to fit the context budget');
+  return left.length;
+}
+
+const LISTED_HIT = `${LISTED}\n${JSON.stringify({ title: TITLE, page_age: 'June 1, 1999', url: URL_FOUND })}`;
+const ERROR = { type: 'web_search_tool_result_error', error_code: 'unavailable' };
+it.each(
+  [
+    { outcome: 'finished', content: [hit()], says: LISTED_HIT },
+    { outcome: 'failed', content: ERROR, says: FAILED },
+  ].flatMap((c) =>
+    ROUTES.flatMap((route) => [
+      // The private read's long result in the search's own turn shrinks to a receipt.
+      { ...c, route, turn: 'with a private read', script: [[...search(c.content), READ]] },
+      { ...c, route, turn: 'on its own', script: [[...search(c.content), text(LONG)]] },
+    ]),
+  ),
+)(
+  'never shortens a $outcome search $turn under any context budget ($route)',
+  async ({ says, route, turn, script }) => {
+    const traces = [];
+    let shrunk = 0;
+    for (const contextTokens of BUDGETS) {
+      const c = claude(
+        structuredClone([...script, [text('Done.')], [text('Later.')], [text('Last.')]]),
+        route,
+      );
+      Object.assign(c.settings, { contextTokens, read: LONG });
+      // A run without room stops, and its response is stored only after it returned.
+      for (const prompt of ['Search.', 'What did you find?', 'And now?']) {
+        if ((await c.ask(prompt)).failure) break;
+        c.settings.latched = true;
+      }
+      expect(c.refused).toEqual([]);
+      const locked = c.requests.filter((body) => !offersSearch(body));
+      for (const body of locked) {
+        expectLocked([body]);
+        const { result } = trace(body);
+        const raw = JSON.stringify(body.messages);
+        if (result && raw.includes('[Tool result left out')) shrunk++;
+        traces.push({ said: result && String(result.content), body: raw });
+      }
+    }
+    const left = expectWhole(traces, says);
+    if (turn === 'on its own') expect(left).toBeGreaterThan(0);
+    // The budget did shorten the ordinary result next to a trace.
+    expect(shrunk > 0).toBe(turn === 'with a private read');
+  },
+);
+
 const FOUND_LINE = JSON.stringify({ url: URL_FOUND });
 it.each([
   {
@@ -527,6 +587,41 @@ it.each([
     },
     expect.objectContaining({ role: 'assistant' }),
   ]);
+});
+
+it.each([
+  {
+    outcome: 'finished',
+    status: 'completed',
+    action: { type: 'search', query: 'RFC 2606', sources: [{ type: 'url', url: URL_FOUND }] },
+    says: `${LISTED}\n${FOUND_LINE}`,
+  },
+  { outcome: 'failed', status: 'failed', action: null, says: FAILED },
+])('never shortens a $outcome OpenAI search under any context budget', async (c) => {
+  const traces = [];
+  for (const contextTokens of BUDGETS) {
+    const requests: { input: Record<string, unknown>[]; tools?: { type: string }[] }[] = [];
+    const { ask, settings } = conversation('openai', (body: (typeof requests)[number]) => {
+      requests.push(body);
+      const { status, action } = c;
+      return requests.length === 1
+        ? openaiStream({ type: 'web_search_call', id: 'ws_1', status, action }, LONG)
+        : openaiStream(undefined, 'Later.');
+    });
+    settings.contextTokens = contextTokens;
+    if ((await ask('Search.')).failure) continue;
+    settings.latched = true;
+    await ask('What did you find?');
+    for (const body of requests.filter((r) => !r.tools?.some((t) => t.type !== 'function'))) {
+      expect(JSON.stringify(body)).not.toContain('web_search_call');
+      const output = body.input.find((item) => item.type === 'function_call_output')?.output;
+      traces.push({
+        said: output === undefined ? undefined : String(output),
+        body: JSON.stringify(body.input),
+      });
+    }
+  }
+  expect(expectWhole(traces, c.says)).toBeGreaterThan(0);
 });
 
 // Mastra leaves another provider's searches out before the prompt reaches us.

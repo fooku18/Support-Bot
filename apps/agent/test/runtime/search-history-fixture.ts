@@ -139,6 +139,9 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
     search: true,
     latched: false,
     latchFails: false,
+    contextTokens: 30000,
+    /** What the private read returns. */
+    read: 'PRIVATE_FACT_452',
     humanUrls: new Set<string>(),
     /** What happened, in order: the committed latch, private reads and page reads. */
     events: [] as string[],
@@ -183,7 +186,7 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
           inputSchema: z.object({}),
           execute: async () => {
             settings.events.push('private read');
-            return 'PRIVATE_FACT_452';
+            return settings.read;
           },
         }),
         web_fetch: createTool({
@@ -201,7 +204,7 @@ export function conversation(route: ModelRoute, fetchImpl: (body: never) => Resp
       ...(settings.search ? { webSearch: { authorize: async () => {} } } : {}),
       webAccess: () => policy,
       webLinksFromUserMessages: true,
-      contextTokens: 30000,
+      contextTokens: settings.contextTokens,
       outputTokens: 1000,
       maxSteps: 6,
       timeoutMs: 600000,
