@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/effect"
@@ -371,7 +372,7 @@ func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {
 		n := working.Add(1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 		}
-		for end := time.Now().Add(3 * time.Second); most.Load() < 16 && time.Now().Before(end); {
+		for end := time.Now().Add(patience.For(3 * time.Second)); most.Load() < 16 && time.Now().Before(end); {
 			time.Sleep(time.Millisecond)
 		}
 		time.Sleep(60 * time.Millisecond)

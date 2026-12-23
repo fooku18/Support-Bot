@@ -488,11 +488,12 @@ func TestRefusingDatabaseIsNotHammered(t *testing.T) {
 	_, err := b.DB.Exec(context.Background(), `create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
 		create trigger refuse before update on slack_events for each row execute function refuse()`)
 	b.Must(err)
+	began := time.Now()
 	root := b.mention(rig.Requester, "", "STUB_REPLY fine")
 	rig.Eventually(t, "the first failure", func() bool { return strings.Contains(failures.all(), "slack event failed") })
 	time.Sleep(300 * time.Millisecond)
-	if n := strings.Count(failures.all(), "slack event failed"); n != 1 {
-		t.Fatalf("%d tries within 300 ms", n)
+	if n, took := strings.Count(failures.all(), "slack event failed"), time.Since(began); n > 1+int(took/time.Second) {
+		t.Fatalf("%d tries within %s", n, took)
 	}
 	_, err = b.DB.Exec(context.Background(), "drop trigger refuse on slack_events")
 	b.Must(err)

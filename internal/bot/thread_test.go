@@ -363,9 +363,10 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			started := make(chan struct{})
+			started, canceled := make(chan struct{}), make(chan struct{})
 			b := newBench(t, lookup(), tool.New(tool.Spec{Name: "create", Input: schema.Object(), Writes: true}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 				close(started)
+				<-canceled
 				time.Sleep(200 * time.Millisecond)
 				return c.write()
 			}))
@@ -376,6 +377,8 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 			root := b.mention(rig.Requester, "", "create the issue")
 			<-started
 			b.say(rig.Requester, root, "cancel")
+			rig.Eventually(t, "the end of the run", func() bool { return b.count("select count(*) from runs where outcome = 'canceled'") == 1 })
+			close(canceled)
 			b.posted(root, "Stopped.")
 			never := "There is no result: the run ended before this call did"
 			b.mention(rig.Requester, root, "STUB_RECALL ("+c.want+"|"+never+")")

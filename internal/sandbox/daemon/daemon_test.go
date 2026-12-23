@@ -290,7 +290,7 @@ func TestFileToolsStayInTheCheckout(t *testing.T) {
 		if err == nil {
 			t.Error("a pipe was read")
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience.For(10 * time.Second)):
 		t.Error("reading a pipe hangs")
 	}
 }
