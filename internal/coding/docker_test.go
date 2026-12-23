@@ -105,7 +105,7 @@ func (e engine) image(name string) {
 	if err := w.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	status, out := e.ask("POST", "/build?t="+name, "application/x-tar", &files)
+	status, out := e.ask("POST", "/build?nocache=1&t="+name,"application/x-tar", &files)
 	if status != http.StatusOK || bytes.Contains(out, []byte(`"error"`)) {
 		e.t.Fatalf("build the image: %d %s", status, out)
 	}
@@ -345,7 +345,9 @@ await browser.close()
 	steps := b.sh("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node steps.js; ffmpeg -v error -f lavfi -i testsrc=duration=130:size=65x64:rate=5 .acceptance/long.mp4; echo changed > done.txt")
 	_, film, _ := strings.Cut(steps, "bought ")
 	film, _, _ = strings.Cut(film, "\n")
-	b.use("publish", object{"title": "Sell", "description": "One can buy.", "media": []object{{"name": "site/.acceptance/" + filepath.Base(film), "caption": "After"}, {"name": "site/.acceptance/long.mp4", "caption": "Long"}}})
+	for range 2 {
+		b.use("publish", object{"title": "Sell", "description": "One can buy.", "media": []object{{"name": "site/.acceptance/" + filepath.Base(film), "caption": "After"}, {"name": "site/.acceptance/long.mp4", "caption": "Long"}}})
+	}
 	uploads := b.hub.Uploads()
 	if len(uploads) != 2 {
 		t.Fatalf("%d uploads after %s", len(uploads), steps)
