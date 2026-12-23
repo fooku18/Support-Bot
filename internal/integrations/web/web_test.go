@@ -266,6 +266,36 @@ func TestPrivateDataEndsWebLookups(t *testing.T) {
 	}
 }
 
+func TestASearchThatIsNotAvailable(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WEB-18")
+	const told = "END 0 Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest."
+	search := fakemodel.Tool("web_search", map[string]string{"query": "the port"})
+	for name, steps := range map[string][]*fakemodel.Reply{
+		"after private data":           {fakemodel.Tool("lookup", struct{}{}), search},
+		"in a channel without the web": {search},
+	} {
+		h := newHome(t)
+		if len(steps) == 1 {
+			h.Kinds = nil
+		}
+		root := h.mention("", "What is the port?", steps...)
+		if text := h.last(root); !strings.Contains(text, told) {
+			t.Errorf("%s: %s", name, text)
+		}
+		if got := h.maySearch(); got[len(got)-1] {
+			t.Errorf("%s: the model may search", name)
+		}
+		h.mention(root, "And now?")
+		if text := h.last(root); !strings.Contains(text, "END 0 ") || strings.Contains(text, "not available") {
+			t.Errorf("%s: the next answer: %s", name, text)
+		}
+		if v := h.Model.Violations(); len(v) > 0 {
+			t.Errorf("%s: the model refused: %q", name, v)
+		}
+	}
+}
+
 func TestAThreadWithForeignAnswersIsPrivate(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WEB-12")

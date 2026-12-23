@@ -100,5 +100,11 @@
     "file": "internal/pagereader/page.go",
     "old": "pageTime       = 45 * time.Second",
     "new": "pageTime       = 600 * time.Second"
+  },
+  "WEB-18": {
+    "break": "the model is only told that there is no such tool, not that there is no web search and what to do instead",
+    "file": "internal/tool/dispatch.go",
+    "old": "if i < 0 && name == \"web_search\" {",
+    "new": "if i < 0 && name == \"\" {"
   }
 }

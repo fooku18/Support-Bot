@@ -441,10 +441,14 @@ func TestASlowStartIsShown(t *testing.T) {
 	spec.Covers(t, "SBX-39")
 	b, hosts := steer(t)
 	b.use("clone_repository", object{"project": "group/app"})
+	first := b.name()
 	b.box().Kill()
 	hosts.instead.Store(&box.Found{State: box.Starting})
 	call := b.begin(t.Context(), b.key(), "exec", object{"command": "cat a.txt"})
-	rig.Eventually(t, "a second sandbox", func() bool { return len(b.names()) == 1 && b.name() == b.names()[0] })
+	rig.Eventually(t, "a second sandbox", func() bool {
+		all := b.names()
+		return len(all) == 1 && all[0] != first && all[0] == b.name()
+	})
 	b.Clock.Advance(8 * time.Second)
 	time.Sleep(200 * time.Millisecond)
 	if got := b.lines.String(); got != "" {

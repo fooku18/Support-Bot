@@ -22,6 +22,7 @@ valid, affordable and counted whichever model reads it.
 ## Web search
 - **MDL-12** A request can allow a number of searches with the provider's own web search. Only models with `webSearch` get it. The reply names the queries and the pages found, and the answer links the pages it cites.
 - **MDL-13** Once a request no longer allows searches, earlier search results are left out of it. The text written from them stays. A search that Claude started and that never ran, because the conversation went on without it, is left out too.
+- **MDL-32** A request that allows searches holds no search which the model called earlier while it had none (WEB-18), because "there is no web search here" is no longer true. The words and the other calls of that reply stay.
 
 ## Context budget
 - **MDL-14** The instructions and messages of a request hold about `contextTokens` tokens at most; the descriptions of the tools and the reply come on top. A longer conversation is shortened: first tool results of earlier requests, then earlier requests, then results of earlier steps, or those steps as a whole when their results are not enough, each time the oldest first, and the request that opened the thread last. A note says what was left out.

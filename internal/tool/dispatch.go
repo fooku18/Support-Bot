@@ -47,6 +47,9 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 			return past, err
 		}
 	}
+	if i < 0 && name == "web_search" {
+		return refusal("Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest."), nil
+	}
 	if i < 0 {
 		return refusal("There is no tool named %q here now. Use another one, or go on without it.", name), nil
 	}

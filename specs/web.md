@@ -30,6 +30,7 @@ So most of this spec is about what may leave.
 
 ## Failures
 - **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
+- **WEB-18** When the model calls the web search although it has none, after private data (WEB-11) or in a channel without it, nothing is searched. The model reads that there is no web search in this conversation, that it shall not try again, and that it shall say so and answer the rest. The answer comes, and the thread goes on. A later request that can search does not see that call (MDL-32).
 
 ## Limits
 - **WEB-16** A page takes at most 45 seconds, tries and waits included. A question has 3 to 500 characters, an address 2,048, an answer 2,048 tokens and 12,000 characters; a cut answer says so.
