@@ -45,6 +45,13 @@ type Sandboxes struct {
 	most        int
 }
 
+func (s Sandboxes) limits() run.Limits {
+	if s.Image != "" {
+		return run.WithSandbox
+	}
+	return run.Standard
+}
+
 func (s *Sandboxes) read() error {
 	if s.Image == "" {
 		if s.PodTemplate != "" || s.Network != "" {

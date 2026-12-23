@@ -385,7 +385,7 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
 	if j.Retry = j.kind().Retry; j.Retry {
 		notice += "\n\n" + retryHint
-	} else if !j.Unattended() {
+	} else if j.kind().Again {
 		notice += " " + mentionHint
 	}
 	return e.finish(ctx, j, outcome, notice)

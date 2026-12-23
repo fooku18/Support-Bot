@@ -124,7 +124,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	board := progress.New(ctx, d, guard, log)
 	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
 	config := run.Config{
-		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
+		DB: d, Guard: guard, Models: models, Effects: effects, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, people, log).Compose,
 		Offer:      offer(tools, searches, timer, crosspost.Tool(guard, log)),
@@ -136,7 +136,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
-		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(run.WithSandbox), run.Observers{board, work}
+		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(config.Limits), run.Observers{board, work}
 		config.Buttons, config.Aside = run.Below(work.Buttons, bot.VoteButtons), work.Aside
 	}
 	engine := run.New(ctx, config)

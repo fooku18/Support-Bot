@@ -162,7 +162,8 @@ Gone, with nothing to do for it:
   merge requests.
 - The buttons under old answers do nothing any more.
 - In an old thread the bot remembers nothing. It reads the thread again when somebody
-  asks there.
+  mentions it there. Until then it leaves replies without a mention alone, and it does not
+  know that a thread was muted.
 - The usage records begin at zero, so a monthly budget counts from the day of the cutover.
 - Merge requests that the old version opened are neither updated nor watched.
 - Everybody signs in to the settings again.
