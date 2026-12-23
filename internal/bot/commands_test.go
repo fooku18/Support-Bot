@@ -260,6 +260,7 @@ func TestAConfirmationSurvivesARestart(t *testing.T) {
 	})
 	root := b.mention(rig.Requester, "", "!memory remember one")
 	rig.Eventually(t, "the note", func() bool { return b.notes() == "one" })
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
 	b.stop()
 	b.Slack.SetFault(nil)
 	b.Clock.Advance(2 * time.Minute)
