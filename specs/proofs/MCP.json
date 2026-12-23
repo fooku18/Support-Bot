@@ -250,5 +250,23 @@
     "file": "internal/settings/servers.go",
     "old": "keptCallDays = 30",
     "new": "keptCallDays = 300"
+  },
+  "MCP-43": {
+    "break": "members give a channel servers that nobody opened to them",
+    "file": "internal/settings/servers.go",
+    "old": "where team_id = $1 and for_members order by",
+    "new": "where team_id = $1 order by"
+  },
+  "MCP-44": {
+    "break": "a guest of the Slack workspace adds a server",
+    "file": "internal/ui/members.go",
+    "old": "if !self.FullMember(v.Workspace.TeamID) {",
+    "new": "if !self.FullMember(v.Workspace.TeamID) && self.Deleted {"
+  },
+  "MCP-45": {
+    "break": "a save of the old page takes away a server that was opened since",
+    "file": "internal/settings/servers.go",
+    "old": "fingerprint([]any{used, open})",
+    "new": "fingerprint([]any{used})"
   }
 }

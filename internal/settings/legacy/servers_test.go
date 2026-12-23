@@ -79,7 +79,7 @@ func TestServers(t *testing.T) {
 		)
 		b.run()
 		docs := b.server("Docs")
-		b.same("servers", b.rows("select label, created_at < '2024-01-01', auto, new_channels from connections join mcp_servers on connection_id = id order by label"), "Docs|true|false|true\nShop|false|true|false")
+		b.same("servers", b.rows("select label, created_at < '2024-01-01', auto, new_channels, for_members from connections join mcp_servers on connection_id = id order by label"), "Docs|true|false|true|false\nShop|false|true|false|false")
 		b.same("tools of a server that never answered", b.rows("select name, class, listed, new, denied, hint from mcp_tools where connection_id = $1 order by name", b.server("Shop").ID),
 			"find_item|unannotated|false|false|false|Questions about an item.\nlist_items|read_only|false|false|true|")
 
@@ -101,6 +101,20 @@ func TestServers(t *testing.T) {
 		b.same("offered without a new review", offered, "search_docs")
 		b.same("the news after the first list", after, news)
 		b.same("the tool", b.rows("select confirms, hint, input->'properties'->'query'->>'minLength' from mcp_tools where name = 'search_docs'"), "true|Questions about the product.|1")
+	})
+}
+
+func TestServersOpenToMembers(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "IMP-29", "IMP-21")
+	both(t, func(b *bench) {
+		b.change(
+			"insert into schema_migrations (id, applied_at) values ('0032-mcp-members-can-assign', 1)",
+			"alter table mcp_servers add column members_can_assign integer not null default 0 check (members_can_assign in (0, 1))",
+			"update mcp_servers set members_can_assign = 1 where slug = 'shop'",
+		)
+		b.hides(b.run(), "0032")
+		b.same("servers", b.rows("select label, for_members from connections join mcp_servers on connection_id = id order by label"), "Docs|false\nShop|true")
 	})
 }
 

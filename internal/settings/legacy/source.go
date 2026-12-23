@@ -122,7 +122,10 @@ var migrations = []string{
 	"0027-workspace-cross-posts", "0028-mcp-new-channels", "0029-mcp-client-credentials", "0030-mcp-daily-limits", "0031-mcp-when-to-use",
 }
 
-const lastVersion = "0.3.0, commit baecc6dc or later"
+const (
+	lastVersion      = "0.3.0, commit baecc6dc or later"
+	membersCanAssign = "0032-mcp-members-can-assign"
+)
 
 func (m *mover) version(ctx context.Context) error {
 	if !slices.Contains(m.tables, "installations") {
@@ -145,7 +148,8 @@ func (m *mover) version(ctx context.Context) error {
 				"its settings service brings a SQLite file up to date, `node apps/admin/dist/cli.js provision-postgres` a PostgreSQL database. Then import again", id, lastVersion)
 		}
 	}
-	later := slices.DeleteFunc(applied, func(id string) bool { return slices.Contains(migrations, id) })
+	m.forMembers = slices.Contains(applied, membersCanAssign)
+	later := slices.DeleteFunc(applied, func(id string) bool { return slices.Contains(migrations, id) || id == membersCanAssign })
 	if len(later) > 0 {
 		m.stays("What the later migrations %s added: this version was made before them.", strings.Join(later, ", "))
 	}

@@ -16,7 +16,7 @@ show.
 - **UIX-8** Nothing but the health checks answers a request that did not arrive over HTTPS.
 
 ## Accounts
-- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12) and change schedules and webhooks (UIX-44). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
+- **UIX-9** An administrator may do everything. A member sees everything except accounts and API tokens, turns channels on and off and changes a channel's settings and tools. In channels they are in, members also write skills (SKL-12), change schedules and webhooks (UIX-44) and add the MCP servers an administrator opened to them (MCP-43). Every other change of a member is refused, also when it is sent without the page, and the page does not offer it.
 - **UIX-10** Administrators see all accounts with the way they sign in and their last sign-in, add password accounts as administrator or member, change the role of any account and disable or enable it. It counts from the account's next request. Nobody changes their own role or disables themselves.
 - **UIX-54** An administrator sets a new password for a password account of somebody else, who has forgotten theirs. The new one works at once, also after failed sign-ins (UIX-38). It ends the sessions of the account and changes neither its role nor whether it is disabled. An account that uses single sign-on has no password to set.
 - **UIX-11** `lumi admin <name>` creates an administrator, or makes an existing account one that can sign in again, and prints a new password once. It is the first way in and the way back in.
@@ -37,7 +37,7 @@ show.
 - **UIX-21** Each kind with a connection is one choice, except MCP servers, which have a list of their own (MCP-34). A save writes only the tools the person changed, so one that somebody assigned meanwhile stays, and so does one whose connection is off.
 - **UIX-22** A stored model that the deployment no longer offers is shown as such and stays until somebody chooses another.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
-- **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find.
+- **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find. That goes for every MCP server too, also one that members add elsewhere (MCP-43).
 
 ## Schedules and webhooks of a channel
 - **UIX-43** The pages **Schedules** and **Webhooks** list what the channel has: the name, whether it is on, as whom it runs, and for a schedule its times and its next run on the clock of its zone. The page of each one shows its instructions, changes it, turns it on and off and deletes it. A schedule can also run at once while it and its channel are on (SCH-9).
