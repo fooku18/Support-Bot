@@ -40,7 +40,9 @@ not change it; port from it or drop it.
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | packages, their layers, and how a request runs |
 | [docs/decisions.md](docs/decisions.md) | why it is built this way |
-| [docs/operations.md](docs/operations.md) | what an operator does outside the bot: credentials, scopes, network |
+| [docs/operations.md](docs/operations.md) | everything an operator needs: settings, start, logs, deploy, backup, credentials, network |
+| [docs/cutover.md](docs/cutover.md) | how a deployment of the TypeScript version moves to this one |
+| `deploy/` | the Dockerfile, the Compose stack, templates for Kubernetes, and in `deploy/ci/` the workflows |
 | the rest of `docs/`, `apps/`, `tests/`, `scripts/` | the TypeScript version; a file goes when its capabilities are done |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
@@ -160,8 +162,23 @@ change for scripts is a route in `api.go`. Test with `signedIn(t, …)`, `open` 
 `submit` in `internal/ui/browser_test.go`; `TestWhatAMemberMayDo` lists every
 address that changes something.
 
+**Add a setting of the server.** One line in `variables` in `internal/app/config.go`
+or, for the proxy, `egress.go`, with its check, so that `lumi check` finds a wrong one.
+Name it in `docs/operations.md`, in `docs/cutover.md` when it takes the place of an old
+one, and in `deploy/.env.example`; a test insists on the first and the last.
+
+**Start a goroutine.** With `crash.Group`, or with `keep` in `internal/app/app.go` for
+work that lasts as long as the process. A panic after a bare `go` ends the bot for
+everybody, see [Crashes, starts and copies](docs/architecture.md#crashes-starts-and-copies).
+
 **Add a migration.** A new file in `internal/db/migrations` with the next number.
-It runs inside a transaction, before the new version starts.
+All new ones run in one transaction before the new version starts, while the version
+before still works and may come back later. So a migration adds: a table, a column that
+may be null or has a default. It drops or renames only what the version before no longer
+uses. No statement that refuses a transaction, such as `create index concurrently`, and
+nothing that holds a busy table for long. There is no way back but a later migration. A
+table with content of conversations also belongs into `run.Forget`, one with open work
+into an `Abandon`.
 
 # Public content
 
@@ -179,7 +196,7 @@ reads or prints one. Tests use synthetic values and fake services.
 
 - Work on a branch and merge into `go` when the gate passes. Never push to
   `main`.
-- Workflow files cannot be pushed from every machine. Put a changed workflow
-  into `deploy/ci/` and say so in the pull request.
+- Workflow files cannot be pushed from every machine. Change them in `deploy/ci/`
+  and say in the pull request that somebody has to copy them to `.github/workflows/`.
 - Work items live in Linear, team `KAU`, project **Coding Bot**.
 - What cannot run on your machine is **BLOCKED**. Never report it as passed.

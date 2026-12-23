@@ -11,6 +11,7 @@ import (
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/publish"
+	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -81,7 +82,12 @@ func New(ctx context.Context, c Config) *Service {
 func (s *Service) Working(context.Context, run.Run) {}
 
 func (s *Service) Ended(_ context.Context, r run.Run) {
-	s.pending.Go(func() { s.runEnded(s.ctx, r) })
+	s.pending.Go(func() {
+		err := crash.Guard(func() error { s.runEnded(s.ctx, r); return nil })
+		if err != nil {
+			s.Log.Error("storing the changes after a run crashed", "run", r.ID, "error", err)
+		}
+	})
 }
 
 func (s *Service) Wait() { s.pending.Wait() }

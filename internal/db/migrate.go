@@ -3,12 +3,20 @@ package db
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+const (
+	longestLock = 10 * time.Second
+	lockTimeout = "55P03"
 )
 
 //go:embed migrations/*.sql
@@ -45,6 +53,9 @@ func (d *DB) Migrate(ctx context.Context) ([]string, error) {
 		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", leaderKey+1); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf("set local lock_timeout = %d", longestLock.Milliseconds())); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())"); err != nil {
 			return err
 		}
@@ -57,6 +68,9 @@ func (d *DB) Migrate(ctx context.Context) ([]string, error) {
 				continue
 			}
 			if _, err := tx.Exec(ctx, m.SQL); err != nil {
+				if refused, ok := errors.AsType[*pgconn.PgError](err); ok && refused.Code == lockTimeout {
+					return fmt.Errorf("migration %s waited %s for a table that is in use; nothing was changed, so run it again: %w", m.Name, longestLock, err)
+				}
 				return fmt.Errorf("migration %s: %w", m.Name, err)
 			}
 			if _, err := tx.Exec(ctx, "insert into schema_migrations (name) values ($1)", m.Name); err != nil {
@@ -91,6 +105,17 @@ func (d *DB) Pending(ctx context.Context) ([]string, error) {
 		}
 	}
 	return pending, nil
+}
+
+func (d *DB) Newer(ctx context.Context) ([]string, error) {
+	all, err := list()
+	if err != nil {
+		return nil, err
+	}
+	done, err := names(ctx, d)
+	return slices.DeleteFunc(done, func(name string) bool {
+		return slices.ContainsFunc(all, func(m migration) bool { return m.Name == name })
+	}), err
 }
 
 func names(ctx context.Context, q Querier) ([]string, error) {

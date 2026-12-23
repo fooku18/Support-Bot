@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/crash"
 	"lumi/internal/schema"
 	"lumi/internal/slackapi"
 	"lumi/internal/tool"
@@ -198,7 +199,7 @@ func (l *lister) read(ctx context.Context, roots []slackapi.Message) ([]thread, 
 	}
 	at, _ := slackapi.ParseLink(here)
 	found, failed := make([]*thread, len(roots)), make([]error, len(roots))
-	var wait sync.WaitGroup
+	var wait crash.Group
 	for i, root := range roots {
 		wait.Go(func() { found[i], failed[i] = l.thread(ctx, at.Host, root) })
 	}

@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sandboxes
+  labels: { pod-security.kubernetes.io/enforce: privileged }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: lumi-sandboxes, namespace: lumi }
+data:
+  SANDBOX_IMAGE: ghcr.io/fooku18/support-bot-sandbox:sha-REPLACE
+  SANDBOX_PROXY: http://lumi-egress.lumi:3128
+  SANDBOX_POD_TEMPLATE: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      namespace: sandboxes
+    spec:
+      runtimeClassName: gvisor
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: sandbox
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            capabilities:
+              drop: [ALL]
+              add: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_ADMIN, NET_BIND_SERVICE,
+                NET_RAW, SETFCAP, SETGID, SETPCAP, SETUID, SYS_ADMIN, SYS_CHROOT, SYS_PTRACE]
+          resources:
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { memory: 8Gi }
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+            - { name: workspace, mountPath: /tmp, subPath: .tmp }
+      volumes:
+        - name: workspace
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: fast
+                resources: { requests: { storage: 50Gi } }
+    ---
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: fast
+      resources: { requests: { storage: 20Gi } }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: lumi, namespace: sandboxes }
+rules:
+  - { apiGroups: [''], resources: [pods], verbs: [create, get, list, delete] }
+  - { apiGroups: [''], resources: [persistentvolumeclaims], verbs: [create, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: lumi, namespace: sandboxes }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: lumi }
+subjects: [{ kind: ServiceAccount, name: lumi, namespace: lumi }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sandboxes, namespace: sandboxes }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: lumi } }
+      ports: [{ port: 17080 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: lumi } }
+          podSelector: { matchLabels: { app: lumi-egress } }
+      ports: [{ port: 3128 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: lumi-egress, namespace: lumi }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: lumi-egress } }
+  template:
+    metadata: { labels: { app: lumi-egress } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: egress
+          image: ghcr.io/fooku18/support-bot:sha-REPLACE
+          args: [egress]
+          env:
+            - { name: EGRESS_HOSTS, value: 'registry.npmjs.org, pypi.org, files.pythonhosted.org, proxy.golang.org, sum.golang.org' }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports: [{ name: tcp-proxy, containerPort: 3128 }]
+          livenessProbe:
+            httpGet: { path: /livez, port: tcp-proxy }
+          readinessProbe:
+            httpGet: { path: /livez, port: tcp-proxy }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: lumi-egress, namespace: lumi }
+spec:
+  selector: { app: lumi-egress }
+  ports: [{ name: tcp-proxy, port: 3128, targetPort: tcp-proxy }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: lumi-egress, namespace: lumi }
+spec:
+  podSelector: { matchLabels: { app: lumi-egress } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sandboxes } }
+          podSelector: { matchLabels: { support-agent/sandbox: "true" } }
+      ports: [{ port: 3128 }]
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53 }, { port: 443 }, { port: 80 }]

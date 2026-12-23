@@ -46,6 +46,17 @@ func New(t testing.TB) *db.DB {
 
 func URL(t testing.TB) string {
 	t.Helper()
+	return create(t, "")
+}
+
+func Copy(t testing.TB, of *db.DB) string {
+	t.Helper()
+	of.Reset()
+	return create(t, of.Config().ConnConfig.Database)
+}
+
+func create(t testing.TB, from string) string {
+	t.Helper()
 	server := os.Getenv("LUMI_TEST_DATABASE_URL")
 	if server == "" {
 		server = local
@@ -56,12 +67,13 @@ func URL(t testing.TB) string {
 		t.Fatalf("no test database; every test in the gate starts it, such as `go run ./cmd/check test ./internal/access`: %v", err)
 	}
 	defer admin.Close(ctx)
-	from, err := template()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := prepare(ctx, admin, server, from); err != nil {
-		t.Fatal(err)
+	if from == "" {
+		if from, err = template(); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepare(ctx, admin, server, from); err != nil {
+			t.Fatal(err)
+		}
 	}
 	name := "test_" + strings.ToLower(rand.Text())
 	if _, err := admin.Exec(ctx, fmt.Sprintf("create database %s template %s", name, from)); err != nil {

@@ -26,7 +26,7 @@ const (
 	labLabel    = "lumi.check"
 	postgres    = "postgres:17-bookworm"
 	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
-	sandboxFile = "deploy/sandbox/Dockerfile"
+	sandboxFile = "deploy/Dockerfile"
 	records     = "/state"
 )
 

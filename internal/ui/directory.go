@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"lumi/internal/access"
+	"lumi/internal/crash"
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 )
@@ -147,7 +148,7 @@ func (d *directory) botNames(ctx context.Context, team string, ids []string) map
 	if err != nil {
 		return nil
 	}
-	var all sync.WaitGroup
+	var all crash.Group
 	slots := make(chan struct{}, namesAtOnce)
 	for _, id := range ids {
 		if _, known := d.botName(team, id); known {

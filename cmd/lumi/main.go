@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata"
 
 	"lumi/cmd/lumi/inside"
 	"lumi/internal/app"
@@ -14,9 +15,11 @@ import (
 )
 
 const usage = `lumi serve          work: Slack, agent, settings
+lumi check          check the settings of the server, without database or network
 lumi migrate        bring the database schema up to date
 lumi admin <name>   create an administrator, or let one in again, and print a new password
 lumi token <name>   create an API token and print it
+lumi ask            answer one question on the terminal and show how; posts nothing to Slack
 lumi egress         the way out of the sandboxes: a proxy to the allowed hosts
 lumi sandbox        the daemon inside a sandbox container`
 
@@ -34,8 +37,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, log *slog.Logger) error {
+	if len(args) > 0 && args[0] == "ask" {
+		return configured(func(ctx context.Context, c app.Config, _ *slog.Logger) error {
+			return app.Ask(ctx, c, args[1:], os.Stdin, os.Stdout, app.NewQuietLog(os.Stderr))
+		})(ctx, log)
+	}
 	commands := map[string]func(context.Context, *slog.Logger) error{
 		"serve":   configured(app.Serve),
+		"check":   configured(app.Check),
 		"migrate": configured(app.Migrate),
 		"egress":  app.Egress,
 	}

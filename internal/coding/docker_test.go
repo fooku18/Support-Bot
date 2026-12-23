@@ -65,7 +65,7 @@ func (e engine) do(method, path string, in object) []byte {
 
 func (e engine) image(name string) {
 	e.t.Helper()
-	recipe, err := os.ReadFile("../../deploy/sandbox/Dockerfile")
+	recipe, err := os.ReadFile("../../deploy/Dockerfile")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -73,6 +73,7 @@ func (e engine) image(name string) {
 	if !found {
 		e.t.Fatal("the Dockerfile has no target sandbox")
 	}
+	last, _, _ = strings.Cut(last, "\nFROM ")
 	last = "FROM " + os.Getenv("LUMI_TEST_SANDBOX_IMAGE") + "\nLABEL " + checkLabel + "=1\n" + strings.Replace(last, "--from=build ", "", 1)
 	binary, err := os.ReadFile(boxes.Program(e.t))
 	if err != nil {
