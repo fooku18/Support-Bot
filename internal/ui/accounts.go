@@ -14,6 +14,7 @@ func (u *UI) addAccounts() {
 	u.on("POST /admins", admin, u.addAccount)
 	u.on("POST /admins/{id}/role", admin, u.changeRole)
 	u.on("POST /admins/{id}/disabled", admin, u.disable)
+	u.on("POST /admins/{id}/password", admin, u.setPassword)
 }
 
 type accountsPage struct{ Accounts []accounts.Account }
@@ -33,9 +34,11 @@ func (u *UI) accounts(v *visit) error {
 	return v.show("accounts", page{Title: "Accounts", Sub: strings.Join(how, " "), Data: accountsPage{all}})
 }
 
+var errNoPasswords = &refusal{http.StatusConflict, "Signing in with a password is turned off."}
+
 func (u *UI) addAccount(v *visit) error {
 	if !u.Passwords {
-		return &refusal{http.StatusConflict, "Signing in with a password is turned off."}
+		return errNoPasswords
 	}
 	name := v.PostFormValue("name")
 	err := u.Accounts.Add(v.Context(), v.Actor(), name, v.PostFormValue("password"), v.PostFormValue("role") == "admin")
@@ -66,6 +69,20 @@ func (u *UI) disable(v *visit) error {
 		return err
 	}
 	return v.done("/admins", map[bool]string{true: "Account disabled and signed out.", false: "Account enabled."}[disabled])
+}
+
+func (u *UI) setPassword(v *visit) error {
+	id, err := v.number()
+	if err != nil {
+		return err
+	}
+	if !u.Passwords {
+		return errNoPasswords
+	}
+	if err := u.Accounts.SetPassword(v.Context(), v.Session.Account, id, v.PostFormValue("password")); err != nil {
+		return v.again(err, u.accounts)
+	}
+	return v.done("/admins", "New password set. The account is signed out everywhere.")
 }
 
 func (v *visit) number() (int64, error) {

@@ -21,7 +21,7 @@ instructions of the webhook say with it.
 - **HOK-10** A request that did not come over HTTPS is answered with 403, because its secret was readable on the way.
 - **HOK-11** A delivery that was answered with 202 is stored: it runs once, also when the bot restarts. Anything else than 202 means that it does not run.
 - **HOK-12** A sender that repeats a delivery with the same `Idempotency-Key`, `Webhook-Id` or `X-GitHub-Delivery` gets 202 and no second run.
-- **HOK-13** When a run fails, nothing is posted, because a system that sends an alert each minute would fill the channel with notices. The log names the webhook.
+- **HOK-13** When a run fails, nothing is posted, because a system that sends an alert each minute would fill the channel with notices. The log names the webhook and the reason; how every other run ended is there too (SCH-20).
 - **HOK-14** A change that is not possible is refused with the reason, and nothing changes.
 
 ## Limits

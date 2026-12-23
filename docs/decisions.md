@@ -16,8 +16,11 @@ repository code in the sandbox.
 
 ## D2: PostgreSQL only
 
-SQLite stays readable for the settings import. One backend halves the storage
-tests, and recovery needs PostgreSQL's locks.
+The bot needed PostgreSQL anyway: its conversations were there, and recovery needs
+its locks. The settings had a database of their own, in SQLite or PostgreSQL. With one
+for both, an operator has one database less to run, to back up and to restore, and a
+backup never holds settings and conversations of different moments. Whoever had the
+settings in SQLite loses nothing: the import reads the old file.
 
 ## D3: Restart instead of drain
 

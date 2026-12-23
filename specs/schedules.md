@@ -19,6 +19,7 @@ administrator is not a member.
 - **SCH-8** A changed pattern or zone moves the next run; another change does not. Switching a schedule off or deleting it stops its next runs, while a run that has begun ends normally. Switched on again, it goes on with its next time from now.
 - **SCH-9** Run now makes a schedule due at once, while it and its channel are on.
 - **SCH-10** The audit log has every change with the actor, and for adding, editing and deleting the whole schedule, for an edit also as it was before. Removing the channel records its schedules.
+- **SCH-20** The log has one line for each run of a schedule or a webhook when it ends (OPS-7), with the ID of the schedule or webhook and its outcome: `answer` was posted, `silent` had nothing to post, `canceled` was not allowed to go on (SCH-3) or was switched off while it waited (HOK-7), `withheld` was not allowed to post or Slack did not take the post for hours (CTL-39), `failed` and `stopped` found no answer.
 
 ## Failures
 - **SCH-11** A time that the bot comes to more than an hour late, or while the schedule or its channel is off, is skipped and never made up for. A run that only waits for a free place is not skipped.

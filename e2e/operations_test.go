@@ -85,7 +85,7 @@ func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
 
 func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8")
+	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8", "OPS-27")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
 	w.Slack.AddUser(fakeslack.User{ID: "U0E2EP9999", Name: "marker-result"})
@@ -105,7 +105,7 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 		t.Fatalf("answer: %s", text)
 	}
 	p.Until("the line of the request", func() bool { return strings.Contains(p.Log(), "request finished") })
-	var finished, called []map[string]any
+	var finished, stepped, called []map[string]any
 	for line := range strings.Lines(p.Log()) {
 		var one map[string]any
 		if err := json.Unmarshal([]byte(line), &one); err != nil {
@@ -114,12 +114,14 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 		switch one["msg"] {
 		case "request finished":
 			finished = append(finished, one)
+		case "model step":
+			stepped = append(stepped, one)
 		case "tool call":
 			called = append(called, one)
 		}
 	}
-	if len(finished) != 1 || len(called) != 2 {
-		t.Fatalf("%d lines for the request and %d for its call", len(finished), len(called))
+	if len(finished) != 1 || len(stepped) != 3 || len(called) != 2 {
+		t.Fatalf("%d lines for the request, %d for its steps and %d for its calls", len(finished), len(stepped), len(called))
 	}
 	want := map[string]any{"channel": channel, "thread": thread, "user": user, "kind": "mention", "outcome": "answer", "model": "sonnet", "steps": 3.0, "tools": 2.0, "tools_failed": 0.0}
 	for name, value := range want {
@@ -132,8 +134,16 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 			t.Errorf("%s is %v", name, finished[0][name])
 		}
 	}
-	if called[1]["tool"] != "slack_get_user" || called[1]["run"] != finished[0]["run"] {
+	if size, _ := called[1]["bytes"].(float64); called[1]["tool"] != "slack_get_user" || called[1]["failed"] != false || size <= 0 {
 		t.Errorf("the call: %v", called[1])
+	}
+	if tokens, _ := stepped[0]["input"].(float64); stepped[0]["model"] != "sonnet" || tokens <= 0 {
+		t.Errorf("the first step: %v", stepped[0])
+	}
+	for _, one := range append(stepped, called...) {
+		if _, timed := one["ms"].(float64); !timed || one["run"] != finished[0]["run"] {
+			t.Errorf("a line without its time or its run: %v", one)
+		}
 	}
 	if strings.Contains(p.Log(), "marker-") {
 		t.Errorf("the log holds what somebody wrote:\n%s", p.Log())

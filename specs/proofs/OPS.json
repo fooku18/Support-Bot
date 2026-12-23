@@ -41,6 +41,12 @@
     "old": "where state = 'done' and not reported",
     "new": "where state = 'done' and outcome = 'answer' and not reported"
   },
+  "OPS-27": {
+    "break": "only failed calls of a tool are in the log",
+    "file": "internal/tool/dispatch.go",
+    "old": "if err == nil {\n\t\td.Log.Info(\"tool call\"",
+    "new": "if err == nil && result.Error {\n\t\td.Log.Info(\"tool call\""
+  },
   "OPS-8": {
     "break": "the log holds what a tool returned",
     "file": "internal/tool/dispatch.go",

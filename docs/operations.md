@@ -171,13 +171,18 @@ errors, never what people, models or tools wrote, and no credentials. For each r
 there is a line `request finished`:
 
 ```json
-{"level":"INFO","msg":"request finished","run":"…","team":"T0123456789","channel":"C0123456789","thread":"1700000000.000100","user":"U0123456789","kind":"mention","outcome":"answer","model":"claude","effort":"high","steps":4,"tools":6,"tools_failed":1,"input":51234,"output":1830,"cache_read":40210,"cache_write":9120,"usd":0.0713,"worked_s":38.2,"took_s":41}
+{"level":"INFO","msg":"request finished","run":"…","team":"T0123456789","channel":"C0123456789","thread":"1700000000.000100","user":"U0123456789","kind":"mention","trigger":"","outcome":"answer","model":"claude","effort":"high","steps":4,"tools":6,"tools_failed":1,"input":51234,"output":1830,"cache_read":40210,"cache_write":9120,"usd":0.0713,"worked_s":38.2,"took_s":41}
 ```
 
 `outcome` is `answer`, `silent`, `stopped`, `canceled`, `unanswered`, `replaced` (a
 mention took its place), `failed` or `withheld`. The last two are worth a look: somebody
-read that something went wrong, or nothing at all. The lines `model step` and `tool call` with the same `run` show what
-happened before.
+read that something went wrong, or nothing at all. `trigger` is the ID of the schedule or
+webhook behind the request.
+
+To see what a request in Slack did, look for its `thread`: the digits at the end of a
+link to the first message of the thread, with a dot before the last six. The lines
+`model step` and `tool call` with the same `run` have what happened before, with the time,
+the tokens and the size of each.
 
 | Message | What to do |
 | --- | --- |
@@ -314,7 +319,8 @@ sender: requests without it are refused. Only the health checks work without HTT
 Create the first administrator with `lumi admin <name>` where the server runs, with
 its environment. It prints a password once; sign in and change it under your name.
 The same command lets an administrator in again whose password is lost, unless
-passwords are turned off.
+passwords are turned off. Do not use it for a member, whom it makes an administrator: an
+administrator gives them a new password under **Accounts**.
 
 **Single sign-on.** Register a confidential OpenID Connect client with your
 provider, with the redirect address `<ADMIN_PUBLIC_URL>/login/oidc/callback` and the

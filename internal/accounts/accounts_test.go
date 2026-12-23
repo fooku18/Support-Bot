@@ -239,6 +239,45 @@ func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
 	}
 }
 
+func TestAForgottenPasswordIsReplaced(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "UIX-54")
+	b := newBench(t)
+	const next = good + " 2"
+	admin, member, off := b.add("admin", true), b.add("member", false), b.add("off", false)
+	b.must(b.SetDisabled(t.Context(), admin.Account, off.ID, true))
+	guest := b.signInWithProvider(person)
+	for range 5 {
+		b.SignIn(t.Context(), "member", "not the password")
+	}
+	b.must(b.SetPassword(t.Context(), admin.Account, member.ID, next))
+	b.must(b.SetPassword(t.Context(), admin.Account, off.ID, next))
+	if n := b.sessions(); n != 2 {
+		t.Errorf("%d sessions, want those of the administrator and of single sign-on", n)
+	}
+	for _, name := range []string{"member", "off"} {
+		if _, err := b.SignIn(t.Context(), name, good); !errors.Is(err, accounts.ErrWrong) {
+			t.Errorf("the forgotten password of %s: %v", name, err)
+		}
+	}
+	if b.signIn("member", next).Admin {
+		t.Error("a new password makes a member an administrator")
+	}
+	if _, err := b.SignIn(t.Context(), "off", next); !errors.Is(err, accounts.ErrWrong) {
+		t.Errorf("a new password lets a disabled account in: %v", err)
+	}
+	if err := b.SetPassword(t.Context(), admin.Account, guest.ID, next); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("a password for single sign-on: %v", err)
+	}
+	b.signInWithProvider(person)
+	if err := b.SetPassword(t.Context(), admin.Account, admin.ID, next); err == nil {
+		t.Error("one's own password is replaced without the current one")
+	}
+	if record := b.changes(); !strings.Contains(record, "admin admin.password member") || strings.Contains(record, next) {
+		t.Errorf("the record:\n%s", record)
+	}
+}
+
 func TestAnImportedPasswordWorksAndNoneIsStoredReadable(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "UIX-12")

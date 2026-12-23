@@ -234,7 +234,7 @@ func TestTheAuditLog(t *testing.T) {
 
 func TestAccountsAndTheirRoles(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-10", "UIX-29")
+	spec.Covers(t, "UIX-10", "UIX-29", "UIX-54")
 	s := open(t)
 	b, other := s.signedIn(boss), s.signedIn(worker)
 	s.visitor().signInWithProvider(colleague())
@@ -279,6 +279,26 @@ func TestAccountsAndTheirRoles(t *testing.T) {
 	fresh.submit(fresh.open("/login"), "Sign in", "name", "fresh", "password", password)
 	if p := fresh.open("/tokens"); p.Status != http.StatusOK {
 		t.Errorf("the new administrator sees %d", p.Status)
+	}
+
+	forgotten := func(name string) string { return "/admins/" + id(name) + "/password" }
+	p = b.open("/admins")
+	if strings.Contains(p.Body, forgotten("colleague@example.com")) || !strings.Contains(p.Body, forgotten(worker)) {
+		t.Errorf("who can get a new password: %s", p.text())
+	}
+	if p := b.send(http.MethodPost, forgotten("fresh"), url.Values{"password": {"too short"}}); p.Status != http.StatusBadRequest || !strings.Contains(p.text(), "Passwords need at least 12 characters.") {
+		t.Errorf("a short new password: %d", p.Status)
+	}
+	if p := b.send(http.MethodPost, forgotten("colleague@example.com"), url.Values{"password": {password}}); p.Status != http.StatusNotFound {
+		t.Errorf("a password for single sign-on: %d", p.Status)
+	}
+	const next = "another long password"
+	has(t, "the page", b.follow(b.send(http.MethodPost, forgotten("fresh"), url.Values{"password": {next}})).text(), "New password set.")
+	if p := fresh.open("/tokens"); !strings.HasPrefix(p.Path, "/login") {
+		t.Errorf("an account with a new password still sees %s", p.Path)
+	}
+	if p := fresh.submit(fresh.open("/login"), "Sign in", "name", "fresh", "password", next); p.Path != "/" || !strings.Contains(fresh.open("/admins").Body, "fresh") {
+		t.Errorf("the new password shows %s", p.Path)
 	}
 
 	p = b.submit(b.open("/tokens"), "Create token", "name", "script")

@@ -9,13 +9,14 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-2** `lumi check` checks the same settings and needs neither the database nor the network. So a wrong setting is found before the old version is stopped.
 - **OPS-3** The server does not start on a database that does not answer or lacks a migration, and says what to do. On a database that a newer version has migrated it starts and names in the log what it does not know, so the version before can be rolled back to.
 - **OPS-4** When `ENCRYPTION_KEY` opens none of the stored credentials, the server does not start: it is another key. When it opens only some of them, it starts, and the settings say which connections need their credential again (SET-26).
-- **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it.
+- **OPS-5** `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table somebody else is using, so a busy database fails it and nobody waits behind it. It can run again, and twice at the same moment: what was done is not done again.
 - **OPS-25** A new server beside the one that works says that it is ready only after it has found nothing that keeps it from working: settings, database, migrations, the key, the way to its sandboxes. So a rolling deploy of one that cannot work leaves the one before at work.
 - **OPS-26** When a server is gone without a word, because its machine or its network failed, the database gives up its connections within about a minute. Then a second server takes over.
 
 ## State
 - **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer. `GET /healthz` has the same status and no details (UIX-37).
 - **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
+- **OPS-27** Before that the log has a line for each step, with the model, its tokens and its time, and one for each call of a tool, with its size, its time and whether it failed. All of them name the run. So whoever finds the run of a thread in Slack sees what it did, how long each part took and what it used.
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
 ## While it runs
@@ -52,7 +53,8 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - Waiting 90 seconds for the migrations. They run before the server in the same pod or stack, so there is nothing to wait for.
 - A database role of its own for the server, required. An operator can still give `lumi migrate` the owner and the server a role that only reads and writes rows; the document says how.
 - The database reached through a socket, `NATIVE_PG_HOST` and its six companions. `DATABASE_URL` says all of it, TLS and the certificate included.
-- Mastra Studio: the chat in the browser, its traces, logs and metrics, its store and its maintenance. `lumi ask` shows more of one request than its traces did, and the log and the ledger have the numbers of all. Nobody but developers used it.
+- The chat of Mastra Studio in the browser. Whoever wants to try a prompt or a setting without a post in Slack runs `lumi ask` with the channel (OPS-19), and gets the whole trace with the answer. It answers one question; a talk over several messages, with files, is tried in a test channel, which is in no figure (SET-27).
+- The dashboard of Mastra Studio with the timing, the steps, the tokens and the outcome of a run, also of one in Slack. The log has them for every run, found by its thread (OPS-7, OPS-27), and [Analytics](analytics.md) adds them up. A dashboard needs a store and care of its own, and only developers opened it.
 - Traces and metrics in a database of their own (`NATIVE_OBSERVABILITY_*`). They were read in Studio only.
 - `config-check` for eight roles. There is one server (OPS-2), and the proxy checks itself (EGR-18).
 - The switches of the rollout: `CODING_MODE`, `FOLLOWUPS`, `WEBHOOKS` and the rest (D6).
