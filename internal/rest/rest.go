@@ -38,6 +38,7 @@ type Request struct {
 	Query  url.Values
 	Body   any
 	Most   int
+	Once   bool
 }
 
 func Path(format string, values ...string) string {
@@ -88,7 +89,7 @@ func (c *Client) ask(ctx context.Context, r Request, accept string) (*http.Respo
 	}
 	for attempt := 1; ; attempt++ {
 		res, err := c.once(ctx, r, target, body, accept)
-		if !Again(ctx, err, attempt) {
+		if r.Once || !Again(ctx, err, attempt) {
 			return res, err
 		}
 	}

@@ -15,6 +15,7 @@ const (
 	AgainReads = "again_reads"
 	AgainOther = "again_other"
 	AgainApp   = "again_app"
+	Change     = "change"
 	FollowUp   = "followup"
 	Schedule   = settings.Schedule
 	Webhook    = settings.Webhook
@@ -45,6 +46,7 @@ var kinds = map[string]Kind{
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true},
 	AgainOther: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true, Repeats: true, Borrowed: true},
 	AgainApp:   {Asked: true, Again: true, Repeats: true, Borrowed: true},
+	Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},
 	FollowUp:   {Correct: true, Unattended: true},
 	Schedule:   {Unattended: true},
 	Webhook:    {Unattended: true, Quiet: true},
@@ -53,6 +55,8 @@ var kinds = map[string]Kind{
 func (r Run) kind() Kind { return kinds[r.Kind] }
 
 func (r Run) Unattended() bool { return r.kind().Unattended }
+
+func (r Run) Unprompted() bool { return r.Unattended() || r.Kind == Alert }
 
 func (r Run) Borrowed() bool { return r.kind().Borrowed }
 

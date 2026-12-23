@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
 	"lumi/internal/coding/box"
+	"lumi/internal/coding/plan"
 	"lumi/internal/db"
 	"lumi/internal/run"
 	"lumi/internal/sandbox"
@@ -35,7 +37,8 @@ func commandID(r tool.Request) string { return r.Run + ":" + r.Call }
 func (one *session) checkout(project string) (checkout, error) {
 	var names []string
 	for _, c := range one.checkouts {
-		if project == c.Name || project == c.ProjectID || strings.EqualFold(project, c.Project) || project == "" && len(one.checkouts) == 1 {
+		_, number, _ := strings.Cut(c.ProjectID, ":")
+		if project == c.Name || project == c.ProjectID || project == number && number != "" || strings.EqualFold(project, c.Project) || project == "" && len(one.checkouts) == 1 {
 			return c, nil
 		}
 		names = append(names, c.Name)
@@ -48,11 +51,11 @@ func (one *session) checkout(project string) (checkout, error) {
 
 func (one *session) directory(in commandInput) (checkout, string, error) {
 	c, err := one.checkout(in.Project)
-	dir := strings.TrimPrefix(strings.TrimPrefix(in.Cwd, sandbox.Root+"/"), c.Name+"/")
-	if dir == "" || dir == "." || dir == c.Name {
-		return c, c.Name, err
+	dir := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(in.Cwd, sandbox.Root)), "/")
+	if dir == c.Name || strings.HasPrefix(dir, c.Name+"/") {
+		return c, dir, err
 	}
-	return c, c.Name + "/" + strings.TrimPrefix(dir, "./"), err
+	return c, path.Join(c.Name, in.Cwd), err
 }
 
 type finished struct {
@@ -236,11 +239,15 @@ const (
 	noNeed      = "This check passed already on exactly these files, at %s UTC, so it was not run again. Its result:\n%s"
 	changedByIt = "\n[The command changed files while it ran, so the result does not count for them. Run it again if it matters.]"
 	recorded    = "\n[Recorded for the current files.]"
+	unsure      = "\n[Whether the command changed files is not known (%v), so the result does not count for them. Run it again if it matters.]"
 	unrecorded  = "\n[The result is not recorded: %v]"
 )
 
 func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in commandInput) (string, error) {
 	c, dir, err := one.directory(in)
+	if err == nil && plan.Checkout(dir) != c.Name {
+		err = fmt.Errorf("%s is outside of %s: a check runs in the checkout it belongs to, which project names", in.Cwd, c.Name)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -249,7 +256,7 @@ func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in c
 		return "", err
 	}
 	if one.row.Command != commandID(r) {
-		past, err := db.All[check](ctx, one.DB, `select passed, result, ended_at from checks where conversation_id = $1 and checkout = $2 and dir = $3 and command = $4 and tree = $5
+		past, err := db.All[check](ctx, one.DB, `select passed, result, ended_at from checks where conversation_id = $1 and checkout = $2 and dir = $3 and command = $4 and tree = $5 and not wrote
 			order by id desc limit 1`, r.Conversation, c.Name, dir, in.Command, before)
 		if err != nil {
 			return "", err
@@ -271,16 +278,17 @@ func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in c
 	if f.cut != "" || f.Stopped {
 		return text, nil
 	}
-	after, err := one.tree(ctx, c)
-	if err != nil {
+	after, failed := one.tree(ctx, c)
+	wrote := failed != nil || after != before
+	if _, err := one.DB.Exec(ctx, "insert into checks (conversation_id, checkout, dir, command, tree, run_id, passed, result, ended_at, wrote) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+		r.Conversation, c.Name, dir, in.Command, before, r.Run, f.passed(), text, one.Now(), wrote); err != nil {
 		return text + fmt.Sprintf(unrecorded, err), nil
 	}
-	if after != before {
+	switch {
+	case failed != nil:
+		return text + fmt.Sprintf(unsure, failed), nil
+	case wrote:
 		return text + changedByIt, nil
-	}
-	if _, err := one.DB.Exec(ctx, "insert into checks (conversation_id, checkout, dir, command, tree, run_id, passed, result, ended_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-		r.Conversation, c.Name, dir, in.Command, after, r.Run, f.passed(), text, one.Now()); err != nil {
-		return text + fmt.Sprintf(unrecorded, err), nil
 	}
 	return text + recorded, nil
 }

@@ -34,20 +34,21 @@ func TestTheToolsOfAStage(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
-	b.stage = coding.Reading
-	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files read_file" {
+	b.exec("update plans set confirmed_at = null")
+	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files offer_change propose_plan read_file" {
 		t.Errorf("reading has %s", got)
 	}
 	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at ")
 	b.refused("write_file", object{"path": "app/a.txt", "content": "two"}, "no tool named")
 	b.refused("exec", object{"command": "true"}, "no tool named")
 	b.contains(b.use("read_file", object{"path": "app/a.txt"}), "     1→one")
-	b.stage = coding.Nothing
+	b.exec("update plans set confirmed_at = now()")
+	b.shut = true
 	if got := offered(); len(got) > 0 {
-		t.Errorf("a run that is no coding run has %s", got)
+		t.Errorf("a channel without GitLab has %s", got)
 	}
 	b.refused("read_file", object{"path": "app/a.txt"}, "no tool named")
-	b.stage = coding.Changing
+	b.shut = false
 	b.contains(b.use("write_file", object{"path": "app/a.txt", "content": "two"}), "Wrote 3 bytes to app/a.txt")
 }
 
@@ -161,6 +162,24 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 	}
 }
 
+func TestASecretStaysInItsProject(t *testing.T) {
+	spec.Covers(t, "SBX-15")
+	b := newBench(t)
+	secret := "hunter2-Zx81Qw"
+	b.project("group/app", map[string]string{"app.env": "DB_PASSWORD=" + secret + "\n"})
+	b.project("group/api", map[string]string{"api.env": "PORT=1\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.use("clone_repository", object{"project": "group/api"})
+	mark := marker.FindString(b.use("read_file", object{"path": "app/app.env"}))
+	b.refused("write_file", object{"path": "api/copy.env", "content": "DB_PASSWORD=" + mark + "\n"}, mark+" stands for a secret of app, and a secret stays in the project it belongs to")
+	b.refused("edit_file", object{"path": "/workspace/app/../api/api.env", "old_string": "PORT=1", "new_string": "DB_PASSWORD=" + mark}, "stands for a secret of app")
+	b.use("write_file", object{"path": "app/copy.env", "content": "DB_PASSWORD=" + mark + "\n"})
+	b.contains(b.file("app/copy.env"), secret)
+	b.sh2("api", "cp ../app/app.env both.env")
+	b.contains(b.use("read_file", object{"path": "api/both.env"}), mark)
+	b.use("write_file", object{"path": "api/copy.env", "content": "DB_PASSWORD=" + mark + "\n"})
+}
+
 func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
@@ -232,7 +251,11 @@ func TestAPassedCheckIsNotRunAgain(t *testing.T) {
 	}
 	b.contains(b.use("verify", object{"command": "date +%N > made.txt"}), "changed files while it ran")
 	b.contains(b.use("verify", object{"command": `printf 'a\0b\377c\n'`}), "a\uFFFDb\uFFFDc\n", "[Recorded for the current files.]")
-	b.contains(b.use("verify", object{"command": "mkdir many; cd many; seq 10001 | xargs touch"}), "The check succeeded", "[The result is not recorded: 10001 files are new or changed")
+	twice := object{"command": "echo x >> twice.txt; git checkout -q a.txt"}
+	b.contains(b.use("verify", twice), "changed files while it ran")
+	b.sh("rm twice.txt")
+	b.contains(b.use("verify", twice), "changed files while it ran")
+	b.contains(b.use("verify", object{"command": "mkdir many; cd many; seq 10001 | xargs touch"}), "The check succeeded", "[Whether the command changed files is not known (10001 files are new or changed")
 }
 
 func TestAProcessInTheBackground(t *testing.T) {
@@ -335,5 +358,10 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
 	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
 		t.Errorf("after !restart the rules come twice: %s", out)
+	}
+	b.exec("update runs set model = 'haiku'")
+	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
+	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
+		t.Errorf("a coding model reads the rules twice: %s", out)
 	}
 }

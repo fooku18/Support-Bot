@@ -65,6 +65,17 @@ func (all Observers) Ended(ctx context.Context, r Run) {
 	}
 }
 
+type Buttons func(ctx context.Context, r Run, whole bool) []any
+
+func Below(all ...Buttons) Buttons {
+	return func(ctx context.Context, r Run, whole bool) (out []any) {
+		for _, one := range all {
+			out = append(out, one(ctx, r, whole)...)
+		}
+		return out
+	}
+}
+
 type Config struct {
 	DB         *db.DB
 	Guard      *access.Guard
@@ -74,8 +85,10 @@ type Config struct {
 	Compose    Compose
 	Offer      Offer
 	Observer   Observer
-	Buttons    func(r Run) []any
+	Buttons    Buttons
+	Aside      func(ctx context.Context, r Run) string
 	Limits     Limits
+	Stage      Staging
 	Log        *slog.Logger
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration)
@@ -194,21 +207,12 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 type job struct {
 	Run
 	channel settings.Channel
-	limits  Limits
+	stage   Stage
 	model   llm.Model
 	turns   []turn
 	cut     int
-	before  string
 	skills  []settings.Skill
 	memory  string
-}
-
-func (j *job) messages() []llm.Message {
-	out := make([]llm.Message, 0, len(j.turns))
-	for _, t := range j.turns {
-		out = append(out, t.Message)
-	}
-	return out
 }
 
 func (e *Engine) work(ctx context.Context, r Run) error {
@@ -240,24 +244,25 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.channel, err = e.permitted(ctx, j.Subject()); err != nil {
 		return err
 	}
-	j.limits = e.Limits
-	if j.InChannel() {
-		j.limits.Steps, j.limits.Work = min(j.limits.Steps, Standard.Steps), min(j.limits.Work, Standard.Work)
+	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
+		return err
+	}
+	if err = e.choose(ctx, j); err != nil {
+		return err
+	}
+	if err = e.enter(ctx, j); err != nil {
+		return err
 	}
 	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
-		if err = e.choose(ctx, j); err != nil {
-			return err
-		}
-		if request, err = e.Compose(ctx, j.Run, j.channel); err != nil {
+		readBy := j.channel
+		readBy.Model = j.Model
+		if request, err = e.Compose(ctx, j.Run, readBy); err != nil {
 			return err
 		}
 	}
 	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
-		return err
-	}
-	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
 		return err
 	}
 	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
@@ -268,8 +273,10 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	j.model = e.Models.Model(j.Model)
-	for err == nil && j.State == stateWorking {
+	for j.State == stateWorking {
+		if err = e.enter(ctx, j); err != nil {
+			return err
+		}
 		last := j.last()
 		switch {
 		case last.Role == llm.Assistant && last.stop == llm.StopCalls:
@@ -279,8 +286,11 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		default:
 			err = e.conclude(ctx, j, last)
 		}
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Channel, error) {
@@ -299,7 +309,11 @@ func (e *Engine) choose(ctx context.Context, j *job) error {
 	if err != nil {
 		return err
 	}
-	for _, key := range []string{j.channel.Model, ofThread, j.Model} {
+	ofRun := ""
+	if j.State == stateQueued {
+		ofRun, j.Model = j.Model, ""
+	}
+	for _, key := range []string{j.channel.Model, ofThread, ofRun} {
 		if key != "" && e.Models.Model(key).Key == key {
 			j.channel.Model = key
 		}
@@ -309,7 +323,7 @@ func (e *Engine) choose(ctx context.Context, j *job) error {
 }
 
 func (e *Engine) begin(ctx context.Context, j *job, request []llm.Block) error {
-	j.Model, j.Effort = e.Models.Model(j.channel.Model).Key, j.channel.Effort
+	j.Effort = j.channel.Effort
 	results, err := e.leftovers(ctx, j)
 	if err != nil {
 		return err

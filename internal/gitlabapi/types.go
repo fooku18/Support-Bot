@@ -6,6 +6,26 @@ type Person struct {
 	Name     string `json:"name"`
 }
 
+type User struct {
+	Person
+	CommitEmail string `json:"commit_email"`
+	PublicEmail string `json:"public_email"`
+	Email       string `json:"email"`
+	IsAdmin     bool   `json:"is_admin"`
+}
+
+type Token struct {
+	ID     int64    `json:"id"`
+	Scopes []string `json:"scopes"`
+}
+
+type Member struct {
+	ID          int64 `json:"id"`
+	AccessLevel int   `json:"access_level"`
+}
+
+const Developer = 30
+
 type Milestone struct {
 	ID    int64  `json:"id"`
 	Title string `json:"title"`
@@ -204,6 +224,9 @@ type Deployment struct {
 	Deployable  *DeployJob   `json:"deployable,omitempty"`
 }
 
+func (u User) Named() bool         { return u.ID > 0 }
+func (t Token) Named() bool        { return t.ID > 0 }
+func (m Member) Named() bool       { return m.ID > 0 }
 func (p Project) Named() bool      { return p.ID > 0 }
 func (i Issue) Named() bool        { return i.IID > 0 }
 func (m MergeRequest) Named() bool { return m.IID > 0 }

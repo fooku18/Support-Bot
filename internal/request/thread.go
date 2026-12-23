@@ -85,7 +85,7 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 		request = &m
 	}
 	t.choose(earlier, rd.bot)
-	if request != nil {
+	if request != nil && request.BotID != rd.bot {
 		t.files = attachedTo(*request)
 	}
 	t.files = append(t.files, rd.filesOf(earlier, r.ThreadTS)...)

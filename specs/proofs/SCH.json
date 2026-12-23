@@ -32,7 +32,7 @@
   "SCH-6": {
     "break": "a reply without a mention cannot ask for a schedule",
     "file": "internal/run/step.go",
-    "old": "t.Writes && (stopped || !t.Approved)",
+    "old": "t.Writes && (j.before != \"\" || !t.Approved)",
     "new": "t.Writes"
   },
   "SCH-7": {
@@ -109,8 +109,8 @@
   },
   "SCH-19": {
     "break": "the run of a schedule may work for an hour where a sandbox is configured",
-    "file": "internal/run/engine.go",
-    "old": "min(j.limits.Steps, Standard.Steps), min(j.limits.Work, Standard.Work)",
-    "new": "j.limits.Steps, j.limits.Work"
+    "file": "internal/run/stage.go",
+    "old": "min(limits.Steps, Standard.Steps), min(limits.Work, Standard.Work)",
+    "new": "limits.Steps, limits.Work"
   }
 }

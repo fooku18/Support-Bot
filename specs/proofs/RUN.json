@@ -19,9 +19,9 @@
   },
   "RUN-4": {
     "break": "the model sees only the newest message",
-    "file": "internal/run/engine.go",
-    "old": "func (j *job) messages() []llm.Message {\n\tout := make([]llm.Message, 0, len(j.turns))\n\tfor _, t := range j.turns {",
-    "new": "func (j *job) messages() []llm.Message {\n\tout := make([]llm.Message, 0, len(j.turns))\n\tfor _, t := range j.turns[len(j.turns)-1:] {"
+    "file": "internal/run/stage.go",
+    "old": "turns, out := j.turns, []llm.Message{}",
+    "new": "turns, out := j.turns[len(j.turns)-1:], []llm.Message{}"
   },
   "RUN-5": {
     "break": "the newest request goes first",
@@ -92,19 +92,19 @@
   "RUN-16": {
     "break": "an answer has 25 steps although a sandbox is configured",
     "file": "internal/app/app.go",
-    "old": "run.WithSandbox, run.Observers",
-    "new": "run.Standard, run.Observers"
+    "old": "work.Stage(run.WithSandbox)",
+    "new": "work.Stage(run.Standard)"
+  },
+  "RUN-18": {
+    "break": "the last step still offers tools",
+    "file": "internal/run/step.go",
+    "old": "NoTools:  j.Steps == limits.Steps-1 || left",
+    "new": "NoTools:  left"
   },
   "RUN-17": {
     "break": "there is no limit on parallel runs",
     "file": "internal/run/engine.go",
     "old": "make(chan struct{}, c.Limits.Parallel)",
     "new": "make(chan struct{}, 1000)"
-  },
-  "RUN-18": {
-    "break": "the last step still offers tools",
-    "file": "internal/run/step.go",
-    "old": "NoTools:  j.Steps == j.limits.Steps-1 || left",
-    "new": "NoTools:  left"
   }
 }

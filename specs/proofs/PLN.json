@@ -1,0 +1,176 @@
+{
+  "PLN-1": {
+    "break": "a channel without GitLab gets the tools for code",
+    "file": "internal/coding/stage.go",
+    "old": "if err != nil || !now.reach || r.Unattended() {",
+    "new": "if err != nil || r.Unattended() {"
+  },
+  "PLN-2": {
+    "break": "a plan counts before it is confirmed",
+    "file": "internal/db/migrations/1500_plans.sql",
+    "old": "newest where confirmed_at is not null and not",
+    "new": "newest where not"
+  },
+  "PLN-3": {
+    "break": "a run that a reply started can propose a plan",
+    "file": "internal/coding/plans.go",
+    "old": "Changes:     true,\n\t\t\tAlways:      true,\n\t\t\tLongest:     longestOpen,",
+    "new": "Always:      true,\n\t\t\tLongest:     longestOpen,"
+  },
+  "PLN-4": {
+    "break": "a confirmed plan opens every project of the thread",
+    "file": "internal/coding/plans.go",
+    "old": "c.project_id = p.project_id where f.conversation_id = $1",
+    "new": "p.project_id = p.project_id where f.conversation_id = $1"
+  },
+  "PLN-5": {
+    "break": "the plan has no button to change it",
+    "file": "internal/coding/plans.go",
+    "old": "[]string{plan.Confirm, plan.Revise}",
+    "new": "[]string{plan.Confirm}"
+  },
+  "PLN-6": {
+    "break": "the confirmation has to be spelled exactly",
+    "file": "internal/coding/plan/plan.go",
+    "old": "\"(?i)^(?:<@",
+    "new": "\"^(?:<@"
+  },
+  "PLN-7": {
+    "break": "a colleague's words confirm the plan",
+    "file": "internal/coding/plans.go",
+    "old": "if r.Answer.By != r.User {",
+    "new": "if r.Answer.By == \"\" {"
+  },
+  "PLN-8": {
+    "break": "a mention ends the plan like any other question",
+    "file": "internal/bot/requests.go",
+    "old": "} else if holds && m.mentioned {",
+    "new": "} else if holds && !m.mentioned {"
+  },
+  "PLN-9": {
+    "break": "trying a stopped run again ends the plan",
+    "file": "internal/run/thread.go",
+    "old": "\"update runs set retry = false where id = $1\"",
+    "new": "\"update runs set retry = false, outcome = 'canceled' where id = $1\""
+  },
+  "PLN-10": {
+    "break": "the plan outlives the cancel of a run that stopped",
+    "file": "internal/run/thread.go",
+    "old": "set retry = false, outcome = 'canceled' where id = $1",
+    "new": "set retry = false where id = $1"
+  },
+  "PLN-11": {
+    "break": "the old plan holds while the new one waits",
+    "file": "internal/db/migrations/1500_plans.sql",
+    "old": "using (run_id, call_id) order by",
+    "new": "using (run_id, call_id) where p.confirmed_at is not null order by"
+  },
+  "PLN-12": {
+    "break": "a change without symbols needs no reason",
+    "file": "internal/coding/plan/plan.go",
+    "old": "if len(c.Symbols) == 0 && strings",
+    "new": "if len(c.Symbols) < 0 && strings"
+  },
+  "PLN-13": {
+    "break": "the plan is posted with its gaps after two refusals",
+    "file": "internal/coding/plans.go",
+    "old": "mostRefusals  = 3",
+    "new": "mostRefusals  = 2"
+  },
+  "PLN-14": {
+    "break": "the callers of a broad search have to be listed",
+    "file": "internal/coding/plan/plan.go",
+    "old": "mostListed = 25",
+    "new": "mostListed = 2500"
+  },
+  "PLN-15": {
+    "break": "a plan that cannot be published is posted",
+    "file": "internal/coding/plans.go",
+    "old": "problems = append(problems, reason)",
+    "new": "one.Log.Info(reason)"
+  },
+  "PLN-16": {
+    "break": "without a coding model the answering model codes",
+    "file": "internal/coding/stage.go",
+    "old": "cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model)",
+    "new": "cmp.Or(channel.CodingModel, channel.Model)"
+  },
+  "PLN-17": {
+    "break": "the answering model goes on after the hand-over",
+    "file": "internal/coding/stage.go",
+    "old": "now.Stage, now.model = Planning, plans",
+    "new": "now.Stage, now.model = Planning, answers"
+  },
+  "PLN-18": {
+    "break": "another coding model reads the whole exploration",
+    "file": "internal/coding/stage.go",
+    "old": "Afresh: now.model != now.plan.Model",
+    "new": "Afresh: false"
+  },
+  "PLN-19": {
+    "break": "the steps of the planning count against the change",
+    "file": "internal/coding/stage.go",
+    "old": "out.Limits.Steps += now.plan.Steps",
+    "new": "out.Limits.Steps += 0"
+  },
+  "PLN-21": {
+    "break": "the model's checklist replaces the one of the plan",
+    "file": "internal/progress/steps.go",
+    "old": "run, raw, mostUpdates)",
+    "new": "run, raw, 0)"
+  },
+  "PLN-22": {
+    "break": "a run that a reply started cannot offer a change",
+    "file": "internal/coding/offer.go",
+    "old": "Always:      true,",
+    "new": "Always:      true, Changes: true,"
+  },
+  "PLN-23": {
+    "break": "the new run does not know what was written since",
+    "file": "internal/run/unattended.go",
+    "old": "r.kind().Repeats || r.Kind == Change {",
+    "new": "r.kind().Repeats {"
+  },
+  "PLN-24": {
+    "break": "nobody learns who can confirm a colleague's plan",
+    "file": "internal/coding/plans.go",
+    "old": "if err != nil || !other {",
+    "new": "if err != nil || other {"
+  },
+  "PLN-25": {
+    "break": "everybody's press counts for itself",
+    "file": "internal/coding/offer.go",
+    "old": "event := \"create-change:\" + answer",
+    "new": "event := \"create-change:\" + answer + who.User"
+  },
+  "PLN-26": {
+    "break": "a press starts a run while the bot works in the thread",
+    "file": "internal/coding/offer.go",
+    "old": "case t.Busy():",
+    "new": "case t == nil:"
+  },
+  "PLN-27": {
+    "break": "the answer of a run that planned offers a change",
+    "file": "internal/coding/offer.go",
+    "old": " and not exists (select 1 from plans where run_id = $1)",
+    "new": ""
+  },
+  "PLN-28": {
+    "break": "a plan may have any number of checks",
+    "file": "internal/coding/plans.go",
+    "old": ")).Between(0, 8)),",
+    "new": ")).Between(0, 80)),"
+  },
+  "PLN-29": {
+    "break": "an app can propose a plan",
+    "file": "internal/coding/stage.go",
+    "old": "!r.Subject().IsBot()",
+    "new": "true"
+  },
+  "PLN-30": {
+    "break": "the run of an alert reads code like a request",
+    "file": "internal/coding/stage.go",
+    "old": "now.asked, now.person = !r.Unprompted(),",
+    "new": "now.asked, now.person = true,"
+  }
+}

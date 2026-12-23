@@ -39,7 +39,7 @@ const (
 
 var voteLabels = map[string]string{settings.Helpful: "Helpful", settings.NotHelpful: "Not helpful"}
 
-func VoteButtons(r run.Run) []any {
+func VoteButtons(_ context.Context, r run.Run, _ bool) []any {
 	button := func(vote string) render.Button {
 		return render.Button{Action: voteAction + ":" + vote, Text: voteLabels[vote], Value: r.ID}
 	}
@@ -156,7 +156,10 @@ func (b *Bot) improvements(ctx context.Context, tx pgx.Tx, r *run.Run, reason, n
 		return nil, nil
 	}
 	t, err := run.Lock(ctx, tx, r.Subject())
-	if err != nil || t == nil || !t.Improvable(r.ID) {
+	if err != nil || t == nil {
+		return nil, err
+	}
+	if may, err := b.improvable(ctx, tx, t, r); err != nil || !may {
 		return nil, err
 	}
 	var out []render.Button
@@ -170,6 +173,14 @@ func (b *Bot) improvements(ctx context.Context, tx pgx.Tx, r *run.Run, reason, n
 		out = append(out, render.Button{Action: improveAction + ":" + s.name, Text: s.label, Value: strings.TrimSpace(value.String())})
 	}
 	return out, nil
+}
+
+func (b *Bot) improvable(ctx context.Context, tx pgx.Tx, t *run.Thread, r *run.Run) (bool, error) {
+	if !t.Improvable(r.ID) || b.OnCode == nil {
+		return t.Improvable(r.ID), nil
+	}
+	code, err := b.OnCode(ctx, tx, r.ConversationID)
+	return !code, err
 }
 
 func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
@@ -194,7 +205,11 @@ func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 	if err != nil {
 		return Then{}, err
 	}
-	if done || !t.Improvable(r.ID) {
+	may, err := b.improvable(ctx, tx, t, r)
+	if err != nil {
+		return Then{}, err
+	}
+	if done || !may {
 		notice := noticeMovedOn
 		if done {
 			notice = noticeUsed

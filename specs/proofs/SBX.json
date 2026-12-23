@@ -2,8 +2,8 @@
   "SBX-1": {
     "break": "a run that may only read gets the tools that change something",
     "file": "internal/coding/coding.go",
-    "old": "if stage == Changing || !t.Changes {",
-    "new": "if stage != Nothing || !t.Changes {"
+    "old": "in = whenChanging",
+    "new": "in = whenPlanning"
   },
   "SBX-2": {
     "break": "a cloned project moves to another branch",
@@ -86,8 +86,8 @@
   "SBX-15": {
     "break": "a write leaves the marker in the file",
     "file": "internal/coding/secrets.go",
-    "old": "p.secrets.known[mark]); secret != \"\" {",
-    "new": "p.secrets.known[mark]); secret == mark {"
+    "old": "|| here):\n\t\t\treturn secret",
+    "new": "|| here):\n\t\t\treturn mark"
   },
   "SBX-16": {
     "break": "a long run is not stored on the way",

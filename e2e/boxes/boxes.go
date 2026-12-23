@@ -67,21 +67,29 @@ func (p *Processes) Create(_ context.Context, s box.Spec) error {
 	if p.all[s.Name] != nil {
 		return nil
 	}
+	if err := p.launch(s.Name, s.KeyHash(), s.Cache, "127.0.0.1:0"); err != nil {
+		return err
+	}
+	p.Made = append(p.Made, s)
+	return nil
+}
+
+func (p *Processes) launch(name, keyHash, volume, listen string) error {
 	root, err := os.MkdirTemp(p.Parent, "sandbox-")
 	if err != nil {
 		return err
 	}
 	cache := ""
-	if s.Cache != "" {
-		cache = filepath.Join(p.Parent, s.Cache)
+	if volume != "" {
+		cache = filepath.Join(p.Parent, volume)
 		if err := os.MkdirAll(cache, 0o755); err != nil {
 			return err
 		}
-		p.Caches[s.Cache] = true
+		p.Caches[volume] = true
 	}
 	cmd := exec.Command(p.binary, "sandbox")
 	cmd.Env = append([]string{
-		"PATH=" + os.Getenv("PATH"), sandbox.KeyHash + "=" + s.KeyHash(), "SANDBOX_ROOT=" + root, "SANDBOX_LISTEN=127.0.0.1:0", "SANDBOX_CACHE=" + cache, "SANDBOX_DOCKER=off", "GORACE=atexit_sleep_ms=0",
+		"PATH=" + os.Getenv("PATH"), sandbox.KeyHash + "=" + keyHash, "SANDBOX_ROOT=" + root, "SANDBOX_LISTEN=" + listen, "SANDBOX_CACHE=" + cache, "SANDBOX_DOCKER=off", "GORACE=atexit_sleep_ms=0",
 	}, p.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	log, err := cmd.StderrPipe()
@@ -110,8 +118,7 @@ func (p *Processes) Create(_ context.Context, s box.Spec) error {
 	case <-one.ended:
 		return errors.New("the sandbox daemon ended at once")
 	}
-	p.all[s.Name] = one
-	p.Made = append(p.Made, s)
+	p.all[name] = one
 	return nil
 }
 
