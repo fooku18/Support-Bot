@@ -236,9 +236,24 @@ func (f *factory) request() fakegitlab.Object {
 func TestAChangeSurvivesTheServer(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PUB-21", "REV-16", "REV-19")
+	t.Run("the push", func(t *testing.T) {
+		t.Parallel()
+		survives(t, "before the push", "after the push")
+	})
+	t.Run("the merge request", func(t *testing.T) {
+		t.Parallel()
+		survives(t, "after the merge request was opened")
+	})
+}
+
+func survives(t *testing.T, moments ...string) {
+	t.Helper()
 	f := newFactory(t)
 	died := make(chan string, 3)
 	dies := func(moment string) bool {
+		if !slices.Contains(moments, moment) {
+			return false
+		}
 		f.server.Load().Kill()
 		died <- moment
 		return true
@@ -254,7 +269,7 @@ func TestAChangeSurvivesTheServer(t *testing.T) {
 		return done && c.Method == "POST" && dies("after the merge request was opened")
 	})
 	root := f.confirmed()
-	for _, want := range []string{"before the push", "after the push", "after the merge request was opened"} {
+	for _, want := range moments {
 		select {
 		case got := <-died:
 			if got != want {
