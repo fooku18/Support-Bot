@@ -49,6 +49,7 @@ type standing struct {
 	person    bool
 	reach     bool
 	routed    bool
+	proposed  bool
 	published bool
 	model     string
 	plan      *planRow
@@ -71,7 +72,8 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 		return now, err
 	}
 	if err := s.DB.QueryRow(ctx, `select exists (select 1 from routes join runs on runs.id = run_id where conversation_id = $1 and not dropped_since(run_id)),
-		exists (select 1 from publications where conversation_id = $1)`, r.ConversationID).Scan(&now.routed, &now.published); err != nil {
+		exists (select 1 from publications where conversation_id = $1), exists (select 1 from plans join questions using (run_id, call_id) where run_id = $2)`,
+		r.ConversationID, r.ID).Scan(&now.routed, &now.published, &now.proposed); err != nil {
 		return now, err
 	}
 	answers := s.Models.Model(channel.Model).Key
@@ -83,7 +85,7 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 	case now.routed:
 		now.Stage, now.model = Planning, plans
 	case !now.reach:
-	case plans == answers:
+	case plans == answers || now.proposed:
 		now.Stage = Planning
 		if r.Model == codes {
 			now.model = plans

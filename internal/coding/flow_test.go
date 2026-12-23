@@ -331,6 +331,16 @@ func proposal(edit func(p object)) object {
 	return object{"plan": p}
 }
 
+func proposes(reply string, edit func(p object)) move {
+	in := proposal(edit)
+	in["reply"] = reply
+	return move{tool: "propose_plan", in: in}
+}
+
+func keeps(reply string) move {
+	return move{tool: "propose_plan", in: object{"plan": "unchanged", "reply": reply}}
+}
+
 func planner(work func(q asked) move) func(q asked) move {
 	return func(q asked) move {
 		switch {
@@ -340,7 +350,9 @@ func planner(work func(q asked) move) func(q asked) move {
 			return says("cannot plan")
 		case q.step == 0:
 			return move{tool: "clone_repository", in: object{"project": "group/app"}}
-		case strings.Contains(q.last, "The user did not confirm the plan"), strings.Contains(q.last, "The plan is not confirmed"), q.step == 1:
+		case strings.Contains(q.last, "The user did not confirm the plan"), strings.Contains(q.last, "The plan is not confirmed"):
+			return proposes("It rounds half up.", nil)
+		case q.step == 1:
 			return move{tool: "propose_plan", in: proposal(nil)}
 		}
 		return says("not planned: " + q.last)

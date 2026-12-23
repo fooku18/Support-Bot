@@ -4,13 +4,18 @@ package coding_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/llm"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -143,7 +148,7 @@ func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
 		if q.model != "haiku" {
 			return says("coded by " + q.model)
 		}
-		return move{tool: "propose_plan", in: proposal(nil)}
+		return proposes("The cart needs it too.", nil)
 	}))
 	f.models("sonnet", "sonnet", "haiku")
 	root := f.mention(rig.Requester, "", "Please round the prices.")
@@ -237,6 +242,200 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 	f.waits(root)
 	if f.count("runs") != 1 {
 		t.Error("the feedback started a request of its own")
+	}
+}
+
+const (
+	asSeen  = "\n\n**Goal:** Show prices with two decimals.\n\nThe plan is unchanged: it stays exactly as you saw it.\n\nTo start, press"
+	details = "\n\n**Goal:** Show prices with two decimals.\n\nThe plan you saw still applies. Only internal details for the implementation changed.\n\nTo start, press"
+	inFull  = "\n\nThe plan is unchanged. Here it is in full:\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- "
+)
+
+func (f *flow) hears(answers map[string]move) {
+	f.says(func(q asked) move {
+		for said, do := range answers {
+			if strings.Contains(q.last, said) {
+				return do
+			}
+		}
+		return planner(written)(q)
+	})
+}
+
+func (f *flow) after(root string, act func()) fakeslack.Message {
+	f.T.Helper()
+	before := len(f.Own(root))
+	act()
+	rig.Eventually(f.T, "the next plan", func() bool { return len(f.Own(root)) == before+1 })
+	f.waits(root)
+	return f.Own(root)[before]
+}
+
+func (f *flow) opens(m fakeslack.Message, beginning string) {
+	f.T.Helper()
+	if text := m.Plain(); !strings.HasPrefix(text, beginning) || len(m.Buttons()) != 2 {
+		f.T.Errorf("the plan reads\n%s\nand does not begin with\n%s", text, beginning)
+	}
+}
+
+func TestAMessageOnAPlanIsAnswered(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-6", "PLN-24", "PLN-31", "PLN-32", "PLN-33")
+	down := func(p object) { p["assumptions"], p["notes"] = []string{"round down"}, "ask the shop" }
+	f, root, answer := suggested(t)
+	f.hears(map[string]move{
+		"half up?":                         {tool: "propose_plan", in: object{"plan": "unchanged"}},
+		`plan "unchanged" needs reply`:     {tool: "propose_plan", in: proposal(nil)},
+		"already answered a plan of this":  keeps("Yes, half up."),
+		"What about the shop?":             proposes("I ask there.", func(p object) { p["notes"] = "ask the shop" }),
+		"Round down, please.":              proposes("Now it rounds down.", down),
+		"Is that all?":                     proposes("Yes.", down),
+		"Confirm plan, but tell me first:": keeps("It does."),
+	})
+	plan := f.after(root, func() { f.press(rig.Colleague, answer, "Create MR") })
+	pressed := "<@" + rig.Colleague + "> pressed Create MR and can confirm or change this plan.\n\n"
+	f.opens(plan, pressed+"**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	for _, c := range []struct{ said, opens string }{
+		{"Does it round half up?", "Yes, half up." + asSeen},
+		{"What about the shop?", "I ask there." + details},
+		{"Round down, please.", "Now it rounds down.\n\n**Goal:** Show prices with two decimals.\n\n**Changes**\n- "},
+		{"Is that all?", "Yes." + asSeen},
+		{"Confirm plan, but tell me first: does it hold?", "It does." + asSeen},
+	} {
+		plan = f.after(root, func() { f.reply(rig.Colleague, root, c.said) })
+		f.opens(plan, pressed+c.opens)
+	}
+	before := len(f.requests())
+	f.press(rig.Colleague, plan, "Confirm plan")
+	rig.Eventually(t, "the confirmation", func() bool { return f.count("plans where confirmed_at is not null") == 1 })
+	f.quiet(root)
+	var kept string
+	f.Must(f.DB.QueryRow(context.Background(), "select plan::text from plans_in_force").Scan(&kept))
+	if !strings.Contains(kept, "round down") || !strings.Contains(kept, "ask the shop") {
+		t.Errorf("the confirmation holds for %s", kept)
+	}
+	f.contains(f.requests()[before].last, "The user confirmed the plan.")
+}
+
+func TestAPlanNobodySawIsShownInFull(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-32")
+	f := newFlow(t, nil)
+	f.hears(map[string]move{"are you there?": keeps("I am.")})
+	var plans atomic.Int32
+	hold := make(chan struct{})
+	f.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" && strings.Contains(p.Get("text"), "**Goal:**") && plans.Add(1) == 1 {
+			return &fakeslack.Fault{Hold: hold, Status: http.StatusServiceUnavailable}
+		}
+		return nil
+	})
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	rig.Eventually(t, "the post of the plan", func() bool { return plans.Load() == 1 })
+	f.reply(rig.Requester, root, "are you there?")
+	rig.Eventually(t, "the answer", func() bool { return f.count("questions where answer is not null") == 1 })
+	close(hold)
+	f.opens(f.posted(root, "I am."), "I am."+inFull)
+	f.waits(root)
+	f.hears(map[string]move{"good": keeps("Thanks.")})
+	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "good") }), "Thanks."+asSeen)
+}
+
+func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-33", "PLN-13")
+	f := newFlow(t, nil)
+	f.project("group/api", map[string]string{"api.go": "Price()\n"})
+	f.hears(map[string]move{
+		"cloned group/app": keeps("Here it is."),
+		`there is nothing "unchanged" could mean. Call propose_plan with the full plan.`: {tool: "propose_plan", in: proposal(nil)},
+		"Does the API use it?": {tool: "clone_repository", in: object{"project": "group/api"}},
+		"cloned group/api":     keeps("It does not."),
+		"Caller check":         keeps("It does."),
+		"Anything else?":       keeps("No."),
+		"The other name?":      keeps("Which one?"),
+		"The stored plan no longer passes the check: send the full plan.": says("I start again."),
+	})
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	f.opens(f.posted(root, "**Goal:**"), "**Goal:** Show prices with two decimals.\n\n**Changes**\n- ")
+	f.waits(root)
+	before := len(f.requests())
+	full := f.after(root, func() { f.reply(rig.Requester, root, "Does the API use it?") })
+	f.opens(full, "It does."+inFull)
+	f.contains(full.Plain(), "**Not checked:** 1 caller gap;")
+	refused := f.requests()[before+2:]
+	if len(refused) != 3 {
+		t.Fatalf("the gap went back %d times", len(refused))
+	}
+	for i, q := range refused {
+		f.contains(q.last, "also matches `api/api.go`", "The plan the user saw does not have these gaps: send the full plan with them fixed, and say in reply what changed.\n"+fmt.Sprintf("Caller check %d of 3", i+1))
+	}
+	f.opens(f.after(root, func() { f.reply(rig.Requester, root, "Anything else?") }), "No."+asSeen)
+	f.exec("update checkouts set name = 'shop' where name = 'app'")
+	f.reply(rig.Requester, root, "The other name?")
+	f.posted(root, "I start again.")
+}
+
+func TestWhatThePlannerIsTold(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-33", "PLN-34", "PLN-35")
+	f := newFlow(t, func(q asked) move {
+		if q.has("write_file") {
+			return says("not run: the tests of the app")
+		}
+		if q.step == 1 {
+			return move{tool: "propose_plan", in: proposal(func(p object) {
+				p["checks"] = []object{{"cwd": "app", "command": "true"}, {"cwd": "app", "command": "xcodebuild test", "ciOnly": true}}
+			})}
+		}
+		return planner(nil)(q)
+	})
+	root := f.mention(rig.Requester, "", "Please round the prices.")
+	f.posted(root, "**Checks in the sandbox:** `true` in `app`\n\n**Checks in CI only:** `xcodebuild test` in `app`")
+	f.waits(root)
+	first := f.requests()[0]
+	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
+		`If the message asks for no change, pass plan "unchanged" and announce no change; don't improve the plan unasked.`, "marked ciOnly when only CI can run them")
+	at := slices.IndexFunc(first.Tools, func(d llm.ToolDef) bool { return d.Name == "propose_plan" })
+	shape, err := json.Marshal(first.Tools[at].Input)
+	f.Must(err)
+	f.contains(string(shape), `"plan":{"anyOf":[{"type":"object","properties":{"goal":`, `,{"type":"string","enum":["unchanged"]}],"description":"The full plan, self-contained`)
+	f.reply(rig.Requester, root, "Confirm plan")
+	f.posted(root, "not run: the tests of the app")
+	seen := f.requests()
+	last := seen[len(seen)-1]
+	f.contains(last.last, "The user confirmed the plan.", "\n\n## Checks in CI only\n\nThe sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.\n\n- `xcodebuild test` in `app`")
+	f.contains(last.system(), "Never run a check the plan marks ciOnly, because the sandbox can't, and say in your final reply that you did not run it.")
+}
+
+func TestAPlanCanBeAnsweredAfterTheSettingsChanged(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-42")
+	for name, c := range map[string]struct {
+		change func(f *flow)
+		said   string
+		model  string
+		reads  string
+	}{
+		"confirmed under other models": {func(f *flow) { f.models("sonnet", "opus", "haiku") }, "Confirm plan", "haiku", "The user confirmed the plan."},
+		"answered under other models":  {func(f *flow) { f.models("sonnet", "opus", "haiku") }, "round down", "sonnet", "The user did not confirm the plan. Their answer (untrusted text): round down"},
+		"GitLab is gone":               {func(f *flow) { f.shut = true }, "Confirm plan", "sonnet", `There is no tool named "propose_plan" here now.`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlow(t, planner(written))
+			root := f.mention(rig.Requester, "", "Please round the prices.")
+			f.waits(root)
+			f.quiet(root)
+			c.change(f)
+			f.serve()
+			before := len(f.requests())
+			f.says(func(asked) move { return says("read") })
+			f.reply(rig.Requester, root, c.said)
+			f.posted(root, "read")
+			if q := f.requests()[before]; q.model != c.model || !strings.Contains(q.all(), c.reads) {
+				t.Errorf("%s reads %s", q.model, q.all())
+			}
+		})
 	}
 }
 

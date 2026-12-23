@@ -216,8 +216,9 @@ func TestSignaturesAreTypeScript(t *testing.T) {
 		schema.May("range", schema.Object(schema.Need("from", schema.Number("From")), schema.Need("exact", schema.Bool("Exact")))),
 		schema.May("none", schema.Object()),
 		schema.May("arguments", schema.Free("Arguments")),
+		schema.May("filter", schema.Object(schema.Need("name", schema.String("Name"))).Or("last", "Filter")),
 	)
-	want := `{ state: "open" | "a \"b\""; labels?: string[]; states?: Array<"x" | "y">; "page size": number; range?: { from: number; exact: boolean }; none?: {}; arguments?: Record<string, unknown> }`
+	want := `{ state: "open" | "a \"b\""; labels?: string[]; states?: Array<"x" | "y">; "page size": number; range?: { from: number; exact: boolean }; none?: {}; arguments?: Record<string, unknown>; filter?: { name: string } | "last" }`
 	if got := input.TypeScript(); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

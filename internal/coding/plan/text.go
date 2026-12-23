@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -11,11 +12,12 @@ const (
 	MostHanded  = 150_000
 	broadShown  = 3
 	howToAnswer = "To start, press **" + Confirm + "** or reply `" + Confirm + "`. To change it, press **" + Revise + "** or reply with what to change."
+	asSeen      = "The plan is unchanged: it stays exactly as you saw it."
+	detailsOnly = "The plan you saw still applies. Only internal details for the implementation changed."
+	inFull      = "The plan is unchanged. Here it is in full:\n\n"
+	leftToCI    = "The sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them."
+	nobodyRuns  = "The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run."
 )
-
-type Target struct {
-	Checkout, Project, Branch string
-}
 
 func inline(text string) string { return strings.Join(strings.Fields(text), " ") }
 
@@ -42,10 +44,12 @@ func sentence(items []string) string {
 
 func (c Check) text() string { return code(c.Command) + " in " + code(c.Cwd) }
 
-func (p Plan) checks() []string {
+func (p Plan) checks(ciOnly bool) []string {
 	var out []string
 	for _, c := range p.Checks {
-		out = append(out, c.text())
+		if c.CIOnly == ciOnly {
+			out = append(out, c.text())
+		}
 	}
 	return out
 }
@@ -73,21 +77,14 @@ func area(file string) string {
 	return strings.Join(parts[:max(1, min(len(parts)-1, 2))], "/")
 }
 
-func (p Plan) Show(c Checked, targets []Target) string {
-	lines := []string{"**Goal:** " + inline(p.Goal), "**Deliverable:** " + p.deliverable()}
+func (p Plan) goal() string { return "**Goal:** " + inline(p.Goal) }
+
+func (p Plan) Show(c Checked) string {
+	lines := []string{p.goal()}
 	add := func(title, text string) {
 		if text != "" {
 			lines = append(lines, "**"+title+"** "+text)
 		}
-	}
-	if p.Deliverable != SandboxOnly {
-		var into []string
-		for _, t := range targets {
-			if slices.Contains(p.Checkouts(), t.Checkout) {
-				into = append(into, fmt.Sprintf("%s: MR into %s", code(t.Project), code(t.Branch)))
-			}
-		}
-		add("Targets:", strings.Join(into, "; "))
 	}
 	var order []string
 	whats := map[string][]string{}
@@ -105,10 +102,21 @@ func (p Plan) Show(c Checked, targets []Target) string {
 		changes += "\n- " + code(at) + ": " + sentence(whats[at])
 	}
 	lines = append(lines, changes)
-	add("Acceptance case:", p.Acceptance.text())
-	add("Checks:", strings.Join(p.checks(), "; "))
-	add("Not in scope:", sentence(p.OutOfScope))
 	add("Defaults I chose (reply to change one):", sentence(p.Assumptions))
+	add("Not in scope:", sentence(p.OutOfScope))
+	add("Acceptance case:", p.Acceptance.text())
+	add("Checks in the sandbox:", strings.Join(p.checks(false), "; "))
+	add("Checks in CI only:", strings.Join(p.checks(true), "; "))
+	add("Deliverable:", p.deliverable())
+	if p.Deliverable != SandboxOnly {
+		var into []string
+		for _, t := range c.Targets {
+			if slices.Contains(p.Checkouts(), t.Checkout) {
+				into = append(into, fmt.Sprintf("%s: MR into %s", code(t.Project), code(t.Branch)))
+			}
+		}
+		add("Targets:", strings.Join(into, "; "))
+	}
 	callers := fmt.Sprintf("%d files for %d symbols", c.Callers, c.Searched)
 	if needed := p.needed(); len(needed) > 0 {
 		callers += "; changed with the plan: " + all(needed, "")
@@ -134,8 +142,38 @@ func (p Plan) Show(c Checked, targets []Target) string {
 	return strings.Join(lines, "\n\n")
 }
 
-func (p Plan) Ask(c Checked, targets []Target) string {
-	return p.Show(c, targets) + "\n\n" + howToAnswer
+func (a *Asked) looksLike(p Plan, c Checked) bool {
+	return a != nil && a.Seen && a.Plan.Show(a.Checked) == p.Show(c) && slices.Equal(a.Plan.Files(), p.Files()) && slices.Equal(a.Checked.Gaps, c.Gaps)
+}
+
+func (p Plan) Ask(c Checked, reply string, last *Asked, unchanged bool) string {
+	var parts []string
+	if reply != "" {
+		parts = append(parts, reply)
+	}
+	switch same := last.looksLike(p, c); {
+	case same && reflect.DeepEqual(last.Plan, p):
+		parts = append(parts, p.goal(), asSeen)
+	case same:
+		parts = append(parts, p.goal(), detailsOnly)
+	case unchanged:
+		parts = append(parts, inFull+p.Show(c))
+	default:
+		parts = append(parts, p.Show(c))
+	}
+	return strings.Join(append(parts, howToAnswer), "\n\n")
+}
+
+func (p Plan) CIOnly() string {
+	checks := p.checks(true)
+	if len(checks) == 0 {
+		return ""
+	}
+	told := leftToCI
+	if p.Deliverable == SandboxOnly {
+		told = nobodyRuns
+	}
+	return "## Checks in CI only\n\n" + told + "\n\n- " + strings.Join(checks, "\n- ")
 }
 
 func (c Checked) Notes() string {
@@ -202,7 +240,10 @@ func (p Plan) Text(c Checked) string {
 			parts = append(parts, "## "+title+"\n\n- "+strings.Join(items, "\n- "))
 		}
 	}
-	list("Checks", p.checks())
+	list("Checks", p.checks(false))
+	if apart := p.CIOnly(); apart != "" {
+		parts = append(parts, apart)
+	}
 	list("Not in scope", p.OutOfScope)
 	list("Defaults chosen", p.Assumptions)
 	if p.Notes != "" {
