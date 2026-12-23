@@ -256,5 +256,11 @@
     "file": "internal/bot/bot.go",
     "old": "tirelessAttempts = 207",
     "new": "tirelessAttempts = 15"
+  },
+  "CMD-44": {
+    "break": "the servers of a channel all have the same name",
+    "file": "internal/bot/config.go",
+    "old": "a.Called(b.Kinds[i].Title), b.Kinds[i].Ask",
+    "new": "b.Kinds[i].Title, b.Kinds[i].Ask"
   }
 }

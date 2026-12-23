@@ -90,6 +90,12 @@
     "new": "case last.stop == llm.StopLength && text == \"\":"
   },
   "RUN-16": {
+    "break": "an answer has 25 steps although a sandbox is configured",
+    "file": "internal/app/coding.go",
+    "old": "return run.WithSandbox",
+    "new": "return run.Standard"
+  },
+  "RUN-18": {
     "break": "the last step still offers tools",
     "file": "internal/run/step.go",
     "old": "NoTools:  j.Steps == limits.Steps-1 || left",

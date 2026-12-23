@@ -224,7 +224,7 @@ func (b *Bot) act(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 		return Then{}, err
 	}
 	if t != nil {
-		if then, done, err := b.joinIn(ctx, t, m); done || err != nil {
+		if then, done, err := b.joinIn(ctx, tx, t, m); done || err != nil {
 			return then, err
 		}
 	}
@@ -238,7 +238,7 @@ func (b *Bot) act(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 	return b.accept(ctx, tx, t, m, kind)
 }
 
-func (b *Bot) joinIn(ctx context.Context, t *run.Thread, m message) (then Then, done bool, err error) {
+func (b *Bot) joinIn(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (then Then, done bool, err error) {
 	unread := func(r *run.Run) *run.Run {
 		if r == nil || r.Read(m.Source) {
 			return nil
@@ -257,7 +257,8 @@ func (b *Bot) joinIn(ctx context.Context, t *run.Thread, m message) (then Then, 
 	case asked != nil && (m.files > 0 || asked.MayChange()):
 		return Then{Tell: run.OpenQuestion}, true, nil
 	case own != nil && m.files == 0 && own.MayChange():
-		return Then{Tell: noticeActive}, true, nil
+		then, err := b.active(ctx, tx, m)
+		return then, true, err
 	}
 	if own = cmp.Or(own, asked); own != nil && m.files == 0 {
 		return Then{Seen: true}, true, t.Correct(ctx, own, m.Source, m.text)

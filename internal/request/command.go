@@ -9,6 +9,7 @@ import (
 
 const (
 	ReplyEvent    = "lumi_reply"
+	NewsEvent     = "lumi_news"
 	ForkEvent     = "lumi_fork"
 	GreetingEvent = "lumi_greeting"
 )

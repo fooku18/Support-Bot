@@ -9,6 +9,7 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/bot"
+	"lumi/internal/coding/follow"
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/run"
@@ -27,7 +28,7 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 	var home, here string
 	var stopped bool
 	var open []access.Subject
-	var events int64
+	var events, followed int64
 	err := d.Tx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "select home, "+whichDatabase+", stopped from installation for update").Scan(&home, &here, &stopped); err != nil {
 			return err
@@ -37,6 +38,9 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 		case home != "" && home != here:
 			if open, err = run.Abandon(ctx, tx); err == nil {
 				events, err = bot.Abandon(ctx, tx)
+			}
+			if err == nil {
+				followed, err = follow.Abandon(ctx, tx)
 			}
 			if err == nil {
 				err = trigger.Abandon(ctx, tx, time.Now())
@@ -54,7 +58,7 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 		return err
 	}
 	if home != "" && home != here {
-		log.Warn("this database is a restored copy; nothing that was open in it is continued, because it may have been finished since", "requests", len(open), "events", events)
+		log.Warn("this database is a restored copy; nothing that was open in it is continued, because it may have been finished since", "requests", len(open), "events", events, "merge_requests", followed)
 		for _, s := range open {
 			log.Warn("request of the backup not continued", "team", s.Team, "channel", s.Channel, "thread", s.Thread, "user", s.User)
 		}

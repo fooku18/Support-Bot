@@ -13,7 +13,6 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/coding"
-	"lumi/internal/run"
 	"lumi/internal/spec"
 )
 
@@ -378,20 +377,10 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
 		t.Errorf("a coding model reads the rules twice: %s", out)
 	}
-}
-
-func TestACodingRunHasMoreTime(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "SBX-28")
-	b := newBench(t)
-	for confirmed, want := range map[string]run.Limits{
-		"null":  run.Standard,
-		"now()": {Steps: 150, Work: time.Hour, Parallel: run.Standard.Parallel, Unasked: run.Standard.Unasked},
-	} {
-		b.exec("update plans set confirmed_at = " + confirmed)
-		b.shut = confirmed == "null"
-		if got, err := b.svc.Stage(run.Standard)(t.Context(), b.run, channel); err != nil || got.Limits != want {
-			t.Errorf("a plan confirmed %s gives %+v, %v, want %+v", confirmed, got.Limits, err, want)
-		}
+	b.exec("update runs set kind = 'comment'")
+	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
+	b.exec("update runs set kind = 'mention'")
+	if out := b.use("read_file", object{"path": "app/b.go"}); strings.Contains(out, "<repository_rules>") {
+		t.Errorf("a request from a comment changes what the thread has read: %s", out)
 	}
 }

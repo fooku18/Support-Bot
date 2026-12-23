@@ -14,7 +14,7 @@ administrator is not a member.
 - **SCH-3** The run has the access of the creator: before every step and before the post, the channel is on and not archived, and the creator is in it. Otherwise it ends without a post, and the next time is tried again.
 - **SCH-4** Times follow the clock of the zone, like those of follow-ups (FUP-15).
 - **SCH-5** In a thread, a member can ask the bot to list, add, change, switch on or off, or delete the schedules of the channel. A list comes at once. Everything else happens only after the requester pressed Apply under the exact change; a typed answer, Cancel or somebody else's click changes nothing.
-- **SCH-6** The model has the tool for this only in a request that mentions the bot, and not right after a request that stopped without an answer.
+- **SCH-6** The model has the tool for this in every request of a person, also one without a mention such as "post that every Monday at 9", because nothing changes before Apply. It does not have it right after a request that stopped without an answer, nor when somebody else has an answer tried again (FBK-11).
 - **SCH-7** A new schedule runs as the member who added it, or as the person an administrator names. A member who changes the instructions becomes the creator, because the run follows their words. Every other change keeps the creator.
 - **SCH-8** A changed pattern or zone moves the next run; another change does not. Switching a schedule off or deleting it stops its next runs, while a run that has begun ends normally. Switched on again, it goes on with its next time from now.
 - **SCH-9** Run now makes a schedule due at once, while it and its channel are on.
@@ -31,6 +31,7 @@ administrator is not a member.
 - **SCH-16** A name has at most 80 characters in one line, the instructions 4,000. From a thread the instructions have at most 2,500, so that the question shows them whole.
 - **SCH-17** At most 4 runs of schedules and webhooks work at the same time, so that they do not take the places of people's requests.
 - **SCH-18** An answer that is too long for one Slack message is cut and says so.
+- **SCH-19** A run takes at most 25 model steps and 300 seconds, also where other runs may take longer (RUN-16), because it comes again and again and nobody in the channel can stop it.
 
 ## Dropped
 - Losing a run that a restart cuts off. Every step is stored, so it goes on.

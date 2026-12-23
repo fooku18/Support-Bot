@@ -19,7 +19,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
 
 ## While it runs
-- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again. For a webhook (HOK-13) and for the new message of an app (REP-17) nothing is posted. Every other request goes on, and the log has the place in the code.
+- **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again, or below the message of an app to mention the bot (REP-17). For a webhook nothing is posted (HOK-13). Every other request goes on, and the log has the place in the code.
 - **OPS-10** A bug that crashes the handling of a message, a click or a form is treated like any other failure of it: the bot tries again, then gives up and tells the person.
 - **OPS-11** Work in the background that crashes, such as the check of connections, starts again a minute later.
 - **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
@@ -29,14 +29,14 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 
 ## What is deleted
 - **OPS-14** Handled events of Slack are deleted after 7 days. Slack repeats an event for an hour at most.
-- **OPS-15** What a conversation holds for the model (messages, files, results of tools, which links people sent) is deleted 90 days after its last request; a question of the bot that nobody answered in that time is given up. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request with its corrections, the bot's questions, the answer and its votes stay, and so do the settings of the thread, its confirmed plan and its merge requests.
+- **OPS-15** What a conversation holds for the model (messages, files, results of tools, which links people sent, what a reviewer found in a change) is deleted 90 days after its last request; a question of the bot that nobody answered in that time is given up. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request with its corrections, the bot's questions, the answer and its votes stay, and so do the settings of the thread, its confirmed plan and its merge requests.
 
 ## Backup
 - **OPS-16** A copy of the database is a complete backup, also when it is taken while the server works. Credentials in it are encrypted; the key is not in it.
-- **OPS-17** A server that starts on a restored copy continues nothing that was open in it, because it may have been finished after the backup: no answer is posted twice and no write repeated. The log names each thread. Schedules and follow-ups that are due already are skipped. New requests in these threads work as always. When the operator says that the copy was made of a stopped server, the open work goes on in it.
+- **OPS-17** A server that starts on a restored copy continues nothing that was open in it, because it may have been finished after the backup: no answer is posted twice and no write repeated. The log names each thread. Schedules and follow-ups that are due already are skipped. A merge request is followed again from the next publication on (WCH-1), and a comment on GitLab that waited for its reply gets none. New requests in these threads work as always. When the operator says that the copy was made of a stopped server, the open work goes on in it.
 
 ## `lumi ask`
-- **OPS-18** `lumi ask` runs one question as the bot would run it and prints the answer with its trace as Markdown: the instructions, the tools, every step, each tool call with its input, result and time, and tokens, price and seconds. `-json` prints the same as JSON.
+- **OPS-18** `lumi ask` runs one question as the bot would run it, within the same limits (RUN-16), and prints the answer with its trace as Markdown: the instructions, the tools, every step, each tool call with its input, result and time, and tokens, price and seconds. `-json` prints the same as JSON.
 - **OPS-19** With `-channel` it runs with the settings, notes and connections of that channel, without it with the standard instructions, the default model and no connection. A link to a message is read when the bot is in that channel, and a web page behind a link in the question where the channel has **Web fetch**. `-model` and `-effort` take the place of what is set.
 - **OPS-20** It posts nothing to Slack and offers the model no tool that changes something, and none that needs the thread of a request: the search of Slack and the list of the channel's threads. A question of the model ends it and is printed.
 - **OPS-21** It works beside a running server, which never sees its request. Afterwards nothing of it is left in the database but its rows in the ledger, where its purpose is `ask` and no thread is named, and the count of its calls of MCP servers (MCP-31).

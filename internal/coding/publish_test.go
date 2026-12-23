@@ -132,7 +132,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.sh("printf new > c.sh && chmod +x c.sh && git config user.name x && git config user.email x@example.com && git commit -qam 'made inside' && printf ignored > .git/x")
 	s.contains(s.publish(object{"title": "[Draft] Draft: Round prices\nand more"}), "Published group/app: commit ", " on "+s.branch()+" and merge request !1 (https://gitlab.example.com/group/app/-/merge_requests/1) into main.")
 	m := s.request()
-	if m["title"] != "Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != false {
+	if m["title"] != "Draft: Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != true {
 		t.Errorf("the merge request is %v", m)
 	}
 	id := strings.ReplaceAll(s.run.ConversationID, "-", "")
@@ -154,7 +154,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.project("group/api", map[string]string{"x": "x"})
 	s.exec("update planned_projects set checkout = 'api' where project_id = $1", s.forge.ids["group/api"])
 	s.write("a.txt", "changed again\n")
-	s.hub.Edit(s.app, 1, object{"title": "Draft: Round prices"})
+	s.exec("update publications set draft = ''")
 	s.contains(s.publish(object{"title": "Round to cents"}), "merge request !1 ", "It is a draft, because a person made it one.", "The confirmed plan also changes files in api, with no merge request in this thread yet")
 	if got := s.commits(); len(got) != 2 || s.request()["title"] != "Draft: Round to cents" || !strings.Contains(s.described(), "Run: 2 | Commit: "+got[0]) {
 		t.Errorf("after the second change there are the commits %v and %v", got, s.request())
@@ -309,7 +309,7 @@ func TestANewSecretHoldsThePublicationBack(t *testing.T) {
 	s.stopped(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "made up"}, {"file": "web/conf/other.env", "reason": "made up"}}}), "conf/other.env holds a secret of another project (api/app.env holds it too)")
 	s.sh2("web", "rm conf/other.env")
 	s.use("publish", change(of(object{"secrets": []object{{"file": "web/conf/test.env", "reason": "Made up <!-- for\nthe test."}}})))
-	s.contains(s.described(), "## Values that look like secrets\n\n- `conf/test.env`: Made up < !-- for the test.\n\nTask: ")
+	s.contains(s.described(), "## Values that look like secrets\n\n- `conf/test.env`: Made up < !-- for the test.\n\n## Independent review\n\n")
 	s.sh2("web", "sed -i /TOKEN/d conf/test.env")
 	s.use("publish", change(of(nil)))
 	if strings.Contains(s.described(), "look like secrets") {
@@ -399,7 +399,7 @@ func TestTheModelHidesNothingBelowItsText(t *testing.T) {
 	} {
 		s.write("a.txt", fmt.Sprintf("changed %d\n", i))
 		s.publish(object{"description": c[0], "planDeviations": []object{{"file": "app/a.txt", "reason": "<details>"}}})
-		s.contains(s.described(), c[1], "## Changes beyond the plan\n\n- `a.txt` (not in the plan): <details>\n\n</details>\n\nTask: ")
+		s.contains(s.described(), c[1], "## Changes beyond the plan\n\n- `a.txt` (not in the plan): <details>\n\n</details>\n\n## Independent review\n\n")
 	}
 }
 
@@ -615,6 +615,7 @@ func TestWhatAPersonChangedStopsIt(t *testing.T) {
 		}, "somebody else pushed to the branch"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newShop(t)
 			s.write("a.txt", "changed\n")
 			s.publish(nil)
@@ -847,6 +848,7 @@ func TestABrokenPublicationIsNotDenied(t *testing.T) {
 		}, "reached GitLab is not known"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newShop(t)
 			s.write("a.txt", "changed\n")
 			ctx, cut := context.WithCancel(t.Context())
@@ -937,6 +939,7 @@ func TestAnUnknownOutcomeIsLookedUp(t *testing.T) {
 		}, "it is not known whether the update of the merge request !1 "},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newShop(t)
 			s.write("a.txt", "changed\n")
 			commits := 1

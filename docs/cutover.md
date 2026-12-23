@@ -95,6 +95,7 @@ example a malformed `ADMIN_OIDC_EMAIL_DOMAINS`. `lumi check` finds it beforehand
 | `NODE_EXTRA_CA_CERTS` | `SSL_CERT_FILE`, a file with [the CAs of the system and yours](operations.md#connections-of-the-server) |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
 | `CODING_PUBLISH` | The [token of GitLab](operations.md#gitlab): what it may do decides |
+| `CODING_MR_REVIEWERS` | **Reviewers** of each [GitLab connection](operations.md#gitlab). The import does not fill it in |
 | `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE` or `SANDBOX_NETWORK` |
 | `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE` or `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache, and the proxy belongs into `SANDBOX_PROXY` instead of the template |
 | `SANDBOX_NAMESPACE` | `metadata.namespace` in the template |
@@ -115,7 +116,7 @@ Gone, with nothing to do for it:
 | `GITLAB_HOSTS`, `ATLASSIAN_SITES`, `DATADOG_SITES`, `CLOUDFLARE_HOSTS` | The connection names the host |
 | `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `EGRESS_CONNECT_PASSTHROUGH`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` | One proxy, for the sandboxes. `HTTPS_PROXY` counts for the server |
 | `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Fixed limits |
-| `FOLLOWUPS`, `WEBHOOKS`, `WEB_LOOKUP_TAINT_MODE`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_REVIEWERS`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
+| `FOLLOWUPS`, `WEBHOOKS`, `WEB_LOOKUP_TAINT_MODE`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
 | The switch for remote MCP servers in **Application settings** | A server is used where an administrator gives it to a channel. **Turn off** on its page stops it |
 | `THREAD_REPLY_DECIDER_URL`, `THREAD_REPLY_DECIDER_MODEL`, `THREAD_REPLY_DECIDER_CLIENT_ID` | A model of the catalog decides, `THREAD_REPLY_MODEL` |
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |
@@ -164,7 +165,8 @@ Gone, with nothing to do for it:
   merge requests.
 - The buttons under old answers do nothing any more.
 - In an old thread the bot remembers nothing. It reads the thread again when somebody
-  asks there.
+  mentions it there. Until then it leaves replies without a mention alone, and it does not
+  know that a thread was muted.
 - The usage pages go on where they were. A monthly budget has to be set again, and then
   counts what the old version spent this month too.
 - The bot is silent in a channel shared with another organization until an administrator

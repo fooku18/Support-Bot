@@ -297,9 +297,9 @@ func TestNobodyAskedForCode(t *testing.T) {
 		if got := strings.Join(names, " "); got != c.want || len(offered.System) != 0 {
 			t.Errorf("with a plan %v, %s has the tools %q and the instructions %q", c.planned, c.kind, got, offered.System)
 		}
-		stage, err := b.svc.Stage(run.Standard)(t.Context(), b.run, channel)
+		stage, err := b.svc.Stage(run.WithSandbox)(t.Context(), b.run, channel)
 		b.Must(err)
-		if stage.Limits != run.Standard || stage.Coding || (stage.Begins != nil) != c.planned {
+		if stage.Coding || (stage.Begins != nil) != c.planned {
 			t.Errorf("with a plan %v, %s has the stage %+v", c.planned, c.kind, stage)
 		}
 	}

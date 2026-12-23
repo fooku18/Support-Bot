@@ -334,6 +334,8 @@ func purpose(name string) string {
 		return "Runs"
 	case "decide":
 		return "Deciding whether a message was meant for the assistant"
+	case "review":
+		return "Reviewing changes to code"
 	case "ask":
 		return "Questions of an operator (lumi ask)"
 	}

@@ -13,7 +13,7 @@ skills of its own.
 - **SKL-4** Resetting a channel deletes its own skills and its choices, and the record names the skills. Turning a channel off and on keeps them. Deleting a skill ends the choices of it, and removing a workspace deletes all of its skills.
 
 ## In a run
-- **SKL-5** With every request the model reads the slug and the description of each skill that counts in the channel, in the order of their slugs, below the channel's instructions, and that it should load one whose description matches its task. A description cannot leave its place there, whatever it contains. That holds for every run of the channel, whatever started it.
+- **SKL-5** With every request the model reads the slug and the description of each skill that counts in the channel, in the order of their slugs, below the channel's instructions, and that it should load one whose description matches its task. A description cannot leave its place there, whatever it contains. That holds for every run of the channel, whatever started it, except one that a comment on GitLab started: everybody in the project can read its answer (MEN-4).
 - **SKL-6** `load_skill` gives the model the whole text of a skill by its slug, marked as this skill, and nothing in the text can end the mark. The model has the tool from its first step, but only in a channel with skills. A skill gives it no tool that it does not have without.
 - **SKL-7** For a slug that does not count in the channel, the model reads which ones do.
 - **SKL-8** A skill that was loaded counts for the later requests of the conversation too, until its text changes, it is turned off or deleted, or the channel no longer has it. From the next request to the model on, also in the middle of a run and in threads that loaded it long ago, the model does not get that text any more and reads that it has to load the skill again if it is still there.
@@ -37,7 +37,7 @@ skills of its own.
 ## Dropped
 - Ending a run whose skill changed, and starting the model's conversation in the thread afresh with a notice. The run goes on with the current text (SKL-8), so nobody has to ask again and the thread keeps what the model already found out.
 - Withdrawing open questions in all threads of a workspace when a skill for all channels changes. The answer is still useful, and the model reads the new skill when it goes on.
-- Leaving skills out of runs that a GitLab comment started and out of repairs of a pipeline. Those runs follow the channel's instructions, and its skills are the longer part of them.
+- Leaving skills out of repairs of a pipeline. A repair works in the thread with its conversation, follows the channel's instructions, and its skills are the longer part of them.
 - The limit of 50 skills in a workspace. It kept the compiled configuration below 1 MiB, and each skill of a channel took one place from everybody else.
 - The limit of 6,000 characters for the list the model reads. 16 descriptions of 256 characters bound it as well.
 - The roles `skills-<24-hex>` with a permission for each skill, and with them the limit of 64 different sets of skills in a deployment. A channel's skills follow from the settings, which are read again for each request to the model.

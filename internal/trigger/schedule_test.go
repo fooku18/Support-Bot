@@ -333,11 +333,72 @@ func TestWhoMayChangeSchedules(t *testing.T) {
 	h.Idle()
 	h.Mention(rig.Requester, root, "STUB_REPLY third")
 	h.Posted(root, "third")
-	for text, want := range map[string]bool{"STUB_REPLY first": true, "STUB_REPLY second": false, "STUB_REPLY third": false} {
+	for text, want := range map[string]bool{"STUB_REPLY first": true, "STUB_REPLY second": true, "STUB_REPLY third": false} {
 		if got := hasTool(text); got != want {
 			t.Errorf("%s: the tool is there: %v", text, got)
 		}
 	}
+}
+
+func TestAScheduleAskedForWithoutAMention(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SCH-6", "SCH-5")
+	h := house.New(t)
+	root := h.Mention(rig.Requester, "", "STUB_REPLY three alerts")
+	h.Posted(root, "three alerts")
+	h.Idle()
+	wish := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List them.", "cron": "0 9 * * 1", "timezone": "UTC"})
+	h.Say(rig.Requester, root, wish)
+	h.Posted(root, `Add the schedule "Alerts" to this channel?`)
+	h.Say(rig.Requester, root, "Apply")
+	h.Posted(root, "The change was not applied")
+	if n := len(schedules(h)); n != 0 {
+		t.Fatalf("a typed Apply added %d schedules", n)
+	}
+	h.Idle()
+	h.Say(rig.Requester, root, wish)
+	rig.Eventually(t, "the second question", func() bool {
+		own := h.Own(root)
+		return len(own[len(own)-1].Buttons()) == 2 && strings.Contains(own[len(own)-1].Plain(), "Add the schedule")
+	})
+	own := h.Own(root)
+	press(h, rig.Colleague, own[len(own)-1], "Apply")
+	h.Told(rig.Colleague, "Only the person who asked can answer this question.")
+	press(h, rig.Requester, own[len(own)-1], "Apply")
+	h.Posted(root, `{"schedule":{"id":"`)
+	if all := schedules(h); len(all) != 1 || all[0].Creator != rig.Requester {
+		t.Errorf("after the click the channel has %+v", all)
+	}
+}
+
+func TestASchedulesRunIsShortEverywhere(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SCH-19", "HOK-2")
+	h := house.New(t)
+	h.Stop()
+	h.Limits = run.WithSandbox
+	h.Start()
+	scheduled(h, "Alerts", "List the open alerts.", "0 * * * *")
+	h.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Tool("nothing", map[string]any{}) })
+	toNextHour(h)
+	h.Due()
+	h.InChannel("I used all 25 steps before I could finish.", "⏰ Schedule *Alerts*")
+	budget := func(want string) {
+		t.Helper()
+		all := h.Model.Requests()
+		if system := all[len(all)-1].SystemText(); !strings.Contains(system, want) {
+			t.Errorf("the model does not read %q: %s", want, system)
+		}
+	}
+	budget("at most 25 steps and 300 seconds")
+	h.Idle()
+	answers(h, "Here it is.")
+	taken(h, "a delivery").of(deliver(h, "POST", hooked(h, "Builds", "x").Path(), "x"))
+	h.Due()
+	h.InChannel("Here it is.")
+	budget("at most 25 steps and 300 seconds")
+	h.Posted(h.Mention(rig.Requester, "", "go"), "Here it is.")
+	budget("at most 150 steps and 3600 seconds")
 }
 
 func TestAMissedTimeIsSkipped(t *testing.T) {

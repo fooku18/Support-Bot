@@ -20,8 +20,10 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if err != nil {
 		return tool.Offered{}, err
 	}
-	if j.skills, err = settings.ActiveSkills(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
-		return tool.Offered{}, err
+	if !j.Apart() {
+		if j.skills, err = settings.ActiveSkills(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
+			return tool.Offered{}, err
+		}
 	}
 	tools := slices.Clone(all.Tools)
 	if len(j.skills) > 0 {
@@ -34,7 +36,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 		tools = append(tools, staySilent())
 	}
 	if !j.MayChange() {
-		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
+		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Changes || t.Writes && (j.before != "" || !t.Approved) })
 	}
 	offered := tool.Discover(tools, j.messages())
 	offered.System, offered.Searches = append(offered.System, all.System...), all.Searches
@@ -106,7 +108,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
 		Messages: withCurrentSkills(j.messages(), j.skills),
-		NoTools:  j.Steps == limits.Steps-1 || left < min(lastStepNeeds, limits.Work/2),
+		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2),
 		Effort:   j.Effort,
 		For:      j.caller(),
 	}

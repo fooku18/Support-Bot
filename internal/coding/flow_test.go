@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
+	"lumi/internal/coding/follow"
 	"lumi/internal/decide"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
@@ -51,6 +53,38 @@ type flow struct {
 	script func(q asked) move
 	seen   []asked
 	halt   func()
+
+	follower *follow.Follower
+	works    *works
+}
+
+type works struct {
+	*coding.Service
+	ending sync.Mutex
+	mu     sync.Mutex
+	runs   map[string]bool
+}
+
+func (w *works) set(r run.Run, on bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.runs[r.ID] = on
+}
+
+func (w *works) none() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !slices.Contains(slices.Collect(maps.Values(w.runs)), true)
+}
+
+func (w *works) Working(_ context.Context, r run.Run) { w.set(r, true) }
+
+func (w *works) Ended(ctx context.Context, r run.Run) {
+	w.ending.Lock()
+	w.Service.Ended(ctx, r)
+	w.Service.Wait()
+	w.ending.Unlock()
+	w.set(r, false)
 }
 
 const amongPeople = "Between us: "
@@ -98,6 +132,10 @@ func newFlow(t *testing.T, script func(q asked) move) *flow {
 	b := newBench(t)
 	b.free = false
 	b.exec("delete from conversations")
+	return flowOn(b, script)
+}
+
+func flowOn(b *bench, script func(q asked) move) *flow {
 	f := &flow{bench: b, script: script}
 	b.project("group/app", map[string]string{"a.txt": "one\n", "price.go": "func Price() {}\n", "cart.go": "Price()\n"})
 	f.serve()
@@ -121,22 +159,30 @@ func (f *flow) serve() {
 	if f.halt != nil {
 		f.halt()
 	}
-	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m","webSearch":true},{"key":"opus","route":"fake","model":"m"},{"key":"haiku","route":"fake","model":"m"}]`, "sonnet", map[string]llm.Provider{"fake": f}, func(llm.Model, int, *llm.Failure, time.Duration) {})
-	f.Must(err)
+	models := models(f.bench, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	board := progress.New(ctx, f.DB, f.Guard, f.Log)
 	f.board = board
 	f.start()
 	svc := f.svc
+	f.works = &works{Service: svc, runs: map[string]bool{}}
 	effects := effect.New(f.DB)
 	people := slackapi.NewPeople(f.Clock.Now)
 	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: people, Now: f.Clock.Now, Log: f.Log}
 	engine := run.New(ctx, run.Config{
-		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.Standard, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep, Compose: composer.Compose,
-		Stage: svc.Stage(run.Standard), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, svc},
+		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.WithSandbox, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
+		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
+			if r.Apart() {
+				return f.follower.Compose(ctx, r)
+			}
+			return composer.Compose(ctx, r, c)
+		},
+		Stage: svc.Stage(run.WithSandbox), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, f.works},
 		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
 			offered, err := svc.Offer(ctx, r, c)
-			offered.Tools = append(offered.Tools, board.Tool())
+			if !r.Apart() {
+				offered.Tools = append(offered.Tools, board.Tool())
+			}
 			return offered, err
 		},
 		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
@@ -149,11 +195,15 @@ func (f *flow) serve() {
 		}
 		return bot.Then{Wake: []string{conversation}}, nil
 	})
+	f.follower = follow.New(follow.Config{
+		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: svc.Adopt, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
+	})
+	intake.Follow(f.follower)
 	f.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
 	})
 	f.Must(board.Recover(ctx))
-	_, err = engine.Recover(ctx)
+	_, err := engine.Recover(ctx)
 	f.Must(err)
 	_, err = intake.Recover(ctx)
 	f.Must(err)
@@ -231,7 +281,7 @@ func (f *flow) waits(thread string) {
 func (f *flow) quiet(thread string) {
 	f.T.Helper()
 	rig.Eventually(f.T, "the end of all runs", func() bool {
-		return f.count("slack_events where handled_at is null") == 0 && f.count("runs where state not in ('done', 'waiting') and thread_ts = $1", thread) == 0
+		return f.count("slack_events where handled_at is null") == 0 && f.count("runs where state not in ('done', 'waiting') and thread_ts = $1", thread) == 0 && f.works.none()
 	})
 }
 

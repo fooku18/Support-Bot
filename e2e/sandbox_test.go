@@ -16,7 +16,7 @@ import (
 
 func TestTheServerTidiesItsSandboxes(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SBX-1", "SBX-23")
+	spec.Covers(t, "SBX-1", "SBX-23", "RUN-16")
 	w := world.New(t)
 	installation, err := coding.Installation(t.Context(), w.DB)
 	if err != nil {
@@ -47,6 +47,9 @@ func TestTheServerTidiesItsSandboxes(t *testing.T) {
 	for _, r := range w.Model.Requests() {
 		if r.HasTool("clone_repository") || r.HasTool("exec") || !r.HasTool("search_tools") {
 			t.Errorf("a run that is no coding run gets %v", r.Tools)
+		}
+		if system := r.SystemText(); !strings.Contains(system, "at most 150 steps and 3600 seconds") {
+			t.Errorf("a run that only answers where a sandbox is configured reads %s", system)
 		}
 	}
 }

@@ -28,10 +28,12 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-21** When the database stops answering without closing its connections, as when its machine or the network fails, the server ends within 30 seconds, even if it is waiting to write. Whatever keeps it running starts it again, and open work goes on from its last step. When the database answers again in that time, the server first finishes the change a tool has begun.
 
 ## Limits
-- **RUN-16** A run takes at most 25 model steps and 300 seconds of work. The last step offers no tools, so the model has to answer. Waiting for a restart or for a person does not count.
+- **RUN-16** Where a sandbox is configured, a run takes at most 150 model steps and 60 minutes of work, also one that only answers or looks into an alert, because a long investigation needs them. Elsewhere, and always for a schedule or a webhook (SCH-19), it takes at most 25 steps and 300 seconds. Waiting for a restart or for a person does not count.
+- **RUN-18** The last step of a run, and one that begins with less than 45 seconds left, offers no tools, so the model has to answer with what it has.
 - **RUN-17** At most 16 runs work at the same time. Others wait their turn; none is refused.
 
 ## Dropped
 - Refusing a request while eight others run. A request now waits its turn, so nobody has to send it again.
 - The private notice that the bot is being updated. A run continues after a restart by itself.
+- "I was updated and am continuing.", posted after an update. The run goes on with the status message it has, so there is nothing to tell.
 - Refusing a run because the channel's settings changed between the message and its start. It runs with the settings of its first step.

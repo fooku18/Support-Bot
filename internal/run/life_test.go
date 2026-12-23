@@ -122,14 +122,14 @@ func TestACrashDropsNoCorrection(t *testing.T) {
 	contains(t, b.answers(b.ask(e, "crash"), 1)[0], "Something went wrong and I couldn’t finish this.", "arrived after I finished")
 }
 
-func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
+func TestACrashWhereNobodyAsked(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-9", "HOK-13")
+	spec.Covers(t, "OPS-9", "HOK-13", "REP-17")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { panic("a bug in the model") })
 	log := b.journal()
 	e, _ := b.engine()
 	alert := b.Ask(rig.Requester, "", "disk full")
-	for i, start := range []run.Start{
+	for _, start := range []run.Start{
 		{Subject: access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}, Kind: run.Webhook, Trigger: settings.Trigger{ID: "one"}},
 		{Subject: alert, Kind: run.Alert},
 	} {
@@ -143,15 +143,16 @@ func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
 		if got := b.ended(start.Subject); got != "failed" {
 			t.Errorf("%s: outcome %s", start.Kind, got)
 		}
-		if n := len(b.Slack.Channel(rig.Channel)); n != 1 {
-			t.Errorf("%s: %d messages in the channel, want only the alert", start.Kind, n)
-		}
-		if told := log.lines("run ended without an answer; nothing is posted"); len(told) != i+1 || told[i]["trigger"] != start.Trigger.ID {
+		if told := log.lines("run ended without an answer; nothing is posted"); len(told) != 1 || told[0]["trigger"] != "one" {
 			t.Errorf("%s: logged %v", start.Kind, told)
 		}
 	}
-	if n := len(b.Own(alert.Thread)); n != 0 {
-		t.Errorf("%d posts below the alert", n)
+	posts := b.Own(alert.Thread)
+	if n := len(b.Slack.Channel(rig.Channel)); n != 2 || len(posts) != 1 {
+		t.Fatalf("%d messages in the channel, %d below the alert, want one there and none for the webhook", n, len(posts))
+	}
+	if got := posts[0].Plain(); !strings.HasPrefix(got, "Something went wrong and I couldn’t finish this. Mention me to try again.") || len(posts[0].Buttons()) != 0 {
+		t.Errorf("below the alert stands %q", got)
 	}
 }
 

@@ -30,6 +30,7 @@ type Report struct {
 	Checks  []Check
 	Beyond  []Deviation
 	Secrets []Deviation
+	Review  string
 }
 
 type Media struct {
@@ -175,7 +176,7 @@ func bounded(rows []string, most int, more string) []string {
 	return rows
 }
 
-func (r Report) verified() string {
+func (r Report) Verified() string {
 	if len(r.Checks) == 0 {
 		return "## How I verified\n\nNo check was run."
 	}
@@ -248,7 +249,7 @@ func (r Report) section(m mark) string {
 			parts = append(parts, "**"+plain(cmp.Or(one.Caption, one.Name))+"**", one.markdown)
 		}
 	}
-	parts = append(parts, r.verified(), r.beyond(), r.lookalikes())
+	parts = append(parts, r.Verified(), r.beyond(), r.lookalikes(), r.Review)
 	for i := 1; i < len(parts); i++ {
 		parts[i] = harmless(closed(parts[i]))
 	}

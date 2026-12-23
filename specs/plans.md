@@ -13,7 +13,7 @@ the run.
 - **PLN-2** Until a plan is confirmed in the thread, no run has a tool that changes a file, runs a command or publishes. It can read repositories and propose a plan.
 - **PLN-3** A run that a message without a mention started can neither propose a plan nor carry one out. The same holds for an answer that somebody else had tried again (FBK-11), and for the first request after one that ended without an answer (CTL-8).
 - **PLN-29** An app cannot confirm a plan, so its request proposes none (REP-33). It reads the repositories, and its answer can carry **Create MR**, with which a person takes the change over. In a thread with a confirmed plan its mention goes on with that plan.
-- **PLN-30** A run that nobody asked for, which is that of an alert, a follow-up, a schedule or a webhook, has no tool for code and keeps the limits of an answer (RUN-16), so that many alerts take no sandbox from people. The answer to an alert can still carry **Create MR**, and a follow-up knows the plan of its thread.
+- **PLN-30** A run that nobody asked for, which is that of an alert, a follow-up, a schedule or a webhook, has no tool for code, so that many alerts take no sandbox from people. The answer to an alert can still carry **Create MR**, and a follow-up knows the plan of its thread.
 - **PLN-4** With a confirmed plan, only its projects can be changed with the file tools, and only they can be published. For another project the model is told to propose a new plan. Commands may run everywhere in the sandbox: a check may need the services of a second repository.
 
 ## The plan
@@ -36,7 +36,6 @@ the run.
 - **PLN-17** When the planning model is not the one for answers, the answering model hands a request to change code over with `route_to_coding`, and otherwise answers as always. The planning model goes on in the same run and knows everything found so far. The thread stays with it until a plan ends.
 - **PLN-18** When the coding model is not the planning model, it starts afresh with the original request and the whole plan, callers and notes included. It is not shown the exploration. Later requests of the thread go on from there.
 - **PLN-19** What a run may still do does not depend on how long the planning took: from the confirmation on it has the 150 steps and 60 minutes of SBX-28.
-- **PLN-20** While the answering model has a planning model beside it, its runs keep the limits of an answer (RUN-16).
 - **PLN-21** While a run works on a confirmed plan, the status message shows how far it is: the change with its number of files, the checks, the merge request. The model's own checklist does not replace this one.
 
 ## Create MR

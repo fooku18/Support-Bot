@@ -8,7 +8,7 @@ below. The bot works on that one only and never merges it.
 - **PUB-1** `publish` commits the files of a checkout as they stand, pushes them to a branch of the thread and opens a merge request into the branch the checkout was cloned from. Published again, in the same request or a later one, the change is one more commit and the same merge request is updated. With nothing changed, no commit is added. If the change was taken back completely, nothing is published, and the model reads that the merge request still holds it and can be closed.
 - **PUB-2** The commit holds exactly the files the server checked (SBX-18). The server makes it from its own copy, in the name of the user the access token belongs to. Commits made inside the sandbox do not show up.
 - **PUB-3** Only a project of the confirmed plan is published, and only if the plan says so: a plan for the sandbox alone publishes nothing. The target is always the branch the plan showed. Whether the plan is still confirmed is asked once more right before the push.
-- **PUB-4** The branch is `support-agent/` and 16 digits that belong to the thread. The commit has the title of the merge request and a line `[task:<id>] run-<n> tree:<tree>`. The title is the first line the model gives, without a draft mark, at most 120 characters. The merge request is ready for review, and stays a draft if a person made it one.
+- **PUB-4** The branch is `support-agent/` and 16 digits that belong to the thread. The commit has the title of the merge request and a line `[task:<id>] run-<n> tree:<tree>`. The title is the first line the model gives, without a draft mark, at most 120 characters. A new merge request opens as a draft (WCH-11). Published again, it stays a draft or stays ready, as it is then.
 - **PUB-5** Before each write to GitLab the bot asks again: may the requester still use it in this channel, does the channel still have this GitLab connection, does the project still exist for it? If not, nothing more is written, also after a wait.
 - **PUB-6** No secret gets into a branch name, title, description, commit message, log line or error. Secrets are replaced in everything the model wrote, also in the commands it ran, and so are the markers that stand for one (SBX-15).
 - **PUB-30** A value that looks like a secret and is new to the project holds the publication back until the model has said for each such file why the value is no real credential. The merge request shows that reason. A secret of another project of the thread is not published at all.
@@ -28,7 +28,7 @@ below. The bot works on that one only and never merges it.
 - **PUB-15** A run that published and then ends without an answer says so in its notice, with a link to the merge request. If it is not known whether the change arrived, the notice says that.
 
 ## When others changed something
-- **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there. If the bot's commit had arrived first and theirs is on top of it, the model reads that too.
+- **PUB-16** The branch is never overwritten. If somebody else pushed to it, also a moment before, nothing is published, and the model reads whose commit is there. If the bot's commit had arrived first and theirs is on top of it, the model reads that too. A comment on the merge request that asks the bot for a change is the exception: the bot takes on the commit that is there and adds its own (MEN-8).
 - **PUB-17** If the merge request was merged, closed, deleted or given another target, or its branch was deleted, nothing is published, and the model reads what a person has to decide. One that was closed from the thread is reopened there first (PUB-23).
 - **PUB-18** A project that was renamed or moved is found again, and published where it is now.
 - **PUB-19** If the target branch is gone, nothing is pushed.
@@ -62,7 +62,5 @@ below. The bot works on that one only and never merges it.
 - Removing the sandbox as soon as every merge request of the thread is merged or closed. It goes an hour after its last use anyway (SBX-25), and earlier when another thread needs the place.
 - Labels **Before** and **After** set by the server. The caption is the model's.
 - The invisible publication ID in the description. It connected the description with the journal.
-- Opening the merge request as a draft that the pipeline watch marks as ready (`CODING_MR_DRAFT`), and asking reviewers then. This belongs to [the pipeline watch](pipeline-watch.md), because without it nobody would end the draft.
-- The review of a change by a second model before each push, with its findings in the description (`CODING_REVIEW`). It belongs to [the reviews](review.md), which bring the reviewer.
 - `CODING_PUBLISH`. A bot that can change code can publish it; a plan can still ask for the sandbox alone.
 - Continuing merge requests that the TypeScript version opened. Its record of them is not taken over; a new thread opens a new one.

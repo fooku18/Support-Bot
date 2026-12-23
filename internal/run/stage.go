@@ -35,6 +35,9 @@ func (e *Engine) enter(ctx context.Context, j *job) (err error) {
 			return err
 		}
 	}
+	if limits := &j.stage.Limits; j.InChannel() {
+		limits.Steps, limits.Work = min(limits.Steps, Standard.Steps), min(limits.Work, Standard.Work)
+	}
 	j.model = e.Models.Model(cmp.Or(j.stage.Model, j.Model, j.channel.Model))
 	if j.Model != "" && j.Model != j.model.Key {
 		e.Log.Info("another model goes on", "run", j.ID, "from", j.Model, "to", j.model.Key)
@@ -52,7 +55,9 @@ func (j *job) messages() []llm.Message {
 		}
 	}
 	for _, t := range turns {
-		out = append(out, t.Message)
+		if !j.Apart() || t.Run == j.ID {
+			out = append(out, t.Message)
+		}
 	}
 	return out
 }

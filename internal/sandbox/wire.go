@@ -178,9 +178,10 @@ type Matches struct {
 }
 
 type RulesFor struct {
-	Call   string `json:"call"`
-	Path   string `json:"path"`
-	Reader string `json:"reader"`
+	Call   string   `json:"call"`
+	Path   string   `json:"path"`
+	Reader string   `json:"reader"`
+	Files  []string `json:"files,omitempty"`
 }
 
 type Rule struct {

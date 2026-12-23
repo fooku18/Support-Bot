@@ -303,8 +303,9 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 		t.Errorf("what the model read: %v %v", trace.Instructions, trace.Tools)
 	}
 
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"] = "registry.example.com/sandbox:1", "sandboxes"
 	got = w.Run(question, "ask", "-channel", channel, "-model", "sonnet", "-effort", "low", "-")
-	for _, part := range []string{"# Answer\n\nSTUB_TOOL_RESULT", "sonnet (claude-sonnet-5-5), effort low, 3 steps", "Loaded: slack_get_user", "Call of `slack_get_user`", "somebody", "| together |", "Answer like a pirate.", "Tools: "} {
+	for _, part := range []string{"at most 150 steps and 3600 seconds", "# Answer\n\nSTUB_TOOL_RESULT", "sonnet (claude-sonnet-5-5), effort low, 3 steps", "Loaded: slack_get_user", "Call of `slack_get_user`", "somebody", "| together |", "Answer like a pirate.", "Tools: "} {
 		if !strings.Contains(got.Out, part) {
 			t.Errorf("the Markdown lacks %q:\n%.2000s", part, got.Out)
 		}
@@ -377,7 +378,7 @@ func TestAQuestionWithoutAChannel(t *testing.T) {
 		t.Error("without a channel there are tools of a connection")
 	}
 	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
-	if got := w.Run("", "ask", "go"); got.Code != 1 || !strings.Contains(got.Out, "# No answer") || !strings.Contains(got.Err, "no answer: ") {
+	if got := w.Run("", "ask", "go"); got.Code != 1 || !strings.Contains(got.Out, "# No answer") || !strings.Contains(got.Err, "no answer: ") || strings.Contains(got.Out, "Mention me") {
 		t.Errorf("a refusal of the provider: %d %s\n%.2000s", got.Code, got.Err, got.Out)
 	}
 	for _, wrong := range []struct{ args, why string }{

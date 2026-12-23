@@ -23,6 +23,7 @@ const (
 	noticeEmpty   = "I stopped before writing an answer."
 	noticeRefused = "The model declined to answer this."
 	retryHint     = "Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."
+	mentionHint   = "Mention me to try again."
 	OpenQuestion  = "A question is waiting in this thread. Answer it or reply `stop`."
 )
 
@@ -70,6 +71,10 @@ type post struct {
 }
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
+	if r.Apart() {
+		e.Log.Info("answer kept for GitLab", "run", r.ID, "outcome", r.Outcome)
+		return e.close(ctx, r)
+	}
 	if r.kind().Quiet && (r.Outcome == outcomeStopped || r.Outcome == outcomeFailed) {
 		e.Log.Warn("run ended without an answer; nothing is posted", "run", r.ID, "trigger", r.Origin, "why", r.Answer)
 		return e.close(ctx, r)

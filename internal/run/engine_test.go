@@ -248,7 +248,7 @@ func TestRequestsOfAThreadRunInOrder(t *testing.T) {
 
 func TestStepLimitForcesAnAnswer(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "RUN-16")
+	spec.Covers(t, "RUN-16", "RUN-18")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		if r.NoTools {
 			return text(fmt.Sprintf("answer at step %d", n))
@@ -261,7 +261,7 @@ func TestStepLimitForcesAnAnswer(t *testing.T) {
 
 func TestTimeLimitForcesAnAnswer(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "RUN-16")
+	spec.Covers(t, "RUN-16", "RUN-18")
 	var b *bench
 	b = newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		if r.NoTools {
@@ -361,6 +361,21 @@ func TestARunThatIsWithdrawnWhileNobodyWorksOnItLosesItsSigns(t *testing.T) {
 	stop()
 	if !slices.Equal(ended, []string{"withdrawn"}) {
 		t.Fatalf("the signs of %q were removed", ended)
+	}
+}
+
+func TestARunThatWaitsForAnAnswerShowsNoSigns(t *testing.T) {
+	spec.Covers(t, "SLK-6")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
+		return call("c1", "ask_user", `{"question":"Which one?"}`)
+	})
+	var ended []string
+	b.watch = endings{runs: &ended}
+	e, stop := b.engine()
+	contains(t, b.answers(b.ask(e, "go"), 1)[0], "Which one?")
+	stop()
+	if len(ended) != 1 {
+		t.Fatalf("the signs were removed %d times", len(ended))
 	}
 }
 

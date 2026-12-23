@@ -27,7 +27,14 @@ func (g *GitLab) routes() {
 	}
 	for name, l := range lists {
 		g.handle("GET", inProject+name, l.params, func(r *request) { r.page(filtered(r, l.rows(r.project))) })
-		g.handle("GET", inProject+name+"/{iid}", "", func(r *request) { r.pick(l.rows(r.project), "iid", r.number("iid")) })
+		g.handle("GET", inProject+name+"/{iid}", "", func(r *request) {
+			for _, one := range l.rows(r.project) {
+				if name == "merge_requests" {
+					g.refresh(r.project, one)
+				}
+			}
+			r.pick(l.rows(r.project), "iid", r.number("iid"))
+		})
 		g.handle("GET", "groups/{group}/"+name, l.params, func(r *request) {
 			var rows []Object
 			for _, p := range g.projects {
@@ -56,8 +63,14 @@ func (g *GitLab) routes() {
 		if strings.HasSuffix(under, "notes") {
 			params = "sort order_by"
 		}
+		if strings.HasSuffix(under, "jobs") {
+			params = "scope[]"
+		}
 		g.handle("GET", inProject+under, params, func(r *request) {
 			rows, ok := r.project.Under[strings.Replace(under, "{iid}", r.req.PathValue("iid"), 1)]
+			if scope := r.query["scope[]"]; scope != nil {
+				rows = where(rows, func(job Object) bool { return slices.Contains(scope, text(job, "status")) })
+			}
 			if !ok {
 				refuse(r, 404, "404 Not found")
 				return
@@ -66,8 +79,15 @@ func (g *GitLab) routes() {
 		})
 	}
 
-	g.handle("GET", inProject+"pipelines", "ref status", func(r *request) {
-		r.page(where(r.project.Pipelines, func(p Object) bool { return r.wants(p, "ref") && r.wants(p, "status") }))
+	g.handle("GET", inProject+"pipelines", "ref status scope order_by sort", func(r *request) {
+		rows := where(r.project.Pipelines, func(p Object) bool {
+			ended := slices.Contains([]string{"success", "failed", "canceled", "skipped"}, text(p, "status"))
+			return r.wants(p, "ref") && r.wants(p, "status") && (r.query.Get("scope") != "finished" || ended)
+		})
+		if r.query.Has("order_by") {
+			rows = r.order(rows, "id", "desc")
+		}
+		r.page(rows)
 	})
 	g.handle("GET", inProject+"pipelines/{id}", "", func(r *request) { r.pick(r.project.Pipelines, "id", r.number("id")) })
 	g.handle("GET", inProject+"jobs/{id}", "", func(r *request) { r.pick(r.project.Jobs, "id", r.number("id")) })

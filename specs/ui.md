@@ -82,6 +82,7 @@ show.
 - Notices that a page is out of date, and the WebSocket behind them. A save on old settings is refused (SET-22), and an old list hurts nobody.
 - The command palette, the switch between light and dark and the folding side bar. Every page is two clicks away, and light or dark follows the system.
 - The link to Mastra Studio. There is no Studio.
+- `npm run slack:manifest`, which filled the address and the name into the manifest of the Slack app. They are two edits by hand, and [operations](../docs/operations.md#slack-app) names them.
 - Checking the signature of an ID token. It comes from the provider itself over TLS, for which OpenID Connect does not ask for the signature.
 - The API of the internal services, their tokens and the record of every credential they read. There is one process.
 - `lumi` asking for a password on the terminal. It prints a generated one, which its owner changes.

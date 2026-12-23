@@ -161,7 +161,7 @@ func askEngine(ctx context.Context, c Config, a asked, t *trace, d *db.DB, store
 	kinds := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: slackapi.NewPeople(time.Now), Actions: slacktool.NewActions(time.Now), Log: log, Now: time.Now})
 	box := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(progress.New(ctx, d, guard, log)), Log: log}
 	return run.New(ctx, run.Config{
-		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
+		DB: d, Guard: guard, Models: models, Effects: effects, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose: func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			text := request.Opening(channel.Name, r.UserID, time.Now(), "") + r.Request

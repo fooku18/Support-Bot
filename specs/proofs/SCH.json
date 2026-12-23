@@ -8,8 +8,8 @@
   "SCH-2": {
     "break": "the run of a schedule may ask, although nobody can answer",
     "file": "internal/run/kinds.go",
-    "old": "Schedule:   {Unattended: true},",
-    "new": "Schedule:   {Unattended: true, Asks: true},"
+    "old": "Schedule:   {Late: true, Unattended: true},",
+    "new": "Schedule:   {Late: true, Unattended: true, Asks: true},"
   },
   "SCH-3": {
     "break": "a schedule runs with the access of anybody in the channel",
@@ -30,10 +30,10 @@
     "new": "r.Answer == nil ||"
   },
   "SCH-6": {
-    "break": "a reply without a mention can change schedules",
-    "file": "internal/run/kinds.go",
-    "old": "Reply:      {",
-    "new": "Reply:      {Changes: true, "
+    "break": "a reply without a mention cannot ask for a schedule",
+    "file": "internal/run/step.go",
+    "old": "t.Writes && (j.before != \"\" || !t.Approved)",
+    "new": "t.Writes"
   },
   "SCH-7": {
     "break": "a member who rewrites the instructions leaves them running as somebody else",
@@ -74,8 +74,8 @@
   "SCH-13": {
     "break": "a failed run of a schedule offers to try it again",
     "file": "internal/run/kinds.go",
-    "old": "Schedule:   {Unattended: true},",
-    "new": "Schedule:   {Unattended: true, Retry: true},"
+    "old": "Schedule:   {Late: true, Unattended: true},",
+    "new": "Schedule:   {Late: true, Unattended: true, Retry: true},"
   },
   "SCH-14": {
     "break": "the requester is asked to apply a change that is not possible",
@@ -106,5 +106,11 @@
     "file": "internal/render/answer.go",
     "old": "return answerCut + beginning(answer, mostMarkdown-size(answerCut))",
     "new": "return beginning(answer, mostMarkdown-size(answerCut))"
+  },
+  "SCH-19": {
+    "break": "the run of a schedule may work for an hour where a sandbox is configured",
+    "file": "internal/run/stage.go",
+    "old": "min(limits.Steps, Standard.Steps), min(limits.Work, Standard.Work)",
+    "new": "limits.Steps, limits.Work"
   }
 }

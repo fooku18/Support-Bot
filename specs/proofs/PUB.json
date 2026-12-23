@@ -92,7 +92,7 @@
   "PUB-16": {
     "break": "the bot goes on from a commit of somebody else",
     "file": "internal/coding/publish/publish.go",
-    "old": "if own.Commit != \"\" && !slices.Contains(j.row.Commits, own.Commit) {",
+    "old": "if own.Commit != \"\" && !j.row.knows(own.Commit) {",
     "new": "if own.Commit == j.branch {"
   },
   "PUB-17": {

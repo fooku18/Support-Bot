@@ -15,7 +15,7 @@ it is posted once, is in [runs](runs.md).
 ## While a run works
 - **SLK-4** While a run works, its request carries ⏳ and the thread shows one status message in italics: "Thinking…", then what the run does, such as "Reading merge request !123…", "Searching Slack…" or "Working…".
 - **SLK-5** The status message is edited in place, at most every 3 seconds. The newest line always gets shown.
-- **SLK-6** ⏳ and the status message go away once the answer is posted, and also when the run ends without one.
+- **SLK-6** ⏳ and the status message go away once the answer is posted, when the run ends without one, and while a question waits for its answer. When the run goes on after a question, they come back without the checklist from before.
 - **SLK-7** After a restart or a crash the run goes on with the status message it has. What an ended run left behind is removed, also when a crash or a late Slack hid whether the message was posted.
 - **SLK-29** Once a run has ended, no status message is posted for it any more, however long Slack held it up before.
 - **SLK-8** For work of several steps the model reports them with `update_steps`, and the status message becomes a checklist: `*Working* · 1/3 done`, a line for each step (`✓` done, `▸` in progress, `✕` failed, `–` skipped, `○` pending) and the current activity below. The first checklist appears at once.

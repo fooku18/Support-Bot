@@ -37,8 +37,10 @@ type House struct {
 	Searches *slacktool.Actions
 	Tools    func(r run.Run) []tool.Tool
 	Kinds    []tool.Integration
+	Aside    func(ctx context.Context, r run.Run) string
 	Limits   run.Limits
 	Stop     func()
+	Stopping <-chan struct{}
 	mu       sync.Mutex
 	shown    []string
 	logged   strings.Builder
@@ -63,6 +65,7 @@ func New(t testing.TB) *House {
 	t.Helper()
 	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
 	h.Log = slog.New(slog.NewTextHandler(h, nil))
+	h.Aside = func(context.Context, run.Run) string { return "" }
 	h.Tools = func(r run.Run) []tool.Tool {
 		if r.Unattended() {
 			return nil
@@ -97,6 +100,7 @@ func (h *House) Start() {
 		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	h.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
+	h.Stopping = ctx.Done()
 	effects := effect.New(h.DB)
 	h.People = slackapi.NewPeople(h.Clock.Now)
 	h.Timer = trigger.New(trigger.Scheduler{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Address: "https://lumi.example.com", Log: h.Log, Now: h.Clock.Now})
@@ -105,6 +109,7 @@ func (h *House) Start() {
 	composer := &request.Composer{DB: h.DB, Guard: h.Guard, Settings: h.Settings, Models: models, People: h.People, Now: h.Clock.Now, Log: h.Log}
 	h.Engine = run.New(ctx, run.Config{
 		DB: h.DB, Guard: h.Guard, Models: models, Effects: effects, Limits: h.Limits, Log: h.Log, Now: h.Clock.Now, Sleep: h.Clock.Sleep, Compose: composer.Compose, Observer: h, Buttons: bot.VoteButtons,
+		Aside: func(ctx context.Context, r run.Run) string { return h.Aside(ctx, r) },
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			box := tool.Toolbox{Settings: h.Settings, Kinds: h.Kinds, Own: h.Tools(r), Log: h.Log}
 			offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)

@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/access"
 	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/schema"
@@ -296,12 +299,15 @@ func TestAlerts(t *testing.T) {
 		t.Error("the run can ask, and nobody could answer")
 	}
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
-	for _, text := range []string{"STUB_LENGTH", "STUB_SILENT"} {
-		empty := b.app(alerts, "", text)
-		b.until(empty, "done")
-		if own := b.Own(empty); len(own) != 0 {
-			t.Errorf("after %s the thread says %s", text, own[0].Plain())
+	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish. Mention me to try again.", "STUB_SILENT": "I stopped before writing an answer. Mention me to try again."} {
+		root := b.app(alerts, "", text)
+		notice := b.posted(root, want)
+		b.until(root, "done")
+		if n := len(b.Own(root)); n != 1 || labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Plain(), "continue") {
+			t.Errorf("after %s the thread has %d messages, the last with %s", text, n, notice.Plain())
 		}
+		b.mention(rig.Colleague, root, "again STUB_REPLY looked at it")
+		b.posted(root, "looked at it")
 	}
 	held := b.app(alerts, "", "STUB_HOLD 60")
 	b.until(held, "working")
@@ -644,6 +650,13 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			b.model.Pause()
 			b.take(rig.Colleague, offer, "Try again")
 			b.requests(2)
+		}},
+		"a repair of a merge request": {false, 1, func(b *bench, root, _ string) {
+			b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) error {
+				in := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: root, User: rig.Requester, Source: root}
+				_, _, err := run.Accept(context.Background(), tx, run.Start{Subject: in, EventKey: "repair", Kind: run.Repair, Text: "repair it"})
+				return err
+			}))
 		}},
 		"a mention that an edit added": {false, 1, func(b *bench, _, slow string) {
 			b.Slack.Edit(rig.Channel, slow, "<@"+fakeslack.BotUser+"> a slow one "+long)

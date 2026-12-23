@@ -28,6 +28,7 @@ type Reply struct {
 	Blocks  []any
 	Private bool
 	Notice  bool
+	News    bool
 }
 
 type storedReply struct {
@@ -115,7 +116,11 @@ func (b *Bot) postReply(ctx context.Context, event string, r Reply) (string, err
 			return "", b.Guard.Whisper(ctx, r.Subject, access.Message{Text: r.Text, Blocks: r.Blocks})
 		}, nil)
 	}
-	return b.once(ctx, "reply:"+event, request.ReplyEvent, func(ctx context.Context, m *slackapi.Metadata) (string, error) {
+	kind := request.ReplyEvent
+	if r.News {
+		kind = request.NewsEvent
+	}
+	return b.once(ctx, "reply:"+event, kind, func(ctx context.Context, m *slackapi.Metadata) (string, error) {
 		return b.Guard.Post(ctx, r.Subject, access.Message{Text: r.Text, Blocks: r.Blocks, Metadata: m})
 	}, func(ctx context.Context) ([]slackapi.Message, bool, error) {
 		slack, err := b.Guard.Slack(ctx, r.Team)

@@ -24,7 +24,7 @@ func (f *flow) models(answers, plans, codes string) {
 
 func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-16", "PLN-17", "PLN-18", "PLN-19", "PLN-20", "PLN-21")
+	spec.Covers(t, "PLN-16", "PLN-17", "PLN-18", "PLN-19", "PLN-21", "SBX-28", "RUN-16")
 	var f *flow
 	f = newFlow(t, func(q asked) move {
 		switch q.model {
@@ -65,7 +65,7 @@ func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 	f.posted(root, "I used all 154 steps before I could finish.", "haiku")
 	seen := f.requests()
 	first, planning, coding := seen[0], seen[2], seen[5]
-	if first.model != "sonnet" || !first.has("route_to_coding") || first.has("propose_plan") || !strings.Contains(first.system(), "at most 25 steps and 300 seconds") {
+	if first.model != "sonnet" || !first.has("route_to_coding") || first.has("propose_plan") || !strings.Contains(first.system(), "at most 150 steps and 3600 seconds") {
 		t.Errorf("the first request goes to %s with%sand %s", first.model, first.names(), first.system())
 	}
 	if planning.model != "opus" || planning.has("route_to_coding") || !planning.has("propose_plan") || !strings.Contains(planning.all(), "Please round the prices.") || !strings.Contains(planning.last, "You are the channel's planning model") {
@@ -206,9 +206,7 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 			}
 			if !answer.yes {
 				f.waits(root)
-				if n := len(f.Own(root)); n != 2 {
-					t.Errorf("%d posts, want the plan and its next version", n)
-				}
+				rig.Eventually(t, "the plan and its next version alone", func() bool { return len(f.Own(root)) == 2 })
 			}
 		})
 	}

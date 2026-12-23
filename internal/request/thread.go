@@ -57,6 +57,10 @@ func (rd reader) leavesOut(m slackapi.Message) bool {
 	return m.BotID == "" && Command(m.Text, rd.botUser) != ""
 }
 
+func (rd reader) remembers(m slackapi.Message) bool {
+	return m.BotID == rd.bot && m.Metadata.EventType != NewsEvent && !slices.Contains(rd.forgotten, m.TS)
+}
+
 func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, error) {
 	oldest, to := after, r.ReadTo()
 	if r.ThreadTS == r.SourceTS && after == "" || after >= to {
@@ -69,16 +73,17 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	t := thread{Truncated: !complete}
 	var earlier []slackapi.Message
 	var request *slackapi.Message
+	isMessage := !r.Unattended() && !r.Narrow()
 	for _, m := range all {
 		switch {
-		case m.TS == r.SourceTS && !r.Unattended():
+		case m.TS == r.SourceTS && isMessage:
 			request = &m
-		case m.TS > to || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == rd.bot && !slices.Contains(rd.forgotten, m.TS)) || rd.leavesOut(m):
+		case m.TS > to || m.TS < oldest || m.TS <= after || (after != "" && rd.remembers(m)) || rd.leavesOut(m):
 		default:
 			earlier = append(earlier, m)
 		}
 	}
-	if request == nil && !r.Unattended() {
+	if request == nil && isMessage {
 		m, _, err := rd.slack.Message(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
 		if err != nil {
 			return thread{}, err

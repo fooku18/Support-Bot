@@ -25,10 +25,13 @@ type Limits struct {
 	Unasked  int
 }
 
-var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
+var (
+	Standard    = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16, Unasked: 8}
+	WithSandbox = Limits{Steps: 150, Work: time.Hour, Parallel: 16, Unasked: 8}
+)
 
 const (
-	lastStepNeeds = 45 * time.Second
+	LastStepNeeds = 45 * time.Second
 	mostInChannel = 4
 )
 
@@ -268,8 +271,10 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
 		return err
 	}
-	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
-		return err
+	if !j.Apart() {
+		if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
+			return err
+		}
 	}
 	if j.State == stateQueued {
 		if err := e.begin(ctx, j, request); err != nil {
@@ -383,10 +388,18 @@ func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
 }
 
 func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
-	if j.Retry = j.kind().Retry; j.Retry {
-		notice += "\n\n" + retryHint
+	j.Retry = j.kind().Retry
+	return e.finish(ctx, j, outcome, j.goesOn(notice))
+}
+
+func (r Run) goesOn(notice string) string {
+	switch {
+	case r.kind().Retry:
+		return notice + "\n\n" + retryHint
+	case r.kind().Again:
+		return notice + " " + mentionHint
 	}
-	return e.finish(ctx, j, outcome, notice)
+	return notice
 }
 
 func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) error {

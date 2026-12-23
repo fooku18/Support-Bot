@@ -20,9 +20,10 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-8** A confirmation is stored together with its change, so a restart in between loses neither and repeats neither.
 - **CMD-9** A note, an instruction and the name of a tool appear literally: they mention and notify nobody, whatever they contain.
 - **CMD-10** Commands and their answers are left out when the model reads the thread.
+- **CMD-44** Every [MCP server](mcp.md) of the channel counts as a tool of its own and appears with its label: in `!help` when it works, and in the warning of `!config` when it does not.
 
 ## `!help`
-- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it.
+- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it. Below the missing kinds it links to the channel's tools, when the settings pages have a public address.
 
 ## `!config`
 - **CMD-12** `!config` tells its sender in a sentence when the bot answers here, how many tools it has, the model with its effort, the model for code changes if that is another one and the channel has GitLab, and whose instructions it follows. A second line names tools that do not work. Below stand **Edit settings** and, when the settings pages have a public address, **Open full settings**.

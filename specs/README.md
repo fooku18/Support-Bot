@@ -77,8 +77,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | PLN | [plans](plans.md) | proposing and confirming a code change | done |
 | SBX | [sandbox](sandbox.md) | where code is changed and run | done |
 | PUB | [publish](publish.md) | merge requests of a task | done |
-| WCH | [pipeline-watch](pipeline-watch.md) | pipeline results, repairs, comments in Slack | todo |
-| MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |
-| REV | [review](review.md) | reviews as merge request comments | todo |
+| WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs, its comments in Slack | done |
+| MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | done |
+| REV | [review](review.md) | reviews as comments, and before publishing | done |
 | EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose | done |
 | OPS | [operations](operations.md) | start, stop, health, logs, crashes, `lumi ask`, backup | done |

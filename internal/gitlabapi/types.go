@@ -19,12 +19,29 @@ type Token struct {
 	Scopes []string `json:"scopes"`
 }
 
+type Account struct {
+	Person
+	State string `json:"state"`
+}
+
 type Member struct {
-	ID          int64 `json:"id"`
-	AccessLevel int   `json:"access_level"`
+	Account
+	AccessLevel int    `json:"access_level"`
+	Membership  string `json:"membership_state"`
 }
 
 const Developer = 30
+
+const active = "active"
+
+func (a Account) Active() bool { return a.State == active }
+
+func (m Member) Level() int {
+	if !m.Active() || m.Membership != "" && m.Membership != active {
+		return 0
+	}
+	return m.AccessLevel
+}
 
 type Milestone struct {
 	ID    int64  `json:"id"`

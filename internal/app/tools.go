@@ -68,8 +68,14 @@ func leftOut(r run.Run, searches *slacktool.Actions) tool.Without {
 	}
 }
 
-func offer(box *tool.Toolbox, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) run.Offer {
+func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions, timer *trigger.Scheduler, share tool.Tool) run.Offer {
 	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
+		if r.Apart() {
+			return tool.Offered{}, nil
+		}
+		if r.Narrow() {
+			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
+		}
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, leftOut(r, searches))
 		if r.InChannel() {
 			offered.Searches = 0

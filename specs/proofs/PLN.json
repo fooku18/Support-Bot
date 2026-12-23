@@ -113,12 +113,6 @@
     "old": "out.Limits.Steps += now.plan.Steps",
     "new": "out.Limits.Steps += 0"
   },
-  "PLN-20": {
-    "break": "the answering model has the limits of a coding run",
-    "file": "internal/coding/stage.go",
-    "old": "now.Stage < Planning {",
-    "new": "now.Stage < Answering {"
-  },
   "PLN-21": {
     "break": "the model's checklist replaces the one of the plan",
     "file": "internal/progress/steps.go",
@@ -133,9 +127,9 @@
   },
   "PLN-23": {
     "break": "the new run does not know what was written since",
-    "file": "internal/run/unattended.go",
-    "old": "r.kind().Repeats || r.Kind == Change {",
-    "new": "r.kind().Repeats {"
+    "file": "internal/run/kinds.go",
+    "old": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},",
+    "new": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},"
   },
   "PLN-24": {
     "break": "nobody learns who can confirm a colleague's plan",

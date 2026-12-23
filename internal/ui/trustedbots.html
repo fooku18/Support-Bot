@@ -2,7 +2,7 @@
 {{- $bots := printf "/workspaces/%s/defaults/trusted-bots" .Workspace.TeamID}}
 <section class="card">
 <h2>Trusted bots</h2>
-<p class="help">Bots the assistant treats as a person in the channels listed: an alert or incident bot that opens threads in a channel that answers every new message, for example. It ignores all other bots.</p>
+<p class="help">Bots the assistant treats as a person in the channels listed: an alert or incident bot that opens threads in a channel that answers new messages, for example. It ignores all other bots.</p>
 <div class="rows">
 {{- range .Data}}
 <div class="row"><div class="grow"><strong>{{or .Name .ID}}</strong><p class="help">{{if .Name}}{{.ID}} · {{end}}{{.Where}}</p></div>
