@@ -6,15 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
 	"lumi/internal/access"
 	"lumi/internal/accounts"
+	"lumi/internal/assembly"
 	"lumi/internal/bot"
-	"lumi/internal/coding"
-	"lumi/internal/coding/follow"
 	"lumi/internal/coding/publish"
 	"lumi/internal/coding/review"
 	"lumi/internal/db"
@@ -80,7 +78,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
 	store.KnownModel = lists(models)
-	guard := access.NewGuard(store, transport, time.Now)
+	effects := effect.New(d, time.Now)
+	guard := access.NewGuard(store, effects, transport, log, time.Now)
 	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Address: c.Pages.URL, Log: log, Now: time.Now})
 	store.Timed = timer.Poke
 	people := slackapi.NewPeople(time.Now)
@@ -126,63 +125,26 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err := store.HoldCredentials(ctx); err != nil {
 		return err
 	}
-	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
 	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
-	config := run.Config{
-		DB: d, Guard: guard, Models: models, Effects: effects, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
-		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    composer(c, d, guard, store, models, people, log).Compose,
-		Offer:      offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log)),
-		Observer:   board,
-		Buttons:    bot.VoteButtons,
-	}
 	reviews := review.New(review.Config{DB: d, GitLab: &publish.GitLab{Settings: store, Web: httpClient()}, Effects: effects, Log: log, Now: time.Now, Sleep: pause})
-	config.Offer, config.Aside = offers(config.Offer, reviews.Offer), reviews.Aside
-	var work *coding.Service
-	var follower *follow.Follower
+	config := assembly.Config{
+		Bot:    bot.Config{DB: d, Settings: store, Guard: guard, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, Searches: searches, Log: log, Now: time.Now},
+		Limits: c.Sandboxes.limits(), Board: board, Watch: c.watch(), Sleep: pause,
+		Parts: []run.Part{{Offer: offer(tools, board, searches, timer, crosspost.Tool(guard, source.Channels, log))}, board.Part(), reviews.Part()},
+	}
 	if c.Sandboxes.Image != "" {
-		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
+		if config.Work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
-		config.Offer, config.Stage, config.Observer = offers(config.Offer, work.Offer), work.Stage(config.Limits), run.Observers{board, work}
-		config.Buttons = run.Below(work.Buttons, bot.VoteButtons)
-		config.Aside = func(ctx context.Context, r run.Run) string {
-			return strings.TrimSpace(work.Aside(ctx, r) + "\n\n" + reviews.Aside(ctx, r))
-		}
-		fromSlack := config.Compose
-		config.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
-			if r.Apart() {
-				return follower.Compose(ctx, r)
-			}
-			return fromSlack(ctx, r, channel)
-		}
+		config.Parts = append(config.Parts, config.Work.Part())
 	}
-	engine := run.New(ctx, config)
-	timer.Start = engine.Wake
-	listener := bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Decider: replies, Ladder: ladder, People: people, Kinds: described(kinds), PublicURL: c.Pages.URL, Searches: searches, Log: log, Now: time.Now}
-	if work != nil {
-		listener.OnCode = coding.OnCode
-	}
-	intake := bot.New(ctx, listener)
-	if work != nil {
-		intake.OnClick(coding.CreateAction, createChange(work))
-		follower = follow.New(follow.Config{
-			DB: d, Guard: guard, GitLab: work.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: work.Adopt, Log: log, Now: time.Now, Sleep: pause,
-		})
-		intake.Follow(follower)
-	}
+	all := assembly.New(ctx, config)
+	timer.Start = all.Engine.Wake
 	if err := arrive(ctx, d, log); err != nil {
 		return err
 	}
-	if err := board.Recover(ctx); err != nil {
-		return err
-	}
-	runs, err := engine.Recover(ctx)
-	if err != nil {
-		return err
-	}
-	events, err := intake.Recover(ctx)
+	runs, events, err := all.Recover(ctx)
 	if err != nil {
 		return err
 	}
@@ -192,19 +154,16 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	keep("the check of connections", func(ctx context.Context) { tools.Watch(ctx, tool.CheckEvery) })
 	keep("schedules and follow-ups", timer.Run)
-	keep("the search for open work", func(ctx context.Context) {
-		lookAgain(ctx, log, board.Recover, counted(engine.Recover), counted(intake.Recover))
-	})
+	keep("the search for open work", func(ctx context.Context) { lookAgain(ctx, all, log) })
 	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
-	if work != nil {
-		keep("the care of sandboxes", work.Tend)
-		keep("following merge requests", follower.Tend)
-		defer work.Wait()
+	if config.Work != nil {
+		keep("the care of sandboxes", config.Work.Tend)
+		keep("following merge requests", all.Follower.Tend)
 	}
 	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {
-		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: intake.Receive, Connected: state.connected.Store, Log: log}
+		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: all.Bot.Receive, Connected: state.connected.Store, Log: log}
 		socket.Run(ctx)
 	} else {
 		log.Warn("SLACK_APP_TOKEN is not set; the bot hears nothing")
@@ -213,9 +172,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	state.working.Store(false)
 	log.Info("stopping after the current writes")
 	beside.Wait()
-	intake.Wait()
-	engine.Wait()
-	board.Wait()
+	all.Wait()
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause
 	}

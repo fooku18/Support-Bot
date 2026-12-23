@@ -143,7 +143,7 @@ func (a asked) place(ctx context.Context, store *settings.Store) (settings.Chann
 }
 
 func askEngine(ctx context.Context, c Config, a asked, t *trace, d *db.DB, store *settings.Store, models *llm.Catalog, log *slog.Logger) *run.Engine {
-	guard := access.ForOperator(store, &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}, time.Now, func(ctx context.Context, team, channel string) (settings.Channel, error) {
+	guard := access.ForOperator(store, effect.New(d, time.Now), &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}, log, time.Now, func(ctx context.Context, team, channel string) (settings.Channel, error) {
 		var out settings.Channel
 		if channel != "" {
 			var err error
@@ -157,21 +157,18 @@ func askEngine(ctx context.Context, c Config, a asked, t *trace, d *db.DB, store
 		out.Model, out.Effort = cmp.Or(a.model, out.Model), cmp.Or(a.effort, out.Effort)
 		return out, nil
 	})
-	effects := effect.New(d)
 	kinds := integrations(c, d, models, slacktool.Slack{Guard: guard, Settings: store, People: slackapi.NewPeople(time.Now), Actions: slacktool.NewActions(time.Now), Log: log, Now: time.Now})
 	box := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(progress.New(ctx, d, guard, log)), Log: log}
 	return run.New(ctx, run.Config{
-		DB: d, Guard: guard, Models: models, Effects: effects, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
-		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
+		DB: d, Guard: guard, Models: models, Limits: c.Sandboxes.limits(), Log: log, Now: time.Now, Sleep: pause,
 		Compose: func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			text := request.Opening(channel.Name, r.UserID, time.Now(), "") + r.Request
 			return []llm.Block{{Kind: llm.Text, Text: text}}, weblink.Keep(ctx, d, r.ConversationID, r.Request)
 		},
-		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+		Parts: []run.Part{{Calling: t.calling, Ended: t.ended, Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == slacktool.Search || t.Name == slacktool.Threads })
-		},
-		Observer: t,
-		Trace:    t.step,
+		}}},
+		Trace: t.step,
 	})
 }
 

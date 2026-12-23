@@ -16,7 +16,7 @@ comment.
 - **MEN-22** A comment is worked on and answered in a muted thread too. The thread stays muted.
 - **MEN-7** While the thread works on something else or a question waits there, the comment waits. Several are taken in the order they were written. While the bot works on a comment, no message in Slack corrects it: a new request waits until it is done. `stop` ends it and says so only to the person who wrote it.
 - **MEN-8** If somebody pushed to the branch since, for example by applying a suggestion or by merging the target branch into it, the bot goes on from their commit. It never overwrites it. The thread gets a new sandbox for that, as after an hour without use (SBX-25).
-- **MEN-9** What the bot publishes for a comment is followed like any other publication (WCH-14). A merge request that is ready stays ready.
+- **MEN-9** What the bot publishes for a comment is followed like any other publication (WCH-11, WCH-14).
 
 ## Who may ask
 - **MEN-10** The author needs an active account with at least the role Developer in the project. Otherwise the reply says that only project members with this role can ask.

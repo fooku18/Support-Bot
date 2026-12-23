@@ -117,7 +117,7 @@ func hash(text string) string {
 }
 
 func skipped(n gitlabapi.Comment, self gitlabapi.User) bool {
-	return n.System || n.Internal || n.Confidential || n.By().ID == self.ID || Asks(n.Body, self.Username) >= 0
+	return n.System || n.Internal || n.Confidential || n.By().ID == self.ID || asksIn(n.Body, self.Username) >= 0
 }
 
 func (w *watch) observe(all []gitlabapi.Discussion, self gitlabapi.User, now time.Time) {

@@ -44,7 +44,7 @@
   "BUD-8": {
     "break": "nobody hears that the budget is used up",
     "file": "internal/bot/requests.go",
-    "old": "return Then{Say: &Reply{Subject: m.Subject, After: m.Source, Text: notice}}, nil",
+    "old": "return Then{Say: []Reply{{Subject: m.Subject, After: m.Source, Text: notice}}}, nil",
     "new": "return Then{}, nil"
   },
   "BUD-9": {

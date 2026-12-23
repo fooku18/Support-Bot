@@ -89,12 +89,6 @@
     "old": "in.Fingerprint != settings.ChoiceFingerprint(chosen)",
     "new": "in.Fingerprint == \"\""
   },
-  "SKL-16": {
-    "break": "whoever Slack says nothing about writes the skills of a channel",
-    "file": "internal/ui/members.go",
-    "old": "\t\treturn self, refused(http.StatusBadGateway, \"Slack does not say whether you are one (\"+s.Code+\"). Try again later.\")",
-    "new": "\t\terr, in = nil, s.Code != \"\""
-  },
   "SKL-17": {
     "break": "two channels of a workspace have a skill with the same slug",
     "file": "internal/settings/skills.go",

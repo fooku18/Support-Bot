@@ -98,8 +98,8 @@
   "SLK-17": {
     "break": "the bot does not see that the file arrived",
     "file": "internal/run/deliver.go",
-    "old": "return uploaded, m.HasFile(uploaded.File)",
-    "new": "return uploaded, false"
+    "old": "return m.HasFile(file)",
+    "new": "return false"
   },
   "SLK-18": {
     "break": "@here reaches the channel",
@@ -116,8 +116,8 @@
   "SLK-20": {
     "break": "the buttons stand above the footer",
     "file": "internal/run/deliver.go",
-    "old": "below = append(below, e.Buttons(ctx, r, !long || file != \"\")...)",
-    "new": "below = append(e.Buttons(ctx, r, !long || file != \"\"), below...)"
+    "old": "below = append(below, e.buttons(ctx, r, !long || file != \"\")...)",
+    "new": "below = append(e.buttons(ctx, r, !long || file != \"\"), below...)"
   },
   "SLK-21": {
     "break": "the run forgets its message",
@@ -127,9 +127,9 @@
   },
   "SLK-22": {
     "break": "a rejected answer is sent again as it was",
-    "file": "internal/run/deliver.go",
-    "old": "!access.PostRefused(err) {",
-    "new": "!access.PostRefused(err) || true {"
+    "file": "internal/access/access.go",
+    "old": "for _, m := range forms {",
+    "new": "for _, m := range forms[:1] {"
   },
   "SLK-23": {
     "break": "the message names a file that is not there",

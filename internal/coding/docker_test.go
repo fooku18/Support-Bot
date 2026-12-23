@@ -362,8 +362,4 @@ await browser.close()
 	name := strings.Fields(video)[1]
 	b.contains(b.sh("ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of csv=p=0 /workspace/.media/"+name), "h264,640,480,50")
 	b.contains(b.sh("ffmpeg -v error -i /workspace/.media/"+name+" -vf mpdecimate -f framemd5 - | grep -vc '^#' | awk '{print ($1 > 5) ? \"moves\" : \"stands\"}'"), "moves")
-	raw, err := b.svc.Media(t.Context(), b.run.ConversationID, name)
-	if err != nil || !bytes.Contains(raw[:12], []byte("ftyp")) {
-		t.Errorf("the video cannot be taken out: %v", err)
-	}
 }

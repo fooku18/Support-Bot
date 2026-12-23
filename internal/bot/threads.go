@@ -46,7 +46,7 @@ func inThread(where, done string, change func(ctx context.Context, t *run.Thread
 			if err != nil || refusal != "" {
 				return Then{Tell: refusal}, err
 			}
-			return Then{Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: fmt.Sprintf(done, render.Person(c.User))}}, nil
+			return Then{Say: []Reply{{Subject: c.Subject.OfThread(), After: c.Source, Text: fmt.Sprintf(done, render.Person(c.User))}}}, nil
 		}, nil
 	}
 }

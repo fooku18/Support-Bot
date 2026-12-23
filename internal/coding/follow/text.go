@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -43,13 +44,6 @@ func link(label, url string) string {
 
 func short(commit string) string { return code(commit[:min(len(commit), 8)]) }
 
-func orElse(text, fallback string) string {
-	if text == "" {
-		return fallback
-	}
-	return text
-}
-
 func pipeline(p *gitlabapi.Pipeline) string { return link(fmt.Sprintf("pipeline %d", p.ID), p.WebURL) }
 
 var pipelines = map[string]string{
@@ -67,7 +61,7 @@ func (r *request) status(m *publish.MergeRequest, v verdict) string {
 	}
 	if m != nil {
 		if p := m.Pipeline; p != nil {
-			parts = append(parts, "pipeline "+orElse(pipelines[p.Status], code(p.Status)))
+			parts = append(parts, "pipeline "+cmp.Or(pipelines[p.Status], code(p.Status)))
 		}
 		parts = append(parts, count(m.UserNotesCount, "comment"))
 	}

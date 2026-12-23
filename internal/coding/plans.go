@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -351,7 +352,7 @@ func (one *session) planned(ctx context.Context, file string) error {
 		return err
 	}
 	if !yes {
-		return fmt.Errorf(notPlanned, orElse(name, "the workspace outside of the checkouts"))
+		return fmt.Errorf(notPlanned, cmp.Or(name, "the workspace outside of the checkouts"))
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ func (one *session) interrupted(ctx context.Context, r tool.Request, cause error
 		if err != nil {
 			return finished{}, fmt.Errorf("the sandbox does not answer, and its state is not known: %w", err)
 		}
-		reason := orElse(found.Reason, endedWith)
+		reason := cmp.Or(found.Reason, endedWith)
 		if found.State != box.Gone {
 			reason = notThere
 		}
@@ -148,7 +149,7 @@ func (one *session) interrupted(ctx context.Context, r tool.Request, cause error
 			return finished{}, err
 		}
 	}
-	return finished{cut: fmt.Sprintf(cutOff, orElse(now.row.Lost, endedWith), now.row.SavedAt.UTC().Format("15:04"))}, nil
+	return finished{cut: fmt.Sprintf(cutOff, cmp.Or(now.row.Lost, endedWith), now.row.SavedAt.UTC().Format("15:04"))}, nil
 }
 
 func (one *session) output(c sandbox.Command) string {

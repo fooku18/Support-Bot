@@ -147,7 +147,7 @@ func TestTheAddressOfANewWebhook(t *testing.T) {
 		t.Errorf("the address does not work: %v", err)
 	}
 	b.crawl(func(p page_) { lacks(t, p.Path, p.Body, address[1]) })
-	lacks(t, "the log", s.log.String(), address[1])
+	lacks(t, "the log", s.Logged(), address[1])
 	p = b.submit(b.open(alerts+"/webhooks/"+one.ID), "Save changes", "instructions", "Name the jobs.")
 	lacks(t, "the page after a change", p.Body, address[1])
 	if _, err := settings.Hook(t.Context(), s.DB, one.ID, address[1]); err != nil {

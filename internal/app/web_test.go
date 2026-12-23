@@ -45,7 +45,7 @@ func TestTheSettingsOfThePages(t *testing.T) {
 		{map[string]string{"SLACK_CLIENT_ID": "1"}, "SLACK_CLIENT_ID and SLACK_CLIENT_SECRET belong together"},
 	} {
 		required := map[string]string{"DATABASE_URL": "x", "ENCRYPTION_KEY": "x", "MODEL_CATALOG": "x", "MODEL_DEFAULT_KEY": "x"}
-		read, err := ReadConfig(func(name string) string { return c.env[name] + required[name] }, nil)
+		read, err := readConfig(func(name string) string { return c.env[name] + required[name] }, nil)
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 			t.Errorf("%v: %v", c.env, err)
 		}
@@ -68,7 +68,7 @@ func TestTheSettingsOfThePages(t *testing.T) {
 
 func TestTheHealthOfTheProcess(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-37")
+	spec.Covers(t, "OPS-6")
 	d := dbtest.New(t)
 	state := &health{db: d}
 	says := func(status int) http.Handler {

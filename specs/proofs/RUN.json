@@ -61,9 +61,9 @@
   },
   "RUN-11": {
     "break": "the bot posts again without waiting",
-    "file": "internal/run/deliver.go",
-    "old": "if complete && e.Now().Sub(last) > surelyAbsent {",
-    "new": "if complete && e.Now().Sub(last) > 0 {"
+    "file": "internal/effect/effect.go",
+    "old": "Sub(known.EndedAt) > surelyAbsent",
+    "new": "Sub(known.EndedAt) > 0"
   },
   "RUN-12": {
     "break": "the lock is ignored",

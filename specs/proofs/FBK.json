@@ -2,8 +2,8 @@
   "FBK-1": {
     "break": "a notice without an answer has no vote buttons",
     "file": "internal/run/deliver.go",
-    "old": "if e.Buttons != nil {",
-    "new": "if e.Buttons != nil && r.Outcome == outcomeAnswer {"
+    "old": "\tbelow = append(below, e.buttons(ctx, r, !long || file != \"\")...)",
+    "new": "\tif r.Outcome == outcomeAnswer {\n\t\tbelow = append(below, e.buttons(ctx, r, !long || file != \"\")...)\n\t}"
   },
   "FBK-2": {
     "break": "the first vote of a person stays",
@@ -84,16 +84,10 @@
     "new": "access.Deleted(err) && false {"
   },
   "FBK-15": {
-    "break": "a form that was not saved closes",
-    "file": "internal/bot/votes.go",
-    "old": "\tif err != nil {\n\t\tb.Log.Warn(\"reason of a vote not saved\"",
-    "new": "\tif err != nil && access.IsDenied(err) {\n\t\tb.Log.Warn(\"reason of a vote not saved\""
-  },
-  "FBK-16": {
-    "break": "a model that does not exist is taken",
-    "file": "internal/bot/ladder.go",
-    "old": "if models.Model(key).Key != key {",
-    "new": "if models.Model(key).Key != key && false {"
+    "break": "a form that was not saved does not say so",
+    "file": "internal/bot/forms.go",
+    "old": "cmp.Or(refusal(err), f.Failed)",
+    "new": "cmp.Or(refusal(err), \"\")"
   },
   "FBK-17": {
     "break": "the details can be of any length",
@@ -115,8 +109,8 @@
   },
   "FBK-20": {
     "break": "whoever presses has the linked messages read that the person who asked may read",
-    "file": "internal/app/tools.go",
-    "old": "r.InChannel() || r.Borrowed() ||",
-    "new": "r.InChannel() ||"
+    "file": "internal/run/kinds.go",
+    "old": "(r.Borrowed() || r.Guided)",
+    "new": "r.Guided"
   }
 }

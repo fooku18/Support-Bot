@@ -145,7 +145,7 @@ func TestARefusedSearch(t *testing.T) {
 	if b.searches.Allow(by) {
 		t.Error("the refused token is kept")
 	}
-	if log := b.log.String(); !strings.Contains(log, `outcome=token_refused token_age=3h0m`) || strings.Contains(log, "e2e-action") {
+	if log := b.Logged(); !strings.Contains(log, `outcome=token_refused token_age=3h0m`) || strings.Contains(log, "e2e-action") {
 		t.Errorf("log: %s", log)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/run"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
@@ -89,7 +88,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 		"Scheduled follow-up: the requester <@" + rig.Requester + "> asked on " + utc(planned) + " for this at " + utc(due) + ". Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\nSTUB_REPLY the deploy is done",
 		"The deploy began at noon.",
 	}
-	if !house.Has(text, want...) {
+	if !rig.Has(text, want...) {
 		t.Errorf("the run does not know what it is about: %s", text)
 	}
 	if n := strings.Count(text, "The deploy began at noon."); n != 1 {
@@ -103,8 +102,8 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	if shown := h.Shown(); !slices.Equal(shown, []string{run.Mention}) {
 		t.Errorf("progress was shown for %v", shown)
 	}
-	if labels(post) != "Helpful, Not helpful" {
-		t.Errorf("it has the buttons %s", labels(post))
+	if rig.Labels(post.Buttons()) != "Helpful, Not helpful" {
+		t.Errorf("it has the buttons %s", rig.Labels(post.Buttons()))
 	}
 	h.Mention(rig.Requester, root, "STUB_REPLY after it")
 	h.Posted(root, "after it")
@@ -122,7 +121,7 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 	h.Clock.Advance(time.Hour + time.Second)
 	h.Due()
 	post := h.Posted(root, "My answer hit the model’s output limit")
-	if labels(post) != "Helpful, Not helpful" || strings.Contains(post.Plain(), "Try again") {
+	if rig.Labels(post.Buttons()) != "Helpful, Not helpful" || strings.Contains(post.Plain(), "Try again") {
 		t.Errorf("it can be tried again: %s", post.Plain())
 	}
 	h.Idle()
@@ -329,7 +328,7 @@ func TestStopCancelsFollowUps(t *testing.T) {
 		return []tool.Tool{tool.New(one.Spec, func(ctx context.Context, r tool.Request, _ any) (tool.Result, error) {
 			close(begun)
 			<-stopped
-			box := &tool.Dispatcher{Guard: h.Guard, Effects: effect.New(h.DB), Log: h.Log}
+			box := &tool.Dispatcher{Guard: h.Guard, Log: h.Log}
 			result, err := box.Call(context.Background(), []tool.Tool{one}, one.Name, r)
 			h.Must(err)
 			if want := "This request was stopped; nothing was scheduled."; result.Text != want {
@@ -443,7 +442,7 @@ func TestOneTimeOneRun(t *testing.T) {
 	h.Must(h.DB.QueryRow(t.Context(), "select f.run_id, f.call_id, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts from followups f join runs r on r.id = f.run_id").Scan(&r.Run, &r.Call, &s.Team, &s.Channel, &s.Thread, &s.User, &s.Source))
 	r.Subject = s
 	r.Input = json.RawMessage(`{"at":"` + iso(h.Clock.Now().Add(3*time.Hour)) + `","instruction":"x"}`)
-	box := &tool.Dispatcher{Guard: h.Guard, Effects: effect.New(h.DB), Log: h.Log}
+	box := &tool.Dispatcher{Guard: h.Guard, Log: h.Log}
 	again, err := box.Call(t.Context(), []tool.Tool{h.Timer.FollowUp()}, "schedule_followup", r)
 	h.Must(err)
 	if again.Error || pending(h) != 1 {

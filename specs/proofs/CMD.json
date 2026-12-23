@@ -31,9 +31,9 @@
   },
   "CMD-6": {
     "break": "the rights are not checked when a form is sent",
-    "file": "internal/bot/settingsform.go",
-    "old": "if err := b.mayChange(ctx, who); err != nil {",
-    "new": "if err := b.mayChange(ctx, who); err != nil && false {"
+    "file": "internal/bot/forms.go",
+    "old": "if err == nil && f.Members {",
+    "new": "if err == nil && !f.Members {"
   },
   "CMD-7": {
     "break": "a confirmation does not name who made the change",
@@ -44,8 +44,8 @@
   "CMD-8": {
     "break": "the change is stored without its confirmation",
     "file": "internal/bot/bot.go",
-    "old": "\t\t\treturn then.Say.keep(ctx, tx, id)\n",
-    "new": "\t\t\t_, err = tx.Exec(ctx, closeEvent, id)\n\t\t\treturn err\n"
+    "old": "if err := r.queue(ctx, tx); err != nil {",
+    "new": "if r.Private {"
   },
   "CMD-9": {
     "break": "the text of a note reaches Slack unescaped",
@@ -97,15 +97,9 @@
   },
   "CMD-17": {
     "break": "a refused form closes without a word",
-    "file": "internal/bot/settingsform.go",
-    "old": "\tif no := refusal(err); no != \"\" {\n\t\treturn wrong(\"part1\", no), nil\n\t}\n\tif changed",
-    "new": "\tif no := refusal(err); no != \"\" {\n\t\treturn nil, nil\n\t}\n\tif changed"
-  },
-  "CMD-18": {
-    "break": "the warning of a section is dropped",
-    "file": "internal/bot/config.go",
-    "old": "o.warnings = append(o.warnings, p.Warning)",
-    "new": "_ = p.Warning"
+    "file": "internal/bot/forms.go",
+    "old": "return wrong(f.Field, why), nil",
+    "new": "return nil, nil"
   },
   "CMD-19": {
     "break": "the number of a deleted note is used again",
@@ -146,7 +140,7 @@
   "CMD-25": {
     "break": "a report does not say in which thread it was written",
     "file": "internal/bot/feedback.go",
-    "old": "ThreadTS: who.Thread,",
+    "old": "ThreadTS: s.Thread,",
     "new": "ThreadTS: \"\","
   },
   "CMD-26": {
@@ -205,9 +199,9 @@
   },
   "CMD-35": {
     "break": "a lost confirmation is not looked for",
-    "file": "internal/bot/replies.go",
-    "old": "return effect.Found, m.TS, nil",
-    "new": "return effect.Absent, m.TS, nil"
+    "file": "internal/access/once.go",
+    "old": "return m.TS, complete, nil",
+    "new": "return nil, complete, nil"
   },
   "CMD-36": {
     "break": "a form that did not open is not mentioned",

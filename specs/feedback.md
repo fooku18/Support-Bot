@@ -27,7 +27,6 @@ itself is `!feedback`, see [commands](commands.md).
 ## Failures
 - **FBK-14** A press that comes too late is answered privately with the reason: the thread has moved on, the answer was answered again already, or the original message is gone.
 - **FBK-15** A form of somebody who may no longer use the bot, or one that cannot be saved, says so and stays open.
-- **FBK-16** A mistake in `REANSWER_LADDER` stops the start and is named.
 
 ## Limits
 - **FBK-17** The details have at most 500 characters, because Slack carries them in the button.

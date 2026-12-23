@@ -12,7 +12,6 @@ import (
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
@@ -46,7 +45,7 @@ func newBench(t *testing.T) *bench {
 	b.tools, err = b.kind.Tools(t.Context(), b.connection, good)
 	b.Must(err)
 	b.subject = b.Ask(rig.Requester, "", "go")
-	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(context.Context, string) error { return nil }}
+	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Log: b.Log, Latch: func(context.Context, string) error { return nil }}
 	b.project = b.gitlab.Add(&fakegitlab.Project{Data: object{"path_with_namespace": "group/project"}})
 	return b
 }

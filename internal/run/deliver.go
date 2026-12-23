@@ -2,9 +2,7 @@ package run
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -45,31 +43,19 @@ const (
 const (
 	noticeEvent   = "lumi_notice"
 	questionEvent = "lumi_question"
-	surelyAbsent  = time.Minute
-	lookedThrough = 20
+	clocksDiffer  = time.Minute
 	keepAnswer    = 6 * time.Hour
 	fileTries     = 6
 	fileShown     = 10 * time.Second
 )
 
-type posted struct {
-	TS   string `json:"ts,omitempty"`
-	File string `json:"file,omitempty"`
-}
-
-type origin struct {
-	Run  string `json:"run_id"`
-	Call string `json:"call_id,omitempty"`
-	File string `json:"file_id,omitempty"`
-}
-
 type post struct {
-	key    string
-	event  string
-	origin origin
-	text   string
-	below  []any
-	plain  string
+	key   string
+	event string
+	call  string
+	text  string
+	below []any
+	plain string
 }
 
 func (e *Engine) deliver(ctx context.Context, r Run) error {
@@ -82,7 +68,7 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 		return e.close(ctx, r)
 	}
 	if r.State == stateAsking {
-		e.observer(r).Ended(ctx, r)
+		e.ended(ctx, r)
 	}
 	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
@@ -128,9 +114,9 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 
 func (e *Engine) withhold(ctx context.Context, r Run, outcome string, why error) error {
 	if r.Kind == Mention && !access.NotMember(why) && !access.Deleted(why) {
-		_, err := e.once(ctx, "withheld:"+r.ID, func(ctx context.Context) (posted, error) {
-			return posted{}, e.Guard.Tell(ctx, r.Subject(), NoticeWithheld)
-		}, nil)
+		_, err := e.Guard.Once(ctx, effect.Effect{Key: "withheld:" + r.ID, Do: func(ctx context.Context) (any, error) {
+			return "", e.Guard.Tell(ctx, r.Subject(), NoticeWithheld)
+		}})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -146,15 +132,15 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.State == stateAsking {
 		return "", e.sendQuestion(ctx, r)
 	}
-	if e.Aside != nil && r.Outcome != outcomeAnswer {
-		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.Aside(ctx, r))
+	if r.Outcome != outcomeAnswer {
+		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.asides(ctx, r))
 	}
 	if r.Outcome == outcomeCanceled {
-		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, origin: origin{Run: r.ID}, text: r.Answer})
+		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, text: r.Answer})
 	}
 	if r.InChannel() {
 		line := render.Triggered(r.Kind, r.OriginName, r.UserID)
-		return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID}, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
+		return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
 	}
 	text, long := render.Beginning(r.Answer)
 	file := ""
@@ -177,121 +163,59 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
-	if e.Buttons != nil {
-		below = append(below, e.Buttons(ctx, r, !long || file != "")...)
-	}
-	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
+	below = append(below, e.buttons(ctx, r, !long || file != "")...)
+	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: text, below: below, plain: footer})
 }
 
 func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
-	uploaded, err := e.once(ctx, "answer-upload:"+r.ID,
-		func(ctx context.Context) (posted, error) {
-			id, err := e.Guard.Upload(ctx, r.Subject(), render.AnswerFile, []byte(r.Answer))
-			return posted{File: id}, err
-		},
-		func(context.Context, time.Time) (effect.Finding, any, error) { return effect.Absent, nil, nil })
+	uploaded, err := e.Guard.Once(ctx, effect.Effect{Key: "answer-upload:" + r.ID, Harmless: true, Do: func(ctx context.Context) (any, error) {
+		return e.Guard.Upload(ctx, r.Subject(), render.AnswerFile, []byte(r.Answer))
+	}})
 	if err != nil {
 		return "", err
 	}
-	look := func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
-		return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) { return uploaded, m.HasFile(uploaded.File) })
+	file := uploaded.ID
+	look := func(ctx context.Context) (any, bool, error) {
+		return e.Guard.Find(ctx, r.Subject(), r.SourceTS, func(m slackapi.Message) bool { return m.HasFile(file) })
 	}
-	_, err = e.once(ctx, "answer-file:"+r.ID, func(ctx context.Context) (posted, error) {
-		if err := e.Guard.Share(ctx, r.Subject(), uploaded.File, render.AnswerFile); err != nil {
-			return posted{}, err
+	_, err = e.Guard.Once(ctx, effect.Effect{Key: "answer-file:" + r.ID, Look: look, Do: func(ctx context.Context) (any, error) {
+		if err := e.Guard.Share(ctx, r.Subject(), file, render.AnswerFile); err != nil {
+			return nil, err
 		}
 		waiting, cancel := context.WithTimeout(ctx, fileShown)
 		defer cancel()
 		for range int(fileShown / time.Second) {
-			if finding, _, _ := look(waiting, e.Now()); finding == effect.Found || waiting.Err() != nil {
+			if found, _, _ := look(waiting); found != nil || waiting.Err() != nil {
 				break
 			}
 			e.Sleep(waiting, time.Second)
 		}
-		return uploaded, nil
-	}, look)
+		return "", nil
+	}})
 	if err != nil {
 		return "", err
 	}
-	return uploaded.File, nil
-}
-
-func (e *Engine) once(ctx context.Context, key string, do func(ctx context.Context) (posted, error), look func(ctx context.Context, last time.Time) (effect.Finding, any, error)) (posted, error) {
-	outcome, err := e.Effects.Once(ctx, effect.Effect{Key: key, Look: look, Do: func(ctx context.Context) (any, error) {
-		sent, err := do(ctx)
-		if access.NothingPosted(err) {
-			return nil, effect.NotDone(err)
-		}
-		return sent, err
-	}})
-	if err != nil {
-		return posted{}, err
-	}
-	if outcome.State != effect.Done {
-		return posted{}, errors.New("slack did not confirm the post and does not show it yet")
-	}
-	var sent posted
-	return sent, json.Unmarshal(outcome.Result, &sent)
+	return file, nil
 }
 
 func (e *Engine) post(ctx context.Context, r Run, p post) (string, error) {
-	sent, err := e.once(ctx, p.key,
-		func(ctx context.Context) (posted, error) {
-			ts, err := e.postOnce(ctx, r, p)
-			return posted{TS: ts}, err
-		},
-		func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
-			return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) {
-				var found origin
-				json.Unmarshal(m.Metadata.EventPayload, &found)
-				return posted{TS: m.TS}, m.Metadata.EventType == p.event && found.Run == p.origin.Run && found.Call == p.origin.Call
-			})
-		})
-	return sent.TS, err
-}
-
-func (e *Engine) postOnce(ctx context.Context, r Run, p post) (ts string, err error) {
-	raw, err := json.Marshal(p.origin)
-	if err != nil {
-		return "", err
+	origin, after := map[string]string{"run_id": r.ID}, r.SourceTS
+	if p.call != "" {
+		origin["call_id"] = p.call
 	}
+	if r.InChannel() {
+		after = slackapi.Timestamp(r.CreatedAt.Add(-clocksDiffer))
+	}
+	var forms []access.Message
 	for _, form := range render.Show(p.text) {
-		m := access.Message{Text: form.Text, Metadata: &slackapi.Metadata{EventType: p.event, EventPayload: raw}}
+		m := access.Message{Text: form.Text}
 		if form.Blocks != nil {
 			m.Blocks = append(form.Blocks, p.below...)
 		} else if p.plain != "" {
 			m.Text += "\n\n" + p.plain
 		}
-		if ts, err = e.Guard.Post(ctx, r.Subject(), m); !access.PostRefused(err) {
-			return ts, err
-		}
-		e.Log.Warn("slack refuses a form of a message", "run", r.ID, "event", p.event, "blocks", len(m.Blocks), "error", err)
+		forms = append(forms, m)
 	}
-	return "", err
-}
-
-func (e *Engine) look(ctx context.Context, r Run, last time.Time, match func(m slackapi.Message) (posted, bool)) (effect.Finding, any, error) {
-	slack, err := e.Guard.Slack(ctx, r.TeamID)
-	if err != nil {
-		return effect.Unknown, nil, err
-	}
-	var messages []slackapi.Message
-	complete := true
-	if r.InChannel() {
-		messages, complete, err = slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), "", lookedThrough)
-	} else {
-		messages, err = slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
-	}
-	if err != nil {
-		return effect.Unknown, nil, fmt.Errorf("read what is posted: %w", err)
-	}
-	for _, m := range messages {
-		if found, ok := match(m); ok {
-			return effect.Found, found, nil
-		}
-	}
-	if complete && e.Now().Sub(last) > surelyAbsent {
-		return effect.Absent, nil, nil
-	}
-	return effect.Unknown, nil, nil
+	sent, err := e.Guard.PostOnce(ctx, access.Post{Subject: r.Subject(), Key: p.key, Event: p.event, Origin: origin, After: after, Forms: forms})
+	return sent.ID, err
 }

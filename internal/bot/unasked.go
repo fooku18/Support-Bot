@@ -257,8 +257,7 @@ func (b *Bot) joinIn(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (
 	case asked != nil && (m.files > 0 || asked.MayChange()):
 		return Then{Tell: run.OpenQuestion}, true, nil
 	case own != nil && m.files == 0 && own.MayChange():
-		then, err := b.active(ctx, tx, m)
-		return then, true, err
+		return Then{Tell: noticeActive}, true, nil
 	}
 	if own = cmp.Or(own, asked); own != nil && m.files == 0 {
 		return Then{Seen: true}, true, t.Correct(ctx, own, m.Source, m.text)

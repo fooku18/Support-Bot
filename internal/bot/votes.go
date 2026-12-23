@@ -2,7 +2,6 @@ package bot
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,7 +48,7 @@ func VoteButtons(_ context.Context, r run.Run, _ bool) []any {
 
 func (b *Bot) addVotes() {
 	b.OnClick(voteAction, b.vote)
-	b.OnForm(reasonForm, b.saveReason)
+	b.OnForm(reasonForm, Form{Field: "reason", Failed: reasonNotSaved, Do: b.saveReason})
 	b.OnClick(improveAction, b.improve)
 }
 
@@ -88,50 +87,40 @@ func whyNot(at place) render.Block {
 	return form
 }
 
-func (b *Bot) saveReason(ctx context.Context, s Submission) (any, error) {
-	at, who, err := s.place()
-	if err != nil {
-		return nil, err
-	}
+func (b *Bot) saveReason(ctx context.Context, s Submission) (*Reply, error) {
 	reason, note := s.chosen("reason"), cleanNote(s.text("note"))
 	if _, known := settings.ReasonLabel(reason); !known {
-		return wrong("reason", "Choose what was wrong."), nil
+		return nil, Mistake{"reason", "Choose what was wrong."}
 	}
 	if utf8.RuneCountInString(note) > longestNote {
-		return wrong("note", fmt.Sprintf("Details can be at most %d characters.", longestNote)), nil
+		return nil, Mistake{"note", fmt.Sprintf("Details can be at most %d characters.", longestNote)}
 	}
-	thanks := Reply{Subject: who, Private: true, Text: thanksForReason}
-	_, err = b.Guard.DuringRun(ctx, who)
+	thanks := &Reply{Subject: s.Subject, Private: true, Text: thanksForReason}
+	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
+		r, err := run.Find(ctx, tx, s.Team, s.Channel, s.at.Run)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			return db.ErrNotFound
+		}
+		buttons, err := b.improvements(ctx, tx, r, reason, note)
+		if err != nil {
+			return err
+		}
+		if err := settings.SaveVote(ctx, tx, r.ID, s.User, settings.NotHelpful, reason); err != nil {
+			return err
+		}
+		if len(buttons) > 0 {
+			thanks.Text = offersToImprove
+			thanks.Blocks = []any{render.Section(render.Mrkdwn(offersToImprove)), render.Buttons(improveAction, buttons...)}
+		}
+		return thanks.queue(ctx, tx)
+	})
 	if err == nil {
-		err = b.DB.Tx(ctx, func(tx pgx.Tx) error {
-			r, err := run.Find(ctx, tx, s.Team, at.Channel, at.Run)
-			if err != nil {
-				return err
-			}
-			if r == nil {
-				return db.ErrNotFound
-			}
-			buttons, err := b.improvements(ctx, tx, r, reason, note)
-			if err != nil {
-				return err
-			}
-			if err := settings.SaveVote(ctx, tx, r.ID, s.User, settings.NotHelpful, reason); err != nil {
-				return err
-			}
-			if len(buttons) > 0 {
-				thanks.Text = offersToImprove
-				thanks.Blocks = []any{render.Section(render.Mrkdwn(offersToImprove)), render.Buttons(improveAction, buttons...)}
-			}
-			return thanks.queue(ctx, tx)
-		})
+		b.Log.Info("reason of a vote saved", "run", s.at.Run, "reason", reason)
 	}
-	if err != nil {
-		b.Log.Warn("reason of a vote not saved", "run", at.Run, "error", err)
-		return wrong("reason", cmp.Or(refusal(err), reasonNotSaved)), nil
-	}
-	b.Log.Info("reason of a vote saved", "run", at.Run, "reason", reason)
-	b.lanes.Wake(thanks.lane())
-	return nil, nil
+	return thanks, err
 }
 
 func cleanNote(note string) string {

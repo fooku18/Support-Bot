@@ -350,7 +350,7 @@ func (f *Follower) locate(ctx context.Context, w *wish, x *matter) error {
 }
 
 func asks(n gitlabapi.Comment, bot gitlabapi.User) bool {
-	return !n.System && n.By().ID != bot.ID && Asks(n.Body, bot.Username) >= 0
+	return !n.System && n.By().ID != bot.ID && asksIn(n.Body, bot.Username) >= 0
 }
 
 func (f *Follower) ours(ctx context.Context, w *wish, x *matter) error {
@@ -386,12 +386,8 @@ func (f *Follower) mayAsk(ctx context.Context, x *matter) error {
 	} else if level < gitlabapi.Developer {
 		return &refusal{noAccess}
 	}
-	rows, err := f.DB.Query(ctx, `select project_id from checkouts where conversation_id = $1 and project_id <> $2
+	others, err := db.Strings(ctx, f.DB, `select project_id from checkouts where conversation_id = $1 and project_id <> $2
 		union select project_id from git_dependencies where conversation_id = $1 and project_id <> $2`, x.r.Conversation, x.r.ProjectID)
-	if err != nil {
-		return err
-	}
-	others, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}

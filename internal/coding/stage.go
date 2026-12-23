@@ -19,13 +19,13 @@ import (
 	"lumi/internal/tool"
 )
 
-type Stage int
+type stage int
 
 const (
-	Nothing Stage = iota
-	Answering
-	Planning
-	Changing
+	nothing stage = iota
+	answering
+	planning
+	changing
 )
 
 type planRow struct {
@@ -44,7 +44,7 @@ type planRow struct {
 const planColumns = "id::text, run_id::text, call_id, plan, checked, request, remark, model, steps, worked_ms"
 
 type standing struct {
-	Stage
+	stage
 	asked     bool
 	person    bool
 	reach     bool
@@ -81,17 +81,17 @@ func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channe
 	codes := s.Models.Model(cmp.Or(channel.CodingModel, channel.PlanningModel, channel.Model)).Key
 	switch {
 	case now.plan != nil:
-		now.Stage, now.model = Changing, codes
+		now.stage, now.model = changing, codes
 	case now.routed:
-		now.Stage, now.model = Planning, plans
+		now.stage, now.model = planning, plans
 	case !now.reach:
 	case plans == answers || now.proposed:
-		now.Stage = Planning
+		now.stage = planning
 		if r.Model == codes {
 			now.model = plans
 		}
 	default:
-		now.Stage = Answering
+		now.stage = answering
 	}
 	return now, nil
 }
@@ -136,7 +136,7 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	}
 	var out tool.Offered
 	if now.asked {
-		out.System = []string{prompt(now.Stage, now.lets(r), r.Apart())}
+		out.System = []string{prompt(r, now.stage, now.lets(r))}
 	}
 	if now.lets(r) && !r.Narrow() {
 		out.Searches = 1
@@ -171,8 +171,8 @@ type staged struct {
 
 func whenAsked(now standing) bool { return now.asked }
 
-func whenChanging(now standing) bool { return now.asked && now.Stage == Changing }
+func whenChanging(now standing) bool { return now.asked && now.stage == changing }
 
-func whenPlanning(now standing) bool { return now.asked && now.person && now.Stage >= Planning }
+func whenPlanning(now standing) bool { return now.asked && now.person && now.stage >= planning }
 
-func whenAnswering(now standing) bool { return now.asked && now.person && now.Stage == Answering }
+func whenAnswering(now standing) bool { return now.asked && now.person && now.stage == answering }

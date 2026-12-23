@@ -16,7 +16,7 @@ import (
 )
 
 func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
-	all, err := e.Offer(ctx, j.Run, j.channel)
+	all, err := e.offered(ctx, j.Run, j.channel)
 	if err != nil {
 		return tool.Offered{}, err
 	}
@@ -229,9 +229,9 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 			return tool.Result{}, err
 		}
 	}
-	e.observer(j.Run).Calling(ctx, j.Run, call)
-	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Frozen: asked.Question.Frozen, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
+	e.calling(ctx, j.Run, call)
+	result, err := e.tools.Call(ctx, offered.Tools, call.Name, tool.Request{
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)

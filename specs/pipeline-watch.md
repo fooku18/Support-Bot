@@ -6,7 +6,7 @@ the merge request stands. On request it brings new comments into the thread. "Th
 requester" is the person whose request published last.
 
 ## The status message
-- **WCH-1** The thread gets one message for each merge request. It has the number and address, whether it is a draft or ready for review, what its pipeline does, how many comments it has, and a line on what happened last. The bot edits this message in place, also after a restart, and never posts a second one beside it. If somebody deleted it, a new one takes its place.
+- **WCH-1** The thread gets one message for each merge request. It has the number and address, whether it is a draft or ready for review, what its pipeline does, how many comments it has, and a line on what happened last. The bot edits this message in place, also after a restart, and never posts a second one beside it. If somebody deleted it, a new one takes its place. When Slack refuses its form, it comes in a simpler one, like an answer (SLK-22).
 - **WCH-2** A pipeline that runs is looked at every minute, and so is a merge request whose comments are watched. Every other one is looked at every 5 minutes, and once an hour when a week has passed since the last publication. After 90 days without a publication the bot stops.
 - **WCH-3** When the merge request is merged or closed, the thread gets one message that says so, and the bot stops following it. It posts none when it closed the merge request itself for the thread. One that is reopened from the thread is followed again, and one that a person reopened from the next publication on.
 - **WCH-4** While a request works in the thread or waits for its turn, the bot neither looks nor posts, so an answer never competes with it.
@@ -34,7 +34,7 @@ requester" is the person whose request published last.
 - **WCH-20** Instead of a repair the thread is told of the failure when the plan is no longer in force, when the merge request merges into another branch than the plan says, when the sandbox holds changes that nobody published, when a request in the thread stopped and can be tried again, or when a monthly [budget](budgets.md) is used up. While a question waits in the thread, both wait.
 - **WCH-21** `stop` in the thread ends the repairs until somebody publishes again, also when nothing works at that moment and for what was published a moment ago or is on its way to GitLab.
 - **WCH-40** After `stop` the bot leaves its own draft a draft and asks nobody for a review, until somebody publishes again. The status message says why.
-- **WCH-37** `cancel` ends only the request that works, also when that is a repair. The merge request is followed as before, and the next pipeline that fails gets its repair, unless the plan ended with the request (PLN-10). The private note that a run is active (CTL-35) says that `stop` ends the CI watch too, as long as there is something it would end: not after the pipeline has passed, and not in a project without pipelines.
+- **WCH-37** `cancel` ends only the request that works, also when that is a repair. The merge request is followed as before, and the next pipeline that fails gets its repair, unless the plan ended with the request (PLN-10).
 - **WCH-38** After `!restart` the merge requests of the thread are followed and repaired as before, in the same status message.
 - **WCH-41** A repair that is the first to work after `!restart` reads the thread again (CMD-31), also the request that published last.
 - **WCH-39** A thread that `!fork` started follows none of the merge requests of the old thread. They stay there.
@@ -71,6 +71,6 @@ requester" is the person whose request published last.
 - Repairs with a conversation of their own, and none in a thread with several repositories. The conversation of the thread knows what was asked, and the tools of a repair reach nothing beyond the confirmed plan.
 - Two more attempts for a repair that failed because the settings could not be read. There is no separate settings service.
 - "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
-- "The CI watch ends." in every message. Nobody has to know that there is a watch.
+- "The CI watch ends." in every message, and "and its CI watch" in the private note that a run is active (CTL-35). Nobody has to know that there is a watch. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
 - Restricting `watch !7` to the person who asked for the merge request. The thread belongs to everybody in it.
 - Merge requests that the TypeScript version opened. Its records are not taken over.

@@ -105,12 +105,8 @@ func (m *mover) vacant(ctx context.Context) error {
 	if !free {
 		return errors.New("another process works with the database (DATABASE_URL). Stop `lumi serve` there, or wait for the other import")
 	}
-	rows, err := m.tx.Query(ctx, `select table_name::text from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'
+	tables, err := db.Strings(ctx, m.tx, `select table_name::text from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'
 		and table_name not in ('schema_migrations', 'installation') order by table_name`)
-	if err != nil {
-		return err
-	}
-	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}

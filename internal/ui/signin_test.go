@@ -130,7 +130,7 @@ func TestSingleSignOn(t *testing.T) {
 		has(t, what, p.text(), "Single sign-on failed. Try again, or ask an administrator.")
 		lacks(t, what, p.text(), "example.org", "verified", "domain")
 	}
-	has(t, "the log", s.log.String(), "no allowed domain", "not verified")
+	has(t, "the log", s.Logged(), "no allowed domain", "not verified")
 
 	mine, other := s.visitor(), s.visitor()
 	s.Person.Person(colleague())

@@ -25,29 +25,9 @@ type Click struct {
 
 type Action func(ctx context.Context, tx pgx.Tx, c Click) (Then, error)
 
-type Submission struct {
-	Team, User string
-	Metadata   string
-	Values     map[string]map[string]Entry
-}
-
-type Entry struct {
-	Value    string `json:"value"`
-	Selected struct {
-		Value string `json:"value"`
-	} `json:"selected_option"`
-	Checked []struct {
-		Value string `json:"value"`
-	} `json:"selected_options"`
-}
-
-type Form func(ctx context.Context, s Submission) (reply any, err error)
-
 const formTime = 2500 * time.Millisecond
 
 func (b *Bot) OnClick(action string, do Action) { b.clicks[action] = do }
-
-func (b *Bot) OnForm(callback string, do Form) { b.forms[callback] = do }
 
 type interaction struct {
 	Type      string              `json:"type"`
@@ -106,14 +86,14 @@ func (b *Bot) receiveInteraction(ctx context.Context, payload []byte) (any, erro
 		id := "click:" + c.Trigger
 		return nil, patiently(ctx, func() error { return b.store(ctx, id, id, payload) })
 	}
-	form := b.forms[i.View.CallbackID]
-	if i.Type != "view_submission" || form == nil {
+	form, known := b.forms[i.View.CallbackID]
+	if i.Type != "view_submission" || !known {
 		b.Log.Info("interaction ignored", "type", i.Type)
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, formTime)
 	defer cancel()
-	return form(ctx, Submission{Team: i.Team.ID, User: i.User.ID, Metadata: i.View.Metadata, Values: i.View.State.Values})
+	return b.submit(ctx, form, i)
 }
 
 func (b *Bot) handleClick(ctx context.Context, id string, payload []byte) error {

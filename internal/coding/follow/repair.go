@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -97,7 +98,7 @@ func (f *Follower) order(ctx context.Context, d *publish.Desk, r *request, m *pu
 			if err != nil {
 				return "", err
 			}
-			logs = append(logs, fmt.Sprintf("<job-log job=%q on=%q>\n%s\n</job-log>", oneLine(job.Name), one.on, closing.ReplaceAllString(orElse(log, "(empty)"), "‹$1")))
+			logs = append(logs, fmt.Sprintf("<job-log job=%q on=%q>\n%s\n</job-log>", oneLine(job.Name), one.on, closing.ReplaceAllString(cmp.Or(log, "(empty)"), "‹$1")))
 		}
 	}
 	return strings.Join([]string{

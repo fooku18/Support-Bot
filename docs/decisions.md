@@ -1,6 +1,7 @@
 # Decisions
 
-Newest last. A decision is changed by a new entry that names the old one.
+What holds now, and why. A decision that changes is rewritten in place, because Git
+has the history. The order means nothing, and a number is never used again.
 
 ## D1: One process instead of eight services
 
@@ -22,6 +23,10 @@ for both, an operator has one database less to run, to back up and to restore, a
 backup never holds settings and conversations of different moments. Whoever had the
 settings in SQLite loses nothing: the import reads the old file.
 
+One database for everything lets every package write every row, and what must hold
+between two rows holds only where all writes to them are known. So a table has one
+package that writes it, and `boundaries.json` names the nine that have more.
+
 ## D3: Restart instead of drain
 
 Every step is stored, so a restart continues every run. The deploy fence, the
@@ -36,6 +41,17 @@ attempts to read files and the environment are all contained. Twenty pages of
 half a megabyte are fetched, grouped and sorted in 1.6 seconds. Plain
 computation is about ten times slower than V8; scripts combine reads, they do
 not compute. A script starts in 40 ms.
+
+Types are removed in a process of its own. esbuild cannot be stopped, and its parser
+needs exponential time for some programs: 18 nested conditionals in 170 bytes take two
+seconds, 40 take months. Deep nesting overflows its stack, which ends the whole process.
+It also computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
+the server starts its own binary again for each script, with an empty environment, to
+remove the types. It is killed after 5 seconds of work, and Linux gives it no more than
+64 MiB on top of what a Go program needs. That costs 10 ms per script.
+
+Lost: the server must be allowed to start itself, which a container is. On other
+systems than Linux the memory of that process has no limit.
 
 ## D5: Git bundles instead of a mirror on disk
 
@@ -59,8 +75,13 @@ review comments, drafts, the web lookup policy's log mode.
 | `evanw/esbuild` | removes types from Code Mode scripts |
 | `modernc.org/sqlite` | reads the old settings file, import only |
 | `go.yaml.in/yaml` | Kubernetes templates |
+| `golang.org/x/crypto` | scrypt |
 
-Tools of the gate: `staticcheck`, `govulncheck`.
+The passwords of the TypeScript version are scrypt hashes, and people keep them when
+their accounts move. Go's standard library has PBKDF2 but no scrypt, and a second hash
+next to it would mean two ways to check a password for good.
+
+Tools of the gate: `staticcheck`, `deadcode`, `govulncheck`.
 
 ## D8: Model settings keep their names, and one hash guards Claude's thinking
 
@@ -116,20 +137,6 @@ handshake with status 400 or 404 and one of the codes -32020, -32022 and -32601;
 the client turns them into a message that names both sides' versions. Supporting it
 means `_meta` in every request and the headers `Mcp-Method`, `Mcp-Name` and
 `Mcp-Param-*`, and belongs into `internal/mcp` once a server needs it.
-
-## D14: Types are removed in a process of its own
-
-This adds to D4. esbuild cannot be stopped, and its parser needs exponential time
-for some programs: 18 nested conditionals in 170 bytes take two seconds, 40 take
-months. Deep nesting overflows its stack, which ends the whole process. It also
-computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
-the server starts its own binary again for each script, with an empty
-environment, to remove the types. It is killed after 5 seconds of work, and Linux gives
-it no more than 64 MiB on top of what a Go program needs. That costs 10 ms per
-script.
-
-Lost: the server must be allowed to start itself, which a container is. On other
-systems than Linux the memory of that process has no limit.
 
 ## D16: One proxy, for sandboxes only
 
@@ -273,12 +280,6 @@ its number, or by its branch when the number never arrived, and GitLab allows on
 that is open from one branch into another. So there is no journal of steps: `publish`
 always begins with what is on GitLab and does what is missing, after a crash as after an
 answer that never came.
-
-## D30: `golang.org/x/crypto` for scrypt
-
-The passwords of the TypeScript version are scrypt hashes, and people keep them
-when their accounts move. Go's standard library has PBKDF2 but no scrypt. A
-second hash next to it would mean two ways to check a password for good.
 
 ## D31: Settings pages without a script
 
@@ -469,8 +470,9 @@ whether a test notices a broken behaviour, not whether the code has races. A tes
 the whole program builds the program again each time, so a proof takes the test nearest
 to the code first and stops at the first one that fails.
 
-The race detector leaves out the compiler of wazero, scrypt and the C code of SQLite
-that was translated to Go. They compute and start no goroutine of their own. With it the
+The race detector leaves out the compiler of wazero, scrypt, the C code of SQLite that
+was translated to Go, and the reader of PDFs with what unpacks them. They compute and
+start no goroutine of their own. With it the
 first script of a test took 6 seconds instead of one, a password half a second and the
 import of a large SQLite file 23 seconds instead of 14, on a machine that has other work.
 Go compiles packages left out like this with an allocator that the race detector does not

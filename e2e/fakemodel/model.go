@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 )
 
@@ -141,6 +142,14 @@ func (m *Model) Violations() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.violations)
+}
+
+func (m *Model) Watch(t testing.TB) {
+	t.Cleanup(func() {
+		for _, one := range m.Violations() {
+			t.Errorf("the provider refused a request: %s", one)
+		}
+	})
 }
 
 func Text(text string) *Reply {

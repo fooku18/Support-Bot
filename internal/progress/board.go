@@ -52,6 +52,10 @@ func New(ctx context.Context, d *db.DB, guard *access.Guard, log *slog.Logger) *
 	return b
 }
 
+func (b *Board) Part() run.Part {
+	return run.Part{Working: b.Working, Calling: b.Calling, Ended: b.Ended}
+}
+
 func (b *Board) work(ctx context.Context, id string) (again bool) {
 	again, err := crash.Safely(func() (bool, error) { return b.tend(ctx, id), nil })
 	if err != nil {
@@ -305,7 +309,7 @@ func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	messages, err := slack.Thread(ctx, r.ChannelID, r.ThreadTS, r.SourceTS)
+	messages, _, err := slack.Replies(ctx, r.ChannelID, r.ThreadTS, r.SourceTS, "", 20)
 	if err != nil {
 		return nil, fmt.Errorf("look for the status message: %w", err)
 	}

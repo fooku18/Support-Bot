@@ -9,7 +9,6 @@ import (
 
 	"lumi/e2e/rig"
 	"lumi/internal/coding/review"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/schema"
@@ -29,7 +28,7 @@ func TestAReaderIsNotWaitedForWithoutEnd(t *testing.T) {
 		found, err := reader.Read(ctx, r, review.Order{Input: "Read it.", Time: 50 * time.Millisecond})
 		return tool.Result{Text: found.Told()}, err
 	})
-	d := &tool.Dispatcher{Guard: h.Guard, Effects: effect.New(h.DB), Log: h.Log, Latch: func(context.Context, string) error { return nil }}
+	d := &tool.Dispatcher{Guard: h.Guard, Log: h.Log, Latch: func(context.Context, string) error { return nil }}
 	out, err := d.Call(t.Context(), []tool.Tool{read}, "read", tool.Request{Subject: h.Ask(rig.Requester, "", "go"), Run: "run", Call: "1", Input: json.RawMessage("{}"), Left: run.Standard.Work})
 	if err != nil || out.Error || !strings.Contains(out.Text, "without an independent review: timeout.") {
 		t.Errorf("a reader that says nothing gives %+v (%v)", out, err)

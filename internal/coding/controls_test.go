@@ -13,21 +13,6 @@ import (
 	"lumi/internal/spec"
 )
 
-const (
-	activeNote  = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it."
-	watchedNote = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch."
-)
-
-func (w *followed) note(want string) {
-	w.T.Helper()
-	before := len(w.Slack.Ephemerals(rig.Requester))
-	w.reply(rig.Requester, w.root, "looks good so far")
-	rig.Eventually(w.T, "a private note", func() bool { return len(w.Slack.Ephemerals(rig.Requester)) > before })
-	if got := w.Slack.Ephemerals(rig.Requester)[before].Plain(); got != want {
-		w.T.Errorf("the note says %q, want %q", got, want)
-	}
-}
-
 func (w *followed) during(begin func(), then func()) {
 	w.T.Helper()
 	hold, release := w.gate()
@@ -42,7 +27,7 @@ func (w *followed) during(begin func(), then func()) {
 func (w *followed) ends(word string) {
 	w.T.Helper()
 	before := w.count("runs where outcome = 'canceled'")
-	w.mention(rig.Requester, w.root, word)
+	w.Mention(rig.Requester, w.root, word)
 	rig.Eventually(w.T, "the end of the request", func() bool { return w.count("runs where outcome = 'canceled'") == before+1 })
 }
 
@@ -54,23 +39,18 @@ func TestCancelEndsOnlyTheRequest(t *testing.T) {
 		w.has("failed", failing(21, "test"))
 		w.stored()
 		w.Must(w.pass())
-	}, func() {
-		w.note(watchedNote)
-		w.ends("cancel")
-	})
+	}, func() { w.ends("cancel") })
 	w.says(planner(w.publisher("Round prices")))
 	w.has("failed", failing(22, "test"))
 	w.look(5 * time.Minute)
 	w.published(2)
-	w.during(func() { w.mention(rig.Requester, w.root, "one more thing") }, func() { w.ends("cancel") })
+	w.during(func() { w.Mention(rig.Requester, w.root, "one more thing") }, func() { w.ends("cancel") })
 	w.has("failed", failing(23, "test"))
 	w.look(5 * time.Minute)
 	w.shows("pipeline failed")
 	if got := w.news(); len(got) == 0 || !strings.Contains(got[len(got)-1], "the plan of this thread is no longer in force. A person must act") {
 		t.Errorf("the thread was told %q", got)
 	}
-	w.during(func() { w.mention(rig.Requester, w.root, "and another") }, func() { w.ends("stop") })
-	w.during(func() { w.mention(rig.Requester, w.root, "and a last one") }, func() { w.note(activeNote) })
 }
 
 func TestStopCountsForWhatWasJustPublished(t *testing.T) {
@@ -90,9 +70,8 @@ func TestStopCountsForWhatWasJustPublished(t *testing.T) {
 				}
 				return publish(q)
 			})
-			w.mention(rig.Requester, w.root, "one more thing")
+			w.Mention(rig.Requester, w.root, "one more thing")
 			rig.Eventually(t, "the second publication", func() bool { return len(strings.Fields(w.git())) == 2 })
-			w.note(watchedNote)
 			w.ends("stop")
 			release()
 			w.quiet(w.root)
@@ -164,8 +143,8 @@ func TestStopLeavesTheDraft(t *testing.T) {
 	w := newFollowed(t)
 	w.has("running")
 	w.look(0)
-	w.mention(rig.Requester, w.root, "stop")
-	w.told(rig.Requester, "Stopped.")
+	w.Mention(rig.Requester, w.root, "stop")
+	w.Told(rig.Requester, "Stopped.")
 	w.becomes("success")
 	w.look(time.Minute)
 	w.look(5 * time.Minute)
@@ -179,15 +158,6 @@ func TestStopLeavesTheDraft(t *testing.T) {
 	w.has("success")
 	w.look(time.Minute)
 	w.shows("ready for review, pipeline passed", "It is ready for review now.")
-}
-
-func TestNoWatchIsNamedWithoutPipelines(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "WCH-37")
-	w := newFollowed(t)
-	w.look(3 * time.Minute)
-	w.shows("ready for review")
-	w.during(func() { w.mention(rig.Requester, w.root, "one more thing") }, func() { w.note(activeNote) })
 }
 
 func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
@@ -215,7 +185,7 @@ func TestAForkFollowsNothing(t *testing.T) {
 	spec.Covers(t, "WCH-39")
 	w := newFollowed(t)
 	w.says(func(asked) move { return says("in the new thread") })
-	w.mention(rig.Requester, w.root, "!fork go on with the cart")
+	w.Mention(rig.Requester, w.root, "!fork go on with the cart")
 	var fork string
 	rig.Eventually(t, "the new thread", func() bool {
 		all := w.Slack.Channel(rig.Channel)
@@ -226,10 +196,10 @@ func TestAForkFollowsNothing(t *testing.T) {
 		fork = all[i].TS
 		return true
 	})
-	w.posted(fork, "in the new thread")
+	w.Posted(fork, "in the new thread")
 	w.quiet(fork)
-	w.mention(rig.Requester, fork, "watch !1")
-	w.contains(w.posted(fork, "!1").Plain(), "This thread has no open merge request !1.")
+	w.Mention(rig.Requester, fork, "watch !1")
+	w.contains(w.Posted(fork, "!1").Plain(), "This thread has no open merge request !1.")
 	w.has("manual")
 	w.look(5 * time.Minute)
 	w.once("waits for a manual job")

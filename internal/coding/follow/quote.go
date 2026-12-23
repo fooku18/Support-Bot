@@ -12,15 +12,6 @@ import (
 
 func redactLines(text string) string { return strings.TrimSpace(redact.Text(text)) }
 
-func fenced(text string) string {
-	longest := 2
-	for _, ticks := range backticks.FindAllString(text, -1) {
-		longest = max(longest, len(ticks))
-	}
-	fence := strings.Repeat("`", longest+1)
-	return fence + "text\n" + text + "\n" + fence
-}
-
 func upTo(text string, at int) int {
 	for at > 0 && at < len(text) && !utf8.RuneStart(text[at]) {
 		at--

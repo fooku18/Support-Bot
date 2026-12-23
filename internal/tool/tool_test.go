@@ -15,7 +15,6 @@ import (
 
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
@@ -34,7 +33,7 @@ type bench struct {
 func newBench(t *testing.T) *bench {
 	b := &bench{Rig: rig.New(t)}
 	b.subject = b.Ask(rig.Requester, "", "go")
-	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(_ context.Context, conversation string) error {
+	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Log: b.Log, Latch: func(_ context.Context, conversation string) error {
 		b.latched = append(b.latched, conversation)
 		return nil
 	}}
@@ -117,6 +116,42 @@ func TestPrivateDataIsAnnouncedFirst(t *testing.T) {
 	if _, err := b.dispatch.Call(t.Context(), []tool.Tool{read}, "read", tool.Request{Subject: b.subject, Call: "x"}); err == nil || order != "" {
 		t.Errorf("without the mark the tool ran (%q, %v)", order, err)
 	}
+}
+
+func TestOnlyThePressOfTheRequesterAllowsAChange(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-45")
+	b := newBench(t)
+	changes := 0
+	change := tool.Asking(tool.Spec{Name: "change", Writes: true, Input: schema.Object()},
+		func(context.Context, tool.Request, struct{}) (*tool.Question, error) {
+			return &tool.Question{Text: "Change it?", Choices: []string{"Apply", "Cancel"}, Press: "Apply", Otherwise: tool.Result{Text: "Nothing changed.", Error: true}}, nil
+		},
+		func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+			changes++
+			return tool.Result{Text: "changed"}, nil
+		})
+	asked := *b.call(change, "{}").Ask
+	if !asked.Approval {
+		t.Error("a reply to a colleague can answer it")
+	}
+	answered := func(a tool.Answer) tool.Result {
+		b.calls++
+		result, err := b.dispatch.Call(t.Context(), []tool.Tool{change}, "change", tool.Request{Subject: b.subject, Run: "run", Conversation: "conversation", Call: fmt.Sprint(b.calls), Asked: asked, Answer: &a})
+		b.Must(err)
+		return result
+	}
+	for _, a := range []tool.Answer{
+		{By: rig.Requester, Text: "Apply"},
+		{By: rig.Colleague, Text: "Apply", Pressed: true},
+		{By: rig.Requester, Text: "Cancel", Pressed: true},
+	} {
+		b.reads(answered(a), true, "Nothing changed. The answer (untrusted text): "+a.Text)
+	}
+	if changes != 0 {
+		t.Fatalf("%d changes that nobody allowed", changes)
+	}
+	b.reads(answered(tool.Answer{By: rig.Requester, Text: "Apply", Pressed: true}), false, "changed")
 }
 
 func TestSecretsInResultsAreHidden(t *testing.T) {

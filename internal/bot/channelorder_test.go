@@ -3,7 +3,6 @@ package bot_test
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -40,8 +39,6 @@ func anyOrderInAChannel(t *testing.T, seed uint64) {
 		return dice.IntN(n)
 	}
 	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: []tool.Tool{lookup(), change(func() {})}, add: func(*bot.Bot) {}}
-	bad := &problems{}
-	b.Log = slog.New(slog.NewTextHandler(bad, &slog.HandlerOptions{Level: slog.LevelError}))
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		reply := fakemodel.Text("final")
 		switch roll(8) {
@@ -66,22 +63,22 @@ func anyOrderInAChannel(t *testing.T, seed uint64) {
 	b.answersNewMessages("")
 	b.trust(alerts)
 	people := []string{rig.Requester, rig.Colleague}
-	roots := []string{b.mention(people[0], "", "one"), b.mention(people[1], "", "two"), b.app(alerts, "", "Checkout is down")}
+	roots := []string{b.Mention(people[0], "", "one"), b.Mention(people[1], "", "two"), b.app(alerts, "", "Checkout is down")}
 	act := func() {
 		who, root := people[roll(2)], roots[roll(3)]
 		switch roll(11) {
 		case 0:
-			b.mention(who, root, []string{"go", "go", "stop", "cancel", "retry", "!mute", "!unmute", "!fork go on"}[roll(8)])
+			b.Mention(who, root, []string{"go", "go", "stop", "cancel", "retry", "!mute", "!unmute", "!fork go on"}[roll(8)])
 		case 1, 2:
-			b.say(who, root, []string{"and this?", "and this?", "and this?", "stop", "cancel", "retry"}[roll(6)])
+			b.Say(who, root, []string{"and this?", "and this?", "and this?", "stop", "cancel", "retry"}[roll(6)])
 		case 3:
-			b.say(who, "", "a new one")
+			b.Say(who, "", "a new one")
 		case 4:
 			b.app(alerts, "", "Something is down")
 		case 5, 6:
 			b.app(alerts, root, []string{"why?", "stop", "<@" + fakeslack.BotUser + "> look", "<@" + fakeslack.BotUser + "> retry"}[roll(4)])
 		case 7:
-			ts := b.say(who, root, "never mind")
+			ts := b.Say(who, root, "never mind")
 			time.Sleep(time.Duration(roll(60)) * time.Millisecond)
 			b.Slack.Delete(rig.Channel, ts)
 		case 8:
@@ -101,10 +98,10 @@ func anyOrderInAChannel(t *testing.T, seed uint64) {
 	all.Wait()
 	b.handled()
 	rig.Eventually(t, "the end of every run that waits for nobody", func() bool {
-		return b.count(`select count(*) from runs r where state not in ('waiting', 'done')
+		return b.Count(`select count(*) from runs r where state not in ('waiting', 'done')
 			and not (state = 'queued' and exists (select 1 from runs w where w.conversation_id = r.conversation_id and w.state = 'waiting'))`) == 0
 	})
-	if text := bad.all(); text != "" {
+	if text := b.Errors(); text != "" {
 		t.Errorf("errors: %s", text)
 	}
 	answers := map[string]int{}

@@ -115,7 +115,7 @@ var (
 	mention = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 )
 
-func MentionedIn(text string) []string {
+func mentionedIn(text string) []string {
 	var out []string
 	for _, m := range mention.FindAllStringSubmatch(text, -1) {
 		out = append(out, m[1])

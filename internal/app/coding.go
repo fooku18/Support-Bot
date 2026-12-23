@@ -9,13 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/box/docker"
@@ -29,7 +25,6 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/secretbox"
 	"lumi/internal/settings"
-	"lumi/internal/tool"
 )
 
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -131,28 +126,4 @@ func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service,
 
 func sandboxClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
-}
-
-func createChange(work *coding.Service) bot.Action {
-	return func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
-		conversation, notice, err := work.Create(ctx, tx, c.Subject, c.Value)
-		if err != nil || notice != "" {
-			return bot.Then{Tell: notice}, err
-		}
-		return bot.Then{Wake: []string{conversation}}, nil
-	}
-}
-
-func offers(all ...run.Offer) run.Offer {
-	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
-		var out tool.Offered
-		for _, one := range all {
-			more, err := one(ctx, r, channel)
-			if err != nil {
-				return tool.Offered{}, err
-			}
-			out.Tools, out.System, out.Searches = slices.Concat(out.Tools, more.Tools), slices.Concat(out.System, more.System), max(out.Searches, more.Searches)
-		}
-		return out, nil
-	}
 }

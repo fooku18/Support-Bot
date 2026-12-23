@@ -141,17 +141,7 @@ func (b *Bot) codingBlock(workspace, channel settings.Defaults) any {
 	return render.Section(render.Plain(fmt.Sprintf("Coding model: %s plans and %s carries out code changes. They are set separately in the full settings.", b.modelName(planning), b.modelName(coding))))
 }
 
-func (b *Bot) saveSettings(ctx context.Context, s Submission) (any, error) {
-	at, who, err := s.place()
-	if err != nil {
-		return nil, err
-	}
-	if err := b.mayChange(ctx, who); err != nil {
-		if no := refusal(err); no != "" {
-			return wrong("part1", no), nil
-		}
-		return nil, err
-	}
+func (b *Bot) saveSettings(ctx context.Context, s Submission) (*Reply, error) {
 	pick := func(field string) string {
 		if value := s.chosen(field); value != standard {
 			return value
@@ -166,16 +156,13 @@ func (b *Bot) saveSettings(ctx context.Context, s Submission) (any, error) {
 		}
 		c.Instructions = s.text("part1") + s.text("part2")
 	}
-	changed, err := b.Settings.SaveChoices(ctx, "slack:"+s.Team+"/"+s.User, s.Team, at.Channel, at.Fingerprint, edit, func(ctx context.Context, tx pgx.Tx, was, now settings.Choices) error {
-		return confirmation(who, at.Source, "changed this channel's settings.\n"+b.changes(was, now)).queue(ctx, tx)
+	var confirms *Reply
+	_, err := b.Settings.SaveChoices(ctx, "slack:"+s.Team+"/"+s.User, s.Team, s.Channel, s.at.Fingerprint, edit, func(ctx context.Context, tx pgx.Tx, was, now settings.Choices) error {
+		reply := confirmation(s.Subject, s.at.Source, "changed this channel's settings.\n"+b.changes(was, now))
+		confirms = &reply
+		return reply.queue(ctx, tx)
 	})
-	if no := refusal(err); no != "" {
-		return wrong("part1", no), nil
-	}
-	if changed {
-		b.lanes.Wake(Reply{Subject: who}.lane())
-	}
-	return nil, err
+	return confirms, err
 }
 
 func (b *Bot) changes(was, now settings.Choices) string {

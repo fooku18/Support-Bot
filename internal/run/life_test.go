@@ -1,14 +1,12 @@
 package run_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,22 +24,11 @@ import (
 	"lumi/internal/tool"
 )
 
-type journal struct {
-	mu   sync.Mutex
-	text bytes.Buffer
-}
-
-func (j *journal) Write(p []byte) (int, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.text.Write(p)
-}
+type journal struct{ rig.Journal }
 
 func (j *journal) lines(message string) []map[string]any {
-	j.mu.Lock()
-	defer j.mu.Unlock()
 	var out []map[string]any
-	for line := range strings.Lines(j.text.String()) {
+	for line := range strings.Lines(j.String()) {
 		var fields map[string]any
 		if json.Unmarshal([]byte(line), &fields) == nil && fields["msg"] == message {
 			out = append(out, fields)
@@ -82,7 +69,7 @@ func TestACrashEndsOneRequest(t *testing.T) {
 		}
 		return bare(ctx, r, c)
 	}
-	b.below = func(_ context.Context, r run.Run, _ bool) []any {
+	b.part.Buttons = func(_ context.Context, r run.Run, _ bool) []any {
 		if strings.Contains(r.Request, "at the answer") && r.Outcome == "answer" || strings.Contains(r.Request, "always at the end") {
 			panic("a bug in the buttons")
 		}
@@ -456,4 +443,22 @@ func TestAskChangesNothing(t *testing.T) {
 
 func offers(r llm.Request, name string) bool {
 	return slices.ContainsFunc(r.Tools, func(one llm.ToolDef) bool { return one.Name == name })
+}
+
+func TestEveryTableOfAConversationIsForgottenOrKept(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-15")
+	b := newBench(t, nil)
+	forgotten := []string{"change_reviews", "conversation_links", "messages", "tool_results"}
+	kept := []string{"bound", "corrections", "followed", "followups", "gitlab_comments", "offers", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
+	rows, err := b.DB.Query(t.Context(), `select distinct conrelid::regclass::text from pg_constraint
+		where contype = 'f' and confrelid in ('conversations'::regclass, 'runs'::regclass) and conrelid <> 'runs'::regclass order by 1`)
+	b.Must(err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	b.Must(err)
+	for _, table := range tables {
+		if slices.Contains(forgotten, table) == slices.Contains(kept, table) {
+			t.Errorf("%s belongs to a conversation or a run: delete it in Forget and name it as forgotten here, or name it as kept", table)
+		}
+	}
 }

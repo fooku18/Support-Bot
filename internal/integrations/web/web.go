@@ -68,8 +68,9 @@ func (p Pages) fetch() tool.Tool {
 			schema.Need("url", schema.String("Absolute http(s) URL")),
 			schema.Need("question", schema.String("What to find out from the page (3 to 500 characters, no URLs)").Between(3, 500)),
 		),
-		Public:  true,
-		Longest: longest,
+		Public:   true,
+		InThread: true,
+		Longest:  longest,
 	}, func(ctx context.Context, r tool.Request, in struct{ URL, Question string }) (tool.Result, error) {
 		address, ok := weblink.Public(in.URL)
 		if u, err := url.Parse(address); !ok || err != nil || p.Refused.Host(u.Hostname()) {

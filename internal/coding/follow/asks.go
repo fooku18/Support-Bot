@@ -123,7 +123,7 @@ func spansBlanked(text string) string {
 	return out.String() + text[at:]
 }
 
-func Asks(body, username string) int {
+func asksIn(body, username string) int {
 	if !userName.MatchString(username) {
 		return -1
 	}

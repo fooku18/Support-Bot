@@ -144,7 +144,7 @@ func (e *Engine) sendQuestion(ctx context.Context, r Run) error {
 	if err != nil {
 		return err
 	}
-	p := post{key: "question:" + r.ID + ":" + q.CallID, event: questionEvent, origin: origin{Run: r.ID, Call: q.CallID}, text: q.Question.Text}
+	p := post{key: "question:" + r.ID + ":" + q.CallID, event: questionEvent, call: q.CallID, text: q.Question.Text}
 	if len(q.Question.Choices) > 0 {
 		var buttons []render.Button
 		for i, choice := range q.Question.Choices {

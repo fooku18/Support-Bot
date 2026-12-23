@@ -14,14 +14,14 @@
   "XPO-3": {
     "break": "the text of the model is posted, not the one of the card",
     "file": "internal/integrations/crosspost/crosspost.go",
-    "old": "_ input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}",
-    "new": "in input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}\n\tc.Body = in.Text"
+    "old": "_ input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Asked.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}",
+    "new": "in input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Asked.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}\n\tc.Body = in.Text"
   },
   "XPO-4": {
     "break": "a typed Post posts",
     "file": "internal/integrations/crosspost/crosspost.go",
-    "old": "if !r.Answer.Pressed || ",
-    "new": "if "
+    "old": "Press: post, ",
+    "new": "Approval: true, "
   },
   "XPO-5": {
     "break": "the message notifies the people and groups it names",

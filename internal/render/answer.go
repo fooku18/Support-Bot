@@ -64,7 +64,7 @@ func form(parts []part) Shown {
 		if p.native != nil {
 			blocks = append(blocks, p.native)
 		} else {
-			blocks = append(blocks, Markdown(quiet(p.text)))
+			blocks = append(blocks, markdown(quiet(p.text)))
 		}
 	}
 	return Shown{Text: notification(joined(parts)), Blocks: blocks}

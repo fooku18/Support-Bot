@@ -11,7 +11,7 @@ import (
 
 const (
 	whatICanDo = "*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share."
-	crossPosts = "Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview."
+	crossPosts = "Ask me to share a summary in another public channel: name the channel, and I post it after you press Post on the preview."
 )
 
 func (b *Bot) addHelp() {
@@ -35,7 +35,7 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	blocks := []any{markup(intro), markup("*Tools here*\n" + here)}
 	var missing []string
 	for _, k := range b.Kinds {
-		if k.Name != settings.Remote && !slices.ContainsFunc(o.tools, func(t Tool) bool { return t.Kind == k.Name && t.Works }) {
+		if k.Name != settings.Remote && !slices.ContainsFunc(o.tools, func(t assigned) bool { return t.kind == k.Name && t.works }) {
 			missing = append(missing, k.Title)
 		}
 	}
@@ -44,8 +44,8 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	}
 	var examples []string
 	for _, t := range o.tools {
-		if t.Works && t.Ask != "" && !slices.Contains(examples, t.Ask) {
-			examples = append(examples, t.Ask)
+		if t.works && t.ask != "" && !slices.Contains(examples, t.ask) {
+			examples = append(examples, t.ask)
 		}
 	}
 	examples = append(examples, "What did we decide in this thread?", "Can you chart these numbers?")

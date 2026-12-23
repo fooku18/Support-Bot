@@ -126,7 +126,7 @@ func TestACommentAsksForAChange(t *testing.T) {
 			t.Errorf("the request can use %s", name)
 		}
 	}
-	if !q.has("publish") || !strings.Contains(q.system(), "This run answers a GitLab comment") || strings.Contains(q.system(), "## Plan first") {
+	if !q.has("publish") || !strings.Contains(q.system(), "This run answers a GitLab comment") || strings.Contains(q.system(), "## Plan first") || strings.Contains(q.system(), "clone_repository") {
 		t.Errorf("the request has the tools%sand the instructions %s", q.names(), q.system())
 	}
 	if w.hub.PendingTodos() != 0 || w.runs("comment") != 1 {
@@ -172,8 +172,8 @@ func TestARequestReadsWhatIsOnGitLabOnly(t *testing.T) {
 	w.answered(thread, "nothing to do")
 	w.published(1)
 	w.says(func(q asked) move { return says("seen") })
-	w.mention(rig.Requester, w.root, "what did they want?")
-	w.posted(w.root, "seen")
+	w.Mention(rig.Requester, w.root, "what did they want?")
+	w.Posted(w.root, "seen")
 	w.contains(w.newest().all(), "banker's rounding", "nothing to do")
 	if !w.newest().has("load_skill") {
 		t.Error("a request in Slack lacks the skills of the channel")
@@ -266,8 +266,8 @@ func TestWhatTheBotLeavesToAPerson(t *testing.T) {
 		}, unavailable},
 		"changes nobody published": {func(w *followed) {
 			w.says(written)
-			w.mention(rig.Requester, w.root, "try something")
-			w.posted(w.root, "changed")
+			w.Mention(rig.Requester, w.root, "try something")
+			w.Posted(w.root, "changed")
 			w.quiet(w.root)
 			w.stored()
 		}, unavailable},
@@ -312,7 +312,7 @@ func TestACommentWaitsForTheThread(t *testing.T) {
 		}
 		return says("got " + q.last)
 	})
-	w.mention(rig.Requester, w.root, "one more thing")
+	w.Mention(rig.Requester, w.root, "one more thing")
 	w.waits(w.root)
 	first, _ := w.comment("", "@lumi-bot the first", nil)
 	second, _ := w.comment("", "@lumi-bot the second", nil)
@@ -321,8 +321,8 @@ func TestACommentWaitsForTheThread(t *testing.T) {
 		t.Fatal("the comment did not wait for the question")
 	}
 	w.says(func(q asked) move { return says("did what was asked") })
-	w.reply(rig.Requester, w.root, "euro")
-	w.posted(w.root, "did what was asked")
+	w.Say(rig.Requester, w.root, "euro")
+	w.Posted(w.root, "did what was asked")
 	w.quiet(w.root)
 	release := w.held(func(asked) move { return says("did what was asked") })
 	w.stored()
@@ -370,7 +370,7 @@ func TestToDosAreReadOnceAMinute(t *testing.T) {
 	w.Must(err)
 	w.beside(99, second)
 	w.says(func(asked) move { return move{tool: "ask_user", in: object{"question": "Which currency?"}} })
-	w.mention(rig.Requester, w.root, "one more thing")
+	w.Mention(rig.Requester, w.root, "one more thing")
 	w.waits(w.root)
 	w.comment("", "@lumi-bot please round up", nil)
 	w.stored()
@@ -500,11 +500,11 @@ func TestAPersonInSlackCanStopIt(t *testing.T) {
 	w.Must(w.pass())
 	w.works()
 	posts := len(w.Own(w.root))
-	w.mention(rig.Requester, w.root, "and something else")
+	w.Mention(rig.Requester, w.root, "and something else")
 	rig.Eventually(t, "a request of its own", func() bool { return w.count("runs where state = 'queued' and kind = 'mention'") == 1 })
-	w.mention(rig.Requester, w.root, "cancel")
-	w.mention(rig.Requester, w.root, "stop")
-	w.told(rig.Requester, "Stopped.")
+	w.Mention(rig.Requester, w.root, "cancel")
+	w.Mention(rig.Requester, w.root, "stop")
+	w.Told(rig.Requester, "Stopped.")
 	release()
 	w.quiet(w.root)
 	w.look(time.Minute)
@@ -582,7 +582,7 @@ func TestTheBotGoesOnFromTheCommitOfAPerson(t *testing.T) {
 		t.Error("the commit of the person is lost")
 	}
 	w.says(w.publisher("Round prices"))
-	w.mention(rig.Requester, w.root, "once more")
+	w.Mention(rig.Requester, w.root, "once more")
 	rig.Eventually(t, "a publication from Slack", func() bool { return w.headOf() != head })
 	w.quiet(w.root)
 }

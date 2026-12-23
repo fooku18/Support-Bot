@@ -19,7 +19,6 @@ const (
 	noticeRefused   = "I can’t take this request right now."
 	noticeMention   = "Mention me to continue: at this point I act in this thread only on messages that mention me."
 	noticeActive    = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it."
-	noticeWatched   = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch."
 	noticeNotToStop = "There’s nothing here to stop."
 	noticeNoRetry   = "There’s nothing here to try again."
 	noticeCancel    = "Only the person who asked can cancel this."
@@ -125,7 +124,7 @@ func (m message) unaffordable(notice string) (Then, error) {
 	if m.IsBot() && m.Thread != m.Source {
 		return Then{}, nil
 	}
-	return Then{Say: &Reply{Subject: m.Subject, After: m.Source, Text: notice}}, nil
+	return Then{Say: []Reply{{Subject: m.Subject, After: m.Source, Text: notice}}}, nil
 }
 
 func (m message) mentionKind() string {
@@ -210,7 +209,7 @@ func (b *Bot) controlled(ctx context.Context, tx pgx.Tx, t *run.Thread, m messag
 		case public:
 			return Then{Interrupt: ended}, true, err
 		case notOnly(planned, m.User):
-			return Then{Interrupt: ended, Say: &Reply{Subject: m.Subject.OfThread(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, render.Person(m.User))}}, true, err
+			return Then{Interrupt: ended, Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, render.Person(m.User))}}}, true, err
 		case len(ended) > 0 || stopped != nil || len(planned) > 0 || m.dropped:
 			return Then{Interrupt: ended, Tell: textStopped}, true, err
 		case m.mentioned || t.Newest().UserID == m.User:
@@ -336,20 +335,11 @@ func (b *Bot) deleted(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 	if err != nil {
 		return Then{}, err
 	}
-	var lanes []string
+	then := Then{Interrupt: withdrawn}
 	for _, r := range withdrawn {
-		if r.SourceTS == m.Source || !r.Unshown() {
-			continue
+		if r.SourceTS != m.Source && r.Unshown() {
+			then.Say = append(then.Say, Reply{Subject: r.Subject(), Private: true, Notice: true, Text: run.NoticeWithheld})
 		}
-		note := Reply{Subject: r.Subject(), Private: true, Notice: true, Text: run.NoticeWithheld}
-		if err := note.queue(ctx, tx); err != nil {
-			return Then{}, err
-		}
-		lanes = append(lanes, note.lane())
 	}
-	return Then{Interrupt: withdrawn, Do: func(context.Context) {
-		for _, lane := range lanes {
-			b.lanes.Wake(lane)
-		}
-	}}, nil
+	return then, nil
 }

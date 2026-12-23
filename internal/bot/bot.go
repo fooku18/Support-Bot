@@ -2,7 +2,6 @@ package bot
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
 	"lumi/internal/run"
@@ -31,7 +29,6 @@ type Config struct {
 	Engine    *run.Engine
 	Settings  *settings.Store
 	Guard     *access.Guard
-	Effects   *effect.Store
 	Models    *llm.Catalog
 	Decider   *decide.Decider
 	Ladder    Ladder
@@ -57,7 +54,6 @@ type Bot struct {
 	clicks   map[string]Action
 	forms    map[string]Form
 	commands []Command
-	sections []Section
 	follower Follower
 }
 
@@ -208,11 +204,7 @@ func (b *Bot) store(ctx context.Context, id, lane string, payload []byte) error 
 }
 
 func (b *Bot) Recover(ctx context.Context) (int, error) {
-	rows, err := b.DB.Query(ctx, "select distinct lane from slack_events where handled_at is null")
-	if err != nil {
-		return 0, err
-	}
-	lanes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	lanes, err := db.Strings(ctx, b.DB, "select distinct lane from slack_events where handled_at is null")
 	for _, lane := range lanes {
 		b.lanes.Wake(lane)
 	}
@@ -243,12 +235,12 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	most, notice := maxAttempts, noticeRefused
 	if late, ok := errors.AsType[undelivered](err); ok {
 		most = late.tries
-	} else if late, ok := errors.AsType[unconfirmed](err); ok {
+	} else if late, ok := errors.AsType[unposted](err); ok {
 		if lane != id {
 			b.waitAside(ctx, id)
 			return true
 		}
-		most, notice = patientAttempts, cmp.Or(late.notice, notice)
+		most, notice = patientAttempts, late.notice
 	}
 	if attempts >= most {
 		b.Log.Error("slack event given up", "event", id, "attempts", attempts)
@@ -301,7 +293,7 @@ type Then struct {
 	Interrupt []run.Run
 	Seen      bool
 	Tell      string
-	Say       *Reply
+	Say       []Reply
 	Do        func(ctx context.Context)
 }
 
@@ -379,7 +371,6 @@ func nothing(context.Context, pgx.Tx) (Then, error) { return Then{}, nil }
 
 func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) error {
 	var then Then
-	note := Reply{Subject: s, Private: true, Notice: true}
 	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
 		then = Then{}
 		var open bool
@@ -390,13 +381,13 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 		if then, err = do(ctx, tx); err != nil {
 			return err
 		}
-		if note.Text = then.Tell; note.Text != "" {
-			if err := note.queue(ctx, tx); err != nil {
+		if then.Tell != "" {
+			then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Text: then.Tell})
+		}
+		for _, r := range then.Say {
+			if err := r.queue(ctx, tx); err != nil {
 				return err
 			}
-		}
-		if then.Say != nil {
-			return then.Say.keep(ctx, tx, id)
 		}
 		if then.Lane != "" {
 			_, err = tx.Exec(ctx, "update slack_events set lane = $2, attempts = 0 where id = $1", id, then.Lane)
@@ -408,10 +399,11 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 	if err != nil {
 		return err
 	}
-	if then.Say != nil {
-		b.lanes.Wake(then.Say.lane())
-	} else if then.Lane != "" {
+	if then.Lane != "" {
 		b.lanes.Wake(then.Lane)
+	}
+	for _, r := range then.Say {
+		b.lanes.Wake(r.lane())
 	}
 	for _, r := range then.Interrupt {
 		b.Engine.Interrupt(ctx, r)
@@ -423,9 +415,6 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 		if err := b.Guard.Mark(ctx, s, "eyes", true); err != nil {
 			b.Log.Warn("correction not marked", "event", id, "error", err)
 		}
-	}
-	if then.Tell != "" {
-		b.lanes.Wake(note.lane())
 	}
 	if then.Do != nil {
 		then.Do(ctx)

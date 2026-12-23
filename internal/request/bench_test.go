@@ -18,13 +18,11 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
-	"lumi/internal/tool"
 )
 
 const (
@@ -52,12 +50,6 @@ func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, 
 	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: fmt.Sprintf("answer %d", len(b.requests))}}, Stop: llm.StopEnd}, nil
 }
 
-type quiet struct{}
-
-func (quiet) Working(context.Context, run.Run)            {}
-func (quiet) Calling(context.Context, run.Run, llm.Block) {}
-func (quiet) Ended(context.Context, run.Run)              {}
-
 func newBench(t *testing.T) *bench {
 	b := &bench{Rig: rig.New(t)}
 	b.start()
@@ -70,16 +62,11 @@ func (b *bench) start() {
 	b.Must(err)
 	b.composer = &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: slackapi.NewPeople(b.Clock.Now), Now: b.Clock.Now, Log: b.Log}
 	ctx, cancel := context.WithCancel(context.Background())
-	effects := effect.New(b.DB)
 	b.engine = run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: run.Standard, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Limits: run.Standard, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep,
 		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
 			return b.composer.Compose(ctx, r, c)
 		},
-		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
-			return tool.Offered{}, nil
-		},
-		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
 	b.stop = func() {
 		cancel()

@@ -29,7 +29,6 @@ import (
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/publish"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
@@ -76,7 +75,7 @@ type bench struct {
 	free   bool
 	unfit  string
 	board  *progress.Board
-	lines  *said
+	lines  *rig.Journal
 	most   int
 	svc    *coding.Service
 	stop   context.CancelFunc
@@ -97,7 +96,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &said{}, most: 5, left: time.Hour, second: &reader{}}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &rig.Journal{}, most: 5, left: time.Hour, second: &reader{}}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })
@@ -113,7 +112,7 @@ func (b *bench) start() {
 	ctx, stop := context.WithCancel(context.Background())
 	b.stop = stop
 	config := coding.Config{
-		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: effect.New(b.DB), Log: b.Log, Sleep: soon},
+		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: b.Guard.Effects, Log: b.Log, Sleep: soon},
 		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
 		Reach:     func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
 		ReadsOnly: func(context.Context, coding.Caller) bool { return false },
@@ -291,7 +290,7 @@ func (b *bench) try(ctx context.Context, key, name string, in object) (tool.Resu
 	}
 	raw, err := json.Marshal(in)
 	b.Must(err)
-	d := &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Latch: run.Latch(b.DB), Log: b.Log}
+	d := &tool.Dispatcher{Guard: b.Guard, Latch: run.Latch(b.DB), Log: b.Log}
 	return d.Call(ctx, offered.Tools, name, tool.Request{Subject: b.thread, Run: b.run.ID, Conversation: b.run.ConversationID, Call: key, Input: raw, Left: b.left})
 }
 

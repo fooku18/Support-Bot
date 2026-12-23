@@ -1,9 +1,13 @@
 package run
 
 import (
+	"maps"
+	"slices"
+
 	"lumi/internal/access"
 	"lumi/internal/llm"
 	"lumi/internal/settings"
+	"lumi/internal/tool"
 )
 
 const (
@@ -63,13 +67,31 @@ var kinds = map[string]Kind{
 	Ask:        {Links: true, Asks: true},
 }
 
-var beside = []string{FollowUp, Repair, Comment}
+var (
+	NoMessage = kindsThat(func(k Kind) bool { return k.Unattended || k.Narrow })
+	unasked   = kindsThat(func(k Kind) bool { return k.Unattended || k.Apart })
+	apart     = kindsThat(func(k Kind) bool { return k.Apart })
+)
+
+func kindsThat(are func(Kind) bool) []string {
+	names := slices.Collect(maps.Keys(kinds))
+	return slices.DeleteFunc(names, func(name string) bool { return !are(kinds[name]) })
+}
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
+
+func (r Run) IsMessage() bool { return !slices.Contains(NoMessage, r.Kind) }
 
 func (r Run) SendsLinks() bool { return r.kind().Links }
 
 func (r Run) mayAsk() bool { return r.kind().Asks && !r.Borrowed() && !r.Subject().IsBot() }
+
+func (r Run) Without(t tool.Tool) bool {
+	return t.InThread && r.InChannel() ||
+		t.Attended && r.Unattended() ||
+		t.InName && (r.Borrowed() || r.Guided) ||
+		t.ByPerson && (r.Unattended() || r.Borrowed() || r.Subject().IsBot())
+}
 
 func (r Run) caller() llm.Caller {
 	c := llm.Caller{Purpose: "run", Run: r.ID, Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID}

@@ -43,6 +43,10 @@ var withoutRaceDetector = []string{
 	"golang.org/x/crypto/pbkdf2",
 	"golang.org/x/crypto/scrypt",
 	"modernc.org/sqlite/lib",
+	"lumi/internal/pdf",
+	"compress/flate",
+	"compress/zlib",
+	"hash/adler32",
 }
 
 const allocatorTheRaceDetectorSees = "nosizespecializedmalloc"

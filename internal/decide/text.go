@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	Before        = 8
+	before        = 8
 	mostOfNew     = 2_000
 	mostOfEarlier = 500
 )
@@ -43,7 +43,7 @@ func (t Thread) text() string {
 		names[s.By] = "Colleague " + string(rune('@'+len(names)))
 		return names[s.By]
 	}
-	earlier := t.Earlier[max(0, len(t.Earlier)-Before):]
+	earlier := t.Earlier[max(0, len(t.Earlier)-before):]
 	for _, s := range earlier {
 		who(s)
 	}

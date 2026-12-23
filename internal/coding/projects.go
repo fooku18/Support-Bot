@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,7 +66,7 @@ func (s *Service) clone(ctx context.Context, r tool.Request, in cloneInput) (str
 		if err := one.lock(ctx); err != nil {
 			return "", err
 		}
-		c, err = one.add(ctx, r, found, orElse(in.Ref, found.Branch))
+		c, err = one.add(ctx, r, found, cmp.Or(in.Ref, found.Branch))
 		one.unlock()
 		if err != nil {
 			return "", err
@@ -110,7 +111,7 @@ func (one *session) nameFor(project string) string {
 	}
 	clean := func(text string) string {
 		text = strings.Trim(unfit.ReplaceAllString(text, "-"), ".-_")
-		return orElse(text[:min(len(text), 80)], "project")
+		return cmp.Or(text[:min(len(text), 80)], "project")
 	}
 	name := clean(path.Base(project))
 	if taken(name) {

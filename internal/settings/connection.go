@@ -343,11 +343,7 @@ func (s *Store) DeleteConnection(ctx context.Context, actor, team, id string) er
 }
 
 func channelNames(ctx context.Context, tx pgx.Tx, team string, ids []string) (string, error) {
-	rows, err := tx.Query(ctx, "select coalesce('#' || nullif(name, ''), channel_id) from channels where team_id = $1 and channel_id = any($2) order by name, channel_id", team, ids)
-	if err != nil {
-		return "", err
-	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	names, err := db.Strings(ctx, tx, "select coalesce('#' || nullif(name, ''), channel_id) from channels where team_id = $1 and channel_id = any($2) order by name, channel_id", team, ids)
 	return strings.Join(names, ", "), err
 }
 

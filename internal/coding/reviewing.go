@@ -18,6 +18,7 @@ import (
 	"lumi/internal/coding/review"
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/render"
 	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/tool"
@@ -112,11 +113,11 @@ func (one *session) order(ctx context.Context, r tool.Request, c checkout, work 
 		if err != nil {
 			return out, err
 		}
-		parts = append(parts, plan.Text(checked), fromGitLab+fence("text", request))
+		parts = append(parts, plan.Text(checked), fromGitLab+render.Fence("text", request))
 	} else {
 		parts = append(parts, plan.Brief(checked, strings.TrimPrefix(row.Request, run.RetryPrefix)))
 		if row.RunID != r.Run {
-			parts = append(parts, sinceThePlan+fence("text", cut(strings.TrimPrefix(now.Request, run.RetryPrefix), mostAsked)))
+			parts = append(parts, sinceThePlan+render.Fence("text", cut(strings.TrimPrefix(now.Request, run.RetryPrefix), mostAsked)))
 		}
 	}
 	diff, err := work.Diff(ctx, sandbox.Generated, mostDiff)
@@ -127,7 +128,7 @@ func (one *session) order(ctx context.Context, r tool.Request, c checkout, work 
 	if err != nil {
 		return out, err
 	}
-	parts = append(parts, "# Diff against the base\n\n"+fence("diff", diff), "# Checks the author ran\n\n"+verified, "# Repository rules\n\n"+orElse(rules, "None found."))
+	parts = append(parts, "# Diff against the base\n\n"+render.Fence("diff", diff), "# Checks the author ran\n\n"+verified, "# Repository rules\n\n"+cmp.Or(rules, "None found."))
 	out.Input = one.hide(strings.Join(parts, "\n\n"))
 	return out, nil
 }
@@ -153,14 +154,6 @@ func (one *session) rulesFor(ctx context.Context, r tool.Request, c checkout, wo
 		out = append(out, "## "+rule.Path+"\n\n"+strings.TrimSpace(rule.Text))
 	}
 	return strings.Join(out, "\n\n"), one.lost(err)
-}
-
-func fence(kind, text string) string {
-	ticks := "```"
-	for strings.Contains(text, ticks) {
-		ticks += "`"
-	}
-	return ticks + kind + "\n" + text + "\n" + ticks
 }
 
 func cut(text string, most int) string {

@@ -8,8 +8,8 @@
   "REV-2": {
     "break": "a typed Start review starts the review",
     "file": "internal/coding/review/review.go",
-    "old": "r.Answer == nil || !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != start",
-    "new": "r.Answer == nil || r.Answer.By != r.User || r.Answer.Text != start"
+    "old": "Press: start,",
+    "new": "Approval: true,"
   },
   "REV-3": {
     "break": "the answer of the model has no links to its comments",
@@ -44,8 +44,8 @@
   "REV-8": {
     "break": "the bot does not look for a comment GitLab did not confirm",
     "file": "internal/coding/review/review.go",
-    "old": "\t\t\t\treturn effect.Found, n.ID, nil\n",
-    "new": "\t\t\t\treturn effect.Unknown, nil, nil\n"
+    "old": "return n.ID, true, nil",
+    "new": "return nil, false, nil"
   },
   "REV-9": {
     "break": "the text of a comment is sent as the model wrote it",
@@ -116,8 +116,8 @@
   "REV-20": {
     "break": "the reviewer of a comment reads what was asked in Slack",
     "file": "internal/coding/reviewing.go",
-    "old": "parts = append(parts, plan.Text(checked), fromGitLab+fence(\"text\", request))",
-    "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+fence(\"text\", request))"
+    "old": "parts = append(parts, plan.Text(checked), fromGitLab+",
+    "new": "parts = append(parts, plan.Brief(checked, row.Request), fromGitLab+"
   },
   "REV-21": {
     "break": "a call that a restart interrupted says that nothing was posted",

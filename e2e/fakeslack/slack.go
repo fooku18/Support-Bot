@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 )
 
@@ -123,6 +124,7 @@ type Slack struct {
 	pressedIn  map[string]string
 	triggers   map[string]time.Time
 	calls      []Call
+	refused    []string
 	fault      func(method string, params url.Values) *Fault
 	installed  map[string]any
 	elsewhere  []string
@@ -148,6 +150,16 @@ func New() *Slack {
 	s.sockets.init(s)
 	s.AddUser(User{ID: BotUser, Name: "lumi", RealName: "Lumi", Bot: true})
 	return s
+}
+
+func (s *Slack) Watch(t testing.TB) {
+	t.Cleanup(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, one := range s.refused {
+			t.Errorf("Slack refused what the bot sent: %s", one)
+		}
+	})
 }
 
 func (s *Slack) AddUser(u User) {

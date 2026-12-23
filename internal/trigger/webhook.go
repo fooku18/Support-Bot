@@ -175,11 +175,7 @@ func (s *Scheduler) deliver(ctx context.Context, address []string, d delivery) e
 }
 
 func (s *Scheduler) webhooks(ctx context.Context) error {
-	rows, err := s.DB.Query(ctx, "select conversation_id from runs where kind = 'webhook' and state = 'queued'")
-	if err != nil {
-		return err
-	}
-	waiting, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	waiting, err := db.Strings(ctx, s.DB, "select conversation_id from runs where kind = 'webhook' and state = 'queued'")
 	for _, conversation := range waiting {
 		s.Start(conversation)
 	}

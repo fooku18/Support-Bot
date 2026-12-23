@@ -9,8 +9,6 @@ import (
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
-	"lumi/internal/bot"
-	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -36,7 +34,7 @@ func (b *bench) choices() settings.Choices {
 func (b *bench) configure(user, thread string) (string, fakeslack.Ephemeral) {
 	b.T.Helper()
 	before := len(b.Slack.Ephemerals(user))
-	ts := b.mention(user, thread, "!config")
+	ts := b.Mention(user, thread, "!config")
 	rig.Eventually(b.T, "the answer to !config", func() bool { return len(b.Slack.Ephemerals(user)) > before })
 	if thread != "" {
 		ts = thread
@@ -46,18 +44,8 @@ func (b *bench) configure(user, thread string) (string, fakeslack.Ephemeral) {
 
 func TestConfigSaysWhatHoldsHere(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CMD-12", "CMD-18", "CTL-43")
+	spec.Covers(t, "CMD-12", "CTL-43")
 	b := newBench(t)
-	b.stop()
-	b.add = func(intake *bot.Bot) {
-		intake.OnConfig(func(_ context.Context, c settings.Channel) (bot.Part, error) {
-			if c.Instructions == "" {
-				return bot.Part{}, nil
-			}
-			return bot.Part{Line: "2 schedules run here.", Warning: "The budget is used up.", Tools: []bot.Tool{{Name: "Docs <b>"}}}, nil
-		})
-	}
-	b.start(run.Standard)
 	root, entry := b.configure(rig.Requester, "")
 	want := "In #alerts I answer mentions and follow-ups. I use no tools and Sonnet."
 	if entry.Text != want || entry.ThreadTS != "" || !strings.Contains(entry.Plain(), want+"\n") {
@@ -78,10 +66,11 @@ func TestConfigSaysWhatHoldsHere(t *testing.T) {
 	b.choose(func(c *settings.Choices) {
 		c.Model, c.NewThreads, c.AutoReplies, c.Instructions = "", true, true, "be brief"
 	})
-	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where kind = 'gitlab'")
+	b.give("Docs <b>")
+	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where kind <> 'slack'")
 	b.Must(err)
 	_, entry = b.configure(rig.Requester, root)
-	if want := "In #alerts I answer mentions, follow-ups and new top-level messages. I use 3 tools and Sonnet at high effort, with Opus for code changes, and follow this channel's own instructions.\n2 schedules run here.\n⚠ The budget is used up.\n⚠ 2 tools are not working: GitLab, Docs &lt;b&gt;"; entry.Text != want {
+	if want := "In #alerts I answer mentions, follow-ups and new top-level messages. I use 3 tools and Sonnet at high effort, with Opus for code changes, and follow this channel's own instructions.\n⚠ 2 tools are not working: GitLab, MCP server Docs &lt;b&gt;"; entry.Text != want {
 		t.Fatalf("%s", entry.Text)
 	}
 	b.own(root, 0)
@@ -167,10 +156,10 @@ func TestASavedFormSaysWhatChanged(t *testing.T) {
 		if answer := b.submit(rig.Requester, func(s fakeslack.State) { s.Type("part1", step.text) }); answer != "null" {
 			t.Fatal(answer)
 		}
-		b.posted(root, "changed this channel's settings.\n"+step.want)
+		b.Posted(root, "changed this channel's settings.\n"+step.want)
 	}
 	b.own(root, 3)
-	if n := b.count("select count(*) from audit where action = 'channel.settings' and actor = $1", "slack:"+fakeslack.TeamID+"/"+rig.Requester); n != 3 {
+	if n := b.Count("select count(*) from audit where action = 'channel.settings' and actor = $1", "slack:"+fakeslack.TeamID+"/"+rig.Requester); n != 3 {
 		t.Fatalf("%d changes recorded", n)
 	}
 }

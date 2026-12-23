@@ -69,7 +69,6 @@ show.
 - **UIX-34** A form that is refused comes back with the reason and what was typed, except credentials and passwords.
 - **UIX-35** Removing, resetting and deleting ask first and say what is lost.
 - **UIX-36** An error page says what happened without internal details; the log has them, without the query of the address.
-- **UIX-37** `/healthz` answers 200 while the process can use its database, without an account and without HTTPS.
 
 ## Limits
 - **UIX-38** After 5 failed sign-ins for one name within 15 minutes that name is refused, also with the right password, until 15 minutes after the first of them or a new password by an administrator (UIX-54). At most 4 passwords are checked at a time, because each check is made expensive.

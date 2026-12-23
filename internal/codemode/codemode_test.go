@@ -1,12 +1,10 @@
 package codemode
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,7 +15,6 @@ import (
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
@@ -42,29 +39,10 @@ type bench struct {
 	forge, code  settings.Connection
 	latched      atomic.Int32
 	made         atomic.Int32
-	log          written
-}
-
-type written struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (w *written) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.b.Write(p)
-}
-
-func (w *written) String() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.b.String()
 }
 
 func newBench(t *testing.T, read reading) *bench {
 	b := &bench{Rig: rig.New(t)}
-	b.Log = slog.New(slog.NewTextHandler(&b.log, nil))
 	reads := func(name string, s tool.Spec) tool.Tool {
 		s.Name = name
 		s.Input = schema.Object(schema.May("name", schema.String("Name").Like("^[A-Za-z]*$")), schema.May("n", schema.Int("Number")))
@@ -92,7 +70,7 @@ func newBench(t *testing.T, read reading) *bench {
 		{Kind: settings.Kind{Name: "forge", Title: "Forge"}, Tools: of(reads("forge_read", tool.Spec{Description: "Read projects."}), reads("forge-list", tool.Spec{Description: "List pipelines /* all */."}), reads("forge_comment", tool.Spec{Description: "Write a comment.", Writes: true}), asking)},
 		{Kind: settings.Kind{Name: "web", Title: "Web"}, Tools: of(reads("web_fetch", tool.Spec{Description: "Read a page.", Public: true}))},
 	}}
-	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Effects: effect.New(b.DB), Log: b.Log, Latch: func(context.Context, string) error {
+	b.dispatch = &tool.Dispatcher{Guard: b.Guard, Log: b.Log, Latch: func(context.Context, string) error {
 		b.latched.Add(1)
 		return nil
 	}}
@@ -405,7 +383,7 @@ func TestTheLogNamesNoContent(t *testing.T) {
 	b := newBench(t, says(`"result-content"`))
 	b.script(`console.log('log-content'); await external_forge_list({}); await external_forge_read({ name: 'input' }); await external_forge_read({ name: 'not fitting' }).catch(() => 0); throw Object.assign(new Error('error-content'), { name: 'name-content' })`)
 	var line string
-	for l := range strings.Lines(b.log.String()) {
+	for l := range strings.Lines(b.Logged()) {
 		if strings.Contains(l, "script ended") {
 			line = l
 		}
@@ -418,7 +396,7 @@ func TestTheLogNamesNoContent(t *testing.T) {
 	}
 	b.script(`return 1`)
 	b.script(`return new Uint8Array(80 << 20)`)
-	if log := b.log.String(); !strings.Contains(log, " outcome=success calls=0") || !strings.Contains(log, " outcome=RangeError calls=0") {
+	if log := b.Logged(); !strings.Contains(log, " outcome=success calls=0") || !strings.Contains(log, " outcome=RangeError calls=0") {
 		t.Errorf("the log does not say how a script ended: %s", log)
 	}
 }

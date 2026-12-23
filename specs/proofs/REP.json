@@ -180,10 +180,10 @@
     "new": "\"automatic reply skipped\", "
   },
   "REP-31": {
-    "break": "a model that does not exist is replaced in silence",
+    "break": "the default model decides although another one is named",
     "file": "internal/app/replies.go",
-    "old": "models.Model(key).Key != key {",
-    "new": "models.Model(key).Key != key && false {"
+    "old": "Model: key}",
+    "new": "Model: \"\"}"
   },
   "REP-32": {
     "break": "an earlier correction that comes late looks like the newest one",
@@ -193,9 +193,9 @@
   },
   "REP-33": {
     "break": "an app can plan follow-ups",
-    "file": "internal/app/tools.go",
-    "old": " || r.Subject().IsBot() {",
-    "new": " {"
+    "file": "internal/run/kinds.go",
+    "old": "r.Borrowed() || r.Subject().IsBot())",
+    "new": "r.Borrowed())"
   },
   "REP-34": {
     "break": "the thread is read from its first request on",

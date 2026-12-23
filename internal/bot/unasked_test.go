@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
@@ -93,8 +91,8 @@ func (b *bench) startsNothing(source, what string) {
 
 func (b *bench) finished(text string) string {
 	b.T.Helper()
-	root := b.mention(rig.Requester, "", "STUB_REPLY "+text)
-	b.posted(root, text)
+	root := b.Mention(rig.Requester, "", "STUB_REPLY "+text)
+	b.Posted(root, text)
 	b.until(root, "done")
 	return root
 }
@@ -112,8 +110,8 @@ func TestWhatIsMeantForTheBotStartsARun(t *testing.T) {
 	b := newBench(t)
 	b.silentOn("thanks", 0)
 	root := b.finished("42 orders")
-	question := b.say(rig.Colleague, root, "and for May? STUB_REPLY 17 orders")
-	b.posted(root, "17 orders")
+	question := b.Say(rig.Colleague, root, "and for May? STUB_REPLY 17 orders")
+	b.Posted(root, "17 orders")
 	b.until(question, "done")
 	if got := b.startedBy(question); len(got) != 1 || got[0].User != rig.Colleague || got[0].Kind != run.Reply {
 		t.Fatalf("the runs of the colleague's message: %+v", got)
@@ -124,12 +122,12 @@ func TestWhatIsMeantForTheBotStartsARun(t *testing.T) {
 		t.Errorf("the model that decides reads\n%s\nwant\n%s", thread, want)
 	}
 	for _, who := range []string{rig.Requester, rig.Colleague} {
-		b.startsNothing(b.say(who, root, "thanks, that helps"), "thanks")
+		b.startsNothing(b.Say(who, root, "thanks, that helps"), "thanks")
 	}
 	b.toldNothing()
 	b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(c *settings.Choices) { c.AutoReplies = false }))
 	before := len(b.model.Decisions())
-	b.startsNothing(b.say(rig.Requester, root, "and for June?"), "a message where automatic replies are off")
+	b.startsNothing(b.Say(rig.Requester, root, "and for June?"), "a message where automatic replies are off")
 	if n := len(b.model.Decisions()); n != before {
 		t.Errorf("a model decided where automatic replies are off")
 	}
@@ -143,24 +141,24 @@ func TestNoModelWhereNothingIsToBeJudged(t *testing.T) {
 	files := func(who string) string {
 		return b.Slack.Send(fakeslack.Draft{User: who, Channel: rig.Channel, Thread: root, Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	}
-	b.say(rig.Requester, root, "status")
-	b.told(rig.Requester, "I’m not working")
-	b.startsNothing(b.say(rig.Requester, root, "!help"), "a command without a mention")
-	b.startsNothing(b.say(rig.Colleague, root, "retry"), "a control word of a colleague")
+	b.Say(rig.Requester, root, "status")
+	b.Told(rig.Requester, "I’m not working")
+	b.startsNothing(b.Say(rig.Requester, root, "!help"), "a command without a mention")
+	b.startsNothing(b.Say(rig.Colleague, root, "retry"), "a control word of a colleague")
 	b.startsNothing(files(rig.Colleague), "a file of a colleague")
 	sent := files(rig.Requester)
 	b.until(sent, "done")
 	b.model.SetScript(ask())
-	asked := b.mention(rig.Requester, root, "deploy?")
+	asked := b.Mention(rig.Requester, root, "deploy?")
 	b.until(asked, "waiting")
-	b.startsNothing(b.say(rig.Colleague, root, "why?"), "a remark while a question waits")
-	b.say(rig.Requester, root, "staging")
-	b.posted(root, "User answered: staging")
+	b.startsNothing(b.Say(rig.Colleague, root, "why?"), "a remark while a question waits")
+	b.Say(rig.Requester, root, "staging")
+	b.Posted(root, "User answered: staging")
 	b.until(asked, "done")
 	b.model.SetScript(nil)
-	b.mention(rig.Requester, root, "!mute")
-	b.posted(root, "Muted in this thread")
-	b.startsNothing(b.say(rig.Requester, root, "and now?"), "a message in a muted thread")
+	b.Mention(rig.Requester, root, "!mute")
+	b.Posted(root, "Muted in this thread")
+	b.startsNothing(b.Say(rig.Requester, root, "and now?"), "a message in a muted thread")
 	if got := b.model.Decisions(); len(got) != 0 {
 		t.Errorf("a model decided about %q", newest(got[0]))
 	}
@@ -173,11 +171,11 @@ func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
 	b.silentOn("lunch", 0)
 	root := b.finished("first")
 	resume := b.model.Pause()
-	working := b.say(rig.Requester, root, "STUB_REPLY second")
+	working := b.Say(rig.Requester, root, "STUB_REPLY second")
 	b.requests(2)
-	remark := b.say(rig.Requester, root, "lunch?")
-	b.startsNothing(b.say(rig.Colleague, root, "lunch at one"), "a remark of a colleague")
-	question := b.say(rig.Colleague, root, "STUB_REPLY third")
+	remark := b.Say(rig.Requester, root, "lunch?")
+	b.startsNothing(b.Say(rig.Colleague, root, "lunch at one"), "a remark of a colleague")
+	question := b.Say(rig.Colleague, root, "STUB_REPLY third")
 	b.decisions(4)
 	b.handled()
 	if s := b.state(working); s != "working" {
@@ -187,18 +185,18 @@ func TestWhileARunWorksAMessageIsJudgedFirst(t *testing.T) {
 		t.Fatalf("the colleague's question: %+v", got)
 	}
 	resume()
-	if text := b.posted(root, "second").Plain(); strings.Contains(text, "arrived after I finished") {
+	if text := b.Posted(root, "second").Plain(); strings.Contains(text, "arrived after I finished") {
 		t.Errorf("a remark corrected the run: %s", text)
 	}
-	b.posted(root, "third")
+	b.Posted(root, "third")
 	if m, _ := b.Slack.Message(rig.Channel, remark); len(m.Reactions["eyes"]) != 0 {
 		t.Error("👀 on a remark")
 	}
 	b.until(question, "done")
 	b.model.Pause()
-	b.mention(rig.Requester, root, "STUB_REPLY fourth")
+	b.Mention(rig.Requester, root, "STUB_REPLY fourth")
 	b.requests(4)
-	b.say(rig.Requester, root, "lunch now?")
+	b.Say(rig.Requester, root, "lunch now?")
 	b.handled()
 	b.toldNothing()
 }
@@ -227,11 +225,11 @@ func TestAnApprovalNeedsAReplyToTheBot(t *testing.T) {
 				}, func(_ context.Context, r tool.Request, _ struct{}) (tool.Result, error) {
 					return tool.Result{Text: "heard " + r.Answer.Text}, nil
 				}))
-			root := b.mention(rig.Requester, "", "STUB_TOOL propose {}")
+			root := b.Mention(rig.Requester, "", "STUB_TOOL propose {}")
 			b.until(root, "waiting")
-			b.say(rig.Requester, root, c.text)
+			b.Say(rig.Requester, root, c.text)
 			if c.taken {
-				b.posted(root, "STUB_TOOL_RESULT heard")
+				b.Posted(root, "STUB_TOOL_RESULT heard")
 				return
 			}
 			b.never("the reply was taken as an answer", func() bool { return b.state(root) != "waiting" })
@@ -244,11 +242,11 @@ func TestNewMessagesInAChannel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-7", "REP-8")
 	b := newBench(t)
-	b.startsNothing(b.say(rig.Colleague, "", "STUB_REPLY no"), "a new message where they are off")
+	b.startsNothing(b.Say(rig.Colleague, "", "STUB_REPLY no"), "a new message where they are off")
 	b.answersNewMessages("Answer questions about orders.")
 	b.silentOn("announce", 0)
-	question := b.say(rig.Colleague, "", "How many orders? cc <@"+rig.Requester+">\nSTUB_REPLY 42")
-	b.posted(question, "42")
+	question := b.Say(rig.Colleague, "", "How many orders? cc <@"+rig.Requester+">\nSTUB_REPLY 42")
+	b.Posted(question, "42")
 	if got := b.startedBy(question); len(got) != 1 || got[0].User != rig.Colleague || got[0].Kind != run.NewMessage {
 		t.Fatalf("the runs of the question: %+v", got)
 	}
@@ -260,16 +258,16 @@ func TestNewMessagesInAChannel(t *testing.T) {
 	if !strings.Contains(decision.SystemText(), "A person wrote the message below") {
 		t.Error("the model is not told that a person wrote the message")
 	}
-	b.startsNothing(b.say(rig.Colleague, "", "I announce a deployment"), "an announcement")
+	b.startsNothing(b.Say(rig.Colleague, "", "I announce a deployment"), "an announcement")
 	file := b.Slack.Send(fakeslack.Draft{User: rig.Colleague, Channel: rig.Channel, Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.until(file, "done")
 	if got := newest(b.decisions(3)[2]); got != "Attached files: 1\n</message>" {
 		t.Errorf("of a message with only a file the model reads %q", got)
 	}
-	b.until(b.say(rig.Colleague, "", "status"), "done")
+	b.until(b.Say(rig.Colleague, "", "status"), "done")
 	before := len(b.model.Decisions())
 	for _, text := range []string{"<@" + rig.Requester + "> is this fine?", "  <!subteam^S0E2E00001|@team> the deployment is done", "!help"} {
-		b.startsNothing(b.say(rig.Colleague, "", text), text)
+		b.startsNothing(b.Say(rig.Colleague, "", text), text)
 	}
 	if n := len(b.model.Decisions()); n != before {
 		t.Error("a model decided about a message to somebody else")
@@ -285,7 +283,7 @@ func TestAlerts(t *testing.T) {
 	b.trust(alerts)
 	b.silentOn("acknowledged", 0)
 	alert := b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Text: "<!subteam^S0E2E00001|@team> alert", Attachments: json.RawMessage(`[{"text":"Checkout is down\nSTUB_REPLY look at the queue"}]`)})
-	b.posted(alert, "look at the queue")
+	b.Posted(alert, "look at the queue")
 	if got := b.startedBy(alert); len(got) != 1 || got[0].User != alerts || got[0].Kind != run.Alert {
 		t.Fatalf("the runs of the alert: %+v", got)
 	}
@@ -301,18 +299,18 @@ func TestAlerts(t *testing.T) {
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
 	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish. Mention me to try again.", "STUB_SILENT": "I stopped before writing an answer. Mention me to try again."} {
 		root := b.app(alerts, "", text)
-		notice := b.posted(root, want)
+		notice := b.Posted(root, want)
 		b.until(root, "done")
-		if n := len(b.Own(root)); n != 1 || labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Plain(), "continue") {
+		if n := len(b.Own(root)); n != 1 || rig.Labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Plain(), "continue") {
 			t.Errorf("after %s the thread has %d messages, the last with %s", text, n, notice.Plain())
 		}
-		b.mention(rig.Colleague, root, "again STUB_REPLY looked at it")
-		b.posted(root, "looked at it")
+		b.Mention(rig.Colleague, root, "again STUB_REPLY looked at it")
+		b.Posted(root, "looked at it")
 	}
 	held := b.app(alerts, "", "STUB_HOLD 60")
 	b.until(held, "working")
-	b.mention(rig.Requester, held, "stop")
-	b.posted(held, "Stopped by <@"+rig.Requester+">.")
+	b.Mention(rig.Requester, held, "stop")
+	b.Posted(held, "Stopped by <@"+rig.Requester+">.")
 }
 
 func TestWhatIsNoMessage(t *testing.T) {
@@ -322,7 +320,7 @@ func TestWhatIsNoMessage(t *testing.T) {
 	b.answersNewMessages("")
 	root := b.finished("fine")
 	b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
-	remark := b.say(rig.Requester, "", "a remark")
+	remark := b.Say(rig.Requester, "", "a remark")
 	b.decisions(1)
 	b.model.Judge(nil)
 	b.Slack.Edit(rig.Channel, remark, "How many orders are there?")
@@ -346,13 +344,13 @@ func TestATrustedBotUsesTheBot(t *testing.T) {
 	b := newBench(t, change(func() {}))
 	b.trust(alerts)
 	root := b.app(alerts, "", "<@"+fakeslack.BotUser+"> STUB_REPLY for the app")
-	b.posted(root, "for the app")
+	b.Posted(root, "for the app")
 	b.until(root, "done")
 	if got := b.startedBy(root); got[0].User != alerts || got[0].Kind != run.BotMention {
 		t.Fatalf("the run of the app: %+v", got)
 	}
 	reply := b.Slack.Send(fakeslack.Draft{User: "U0E2EAPP01", BotID: alerts, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY once more"})
-	b.posted(root, "once more")
+	b.Posted(root, "once more")
 	if got := b.startedBy(reply); got[0].User != alerts || got[0].Kind != run.Reply {
 		t.Fatalf("the run of its reply: %+v", got)
 	}
@@ -368,13 +366,13 @@ func TestATrustedBotUsesTheBot(t *testing.T) {
 	held := b.app(alerts, root, "<@"+fakeslack.BotUser+"> STUB_HOLD 60")
 	b.until(held, "working")
 	b.app(alerts, root, "stop")
-	b.posted(root, "Stopped by an app.")
+	b.Posted(root, "Stopped by an app.")
 	b.until(held, "done")
 	b.app(alerts, root, "<@"+fakeslack.BotUser+"> !fork go on")
-	b.mention(rig.Requester, root, "!mute")
-	b.posted(root, "Muted in this thread")
+	b.Mention(rig.Requester, root, "!mute")
+	b.Posted(root, "Muted in this thread")
 	b.startsNothing(b.app(alerts, root, "<@"+fakeslack.BotUser+"> look again"), "its mention in a muted thread")
-	if n := b.count("select count(*) from conversations where muted"); n != 1 {
+	if n := b.Count("select count(*) from conversations where muted"); n != 1 {
 		t.Error("its mention ended the mute")
 	}
 	b.toldNothing()
@@ -395,7 +393,7 @@ func TestAPersonWhoWritesThroughATrustedApp(t *testing.T) {
 	b.startsNothing(send(), "a message through an app nobody trusts")
 	b.trust(alerts)
 	root := send()
-	b.posted(root, "hello")
+	b.Posted(root, "hello")
 	if got := b.startedBy(root); got[0].User != rig.Requester || got[0].Kind != run.Mention {
 		t.Errorf("the run: %+v", got)
 	}
@@ -443,7 +441,7 @@ func TestWhatNobodyAskedForChangesNothing(t *testing.T) {
 	b := newBench(t, lookup(), change(func() {}))
 	b.answersNewMessages("")
 	b.trust(alerts)
-	b.say(rig.Requester, "", "How many orders?")
+	b.Say(rig.Requester, "", "How many orders?")
 	b.requests(1)
 	b.app(alerts, "", "Checkout is down")
 	for _, r := range b.requests(2) {
@@ -462,24 +460,24 @@ func TestAMentionTakesThePlace(t *testing.T) {
 		b := newBench(t, lookup())
 		root := b.finished("first")
 		b.model.SetScript(inTurn(fakemodel.Tool("lookup", struct{}{}), &fakemodel.Reply{Content: fakemodel.Text("too late").Content, StopReason: "end_turn", Hold: time.Minute}))
-		reply := b.say(rig.Colleague, root, "how many orders?")
+		reply := b.Say(rig.Colleague, root, "how many orders?")
 		b.requests(3)
-		queued := b.say(rig.Requester, root, "and refunds?")
+		queued := b.Say(rig.Requester, root, "and refunds?")
 		b.until(queued, "queued")
-		mention := b.mention(rig.Requester, root, "STUB_REPLY here")
-		b.posted(root, "here")
+		mention := b.Mention(rig.Requester, root, "STUB_REPLY here")
+		b.Posted(root, "here")
 		for _, ts := range []string{reply, queued} {
 			if got := b.startedBy(ts); len(got) != 1 || got[0].State != "done" || got[0].Outcome != "replaced" {
 				t.Errorf("the run nobody asked for: %+v", got)
 			}
 		}
 		requests := b.requests(4)
-		if text := requests[3].AllText(); !all(text, []string{"how many orders?", "found", "and refunds?", left}) {
+		if text := requests[3].AllText(); !rig.Has(text, "how many orders?", "found", "and refunds?", left) {
 			t.Errorf("the model reads %s", text)
 		}
 		b.until(mention, "done")
-		b.mention(rig.Requester, root, "STUB_REPLY next")
-		b.posted(root, "next")
+		b.Mention(rig.Requester, root, "STUB_REPLY next")
+		b.Posted(root, "next")
 		last := b.requests(5)[4]
 		for _, block := range last.Blocks(len(last.Messages) - 1) {
 			if strings.Contains(block.Text, left) {
@@ -499,10 +497,10 @@ func TestAMentionTakesThePlace(t *testing.T) {
 			}
 			return nil
 		})
-		reply := b.say(rig.Requester, root, "STUB_REPLY stuck")
+		reply := b.Say(rig.Requester, root, "STUB_REPLY stuck")
 		b.until(reply, "answered")
-		mention := b.mention(rig.Requester, root, "STUB_REPLY here")
-		b.posted(root, "here")
+		mention := b.Mention(rig.Requester, root, "STUB_REPLY here")
+		b.Posted(root, "here")
 		b.until(mention, "done")
 		if got := b.startedBy(reply); got[0].Outcome != "replaced" {
 			t.Errorf("the run whose answer is stuck: %+v", got)
@@ -528,14 +526,14 @@ func TestAMentionTakesThePlace(t *testing.T) {
 			}
 			return nil
 		})
-		reply := b.say(rig.Requester, root, "STUB_REPLY second")
+		reply := b.Say(rig.Requester, root, "STUB_REPLY second")
 		rig.Eventually(t, "the post", func() bool { return len(b.Slack.Calls("chat.postMessage")) == 2 })
-		mention := b.mention(rig.Requester, root, "STUB_REPLY third")
+		mention := b.Mention(rig.Requester, root, "STUB_REPLY third")
 		rig.Eventually(t, "a look for the post", func() bool { return looks.Load() > 0 })
 		arrive()
-		b.posted(root, "second")
+		b.Posted(root, "second")
 		show()
-		b.posted(root, "third")
+		b.Posted(root, "third")
 		b.until(mention, "done")
 		if got := b.startedBy(reply); got[0].Outcome != "answer" {
 			t.Errorf("the run whose answer was on its way: %+v", got)
@@ -550,13 +548,13 @@ func TestAMentionTakesThePlace(t *testing.T) {
 		b.trust(alerts)
 		root := b.finished("first")
 		resume := b.model.Pause()
-		reply := b.say(rig.Requester, root, "STUB_REPLY second")
+		reply := b.Say(rig.Requester, root, "STUB_REPLY second")
 		b.requests(2)
 		b.app(alerts, root, "<@"+fakeslack.BotUser+"> STUB_REPLY third")
 		b.handled()
 		resume()
-		b.posted(root, "second")
-		b.posted(root, "third")
+		b.Posted(root, "second")
+		b.Posted(root, "third")
 		if got := b.startedBy(reply); got[0].Outcome != "answer" {
 			t.Errorf("the run: %+v", got)
 		}
@@ -578,12 +576,12 @@ func TestMentionsKeepTheirPlaces(t *testing.T) {
 		return nil
 	})
 	for i := range 10 {
-		b.say(rig.Colleague, "", fmt.Sprintf("wait %d", i))
+		b.Say(rig.Colleague, "", fmt.Sprintf("wait %d", i))
 	}
 	b.requests(8)
 	b.never("a ninth run works", func() bool { return len(b.model.Requests()) > 8 })
-	root := b.mention(rig.Requester, "", "STUB_REPLY at once")
-	b.posted(root, "at once")
+	root := b.Mention(rig.Requester, "", "STUB_REPLY at once")
+	b.Posted(root, "at once")
 	release()
 	b.requests(11)
 }
@@ -594,13 +592,13 @@ func TestADecisionHoldsUpNothing(t *testing.T) {
 	b := newBench(t)
 	root := b.finished("first")
 	decide := b.undecidedOn("a slow one")
-	slow := b.say(rig.Requester, root, "a slow one")
+	slow := b.Say(rig.Requester, root, "a slow one")
 	b.decisions(1)
-	b.say(rig.Requester, root, "status")
-	b.told(rig.Requester, "I’m not working")
-	mention := b.mention(rig.Colleague, root, "STUB_REPLY second")
-	b.posted(root, "second")
-	if n := b.count("select count(*) from slack_events where handled_at is null"); n != 1 {
+	b.Say(rig.Requester, root, "status")
+	b.Told(rig.Requester, "I’m not working")
+	mention := b.Mention(rig.Colleague, root, "STUB_REPLY second")
+	b.Posted(root, "second")
+	if n := b.Count("select count(*) from slack_events where handled_at is null"); n != 1 {
 		t.Fatalf("%d open events; the decision should still be open", n)
 	}
 	decide()
@@ -634,16 +632,16 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 		then  func(b *bench, root, slow string)
 	}{
 		"the writer's mention": {false, 0, func(b *bench, root, _ string) {
-			b.until(b.mention(rig.Requester, root, long), "working")
+			b.until(b.Mention(rig.Requester, root, long), "working")
 		}},
 		"the writer's mention below a new message": {true, 0, func(b *bench, _, slow string) {
-			b.until(b.mention(rig.Requester, slow, long), "working")
+			b.until(b.Mention(rig.Requester, slow, long), "working")
 		}},
 		"the writer's next reply": {false, 0, func(b *bench, root, _ string) {
-			b.until(b.say(rig.Requester, root, long), "working")
+			b.until(b.Say(rig.Requester, root, long), "working")
 		}},
 		"a mention that asks something": {false, 0, func(b *bench, root, _ string) {
-			b.until(b.mention(rig.Requester, root, "STUB_ASK Which one?"), "waiting")
+			b.until(b.Mention(rig.Requester, root, "STUB_ASK Which one?"), "waiting")
 		}},
 		"an answer that is tried again": {false, 0, func(b *bench, root, _ string) {
 			offer := b.offered(rig.Colleague, b.Own(root)[0], "wrong", "")
@@ -673,7 +671,7 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			if c.fresh {
 				root = ""
 			}
-			slow := b.say(rig.Requester, root, "a slow one")
+			slow := b.Say(rig.Requester, root, "a slow one")
 			b.decisions(1)
 			c.then(b, root, slow)
 			told := len(b.Slack.Calls("chat.postEphemeral"))
@@ -682,7 +680,7 @@ func TestALaterRequestHasReadTheMessage(t *testing.T) {
 			if got := b.startedBy(slow); len(got) != c.runs {
 				t.Errorf("the runs of the message: %+v", got)
 			}
-			if n := b.count("select count(*) from corrections"); n != 0 {
+			if n := b.Count("select count(*) from corrections"); n != 0 {
 				t.Errorf("%d corrections by a message that was read already", n)
 			}
 			if n := len(b.Slack.Calls("chat.postEphemeral")); n != told {
@@ -714,19 +712,19 @@ func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
 	})
 	corrected := func(n int) {
 		t.Helper()
-		rig.Eventually(t, "the correction", func() bool { return b.count("select count(*) from corrections") == n })
+		rig.Eventually(t, "the correction", func() bool { return b.Count("select count(*) from corrections") == n })
 	}
-	b.until(b.say(rig.Requester, root, "how many orders?"), "working")
-	b.say(rig.Requester, root, "for March")
+	b.until(b.Say(rig.Requester, root, "how many orders?"), "working")
+	b.Say(rig.Requester, root, "for March")
 	b.decisions(2)
-	b.say(rig.Requester, root, "no, for April")
+	b.Say(rig.Requester, root, "no, for April")
 	corrected(1)
 	release[0]()
 	b.requests(3)
 	decide()
 	corrected(2)
 	release[1]()
-	b.posted(root, "second")
+	b.Posted(root, "second")
 	requests := b.model.Requests()
 	if got := newestBlock(requests[2]); got != prefix+"\n\nno, for April" {
 		t.Errorf("first the model reads %q", got)
@@ -755,8 +753,8 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 			b.Must(b.Settings.TurnOff(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel))
 		}},
 		"muted": {false, func(b *bench, root, _ string) {
-			b.mention(rig.Colleague, root, "!mute")
-			b.posted(root, "Muted in this thread")
+			b.Mention(rig.Colleague, root, "!mute")
+			b.Posted(root, "Muted in this thread")
 		}},
 		"deleted":             {false, func(b *bench, _, ts string) { b.Slack.Delete(rig.Channel, ts) }},
 		"new message deleted": {true, func(b *bench, _, ts string) { b.Slack.Delete(rig.Channel, ts) }},
@@ -775,7 +773,7 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 			if c.fresh {
 				thread = ""
 			}
-			ts := b.say(rig.Colleague, thread, "How many orders?")
+			ts := b.Say(rig.Colleague, thread, "How many orders?")
 			b.decisions(1)
 			c.then(b, root, ts)
 			b.startsNothing(ts, "a message")
@@ -813,17 +811,17 @@ func TestStopAndCancelEndADecision(t *testing.T) {
 			if !c.fresh {
 				thread = b.finished("first")
 			}
-			ts := b.say(rig.Requester, thread, "How many orders? STUB_REPLY 42")
+			ts := b.Say(rig.Requester, thread, "How many orders? STUB_REPLY 42")
 			b.decisions(1)
 			if thread == "" {
 				thread = ts
 			}
-			b.say(c.who, thread, c.text)
+			b.Say(c.who, thread, c.text)
 			if !c.dropped {
-				b.posted(thread, "42")
+				b.Posted(thread, "42")
 				return
 			}
-			b.told(c.who, "Stopped.")
+			b.Told(c.who, "Stopped.")
 			b.startsNothing(ts, "the message")
 		})
 	}
@@ -836,13 +834,13 @@ func TestADecisionSurvivesARestart(t *testing.T) {
 	b.answersNewMessages("")
 	root := b.finished("first")
 	b.silentOn("nothing", 3*time.Second)
-	reply, fresh := b.say(rig.Requester, root, "STUB_REPLY second"), b.say(rig.Requester, "", "STUB_REPLY third")
+	reply, fresh := b.Say(rig.Requester, root, "STUB_REPLY second"), b.Say(rig.Requester, "", "STUB_REPLY third")
 	b.decisions(2)
 	b.stop()
 	b.silentOn("nothing", 0)
 	b.start(run.Standard)
-	b.posted(root, "second")
-	b.posted(fresh, "third")
+	b.Posted(root, "second")
+	b.Posted(fresh, "third")
 	b.Slack.Redeliver()
 	b.never("a message started two runs", func() bool { return len(b.startedBy(reply)) != 1 || len(b.startedBy(fresh)) != 1 })
 }
@@ -853,10 +851,10 @@ func TestTheMessageBelowANewOne(t *testing.T) {
 	b := newBench(t)
 	b.answersNewMessages("")
 	b.silentOn("nothing", 500*time.Millisecond)
-	fresh := b.say(rig.Requester, "", "How many orders? STUB_REPLY 42")
+	fresh := b.Say(rig.Requester, "", "How many orders? STUB_REPLY 42")
 	b.decisions(1)
-	below := b.say(rig.Requester, fresh, "and refunds? STUB_REPLY 17")
-	b.posted(fresh, "42")
+	below := b.Say(rig.Requester, fresh, "and refunds? STUB_REPLY 17")
+	b.Posted(fresh, "42")
 	b.handled()
 	if got := len(b.startedBy(below)); got == 0 {
 		var corrected int
@@ -883,11 +881,11 @@ func TestWithoutAVerdict(t *testing.T) {
 			b.trust(alerts)
 			root := b.finished("first")
 			b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return reply })
-			fresh, below := b.say(rig.Requester, "", "How many orders?"), b.say(rig.Requester, root, "and refunds?")
+			fresh, below := b.Say(rig.Requester, "", "How many orders?"), b.Say(rig.Requester, root, "and refunds?")
 			alert := b.app(alerts, "", "Checkout is down STUB_REPLY look at the queue")
-			mention := b.mention(rig.Colleague, "", "STUB_REPLY a mention works")
-			b.posted(mention, "a mention works")
-			b.posted(alert, "look at the queue")
+			mention := b.Mention(rig.Colleague, "", "STUB_REPLY a mention works")
+			b.Posted(mention, "a mention works")
+			b.Posted(alert, "look at the queue")
 			b.startsNothing(fresh, "a new message without a verdict")
 			b.startsNothing(below, "a reply without a verdict")
 			b.toldNothing()
@@ -902,7 +900,7 @@ func TestWithoutAVerdict(t *testing.T) {
 			}
 			return nil
 		})
-		b.startsNothing(b.say(rig.Requester, root, "and refunds?"), "a reply whose thread nobody knows")
+		b.startsNothing(b.Say(rig.Requester, root, "and refunds?"), "a reply whose thread nobody knows")
 		if n := len(b.model.Decisions()); n != 0 {
 			t.Errorf("%d decisions without the thread", n)
 		}
@@ -920,7 +918,7 @@ func TestWithoutAVerdict(t *testing.T) {
 			return &fakeslack.Fault{Error: "internal_error"}
 		})
 		alert := b.app(alerts, "", "Checkout is down STUB_REPLY look at the queue")
-		b.posted(alert, "look at the queue")
+		b.Posted(alert, "look at the queue")
 	})
 }
 
@@ -931,14 +929,14 @@ func TestOnlyTheEndOfALongThreadIsRead(t *testing.T) {
 	root := b.finished("opening words")
 	var asked []string
 	for i := range 4 {
-		ts := b.mention(rig.Requester, root, fmt.Sprintf("STUB_REPLY answer %d", i))
-		b.posted(root, fmt.Sprintf("answer %d", i))
+		ts := b.Mention(rig.Requester, root, fmt.Sprintf("STUB_REPLY answer %d", i))
+		b.Posted(root, fmt.Sprintf("answer %d", i))
 		b.until(ts, "done")
 		asked = append(asked, ts)
 	}
 	before := len(b.Slack.Calls("conversations.replies"))
 	b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
-	b.say(rig.Requester, root, "thanks")
+	b.Say(rig.Requester, root, "thanks")
 	thread := b.decisions(1)[0].AllText()
 	b.handled()
 	if strings.Contains(thread, "opening words") || !strings.Contains(thread, "answer 0") {
@@ -956,11 +954,11 @@ func TestTheModelSeesWhatTheThreadIsAbout(t *testing.T) {
 	spec.Covers(t, "REP-34")
 	b := newBench(t)
 	alert := b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Attachments: json.RawMessage(`[{"title":"Checkout is down","text":"5 % of requests fail"}]`)})
-	b.say(rig.Colleague, alert, "again?")
-	b.mention(rig.Requester, alert, "STUB_REPLY it is the queue")
-	b.posted(alert, "it is the queue")
-	b.say(rig.Requester, alert, "since when? STUB_REPLY since noon")
-	b.posted(alert, "since noon")
+	b.Say(rig.Colleague, alert, "again?")
+	b.Mention(rig.Requester, alert, "STUB_REPLY it is the queue")
+	b.Posted(alert, "it is the queue")
+	b.Say(rig.Requester, alert, "since when? STUB_REPLY since noon")
+	b.Posted(alert, "since noon")
 	thread := b.decisions(1)[0].AllText()
 	want := "Thread, oldest first (the last 4 messages before the newest):\n[App] Checkout is down\n  5 % of requests fail\n[Colleague A] again?\n[Writer] @Assistant STUB_REPLY it is the queue\n[Assistant] it is the queue\n\n"
 	if !strings.HasPrefix(thread, want) {
@@ -994,8 +992,8 @@ func TestHowManyMessagesAreJudged(t *testing.T) {
 	b.answersNewMessages("")
 	b.judged(500, 61*time.Minute)
 	b.judged(199, 59*time.Minute)
-	b.until(b.say(rig.Requester, "", "the 200th"), "done")
-	b.startsNothing(b.say(rig.Requester, "", "the 201st"), "one message too many")
+	b.until(b.Say(rig.Requester, "", "the 200th"), "done")
+	b.startsNothing(b.Say(rig.Requester, "", "the 201st"), "one message too many")
 	if n := len(b.model.Decisions()); n != 1 {
 		t.Errorf("%d decisions", n)
 	}
@@ -1023,11 +1021,11 @@ func TestHowManyRunsStartFromNewMessages(t *testing.T) {
 		t.Errorf("%d runs started, want 3 up to the 30th", n)
 	}
 	decisions := len(b.model.Decisions())
-	b.startsNothing(b.say(rig.Requester, "", "How many orders?"), "one new message too many")
+	b.startsNothing(b.Say(rig.Requester, "", "How many orders?"), "one new message too many")
 	if len(b.model.Decisions()) != decisions {
 		t.Error("a model decided about a message that starts nothing anyway")
 	}
-	b.posted(b.mention(rig.Requester, "", "STUB_REPLY a mention works"), "a mention works")
+	b.Posted(b.Mention(rig.Requester, "", "STUB_REPLY a mention works"), "a mention works")
 }
 
 func TestTwoBotsStopTalking(t *testing.T) {
@@ -1051,7 +1049,7 @@ func TestTwoBotsStopTalking(t *testing.T) {
 	b.earlierRuns(1, run.FollowUp, rig.Requester, root, 0)
 	b.startsNothing(b.app(alerts, root, "<@"+fakeslack.BotUser+"> go on"), "the eleventh mention of a bot in a row")
 	b.startsNothing(b.app(alerts, root, "go on"), "the eleventh reply of a bot in a row")
-	b.until(b.mention(rig.Requester, root, "STUB_REPLY go on"), "done")
+	b.until(b.Mention(rig.Requester, root, "STUB_REPLY go on"), "done")
 	talk(1, 2)
 	b.earlierRuns(100-12, run.BotMention, alerts, "1.000001", 59*time.Minute)
 	b.startsNothing(b.app(alerts, "", "<@"+fakeslack.BotUser+"> go on"), "the 101st request of bots")
@@ -1081,7 +1079,7 @@ func TestAnOldMessageStartsNothing(t *testing.T) {
 	b.trust(alerts)
 	root := b.finished("first")
 	b.silentOn("nothing", 3*time.Second)
-	old := []string{b.say(rig.Requester, root, "and refunds?"), b.say(rig.Requester, "", "How many orders?"), b.app(alerts, "", "Checkout is down")}
+	old := []string{b.Say(rig.Requester, root, "and refunds?"), b.Say(rig.Requester, "", "How many orders?"), b.app(alerts, "", "Checkout is down")}
 	b.decisions(3)
 	b.stop()
 	b.Clock.Advance(16 * time.Minute)
@@ -1095,34 +1093,29 @@ func TestAnOldMessageStartsNothing(t *testing.T) {
 	}
 }
 
-type records struct{ problems }
-
 func TestTheLogNamesEveryVerdict(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-30")
-	log := &records{}
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
-	b.Log = slog.New(slog.NewTextHandler(log, nil))
-	b.start(run.Standard)
+	b := newBench(t)
 	b.answersNewMessages("")
 	root := b.finished("first")
 	b.silentOn("secret remark", 0)
-	yes, no := b.say(rig.Requester, root, "secret question"), b.say(rig.Requester, "", "secret remark")
+	yes, no := b.Say(rig.Requester, root, "secret question"), b.Say(rig.Requester, "", "secret remark")
 	b.until(yes, "done")
 	b.startsNothing(no, "a remark")
 	b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 500} })
-	failed := b.say(rig.Requester, "", "secret again")
+	failed := b.Say(rig.Requester, "", "secret again")
 	b.startsNothing(failed, "a message without a verdict")
 	for _, want := range []string{
 		fmt.Sprintf(`msg="automatic reply accepted" reason=decider channel=%s message_ts=%s thread_ts=%s`, rig.Channel, yes, root),
 		fmt.Sprintf(`msg="automatic reply skipped" reason=decider channel=%s message_ts=%s thread_ts=%s`, rig.Channel, no, no),
 		fmt.Sprintf(`msg="automatic reply skipped" reason=decider_unavailable channel=%s message_ts=%s thread_ts=%s`, rig.Channel, failed, failed),
 	} {
-		if strings.Count(log.all(), want) != 1 {
+		if strings.Count(b.Logged(), want) != 1 {
 			t.Errorf("the log does not say once: %s", want)
 		}
 	}
-	if strings.Contains(log.all(), "secret") {
+	if strings.Contains(b.Logged(), "secret") {
 		t.Error("the log holds what was said")
 	}
 }
@@ -1133,11 +1126,11 @@ func TestTheModelThatDecides(t *testing.T) {
 	b := newBench(t)
 	b.model.Judge(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Verdict(false) })
 	root := b.finished("first")
-	b.say(rig.Requester, root, "thanks")
+	b.Say(rig.Requester, root, "thanks")
 	if got := b.decisions(1)[0].Model; got != "o" {
 		t.Errorf("%s decides", got)
 	}
 	rig.Eventually(t, "the record of the decision", func() bool {
-		return b.count("select count(*) from model_requests where purpose = 'decide' and model_key = 'opus' and effort = 'low'") == 1
+		return b.Count("select count(*) from model_requests where purpose = 'decide' and model_key = 'opus' and effort = 'low'") == 1
 	})
 }

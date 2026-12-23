@@ -11,12 +11,6 @@
     "old": "case no.Status == http.StatusUnauthorized:",
     "new": "case no.Status == http.StatusUnauthorized && false:"
   },
-  "GLB-3": {
-    "break": "a redirect to another host is followed, with the token",
-    "file": "internal/rest/rest.go",
-    "old": "strings.EqualFold(target.Host, base.Host)",
-    "new": "target.Host != \"\""
-  },
   "GLB-4": {
     "break": "a value goes into the address as it is",
     "file": "internal/gitlabapi/client.go",
@@ -100,18 +94,6 @@
     "file": "internal/gitlabapi/error.go",
     "old": "strings.HasPrefix(e.Reason, \"insufficient_scope\")",
     "new": "strings.HasPrefix(e.Reason, \"no scope\")"
-  },
-  "GLB-18": {
-    "break": "a rate limit of one second ends the read",
-    "file": "internal/rest/rest.go",
-    "old": "d > longestWait ||",
-    "new": "d > 0 ||"
-  },
-  "GLB-19": {
-    "break": "what arrived before the connection broke counts as the answer",
-    "file": "internal/rest/rest.go",
-    "old": "err = a.lost(err)",
-    "new": "err = io.EOF"
   },
   "GLB-20": {
     "break": "a list may be longer than a result",

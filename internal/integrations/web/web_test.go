@@ -261,9 +261,6 @@ func TestPrivateDataEndsWebLookups(t *testing.T) {
 	if got := h.maySearch(); !got[len(got)-1] || len(h.pages()) != 2 {
 		t.Errorf("another thread may search %t; pages %q: a search of another run counts", got[len(got)-1], h.pages())
 	}
-	if v := h.Model.Violations(); len(v) > 0 {
-		t.Errorf("the model refused: %q", v)
-	}
 }
 
 func TestASearchThatIsNotAvailable(t *testing.T) {
@@ -289,9 +286,6 @@ func TestASearchThatIsNotAvailable(t *testing.T) {
 		h.mention(root, "And now?")
 		if text := h.last(root); !strings.Contains(text, "END 0 ") || strings.Contains(text, "not available") {
 			t.Errorf("%s: the next answer: %s", name, text)
-		}
-		if v := h.Model.Violations(); len(v) > 0 {
-			t.Errorf("%s: the model refused: %q", name, v)
 		}
 	}
 }

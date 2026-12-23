@@ -86,8 +86,8 @@
   "PUB-15": {
     "break": "a notice says nothing about what was published",
     "file": "internal/run/deliver.go",
-    "old": "if e.Aside != nil && r.Outcome != outcomeAnswer {",
-    "new": "if e.Aside != nil && r.Outcome == outcomeAnswer {"
+    "old": "if r.Outcome != outcomeAnswer {",
+    "new": "if r.Outcome == outcomeAnswer {"
   },
   "PUB-16": {
     "break": "the bot goes on from a commit of somebody else",

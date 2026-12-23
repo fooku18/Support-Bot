@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,7 +26,7 @@ var unfitStack = regexp.MustCompile(`[^a-z0-9_-]+`)
 func stackName(checkout string) string {
 	sum := sha256.Sum256([]byte(checkout))
 	name := strings.TrimLeft(unfitStack.ReplaceAllString(strings.ToLower(checkout), "-"), "-_")
-	return orElse(name[:min(len(name), 54)], "stack") + "-" + hex.EncodeToString(sum[:4])
+	return cmp.Or(name[:min(len(name), 54)], "stack") + "-" + hex.EncodeToString(sum[:4])
 }
 
 func quoted(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }

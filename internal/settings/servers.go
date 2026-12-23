@@ -17,8 +17,8 @@ import (
 
 const (
 	Remote       = "mcp"
-	LongestHint  = 300
-	MostCalls    = 1_000_000
+	longestHint  = 300
+	mostCalls    = 1_000_000
 	MostServers  = 16
 	keptCallDays = 30
 )
@@ -340,8 +340,8 @@ func hint(hints map[string]string) serverChange {
 		changed := map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(hints)) {
 			hint := strings.Join(strings.Fields(hints[name]), " ")
-			if utf8.RuneCountInString(hint) > LongestHint || control.MatchString(hint) {
-				return nil, invalid("“When to use” of %s must have at most %d characters.", name, LongestHint)
+			if utf8.RuneCountInString(hint) > longestHint || control.MatchString(hint) {
+				return nil, invalid("“When to use” of %s must have at most %d characters.", name, longestHint)
 			}
 			t, ok := was.Tool(name)
 			if !ok && hint != "" {
@@ -422,8 +422,8 @@ func (s *Store) SetLimit(ctx context.Context, actor, team, id, channel, tool str
 	if control.MatchString(tool) {
 		return invalid("The server does not offer %q.", tool)
 	}
-	if most != nil && (*most < 0 || *most > MostCalls) {
-		return invalid("A daily limit is a whole number from 0 to %d, or empty for no limit.", MostCalls)
+	if most != nil && (*most < 0 || *most > mostCalls) {
+		return invalid("A daily limit is a whole number from 0 to %d, or empty for no limit.", mostCalls)
 	}
 	_, err := s.change(ctx, func(tx pgx.Tx) error {
 		c, err := connection(ctx, tx, " for share of c", team, id)
@@ -523,11 +523,7 @@ func (s *Store) ServersOf(ctx context.Context, team, channel string) (ids []stri
 }
 
 func serversOf(ctx context.Context, q db.Querier, team, channel string) ([]string, string, error) {
-	rows, err := q.Query(ctx, "select connection_id from channel_connections where team_id = $1 and channel_id = $2 and kind = $3 order by connection_id", team, channel, Remote)
-	if err != nil {
-		return nil, "", err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := db.Strings(ctx, q, "select connection_id from channel_connections where team_id = $1 and channel_id = $2 and kind = $3 order by connection_id", team, channel, Remote)
 	return ids, fingerprint(append([]string{team, channel}, ids...)), err
 }
 
@@ -540,11 +536,7 @@ func (s *Store) OpenServersOf(ctx context.Context, team, channel string) (open [
 }
 
 func openServers(ctx context.Context, q db.Querier, team, used string) ([]string, string, error) {
-	rows, err := q.Query(ctx, "select connection_id from mcp_servers join connections on id = connection_id where team_id = $1 and for_members order by connection_id", team)
-	if err != nil {
-		return nil, "", err
-	}
-	open, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	open, err := db.Strings(ctx, q, "select connection_id from mcp_servers join connections on id = connection_id where team_id = $1 and for_members order by connection_id", team)
 	return open, fingerprint([]any{used, open}), err
 }
 

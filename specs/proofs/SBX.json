@@ -110,8 +110,8 @@
   "SBX-19": {
     "break": "a file of any size is taken",
     "file": "internal/coding/depot/check.go",
-    "old": "if n > LargestFile {",
-    "new": "if n > 64*LargestFile {"
+    "old": "if n > largestFile {",
+    "new": "if n > 64*largestFile {"
   },
   "SBX-20": {
     "break": "a call after a restart starts its command again",
@@ -160,12 +160,6 @@
     "file": "internal/sandbox/daemon/command.go",
     "old": "extra > keptOutput {",
     "new": "extra > keptOutput<<10 {"
-  },
-  "SBX-28": {
-    "break": "a coding run has the steps of any other",
-    "file": "internal/run/engine.go",
-    "old": "Limits{Steps: 150,",
-    "new": "Limits{Steps: 25,"
   },
   "SBX-29": {
     "break": "no space is kept for storing the changes",

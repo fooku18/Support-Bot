@@ -57,7 +57,7 @@ func TestWaysToTryAgain(t *testing.T) {
 
 func TestAWrongLadder(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FBK-16", "FBK-18")
+	spec.Covers(t, "FBK-18", "OPS-1")
 	models := ladderModels(t)
 	for raw, want := range map[string]string{
 		`["small"]`:                          "must be a JSON object",

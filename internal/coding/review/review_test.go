@@ -17,7 +17,6 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/coding/publish"
 	"lumi/internal/coding/review"
-	"lumi/internal/effect"
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -54,16 +53,11 @@ func newDesk(t *testing.T) *desk {
 	d.project = d.gitlab.Add(&fakegitlab.Project{Data: object{"path_with_namespace": "group/project"}, Under: map[string][]object{}})
 	d.request(7, nil)
 	reviews := review.New(review.Config{
-		DB: d.DB, GitLab: &publish.GitLab{Settings: d.Settings, Web: server.Client()}, Effects: effect.New(d.DB), Log: d.Log, Now: d.Clock.Now, Sleep: d.Clock.Sleep,
+		DB: d.DB, GitLab: &publish.GitLab{Settings: d.Settings, Web: server.Client()}, Effects: d.Guard.Effects, Log: d.Log, Now: d.Clock.Now, Sleep: d.Clock.Sleep,
 	})
-	d.Tools = func(r run.Run) []tool.Tool {
-		offered, err := reviews.Offer(context.Background(), r, settings.Channel{})
-		if err != nil {
-			t.Error(err)
-		}
-		return offered.Tools
-	}
-	d.Aside = reviews.Aside
+	d.Stop()
+	d.Tools, d.Parts = func(run.Run) []tool.Tool { return nil }, []run.Part{reviews.Part()}
+	d.Start()
 	return d
 }
 
@@ -210,7 +204,7 @@ func TestAReviewBecomesComments(t *testing.T) {
 		t.Errorf("places %q, want %q", places, want)
 	}
 	body := d.comments(7)[4]["body"].(string)
-	if len(d.gitlab.Notified()) != 0 || len(d.gitlab.Commands()) != 0 || strings.Contains(body, secret) || !house.Has(body, "team, see", "/approve", "[redacted]") {
+	if len(d.gitlab.Notified()) != 0 || len(d.gitlab.Commands()) != 0 || strings.Contains(body, secret) || !rig.Has(body, "team, see", "/approve", "[redacted]") {
 		t.Errorf("notified %v, commands %v, body %q", d.gitlab.Notified(), d.gitlab.Commands(), body)
 	}
 	for _, path := range d.writes() {
@@ -432,7 +426,7 @@ func TestAnEndedReviewNamesItsMergeRequests(t *testing.T) {
 	root := d.Mention(rig.Requester, "", "Review all.")
 	d.start(root)
 	notice := d.Posted(root, "Comments may already be on").Plain()
-	if !house.Has(notice, "group/project!11", "group/project!15", " and 1 more.") || strings.Contains(notice, "!16") || strings.Contains(notice, "!17") {
+	if !rig.Has(notice, "group/project!11", "group/project!15", " and 1 more.") || strings.Contains(notice, "!16") || strings.Contains(notice, "!17") {
 		t.Errorf("notice: %s", notice)
 	}
 	d.Model.SetScript(nil)
@@ -467,8 +461,9 @@ func TestWhoCanStartAReview(t *testing.T) {
 	d.Must(d.DB.QueryRow(t.Context(), "select id from runs limit 1").Scan(&id))
 	may := []string{run.Mention, run.Again}
 	for _, kind := range append(may, run.BotMention, run.Reply, run.NewMessage, run.Alert, run.AgainReads, run.AgainOther, run.AgainApp, run.Change, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook) {
-		if tools := d.Tools(run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}); (len(tools) > 0) != slices.Contains(may, kind) {
-			t.Errorf("a request of the kind %s gets %d tools for a review", kind, len(tools))
+		review, err := d.Parts[0].Offer(t.Context(), run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}, settings.Channel{})
+		if err != nil || (len(review.Tools) > 0) != slices.Contains(may, kind) {
+			t.Errorf("a request of the kind %s gets %d tools for a review: %v", kind, len(review.Tools), err)
 		}
 	}
 	d.turnOff()

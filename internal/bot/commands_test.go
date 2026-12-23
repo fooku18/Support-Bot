@@ -3,7 +3,7 @@ package bot_test
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -12,18 +12,10 @@ import (
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
-	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
-
-func (b *bench) count(sql string, args ...any) int {
-	b.T.Helper()
-	var n int
-	b.Must(b.DB.QueryRow(context.Background(), sql, args...).Scan(&n))
-	return n
-}
 
 func (b *bench) notes() string {
 	b.T.Helper()
@@ -68,6 +60,17 @@ func (b *bench) assign(kinds ...string) {
 	b.Must(err)
 }
 
+func (b *bench) give(servers ...string) {
+	b.T.Helper()
+	var ids []string
+	for i, label := range servers {
+		c, err := rig.Connect(context.Background(), b.Settings, b.kind(settings.Remote), label, map[string]any{"slug": fmt.Sprintf("server%d", i)}, nil)
+		b.Must(err)
+		ids = append(ids, c.ID)
+	}
+	b.Must(rig.GiveServers(context.Background(), b.Settings, rig.Channel, ids...))
+}
+
 func TestACommandIsNoRequest(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-1", "CMD-7")
@@ -78,20 +81,20 @@ func TestACommandIsNoRequest(t *testing.T) {
 		}
 		return nil
 	})
-	working := b.mention(rig.Requester, "", held)
+	working := b.Mention(rig.Requester, "", held)
 	b.requests(1)
-	asking := b.mention(rig.Requester, "", "needs a color")
-	b.posted(asking, "Which color?")
+	asking := b.Mention(rig.Requester, "", "needs a color")
+	b.Posted(asking, "Which color?")
 	for i, line := range []string{"!help", "!HELP", "`!help`", "help?", "What can you do here?", "\n !help \n"} {
 		thread := []string{working, asking}[i%2]
 		before := len(b.Own(thread))
-		b.mention(rig.Requester, thread, line)
+		b.Mention(rig.Requester, thread, line)
 		b.handled()
 		if posts := b.Own(thread); len(posts) != before+1 || !strings.Contains(posts[before].Plain(), "What I can do") {
 			t.Fatalf("%q posts %+v", line, posts)
 		}
 	}
-	if n := b.count("select count(*) from corrections") + b.count("select count(*) from questions where answer is not null"); n != 0 || b.state(asking) != "waiting" || len(b.model.Requests()) != 2 {
+	if n := b.Count("select count(*) from corrections") + b.Count("select count(*) from questions where answer is not null"); n != 0 || b.state(asking) != "waiting" || len(b.model.Requests()) != 2 {
 		t.Fatalf("a command changed a request: %d corrections and answers, %s", n, b.state(asking))
 	}
 }
@@ -102,12 +105,12 @@ func TestAnExclamationMarkElsewhereCallsNothing(t *testing.T) {
 	b := newBench(t)
 	root := ""
 	for i, text := range []string{"please run !mute now", "> !mute", "<@U0E2EAPP01> !mute", "important! !mute"} {
-		root = b.mention(rig.Requester, "", text)
-		b.posted(root, "STUB_OK")
+		root = b.Mention(rig.Requester, "", text)
+		b.Posted(root, "STUB_OK")
 		b.requests(i + 1)
 	}
-	b.say(rig.Requester, "", "<@U0E2EAPP01> !help")
-	b.say(rig.Requester, root, "!mute")
+	b.Say(rig.Requester, "", "<@U0E2EAPP01> !help")
+	b.Say(rig.Requester, root, "!mute")
 	b.never("something was called", func() bool {
 		return len(b.model.Requests()) != 4 || len(b.Slack.Ephemerals(rig.Requester)) != 0 || len(b.Own(root)) != 1
 	})
@@ -117,21 +120,21 @@ func TestAWrongCommandShowsTheSyntax(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-3", "CMD-7")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_REPLY hello")
-	b.posted(root, "hello")
+	root := b.Mention(rig.Requester, "", "STUB_REPLY hello")
+	b.Posted(root, "hello")
 	for i, line := range []string{"!forget", "!mute now", "!config please", "!memory forget", "!memory remember", "!memory replace x y", "!memory replace #1", "!memory delete", "!memory delete #1 #2", "!"} {
-		b.mention(rig.Requester, root, line)
+		b.Mention(rig.Requester, root, line)
 		rig.Eventually(t, "the syntax for "+line, func() bool { return len(b.Slack.Ephemerals(rig.Requester)) == i+1 })
 		told := b.Slack.Ephemerals(rig.Requester)
 		if told[i].ThreadTS != root {
 			t.Fatalf("%q is answered elsewhere", line)
 		}
-		if !all(told[i].Text, []string{"!help; ", "!config (", "!mute (", "!unmute (", "!restart (", "!fork &lt;prompt&gt; (", "!feedback [text] (", "!memory [list [page]]; ", "!memory remember &lt;text&gt;", "!memory replace #&lt;id&gt; &lt;text&gt;", "!memory delete #&lt;id&gt;"}) {
+		if !rig.Has(told[i].Text, "!help; ", "!config (", "!mute (", "!unmute (", "!restart (", "!fork &lt;prompt&gt; (", "!feedback [text] (", "!memory [list [page]]; ", "!memory remember &lt;text&gt;", "!memory replace #&lt;id&gt; &lt;text&gt;", "!memory delete #&lt;id&gt;") {
 			t.Fatalf("%q shows %s", line, told[i].Text)
 		}
 	}
 	b.own(root, 1)
-	if b.notes() != "" || b.count("select count(*) from conversations where muted") != 0 || len(b.model.Requests()) != 1 {
+	if b.notes() != "" || b.Count("select count(*) from conversations where muted") != 0 || len(b.model.Requests()) != 1 {
 		t.Fatal("a wrong command changed something")
 	}
 }
@@ -148,7 +151,7 @@ func TestTheTextOfACommandCountsAsTyped(t *testing.T) {
 	} {
 		_, err := b.DB.Exec(t.Context(), "delete from channel_notes")
 		b.Must(err)
-		b.mention(rig.Requester, "", line)
+		b.Mention(rig.Requester, "", line)
 		b.handled()
 		if got := b.notes(); got != want {
 			t.Fatalf("%q saves %q, want %q", line, got, want)
@@ -176,11 +179,11 @@ func TestOnlyFullMembersChangeSettingsAndNotes(t *testing.T) {
 	b.Slack.SetMembers(rig.Channel, members...)
 	for _, u := range people {
 		id, full := u.ID, u.Name == "grid"
-		root := b.mention(id, "", "!help")
-		b.posted(root, "What I can do")
-		b.mention(id, root, "!memory remember from "+u.Name)
-		b.mention(id, root, "!config")
-		entry := b.told(id, "I answer")
+		root := b.Mention(id, "", "!help")
+		b.Posted(root, "What I can do")
+		b.Mention(id, root, "!memory remember from "+u.Name)
+		b.Mention(id, root, "!config")
+		entry := b.Told(id, "I answer")
 		if full {
 			b.form(id, entry)
 		} else {
@@ -229,12 +232,12 @@ func TestRightsAreCheckedAtEveryStep(t *testing.T) {
 		b.Slack.SetMembers(rig.Channel, append(members, fakeslack.BotUser)...)
 		b.Clock.Advance(2 * time.Minute)
 	}
-	b.mention(rig.Requester, "", "!config")
-	entry := b.told(rig.Requester, "I answer")
+	b.Mention(rig.Requester, "", "!config")
+	entry := b.Told(rig.Requester, "I answer")
 	change := func(s fakeslack.State) { s.Type("part1", "be brief") }
 	set(true, rig.Requester)
 	b.use(rig.Requester, entry)
-	b.told(rig.Requester, "Only full members")
+	b.Told(rig.Requester, "Only full members")
 	set(false)
 	b.use(rig.Requester, entry)
 	b.never("a form opened without the right to", func() bool { return len(b.Slack.Views()) != 0 })
@@ -265,7 +268,7 @@ func TestAConfirmationSurvivesARestart(t *testing.T) {
 		}
 		return nil
 	})
-	root := b.mention(rig.Requester, "", "!memory remember one")
+	root := b.Mention(rig.Requester, "", "!memory remember one")
 	rig.Eventually(t, "the note", func() bool { return b.notes() == "one" })
 	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
 	b.stop()
@@ -289,8 +292,8 @@ func TestConfirmationsKeepTheirOrder(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-41")
 	b := newBench(t)
-	root := b.mention(rig.Requester, "", "STUB_REPLY one")
-	b.posted(root, "one")
+	root := b.Mention(rig.Requester, "", "STUB_REPLY one")
+	b.Posted(root, "one")
 	posts := len(b.Slack.Calls("chat.postMessage"))
 	lost := false
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
@@ -300,11 +303,11 @@ func TestConfirmationsKeepTheirOrder(t *testing.T) {
 		lost = true
 		return &fakeslack.Fault{}
 	})
-	b.mention(rig.Requester, root, "!mute")
+	b.Mention(rig.Requester, root, "!mute")
 	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > posts })
-	b.mention(rig.Requester, root, "!unmute")
-	b.mention(rig.Requester, root, "status")
-	b.told(rig.Requester, "I’m not working in this thread right now.")
+	b.Mention(rig.Requester, root, "!unmute")
+	b.Mention(rig.Requester, root, "status")
+	b.Told(rig.Requester, "I’m not working in this thread right now.")
 	b.Clock.Advance(2 * time.Minute)
 	own := b.own(root, 3)
 	if !strings.Contains(own[1].Text, "Muted in this thread") || !strings.Contains(own[2].Text, "Unmuted in this thread") {
@@ -315,29 +318,26 @@ func TestConfirmationsKeepTheirOrder(t *testing.T) {
 func TestAConfirmationOutlastsAnOutage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-43")
-	log := &problems{}
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
-	b.Log = slog.New(slog.NewTextHandler(log, nil))
-	b.start(run.Standard)
+	b := newBench(t)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "chat.postMessage" {
 			return &fakeslack.Fault{Status: 503}
 		}
 		return nil
 	})
-	root := b.mention(rig.Requester, "", "!memory remember one")
+	root := b.Mention(rig.Requester, "", "!memory remember one")
 	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
 	_, err := b.DB.Exec(t.Context(), "update slack_events set attempts = 50 where handled_at is null")
 	b.Must(err)
-	rig.Eventually(t, "one more try", func() bool { return strings.Contains(log.all(), "attempt=51 ") })
+	rig.Eventually(t, "one more try", func() bool { return strings.Contains(b.Logged(), "attempt=51 ") })
 	b.stop()
-	if strings.Contains(log.all(), "given up") {
+	if strings.Contains(b.Logged(), "given up") {
 		t.Fatal("the confirmation was given up")
 	}
 	b.Slack.SetFault(nil)
 	b.Clock.Advance(2 * time.Minute)
 	b.start(run.Standard)
-	b.posted(root, "saved note #1")
+	b.Posted(root, "saved note #1")
 	b.own(root, 1)
 }
 
@@ -351,7 +351,7 @@ func TestNoConfirmationInADeletedThread(t *testing.T) {
 		}
 		return nil
 	})
-	root := b.mention(rig.Requester, "", "!memory remember one")
+	root := b.Mention(rig.Requester, "", "!memory remember one")
 	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > 0 })
 	b.Slack.Delete(rig.Channel, root)
 	b.Clock.Advance(time.Minute)
@@ -381,12 +381,12 @@ func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 				lost = true
 				return &fakeslack.Fault{AfterEffect: c.arrives}
 			})
-			root := b.mention(rig.Requester, "", "!memory remember one")
+			root := b.Mention(rig.Requester, "", "!memory remember one")
 			rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) == 1 })
 			if !c.arrives {
 				rig.Eventually(t, "a look into the thread", func() bool { return len(b.Slack.Calls("conversations.replies")) > 3 })
-				b.mention(rig.Requester, root, "!unmute")
-				b.told(rig.Requester, "I’m not active in this thread.")
+				b.Mention(rig.Requester, root, "!unmute")
+				b.Told(rig.Requester, "I’m not active in this thread.")
 				if n := len(b.Slack.Calls("chat.postMessage")); n != 1 {
 					t.Fatalf("posted again after a moment, %d times", n)
 				}
@@ -403,10 +403,7 @@ func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-34")
-	log := &problems{}
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), add: func(*bot.Bot) {}}
-	b.Log = slog.New(slog.NewTextHandler(log, nil))
-	b.start(run.Standard)
+	b := newBench(t)
 	away := true
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "users.info" && away {
@@ -414,15 +411,15 @@ func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 		}
 		return nil
 	})
-	root := b.mention(rig.Requester, "", "!memory remember one")
-	rig.Eventually(t, "a try that fails", func() bool { return b.notes() != "" || strings.Contains(log.all(), "slack event failed") })
+	root := b.Mention(rig.Requester, "", "!memory remember one")
+	rig.Eventually(t, "a try that fails", func() bool { return b.notes() != "" || strings.Contains(b.Logged(), "slack event failed") })
 	if b.notes() != "" {
 		t.Fatal("saved without knowing who asked")
 	}
 	away = false
-	b.posted(root, "saved note #1")
-	b.mention(rig.Requester, "", "!config")
-	entry := b.told(rig.Requester, "I answer")
+	b.Posted(root, "saved note #1")
+	b.Mention(rig.Requester, "", "!config")
+	entry := b.Told(rig.Requester, "I answer")
 	b.form(rig.Requester, entry)
 	away = true
 	b.Clock.Advance(2 * time.Minute)
@@ -435,20 +432,20 @@ func TestCommandsAreNoContext(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-10")
 	b := newBench(t)
-	root := b.say(rig.Colleague, "", "the shop is slow")
-	b.mention(rig.Requester, root, "!memory remember amber")
-	b.posted(root, "saved note #1")
-	b.mention(rig.Requester, root, "!memory")
-	b.posted(root, "Channel memory")
-	b.mention(rig.Requester, root, "STUB_REPLY hello")
-	b.posted(root, "hello")
-	b.mention(rig.Requester, root, "!mute")
-	b.posted(root, "Muted")
-	b.mention(rig.Requester, root, "!unmute")
-	b.mention(rig.Requester, root, "!restart")
-	b.posted(root, "Restarted by")
-	b.mention(rig.Requester, root, "STUB_REPLY again")
-	b.posted(root, "again")
+	root := b.Say(rig.Colleague, "", "the shop is slow")
+	b.Mention(rig.Requester, root, "!memory remember amber")
+	b.Posted(root, "saved note #1")
+	b.Mention(rig.Requester, root, "!memory")
+	b.Posted(root, "Channel memory")
+	b.Mention(rig.Requester, root, "STUB_REPLY hello")
+	b.Posted(root, "hello")
+	b.Mention(rig.Requester, root, "!mute")
+	b.Posted(root, "Muted")
+	b.Mention(rig.Requester, root, "!unmute")
+	b.Mention(rig.Requester, root, "!restart")
+	b.Posted(root, "Restarted by")
+	b.Mention(rig.Requester, root, "STUB_REPLY again")
+	b.Posted(root, "again")
 	for _, r := range b.requests(2) {
 		text := ""
 		for i := range r.Messages {
@@ -471,19 +468,13 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-11", "CMD-9")
 	b := newBench(t)
-	b.stop()
-	b.add = func(intake *bot.Bot) {
-		intake.OnConfig(func(context.Context, settings.Channel) (bot.Part, error) {
-			return bot.Part{Tools: []bot.Tool{{Name: "<!here> docs", Works: true, Ask: "What is <b>?"}, {Name: "broken docs"}}}, nil
-		})
-	}
-	b.start(run.Standard)
+	b.give("<!here> docs")
 	b.assign("gitlab", "slack")
 	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where kind = 'gitlab'")
 	b.Must(err)
 	_, err = b.Settings.SetCrossPost(t.Context(), rig.Actor, fakeslack.TeamID, true)
 	b.Must(err)
-	post := b.posted(b.mention(rig.Requester, "", "!help"), "What I can do")
+	post := b.Posted(b.Mention(rig.Requester, "", "!help"), "What I can do")
 	var blocks []struct {
 		Text     struct{ Type, Text string }
 		Elements []struct{ Text string }
@@ -491,9 +482,9 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 	b.Must(json.Unmarshal(post.Blocks, &blocks))
 	for i, want := range []string{
 		"Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.\nAsk me to share a summary in another public channel",
-		"*Tools here*\nSlack · &lt;!here&gt; docs",
+		"*Tools here*\nMCP server &lt;!here&gt; docs · Slack",
 		"*Not available here*\nGitLab · Datadog\nAssign a ready connection on the Tools tab in the <https://lumi.example.com/workspaces/" + fakeslack.TeamID + "/channels/" + rig.Channel + "/tools|channel settings>.",
-		"*Try asking*\n• Has anyone reported this error before?\n• What is &lt;b&gt;?\n• What did we decide in this thread?",
+		"*Try asking*\n• What is on the servers?\n• Has anyone reported this error before?\n• What did we decide in this thread?",
 	} {
 		if got := blocks[i].Text.Text; !strings.Contains(got, want) || (i == 1 && got != want) {
 			t.Fatalf("part %d:\n%s\nwant:\n%s", i, blocks[i].Text.Text, want)
@@ -508,16 +499,10 @@ func TestEveryServerHasItsLabel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-44", "CMD-9")
 	b := newBench(t)
-	var ids []string
-	for slug, label := range map[string]string{"docs": "Docs <!here>", "notes": "Team notes", "wiki": "Old <wiki>"} {
-		c, err := rig.Connect(t.Context(), b.Settings, b.kind(settings.Remote), label, map[string]any{"slug": slug}, nil)
-		b.Must(err)
-		ids = append(ids, c.ID)
-	}
-	b.Must(rig.GiveServers(t.Context(), b.Settings, rig.Channel, ids...))
+	b.give("Docs <!here>", "Team notes", "Old <wiki>")
 	_, err := b.DB.Exec(t.Context(), "update connections set problem = 'refused' where label = 'Old <wiki>'")
 	b.Must(err)
-	post := b.posted(b.mention(rig.Requester, "", "!help"), "What I can do")
+	post := b.Posted(b.Mention(rig.Requester, "", "!help"), "What I can do")
 	var blocks []struct{ Text struct{ Text string } }
 	b.Must(json.Unmarshal(post.Blocks, &blocks))
 	if got, want := blocks[1].Text.Text, "*Tools here*\nMCP server Docs &lt;!here&gt; · MCP server Team notes"; got != want {

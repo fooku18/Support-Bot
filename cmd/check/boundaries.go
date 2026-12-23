@@ -13,9 +13,15 @@ import (
 )
 
 type boundaries struct {
-	Layers [][]string          `json:"layers"`
+	Layers []layer             `json:"layers"`
 	Only   map[string][]string `json:"only"`
 	Banned map[string]banned   `json:"banned"`
+	Tables map[string][]string `json:"tables"`
+}
+
+type layer struct {
+	Owns     string   `json:"owns"`
+	Packages []string `json:"packages"`
 }
 
 type banned struct {
@@ -37,6 +43,7 @@ func checkBoundaries() error {
 		return err
 	}
 	var bad []string
+	wrote := writers{}
 	for _, f := range files {
 		pkg := path.Dir(f)
 		if strings.HasSuffix(f, "_test.go") || !strings.HasPrefix(pkg, "internal/") {
@@ -48,10 +55,11 @@ func checkBoundaries() error {
 			continue
 		}
 		set := token.NewFileSet()
-		file, err := parser.ParseFile(set, f, nil, parser.ImportsOnly)
+		file, err := parser.ParseFile(set, f, nil, 0)
 		if err != nil {
 			return err
 		}
+		wrote.add(pkg, file)
 		for _, imp := range file.Imports {
 			name, _ := strconv.Unquote(imp.Path.Value)
 			at := fmt.Sprintf("%s:%d", f, set.Position(imp.Pos()).Line)
@@ -70,15 +78,19 @@ func checkBoundaries() error {
 				bad = append(bad, fmt.Sprintf("%s: only %s may import %s", at, strings.Join(who, ", "), target))
 			}
 			if to := b.layer(target); to >= from && !sibling(pkg, target) {
-				bad = append(bad, fmt.Sprintf("%s: %s (layer %d) must not import %s (layer %d); pass what it needs as a function or an interface", at, pkg, from, target, to))
+				bad = append(bad, fmt.Sprintf("%s: %s (%s) must not import %s (%s); pass what it needs as a function or an interface", at, pkg, b.Layers[from].Owns, target, b.Layers[to].Owns))
 			}
 		}
 	}
-	return problems(bad)
+	more, err := wrote.check(b.Tables)
+	if err != nil {
+		return err
+	}
+	return problems(append(bad, more...))
 }
 
 func (b boundaries) layer(pkg string) int {
-	return slices.IndexFunc(b.Layers, func(names []string) bool { return matches(names, pkg) })
+	return slices.IndexFunc(b.Layers, func(l layer) bool { return matches(l.Packages, pkg) })
 }
 
 func matches(patterns []string, pkg string) bool {

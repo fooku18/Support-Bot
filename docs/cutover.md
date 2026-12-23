@@ -276,3 +276,22 @@ After two weeks without going back, delete:
   their roles, and `ADMIN_STORE_DIR`, after a last backup that you delete later;
 - pods and claims with the label `support-agent/sandbox` in the old namespace;
 - the tag `main-pair` and old packages in the registry, and `ADMIN_STORE_KEY`.
+
+In this repository the TypeScript version then goes as a whole, and with it what exists
+only to compare with it:
+
+- `apps/`, `tests/`, `scripts/`, `package.json` and its lock file, `tsconfig.json`,
+  `vitest.config.ts`, `eslint.config.mjs`, `knip.json`, the files of Prettier, `.husky/`,
+  `.env.example`, `.env.e2e.example`, `.mcp.json`, `.trivyignore.yaml`, `.agents/`,
+  `.claude/` and `.codex/`, and in `.dockerignore`, `.gitignore` and `.github/` what is
+  about them;
+- `feature-map.md`, `live-test-rules.md`, `live-test-setup.md`, `native-answer.md`,
+  `slack-files.md` and `testing.md` in `docs/`;
+- `e2e/baseline/`, `e2e/baseline_test.go` with `E2E_BASELINE`, `e2e/parity/decided.go`,
+  `e2e/parity/merge/` and the part of `e2e/parity/record.go` that merges and gives
+  reasons. The records in `e2e/parity/recorded/` stay as what this version does: keep the
+  lines that begin with a blank or `+`, without that sign, and compare whole files;
+- `internal/settings/legacy` and `lumi import`, once no deployment has to come over;
+- in `AGENTS.md` the paragraph about the branch `go`, the row of the TypeScript version
+  and the half of "Change what people or the model see" about two versions, and under
+  "Dropped" in the specs what only explains the old version.

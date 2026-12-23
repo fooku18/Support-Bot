@@ -26,8 +26,8 @@
   "SCH-5": {
     "break": "a typed Apply changes a schedule",
     "file": "internal/trigger/manage.go",
-    "old": "r.Answer == nil || !r.Answer.Pressed ||",
-    "new": "r.Answer == nil ||"
+    "old": "Press: apply, ",
+    "new": "Approval: true, "
   },
   "SCH-6": {
     "break": "a reply without a mention cannot ask for a schedule",
@@ -74,8 +74,8 @@
   "SCH-12": {
     "break": "an unconfirmed post is looked for in a thread that does not exist and is sent again",
     "file": "internal/run/deliver.go",
-    "old": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(-surelyAbsent)), \"\", lookedThrough)",
-    "new": "slack.History(ctx, r.ChannelID, slackapi.Timestamp(r.CreatedAt.Add(surelyAbsent)), \"\", lookedThrough)"
+    "old": "r.CreatedAt.Add(-clocksDiffer)",
+    "new": "r.CreatedAt.Add(clocksDiffer)"
   },
   "SCH-13": {
     "break": "a failed run of a schedule offers to try it again",
@@ -98,8 +98,8 @@
   "SCH-16": {
     "break": "the thread takes instructions that its question cannot show whole",
     "file": "internal/trigger/manage.go",
-    "old": "mostInAsk    = 2500",
-    "new": "mostInAsk    = 4000"
+    "old": "mostInAsk = 2500",
+    "new": "mostInAsk = 4000"
   },
   "SCH-17": {
     "break": "runs of schedules take the places of people's requests",

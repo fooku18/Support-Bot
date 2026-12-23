@@ -12,6 +12,8 @@ import (
 	"lumi/internal/settings"
 )
 
+const schedulerLooksAfter = time.Minute
+
 func TestConversations(t *testing.T) {
 	t.Parallel()
 	w := world.New(t)
@@ -43,7 +45,7 @@ func TestConversations(t *testing.T) {
 			_, err := w.DB.Exec(t.Context(), "update triggers set next_run = $2 where channel_id = $1 and next_run is not null", channel, inASecondOfItsOwn)
 			return err
 		},
-		Silence: 500 * time.Millisecond, Patience: patience.For(100 * time.Second),
+		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,
 	}
 	p := w.Start()
 	stage.Deliver = func(path, body string) (int, error) { return parity.Deliver(p.URL(path), body) }

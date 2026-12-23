@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -254,7 +255,7 @@ func (c Config) boot(ctx context.Context, name string, until time.Time, slow fun
 		reason := found.Reason
 		switch found.State {
 		case box.Gone:
-			return nil, orElse(reason, "it does not exist"), nil
+			return nil, cmp.Or(reason, "it does not exist"), nil
 		case box.Running:
 			first.Base = found.Address
 			health, err := sandbox.Call[sandbox.Health](ctx, first, "health", struct{}{})
@@ -270,7 +271,7 @@ func (c Config) boot(ctx context.Context, name string, until time.Time, slow fun
 			return nil, "", ctx.Err()
 		}
 		if c.Now().After(until) {
-			return nil, "it is not ready in time: " + orElse(reason, "the runtime gives no reason"), nil
+			return nil, "it is not ready in time: " + cmp.Or(reason, "the runtime gives no reason"), nil
 		}
 		if slow != nil && c.Now().After(noticed) {
 			slow()
@@ -278,13 +279,6 @@ func (c Config) boot(ctx context.Context, name string, until time.Time, slow fun
 		}
 		c.Sleep(ctx, wait)
 	}
-}
-
-func orElse(text, fallback string) string {
-	if text == "" {
-		return fallback
-	}
-	return text
 }
 
 func (one *session) gone(ctx context.Context, reason string) error {

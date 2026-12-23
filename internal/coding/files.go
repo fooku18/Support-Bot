@@ -2,6 +2,7 @@ package coding
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -328,7 +329,7 @@ type listInput struct {
 }
 
 func (s *Service) listFiles(ctx context.Context, _ tool.Request, one *session, in listInput) (string, error) {
-	in.Path = orElse(in.Path, ".")
+	in.Path = cmp.Or(in.Path, ".")
 	found, err := sandbox.Call[sandbox.Listed](ctx, one.client, "list", sandbox.List{
 		Path: in.Path, Depth: orDefault(in.Depth, 2), Hidden: in.Hidden, Dirs: in.Dirs, Ignored: in.Ignore != nil && !*in.Ignore,
 		Exclude: in.Exclude, Extension: in.Extension, Patterns: in.Pattern,
@@ -380,7 +381,7 @@ type grepInput struct {
 
 func (s *Service) grep(ctx context.Context, _ tool.Request, one *session, in grepInput) (string, error) {
 	found, err := sandbox.Call[sandbox.Matches](ctx, one.client, "search", sandbox.Search{
-		Pattern: in.Pattern, Path: orElse(in.Path, "."), Context: in.Context, PerFile: in.PerFile, Hidden: in.Hidden, IgnoreCase: in.Sensitive != nil && !*in.Sensitive,
+		Pattern: in.Pattern, Path: cmp.Or(in.Path, "."), Context: in.Context, PerFile: in.PerFile, Hidden: in.Hidden, IgnoreCase: in.Sensitive != nil && !*in.Sensitive,
 	})
 	if err != nil {
 		return "", one.lost(err)

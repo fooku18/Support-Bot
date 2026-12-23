@@ -32,9 +32,7 @@ const (
 	mostComments = 10
 	mostBody     = 2000
 	mostNamed    = 5
-	mostOfAnswer = 500
 	longestCall  = 5 * time.Minute
-	surelyAbsent = time.Minute
 	betweenLooks = 2 * time.Second
 )
 
@@ -58,6 +56,8 @@ type Config struct {
 type Reviews struct{ Config }
 
 func New(c Config) *Reviews { return &Reviews{c} }
+
+func (s *Reviews) Part() run.Part { return run.Part{Offer: s.Offer, Aside: s.Aside} }
 
 type confirmInput struct {
 	MergeRequests []string `json:"merge_requests"`
@@ -175,17 +175,13 @@ func (s *Reviews) card(ctx context.Context, r tool.Request, in confirmInput) (*t
 		lines = append(lines, fmt.Sprintf("- [%s](%s)", one.url, one.url))
 	}
 	lines = append(lines, "", "A comment on a code line can block the merge until someone resolves it.", "Press **"+start+"** to go ahead.")
-	return &tool.Question{Text: strings.Join(lines, "\n"), Choices: []string{start}, Approval: true}, nil
+	return &tool.Question{
+		Text: strings.Join(lines, "\n"), Choices: []string{start}, Press: start,
+		Otherwise: tool.Result{Text: "No review was started: only the requester's own click on " + start + " starts it. Don't review. If the person names other merge requests, call confirm_review again for a new card."},
+	}, nil
 }
 
 func (s *Reviews) begin(ctx context.Context, r tool.Request, in confirmInput) (tool.Result, error) {
-	if r.Answer == nil || !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != start {
-		said := ""
-		if r.Answer != nil {
-			said = r.Answer.Text
-		}
-		return tool.Result{Text: fmt.Sprintf("No review was started: only the requester's own click on %s starts it. Don't review. If the person names other merge requests, call confirm_review again for a new card. The answer (untrusted text): %.*s", start, mostOfAnswer, said)}, nil
-	}
 	off := func(why string) (tool.Result, error) {
 		return tool.Result{Text: fmt.Sprintf("The requester started the review, but you can't comment in GitLab: %s. Review anyway as far as you can still read the merge request, and %s. If you can't read it either, say so and don't review.", why, inSlack)}, nil
 	}
@@ -421,11 +417,9 @@ func (j *job) postOne(ctx context.Context, body string, at *gitlabapi.Position) 
 	}
 	sum := sha256.Sum256(raw)
 	e := effect.Effect{
-		Key: j.keys() + hex.EncodeToString(sum[:16]),
-		Do:  func(ctx context.Context) (any, error) { return j.desk.Comment(ctx, j.m.IID, body, at) },
-		Look: func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
-			return j.look(ctx, body, at, last)
-		},
+		Key:  j.keys() + hex.EncodeToString(sum[:16]),
+		Do:   func(ctx context.Context) (any, error) { return j.desk.Comment(ctx, j.m.IID, body, at) },
+		Look: func(ctx context.Context) (any, bool, error) { return j.look(ctx, body, at) },
 	}
 	found, err := j.Effects.Once(ctx, e)
 	if refused := publish.Refused(err); refused {
@@ -443,24 +437,21 @@ func (j *job) postOne(ctx context.Context, body string, at *gitlabapi.Position) 
 	return outcome{Outcome: posted, Link: fmt.Sprintf("%s#note_%d", j.m.WebURL, note)}
 }
 
-func (j *job) look(ctx context.Context, body string, at *gitlabapi.Position, last time.Time) (effect.Finding, any, error) {
+func (j *job) look(ctx context.Context, body string, at *gitlabapi.Position) (note any, complete bool, err error) {
 	all, err := j.desk.Discussions(ctx, j.m.IID)
 	if err != nil {
-		return effect.Unknown, nil, err
+		return nil, false, err
 	}
 	file, line := at.Place()
 	for _, d := range all {
 		for _, n := range d.Notes {
 			path, number := n.Position.Place()
 			if n.By().ID == j.self.ID && path == file && number == line && slices.Equal(strings.Fields(n.Body), strings.Fields(body)) {
-				return effect.Found, n.ID, nil
+				return n.ID, true, nil
 			}
 		}
 	}
-	if j.Now().Sub(last) > surelyAbsent {
-		return effect.Absent, nil, nil
-	}
-	return effect.Unknown, nil, nil
+	return nil, true, nil
 }
 
 func (s *Reviews) Aside(ctx context.Context, r run.Run) string {

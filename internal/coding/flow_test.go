@@ -13,21 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/house"
 	"lumi/e2e/rig"
+	"lumi/internal/assembly"
 	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/coding/follow"
 	"lumi/internal/decide"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
-	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
-	"lumi/internal/slackapi"
 	"lumi/internal/tool"
 )
 
@@ -59,7 +56,7 @@ type flow struct {
 }
 
 type works struct {
-	*coding.Service
+	svc    *coding.Service
 	ending sync.Mutex
 	mu     sync.Mutex
 	runs   map[string]bool
@@ -77,12 +74,12 @@ func (w *works) none() bool {
 	return !slices.Contains(slices.Collect(maps.Values(w.runs)), true)
 }
 
-func (w *works) Working(_ context.Context, r run.Run) { w.set(r, true) }
+func (w *works) working(_ context.Context, r run.Run) { w.set(r, true) }
 
-func (w *works) Ended(ctx context.Context, r run.Run) {
+func (w *works) ended(ctx context.Context, r run.Run) {
 	w.ending.Lock()
-	w.Service.Ended(ctx, r)
-	w.Service.Wait()
+	w.svc.Ended(ctx, r)
+	w.svc.Wait()
 	w.ending.Unlock()
 	w.set(r, false)
 }
@@ -160,112 +157,26 @@ func (f *flow) serve() {
 		f.halt()
 	}
 	models := models(f.bench, f)
-	ctx, cancel := context.WithCancel(context.Background())
-	board := progress.New(ctx, f.DB, f.Guard, f.Log)
-	f.board = board
-	f.start()
-	svc := f.svc
-	f.works = &works{Service: svc, runs: map[string]bool{}}
-	effects := effect.New(f.DB)
-	people := slackapi.NewPeople(f.Clock.Now)
-	composer := &request.Composer{DB: f.DB, Guard: f.Guard, Settings: f.Settings, Models: models, People: people, Now: f.Clock.Now, Log: f.Log}
-	engine := run.New(ctx, run.Config{
-		DB: f.DB, Guard: f.Guard, Models: models, Effects: effects, Limits: run.WithSandbox, Log: f.Log, Now: f.Clock.Now, Sleep: f.Clock.Sleep,
-		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
+	f.halt = house.Open(f.Rig, func(ctx context.Context) assembly.Config {
+		f.board = progress.New(ctx, f.DB, f.Guard, f.Log)
+		f.start()
+		f.works = &works{svc: f.svc, runs: map[string]bool{}}
+		work, board := f.svc.Part(), f.board.Part()
+		work.Working, work.Ended = f.works.working, f.works.ended
+		board.Offer = func(_ context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			if r.Apart() {
-				return f.follower.Compose(ctx, r)
+				return tool.Offered{}, nil
 			}
-			return composer.Compose(ctx, r, c)
-		},
-		Stage: svc.Stage(run.WithSandbox), Buttons: run.Below(svc.Buttons, bot.VoteButtons), Aside: svc.Aside, Observer: run.Observers{board, f.works},
-		Offer: func(ctx context.Context, r run.Run, c settings.Channel) (tool.Offered, error) {
-			offered, err := svc.Offer(ctx, r, c)
-			if !r.Apart() {
-				offered.Tools = append(offered.Tools, board.Tool())
-			}
-			return offered, err
-		},
-		Dispatcher: &tool.Dispatcher{Guard: f.Guard, Effects: effects, Latch: run.Latch(f.DB), Log: f.Log},
-	})
-	intake := bot.New(ctx, bot.Config{DB: f.DB, Engine: engine, Settings: f.Settings, Guard: f.Guard, Effects: effects, Models: models, Decider: &decide.Decider{Models: models}, People: people, OnCode: coding.OnCode, Log: f.Log, Now: f.Clock.Now})
-	intake.OnClick(coding.CreateAction, func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
-		conversation, notice, err := svc.Create(ctx, tx, c.Subject, c.Value)
-		if err != nil || notice != "" {
-			return bot.Then{Tell: notice}, err
+			return tool.Offered{Tools: []tool.Tool{f.board.Tool()}}, nil
 		}
-		return bot.Then{Wake: []string{conversation}}, nil
-	})
-	f.follower = follow.New(follow.Config{
-		DB: f.DB, Guard: f.Guard, GitLab: svc.Publisher.GitLab, Effects: effects, Say: intake.News, Wake: engine.Wake, Adopt: svc.Adopt, Log: f.Log, Now: f.Clock.Now, Sleep: soon,
-	})
-	intake.Follow(f.follower)
-	f.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
-		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
-	})
-	f.Must(board.Recover(ctx))
-	_, err := engine.Recover(ctx)
-	f.Must(err)
-	_, err = intake.Recover(ctx)
-	f.Must(err)
-	stopped := false
-	f.halt = func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			intake.Wait()
-			engine.Wait()
-			svc.Wait()
-			board.Wait()
-		}
-	}
-	f.T.Cleanup(f.halt)
-}
-
-func (f *flow) mention(user, thread, text string) string {
-	return f.Slack.Send(fakeslack.Draft{User: user, Channel: rig.Channel, Thread: thread, Text: "<@" + fakeslack.BotUser + "> " + text})
-}
-
-func (f *flow) reply(user, thread, text string) string {
-	return f.Slack.Send(fakeslack.Draft{User: user, Channel: rig.Channel, Thread: thread, Text: text})
-}
-
-func (f *flow) posted(thread string, words ...string) fakeslack.Message {
-	f.T.Helper()
-	var found fakeslack.Message
-	rig.Eventually(f.T, "a post with "+strings.Join(words, ", "), func() bool {
-		for _, m := range f.Own(thread) {
-			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(m.Plain(), w) }) {
-				found = m
-				return true
-			}
-		}
-		return false
-	})
-	return found
-}
-
-func (f *flow) told(user, words string) {
-	f.T.Helper()
-	rig.Eventually(f.T, "a private note to "+user+" with "+words, func() bool {
-		return slices.ContainsFunc(f.Slack.Ephemerals(user), func(e fakeslack.Ephemeral) bool { return strings.Contains(e.Plain(), words) })
-	})
-}
-
-func (f *flow) press(user string, m fakeslack.Message, label string) {
-	f.T.Helper()
-	for _, button := range m.Buttons() {
-		if button.Text == label {
-			f.Slack.Click(user, m.Channel, m.TS, button)
-			return
-		}
-	}
-	f.T.Fatalf("no button %q in %s", label, m.Blocks)
+		return assembly.Config{Limits: run.WithSandbox, Parts: []run.Part{board, work}, Board: f.board, Work: f.svc, Bot: bot.Config{Models: models}}
+	}, func(all *assembly.Assembly) { f.follower = all.Follower })
 }
 
 func (f *flow) unhelpful(user string, answer fakeslack.Message) fakeslack.Ephemeral {
 	f.T.Helper()
 	forms, notes := len(f.Slack.Views()), len(f.Slack.Ephemerals(user))
-	f.press(user, answer, "Not helpful")
+	f.Press(user, answer, "Not helpful")
 	rig.Eventually(f.T, "the form", func() bool { return len(f.Slack.Views()) > forms })
 	form := f.Slack.Views()[forms]
 	f.Slack.Submit(user, form.View, form.State().Pick("reason", settings.Reasons[0].Key))(10 * time.Second)
@@ -287,9 +198,7 @@ func (f *flow) quiet(thread string) {
 
 func (f *flow) count(what string, args ...any) int {
 	f.T.Helper()
-	var n int
-	f.Must(f.DB.QueryRow(context.Background(), "select count(*) from "+what, args...).Scan(&n))
-	return n
+	return f.Count("select count(*) from "+what, args...)
 }
 
 func (q asked) names() string {

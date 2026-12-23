@@ -13,9 +13,9 @@
   },
   "FUP-3": {
     "break": "a follow-up shows its progress",
-    "file": "internal/run/unattended.go",
-    "old": "\tif r.Unattended() {\n\t\treturn unseen{}",
-    "new": "\tif r.Unattended() && r.ThreadTS == \"\" {\n\t\treturn unseen{}"
+    "file": "internal/run/parts.go",
+    "old": "if r.Unattended() {",
+    "new": "if r.Unattended() && r.ThreadTS == \"\" {"
   },
   "FUP-4": {
     "break": "a run stays silent although its requester added something",

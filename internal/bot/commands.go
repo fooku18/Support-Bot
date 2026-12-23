@@ -31,7 +31,7 @@ type Call struct {
 	Files bool
 }
 
-var ErrUsage = errors.New("the text of the command does not fit")
+var errUsage = errors.New("the text of the command does not fit")
 
 const (
 	membersOnly = "Only full members of this workspace can change my settings and memory here. Mention me with your question as usual."
@@ -87,13 +87,10 @@ func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 	}
 	b.Log.Info("command", "event", m.key, "command", c.Name)
 	do, err := c.Do(ctx, Call{Subject: m.Subject, Key: m.key, Bot: m.bot, Text: text, Files: m.files > 0})
-	if errors.Is(err, ErrUsage) {
+	if errors.Is(err, errUsage) {
 		return tells(b.usage()), nil
 	}
-	if late, ok := errors.AsType[unconfirmed](err); ok && late.mayStand {
-		return nil, err
-	}
-	if access.IsDenied(err) || access.PostRefused(err) {
+	if !access.MayStand(err) && (access.IsDenied(err) || access.PostRefused(err)) {
 		b.Log.Warn("command refused", "event", m.key, "command", c.Name, "error", err)
 		return tells(noticeRefused), nil
 	}
@@ -114,7 +111,7 @@ func tells(notice string) Work {
 }
 
 func answers(r Reply) Work {
-	return func(context.Context, pgx.Tx) (Then, error) { return Then{Say: &r}, nil }
+	return func(context.Context, pgx.Tx) (Then, error) { return Then{Say: []Reply{r}}, nil }
 }
 
 func (b *Bot) usage() string {
@@ -136,6 +133,6 @@ func richText(elements ...any) render.Block {
 	return render.Block{"type": "rich_text", "elements": []any{render.Block{"type": "rich_text_section", "elements": elements}}}
 }
 
-func confirmation(s access.Subject, after, change string) *Reply {
-	return &Reply{Subject: s.OfThread(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
+func confirmation(s access.Subject, after, change string) Reply {
+	return Reply{Subject: s.OfThread(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
 }

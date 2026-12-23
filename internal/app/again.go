@@ -4,23 +4,16 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"lumi/internal/assembly"
 )
 
 const lookEvery = 5 * time.Second
 
-func counted(look func(ctx context.Context) (int, error)) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		_, err := look(ctx)
-		return err
-	}
-}
-
-func lookAgain(ctx context.Context, log *slog.Logger, all ...func(ctx context.Context) error) {
+func lookAgain(ctx context.Context, all *assembly.Assembly, log *slog.Logger) {
 	for pause(ctx, lookEvery); ctx.Err() == nil; pause(ctx, lookEvery) {
-		for _, look := range all {
-			if err := look(ctx); err != nil && ctx.Err() == nil {
-				log.Warn("the search for open work failed; the next one follows", "error", err)
-			}
+		if _, _, err := all.Recover(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("the search for open work failed; the next one follows", "error", err)
 		}
 	}
 }

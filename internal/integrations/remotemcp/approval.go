@@ -26,13 +26,12 @@ import (
 )
 
 const (
-	run          = "Run"
-	cancel       = "Cancel"
-	mostOnCard   = 8_000
-	mostBlocks   = 48
-	mostFigures  = 12
-	longFigure   = 300
-	mostOfAnswer = 500
+	run         = "Run"
+	cancel      = "Cancel"
+	mostOnCard  = 8_000
+	mostBlocks  = 48
+	mostFigures = 12
+	longFigure  = 300
 )
 
 const (
@@ -65,7 +64,10 @@ func (m *remote) ask(r tool.Request, s server, t settings.ServerTool, arguments,
 		return tool.Result{Text: withSecret, Error: true}, nil
 	}
 	m.note(r, f, "prepared")
-	return tool.Result{Ask: &tool.Question{Text: text, Choices: []string{run, cancel}, Approval: true, Frozen: compact(f)}}, nil
+	return tool.Result{Ask: &tool.Question{
+		Text: text, Choices: []string{run, cancel}, Press: run, About: f.Slug + " " + f.Tool, Frozen: compact(f),
+		Otherwise: notRun("the requester did not press " + run + ". Only their own click on the button runs it."),
+	}}, nil
 }
 
 type stopped struct{ code, why string }
@@ -74,15 +76,11 @@ func (s stopped) Error() string { return s.why }
 
 func (m *remote) answered(ctx context.Context, all servers, r tool.Request) (tool.Result, error) {
 	var f frozen
-	kept, err := given(r.Frozen)
-	if err != nil || json.Unmarshal(r.Frozen, &f) != nil {
+	kept, err := given(r.Asked.Frozen)
+	if err != nil || json.Unmarshal(r.Asked.Frozen, &f) != nil {
 		return tool.Result{}, errors.New("no call waits for this approval: nothing was run")
 	}
 	f.Arguments, _ = kept["arguments"].(map[string]any)
-	if !r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != run {
-		m.note(r, f, "declined")
-		return notRun("the requester did not press " + run + ". Only their own click on the button runs it. The answer (untrusted text): " + render.Head(r.Answer.Text, mostOfAnswer)), nil
-	}
 	return r.Once(ctx, tool.Spec{Name: "mcp_call", Longest: approval + usual, Unsure: unknownEnd}, func(ctx context.Context) (tool.Result, error) {
 		got, err := m.approved(ctx, all, r, f)
 		if no, ok := errors.AsType[stopped](err); ok {

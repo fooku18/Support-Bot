@@ -38,9 +38,9 @@ func newFollowed(t *testing.T) *followed {
 	b.hub.AddUser(2, "reviewer", nil)
 	w := &followed{flow: flowOn(b, nil), app: b.hub.Project("group/app"), pipeline: 700}
 	w.says(planner(w.publisher("Round prices")))
-	w.root = w.mention(rig.Requester, "", "show cents")
-	w.press(rig.Requester, w.posted(w.root, "Show prices"), "Confirm plan")
-	w.posted(w.root, "published it")
+	w.root = w.Mention(rig.Requester, "", "show cents")
+	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Confirm plan")
+	w.Posted(w.root, "published it")
 	w.quiet(w.root)
 	return w
 }
@@ -200,6 +200,33 @@ func TestALostAnswerOfSlackMakesNoSecondStatusMessage(t *testing.T) {
 	w.shows("pipeline pending")
 }
 
+func TestAStatusMessageSlackRefusesComesInAPlainerForm(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-1")
+	w := newFollowed(t)
+	w.has("running")
+	refuse := func(method string, p url.Values) *fakeslack.Fault {
+		if method != "chat.postMessage" && method != "chat.update" || p.Get("blocks") == "" || !strings.Contains(p.Get("text"), "Merge request") {
+			return nil
+		}
+		return &fakeslack.Fault{Error: "invalid_blocks"}
+	}
+	w.Slack.SetFault(refuse)
+	w.look(0)
+	first := w.shows("pipeline running")
+	for _, step := range []struct {
+		status string
+		fault  func(string, url.Values) *fakeslack.Fault
+	}{{"pending", refuse}, {"running", nil}, {"pending", refuse}} {
+		w.Slack.SetFault(step.fault)
+		w.becomes(step.status)
+		w.look(time.Minute)
+		if now := w.shows("pipeline " + step.status); now.TS != first.TS || (len(now.Blocks) > 0) != (step.fault == nil) {
+			t.Errorf("the message %s became %s with the blocks %s", first.TS, now.TS, now.Blocks)
+		}
+	}
+}
+
 func TestOnlyThePipelineOfTheLastPublicationCounts(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-5")
@@ -235,7 +262,7 @@ func TestOnlyThePipelineOfTheLastPublicationCounts(t *testing.T) {
 
 func (w *followed) again(text string, commits int) {
 	w.T.Helper()
-	w.mention(rig.Requester, w.root, text)
+	w.Mention(rig.Requester, w.root, text)
 	rig.Eventually(w.T, "another publication", func() bool { return len(strings.Fields(w.git())) == commits })
 	w.quiet(w.root)
 }
@@ -362,7 +389,7 @@ func TestADraftThatAPersonMadeStays(t *testing.T) {
 	w.look(0)
 	w.shows("ready for review")
 	w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Draft: Round prices", "draft": true})
-	w.mention(rig.Requester, w.root, "one more thing")
+	w.Mention(rig.Requester, w.root, "one more thing")
 	rig.Eventually(t, "a second publication", func() bool { return len(strings.Fields(w.git())) == 2 })
 	w.quiet(w.root)
 	w.has("success")
@@ -372,7 +399,7 @@ func TestADraftThatAPersonMadeStays(t *testing.T) {
 		t.Error("the bot ended the draft of a person")
 	}
 	w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Round prices", "draft": false})
-	w.mention(rig.Requester, w.root, "and another")
+	w.Mention(rig.Requester, w.root, "and another")
 	rig.Eventually(t, "a third publication", func() bool { return len(strings.Fields(w.git())) == 3 })
 	w.quiet(w.root)
 	if w.request()["draft"] != false {
@@ -551,8 +578,8 @@ func TestAMergeRequestTheThreadClosedIsNotAnnouncedAndCanComeBack(t *testing.T) 
 			}
 			return says("done: " + q.last)
 		})
-		w.mention(rig.Requester, w.root, "please "+tool)
-		w.posted(w.root, "done: "+did+" the merge request !1")
+		w.Mention(rig.Requester, w.root, "please "+tool)
+		w.Posted(w.root, "done: "+did+" the merge request !1")
 		w.quiet(w.root)
 	}
 	turn("close_merge_request", "Closed")
@@ -589,7 +616,7 @@ func TestNothingHappensWhileARequestWorks(t *testing.T) {
 	w := newFollowed(t)
 	hold := make(chan struct{})
 	w.says(func(asked) move { <-hold; return says("done with it") })
-	w.mention(rig.Requester, w.root, "what is this?")
+	w.Mention(rig.Requester, w.root, "what is this?")
 	rig.Eventually(t, "the request", func() bool { return w.count("runs where state = 'working'") == 1 })
 	w.has("manual")
 	before := w.reads()
@@ -598,7 +625,7 @@ func TestNothingHappensWhileARequestWorks(t *testing.T) {
 		t.Error("the bot looked or posted beside a request")
 	}
 	close(hold)
-	w.posted(w.root, "done with it")
+	w.Posted(w.root, "done with it")
 	w.quiet(w.root)
 	w.look(0)
 	w.once("waits for a manual job")
@@ -644,8 +671,8 @@ func TestTheNextRequestKnowsWhatWasTold(t *testing.T) {
 	w.look(0)
 	w.once("waits for a manual job")
 	w.says(func(asked) move { return says("It means this.") })
-	w.mention(rig.Requester, w.root, "what does that mean?")
-	w.posted(w.root, "It means this.")
+	w.Mention(rig.Requester, w.root, "what does that mean?")
+	w.Posted(w.root, "It means this.")
 	all := w.requests()
 	w.contains(all[len(all)-1].last, "what does that mean?", "waits for a manual job")
 }

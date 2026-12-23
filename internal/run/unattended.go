@@ -27,19 +27,6 @@ func staySilent() tool.Tool {
 	})
 }
 
-type unseen struct{}
-
-func (unseen) Working(context.Context, Run)            {}
-func (unseen) Calling(context.Context, Run, llm.Block) {}
-func (unseen) Ended(context.Context, Run)              {}
-
-func (e *Engine) observer(r Run) Observer {
-	if r.Unattended() {
-		return unseen{}
-	}
-	return e.Observer
-}
-
 func (r Run) ReadTo() string {
 	if r.kind().Late {
 		return slackapi.Timestamp(r.CreatedAt)

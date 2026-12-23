@@ -26,10 +26,9 @@ const (
 )
 
 type Dispatcher struct {
-	Guard   *access.Guard
-	Effects *effect.Store
-	Latch   func(ctx context.Context, conversation string) error
-	Log     *slog.Logger
+	Guard *access.Guard
+	Latch func(ctx context.Context, conversation string) error
+	Log   *slog.Logger
 }
 
 func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Request) (Result, error) {
@@ -66,7 +65,7 @@ func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result,
 }
 
 func (d *Dispatcher) past(ctx context.Context, run, call, unsure string) (result Result, begun bool, err error) {
-	past, begun, err := d.Effects.Recall(ctx, key(run, call))
+	past, begun, err := d.Guard.Effects.Recall(ctx, key(run, call))
 	if err != nil || !begun {
 		return Result{}, false, err
 	}
@@ -87,6 +86,10 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 		if result, err := t.within(ctx, longestRead, t.ask, r); err != nil || result.Ask != nil {
 			return d.ended(ctx, t, r, result, err)
 		}
+	}
+	if r.declined() {
+		d.Log.Info("the requester did not press", "button", r.Asked.Press, "about", r.Asked.About, "channel", r.Channel, "requester", r.User, "run", r.Run, "call", r.Call, "tool", t.Name)
+		return r.clean(r.otherwise()), nil
 	}
 	if t.Writes {
 		return d.write(ctx, t, r)
@@ -132,7 +135,7 @@ func key(run, call string) string { return "tool:" + run + ":" + call }
 
 func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, error) {
 	var refused *Result
-	outcome, err := d.Effects.Once(ctx, effect.Effect{
+	outcome, err := d.Guard.Effects.Once(ctx, effect.Effect{
 		Key: key(r.Run, r.Call),
 		Do: func(ctx context.Context) (any, error) {
 			result, err := t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)
@@ -167,10 +170,10 @@ func told(outcome effect.Outcome, unsure string) (Result, error) {
 	return clean(result), err
 }
 
-var ErrNotDone = errors.New("nothing was changed")
+var errNotDone = errors.New("nothing was changed")
 
 func NotDone(format string, args ...any) error {
-	return effect.NotDone(fmt.Errorf(format+" (%w)", append(args, ErrNotDone)...))
+	return effect.NotDone(fmt.Errorf(format+" (%w)", append(args, errNotDone)...))
 }
 
 func failure(format string, args ...any) Result {
@@ -199,7 +202,8 @@ func (r Request) clean(result Result) Result {
 func clean(r Result) Result {
 	r.Text = bound(harmless(r.Text))
 	if r.Ask != nil {
-		q := Question{Text: harmless(r.Ask.Text), Approval: r.Ask.Approval, Holds: r.Ask.Holds, Frozen: r.Ask.Frozen}
+		q := *r.Ask
+		q.Text, q.Choices, q.Approval = harmless(q.Text), nil, q.Approval || q.Press != ""
 		for _, choice := range r.Ask.Choices {
 			q.Choices = append(q.Choices, harmless(choice))
 		}

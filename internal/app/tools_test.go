@@ -1,15 +1,16 @@
 package app
 
 import (
-	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
 	"lumi/internal/codemode"
+	"lumi/internal/integrations/crosspost"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/integrations/web"
 	"lumi/internal/llm"
@@ -34,12 +35,14 @@ func TestEveryKindOfToolHasAQuestionToTry(t *testing.T) {
 	}
 }
 
-func TestSchedulesAndWebhooksStayOffTheWeb(t *testing.T) {
+func TestWhichRunHasWhichTool(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "WEB-6")
+	spec.Covers(t, "FBK-11", "FBK-20", "MEN-3", "REP-33", "SLT-12", "WCH-16", "WEB-6")
 	h := house.New(t)
-	box := &tool.Toolbox{Settings: h.Settings, Log: h.Log, Kinds: []tool.Integration{
-		web.Reading(web.Pages{Reader: &pagereader.Reader{}, DB: h.DB}), web.Searching(true), codemode.Integration(h.Log),
+	slack := slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now}
+	board := progress.New(t.Context(), h.DB, h.Guard, h.Log)
+	box := &tool.Toolbox{Settings: h.Settings, Log: h.Log, Own: own(board), Kinds: []tool.Integration{
+		slacktool.Integration(slack), web.Reading(web.Pages{Reader: &pagereader.Reader{}, DB: h.DB}), web.Searching(true), codemode.Integration(h.Log),
 	}}
 	for _, k := range box.Kinds {
 		c, err := rig.Connect(t.Context(), h.Settings, k.Kind, k.Title, nil, nil)
@@ -47,50 +50,63 @@ func TestSchedulesAndWebhooksStayOffTheWeb(t *testing.T) {
 		_, err = h.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{k.Name: c.ID})
 		h.Must(err)
 	}
+	offered := offer(box, board, h.Searches, h.Timer, crosspost.Tool(h.Guard, slack.Channels, h.Log))
 	h.Mention(rig.Requester, "", "Hello.")
 	h.Idle()
 	var id string
 	h.Must(h.DB.QueryRow(t.Context(), "select id::text from runs").Scan(&id))
-	without := func(context.Context, run.Run, settings.Channel) (tool.Offered, error) { return tool.Offered{}, nil }
-	board := progress.New(t.Context(), h.DB, h.Guard, h.Log)
-	for kind, may := range map[string]bool{run.Mention: true, run.Reply: true, run.Alert: true, run.AgainOther: true, run.FollowUp: true, run.Schedule: false, run.Webhook: false, run.Repair: false, run.Comment: false} {
-		thread := "1.0"
-		if kind == run.Schedule || kind == run.Webhook {
-			thread = ""
+	const (
+		always = "chart execute_typescript slack_get_user slack_lookup_user_by_email "
+		thread = "slack_channel_threads web_fetch web_search "
+		steps  = "update_steps "
+		search = "slack_search_messages "
+		link   = "slack_read_message "
+		later  = "schedule_followup "
+		press  = "channel_schedules channel_webhooks slack_cross_post "
+	)
+	for _, one := range []struct {
+		kinds       []string
+		app         bool
+		all, guided string
+	}{
+		{[]string{run.Mention, run.Reply, run.NewMessage, run.Again, run.AgainReads, run.Change}, false, always + thread + steps + search + link + later + press, always + thread + steps + press},
+		{[]string{run.BotMention, run.Alert}, true, always + thread + steps + search + link, always + thread + steps},
+		{[]string{run.AgainOther}, false, always + thread + steps, always + thread + steps},
+		{[]string{run.AgainApp}, true, always + thread + steps, always + thread + steps},
+		{[]string{run.FollowUp}, false, always + thread + link, always + thread},
+		{[]string{run.Schedule, run.Webhook}, false, always, always},
+		{[]string{run.Repair}, false, steps, steps},
+		{[]string{run.Comment}, false, "", ""},
+	} {
+		for _, kind := range one.kinds {
+			for guided, want := range map[bool]string{false: one.all, true: one.guided} {
+				r := run.Run{ID: id, TeamID: fakeslack.TeamID, ChannelID: rig.Channel, ThreadTS: "1.0", UserID: rig.Requester, Kind: kind, Guided: guided}
+				if kind == run.Schedule || kind == run.Webhook {
+					r.ThreadTS = ""
+				}
+				if one.app {
+					r.UserID = "B0123456789"
+				}
+				h.Searches.Keep(r.Subject(), "synthetic")
+				got, err := offered(t.Context(), r, settings.Channel{CrossPost: true})
+				h.Must(err)
+				var names []string
+				for _, one := range slices.DeleteFunc(got.Tools, r.Without) {
+					names = append(names, one.Name)
+					if one.Name == web.Fetch && !one.Public {
+						t.Error("a script can read pages")
+					}
+				}
+				if got.Searches > 0 {
+					names = append(names, "web_search")
+				}
+				wanted := strings.Fields(want)
+				slices.Sort(names)
+				slices.Sort(wanted)
+				if !slices.Equal(names, wanted) {
+					t.Errorf("%s, guided %t:\n has %v\nwant %v", kind, guided, names, wanted)
+				}
+			}
 		}
-		offered, err := offers(offer(box, board, slacktool.NewActions(h.Clock.Now), h.Timer, tool.Tool{}), without)(t.Context(), run.Run{ID: id, TeamID: fakeslack.TeamID, ChannelID: rig.Channel, ThreadTS: thread, Kind: kind}, settings.Channel{})
-		h.Must(err)
-		has := func(name string) bool {
-			return slices.ContainsFunc(offered.Tools, func(t tool.Tool) bool { return t.Name == name })
-		}
-		if has(web.Fetch) != may || (offered.Searches == 1) != may || has("execute_typescript") {
-			t.Errorf("%s: reads pages %t, searches %d, a script %t", kind, has(web.Fetch), offered.Searches, has("execute_typescript"))
-		}
-	}
-}
-
-func offeredTo(t *testing.T, kind string) (tool.Offered, *progress.Board, error) {
-	log := slog.New(slog.DiscardHandler)
-	board := progress.New(t.Context(), nil, nil, log)
-	box := &tool.Toolbox{Kinds: integrations(Config{}, nil, &llm.Catalog{}, slacktool.Slack{Log: log}), Own: own(board), Log: log}
-	offered, err := offer(box, board, nil, nil, tool.Tool{})(t.Context(), run.Run{Kind: kind}, settings.Channel{})
-	return offered, board, err
-}
-
-func TestACommentReachesNoService(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "MEN-3")
-	offered, _, err := offeredTo(t, run.Comment)
-	if err != nil || len(offered.Tools) != 0 {
-		t.Errorf("a comment gets %d tools beside the sandbox (%v)", len(offered.Tools), err)
-	}
-}
-
-func TestARepairReachesNoService(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "WCH-16")
-	offered, board, err := offeredTo(t, run.Repair)
-	if err != nil || len(offered.Tools) != 1 || offered.Tools[0].Name != board.Tool().Name {
-		t.Errorf("a repair gets %d tools beside the sandbox (%v)", len(offered.Tools), err)
 	}
 }

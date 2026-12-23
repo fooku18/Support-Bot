@@ -18,7 +18,6 @@ import (
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/effect"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/schema"
@@ -55,12 +54,6 @@ func call(id, name, input string) (llm.Reply, error) {
 	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: "narration"}, {Kind: llm.Call, ID: id, Name: name, Input: json.RawMessage(input)}}, Stop: llm.StopCalls}, nil
 }
 
-type quiet struct{}
-
-func (quiet) Working(context.Context, run.Run)            {}
-func (quiet) Calling(context.Context, run.Run, llm.Block) {}
-func (quiet) Ended(context.Context, run.Run)              {}
-
 func bare(_ context.Context, r run.Run, _ settings.Channel) ([]llm.Block, error) {
 	return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
 }
@@ -72,12 +65,11 @@ type bench struct {
 	limits  run.Limits
 	compose run.Compose
 	box     *tool.Toolbox
-	below   run.Buttons
-	watch   run.Observer
+	part    run.Part
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
-	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard, compose: bare, watch: quiet{}}
+	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard, compose: bare}
 }
 
 func (b *bench) engine() (*run.Engine, func()) {
@@ -86,21 +78,13 @@ func (b *bench) engine() (*run.Engine, func()) {
 		map[string]llm.Provider{"fake": b.model}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
-	effects := effect.New(b.DB)
-	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: b.watch, Buttons: b.below,
-		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
-			if b.box != nil {
-				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
-			}
-			tools := slices.Clone(b.tools)
-			for i := range tools {
-				tools[i].Always = true
-			}
-			return tool.Offered{Tools: tools}, nil
-		},
-		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
-	})
+	offer := rig.Offering(b.tools)
+	if b.box != nil {
+		offer.Offer = func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+			return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
+		}
+	}
+	e := run.New(ctx, run.Config{DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Parts: []run.Part{offer, b.part}})
 	stop := func() {
 		cancel()
 		e.Wait()
@@ -347,25 +331,23 @@ func TestRequestsKeepTheirOrderWhateverStartedFirst(t *testing.T) {
 	contains(t, got[1], "answer to second")
 }
 
-type endings struct {
-	quiet
-	runs *[]string
+func (b *bench) endings() *[]string {
+	var runs []string
+	b.part.Ended = func(_ context.Context, r run.Run) { runs = append(runs, r.ID) }
+	return &runs
 }
-
-func (e endings) Ended(_ context.Context, r run.Run) { *e.runs = append(*e.runs, r.ID) }
 
 func TestARunThatIsWithdrawnWhileNobodyWorksOnItLosesItsSigns(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SLK-6")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("done") })
-	var ended []string
-	b.watch = endings{runs: &ended}
+	ended := b.endings()
 	e, stop := b.engine()
 	e.Interrupt(t.Context(), run.Run{ID: "withdrawn", State: "done"})
 	e.Interrupt(t.Context(), run.Run{ID: "answered", State: "waiting"})
 	stop()
-	if !slices.Equal(ended, []string{"withdrawn"}) {
-		t.Fatalf("the signs of %q were removed", ended)
+	if !slices.Equal(*ended, []string{"withdrawn"}) {
+		t.Fatalf("the signs of %q were removed", *ended)
 	}
 }
 
@@ -374,13 +356,12 @@ func TestARunThatWaitsForAnAnswerShowsNoSigns(t *testing.T) {
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		return call("c1", "ask_user", `{"question":"Which one?"}`)
 	})
-	var ended []string
-	b.watch = endings{runs: &ended}
+	ended := b.endings()
 	e, stop := b.engine()
 	contains(t, b.answers(b.ask(e, "go"), 1)[0], "Which one?")
 	stop()
-	if len(ended) != 1 {
-		t.Fatalf("the signs were removed %d times", len(ended))
+	if len(*ended) != 1 {
+		t.Fatalf("the signs were removed %d times", len(*ended))
 	}
 }
 

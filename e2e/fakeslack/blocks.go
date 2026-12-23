@@ -3,6 +3,7 @@ package fakeslack
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -66,8 +67,12 @@ func validBlocks(p url.Values) string {
 			if b.Text != nil && (json.Unmarshal(b.Text, &text) != nil || text.Text == "" || utf8.RuneCountInString(text.Text) > 3000) {
 				return "invalid_blocks"
 			}
-		case "context", "actions":
-			if len(b.Elements) == 0 || len(b.Elements) > 25 || b.Type == "actions" && !b.validButtons() {
+		case "context":
+			if len(b.Elements) == 0 || len(b.Elements) > 10 {
+				return "invalid_blocks"
+			}
+		case "actions":
+			if len(b.Elements) == 0 || len(b.Elements) > 25 || !b.validButtons() {
 				return "invalid_blocks"
 			}
 		case "table":
@@ -78,12 +83,37 @@ func validBlocks(p url.Values) string {
 			if !b.validChart() {
 				return "invalid_blocks"
 			}
+		case "rich_text":
+			if len(b.Elements) == 0 || slices.ContainsFunc(b.Elements, func(raw json.RawMessage) bool { return !validRichText(raw) }) {
+				return "invalid_blocks"
+			}
+		default:
+			return "invalid_blocks"
 		}
 	}
 	if markdown > 12000 {
 		return "msg_blocks_too_long"
 	}
 	return ""
+}
+
+func validRichText(raw json.RawMessage) bool {
+	var part struct {
+		Type     string `json:"type"`
+		Elements []struct {
+			Type string  `json:"type"`
+			Text *string `json:"text"`
+		} `json:"elements"`
+	}
+	if json.Unmarshal(raw, &part) != nil || !slices.Contains([]string{"rich_text_section", "rich_text_list", "rich_text_preformatted", "rich_text_quote"}, part.Type) {
+		return false
+	}
+	for _, e := range part.Elements {
+		if e.Type == "text" && (e.Text == nil || *e.Text == "") {
+			return false
+		}
+	}
+	return len(part.Elements) > 0
 }
 
 func (b block) validButtons() bool {
