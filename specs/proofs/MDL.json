@@ -167,12 +167,6 @@
     "old": "silent.Reset(e.silence)",
     "new": "silent.Reset(20 * e.silence)"
   },
-  "MDL-28": {
-    "break": "the message does not name the entry",
-    "file": "internal/llm/open.go",
-    "old": "return nil, fmt.Errorf(\"MODEL_CATALOG entry %q uses the route %q: %w\", m.Key, m.Route, err)",
-    "new": "return nil, err"
-  },
   "MDL-29": {
     "break": "a redirect takes the key to another host",
     "file": "internal/llm/open.go",

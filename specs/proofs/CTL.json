@@ -119,18 +119,6 @@
     "old": "own = cmp.Or(own, asked); own != nil && m.files == 0 {",
     "new": "own = cmp.Or(own, asked); own != nil {"
   },
-  "CTL-20": {
-    "break": "a reply needs a mention",
-    "file": "internal/bot/requests.go",
-    "old": "case !automatic:",
-    "new": "case automatic || !automatic:"
-  },
-  "CTL-21": {
-    "break": "a message that starts with ! goes on with the conversation",
-    "file": "internal/bot/message.go",
-    "old": "return strings.HasPrefix(m.text, \"!\") || m.text",
-    "new": "return m.text"
-  },
   "CTL-22": {
     "break": "the deletion of a request is ignored",
     "file": "internal/run/thread.go",
@@ -214,12 +202,6 @@
     "file": "internal/bot/unasked.go",
     "old": "case own != nil && m.files == 0 && own.MayChange():",
     "new": "case own != nil && m.files == 0 && own.MayChange() && false:"
-  },
-  "CTL-36": {
-    "break": "a reply starts a run that can change things",
-    "file": "internal/run/kinds.go",
-    "old": "Reply:      {",
-    "new": "Reply:      {Changes: true, "
   },
   "CTL-37": {
     "break": "events overtake each other",

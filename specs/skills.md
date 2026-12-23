@@ -22,13 +22,12 @@ skills of its own.
 ## Who decides
 - **SKL-10** Everybody who is signed in sees all skills with their text. Only administrators write those of the library.
 - **SKL-11** Everybody who is signed in chooses for a channel among the skills of the library, on the channel's page for tools. A save changes only the choices the person changed, so one that a colleague made meanwhile stays, and so does the choice of a skill that is turned off. For a channel that is shared beyond the workspace only an administrator chooses, as with its tools (UIX-42).
-- **SKL-12** The skills of a channel are written by administrators and by its members: people who use single sign-on and whose Slack account with the same e-mail address is in the channel at that moment. Everybody else can read them, and the page says why not more.
+- **SKL-12** The skills of a channel are written by administrators and by the members of the channel (UIX-44). Everybody else can read them, also while Slack does not say who is in the channel (UIX-51), and the page says why not more.
 - **SKL-13** Saving or deleting a skill that a colleague changed meanwhile changes nothing. The page then shows the current skill and keeps the instructions the person had edited.
 - **SKL-14** The record of changes (SET-20) shows who created, changed, deleted or chose a skill, with the texts before and after.
 - **SKL-15** The API reads and writes skills, those of a channel too, and the choices of a channel, with the paths and names of the TypeScript version.
 
 ## Failures
-- **SKL-16** When Slack does not say whether somebody is in the channel, they can read its skills and write none, and the page gives the reason. A form that is sent then comes back with what was typed.
 
 ## Limits
 - **SKL-17** A slug has 1 to 64 lowercase letters, digits and hyphens, starts and ends with a letter or digit, and exists once in a workspace, the skills of its channels included. A description is one line of at most 256 characters, a text has at most 8,000. What does not fit is refused with the reason, and the form keeps what was typed.

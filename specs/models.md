@@ -45,7 +45,6 @@ valid, affordable and counted whichever model reads it.
 - **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests.
 - **MDL-26** A conversation in which a tool call never got its result goes on. The model is told that the result is unknown.
 - **MDL-27** A connection that stays silent for five minutes counts as broken off.
-- **MDL-28** A mistake in the configuration stops the start, with a message that names the variable or the entry and what is wrong with it.
 - **MDL-29** A key goes only to the configured host. Redirects are not followed.
 
 ## Limits

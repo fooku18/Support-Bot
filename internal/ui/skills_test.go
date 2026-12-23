@@ -132,7 +132,7 @@ func TestTheSkillsOfAChannel(t *testing.T) {
 
 func TestWhoWritesTheSkillsOfAChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SKL-12", "SKL-16")
+	spec.Covers(t, "SKL-12", "UIX-51")
 	s := open(t)
 	k := s.skill(rig.Channel, "triage")
 	const other = "C0E2EC0002"

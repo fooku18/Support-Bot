@@ -221,12 +221,6 @@
     "old": "\"Something went wrong on the server. Its log says what.\"",
     "new": "err.Error()"
   },
-  "UIX-37": {
-    "break": "the health check answers 200 without a database",
-    "file": "internal/app/web.go",
-    "old": "if !usable {",
-    "new": "if !usable && body == nil {"
-  },
   "UIX-38": {
     "break": "the failures of a name are forgotten after five minutes",
     "file": "internal/accounts/password.go",

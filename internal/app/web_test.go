@@ -68,7 +68,7 @@ func TestTheSettingsOfThePages(t *testing.T) {
 
 func TestTheHealthOfTheProcess(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-37")
+	spec.Covers(t, "OPS-6")
 	d := dbtest.New(t)
 	state := &health{db: d}
 	says := func(status int) http.Handler {

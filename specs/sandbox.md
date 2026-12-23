@@ -46,7 +46,6 @@ thrown away at any time.
 - **SBX-26** At most 5 sandboxes exist (`SANDBOX_MAX`). A new one takes the place of the one that is idle for longest; one with a running request is never taken. When all of them work, the model reads "all 5 sandboxes are in use by other threads right now. Try again in a few minutes, or tell the user that the work has to wait".
 - **SBX-41** A thread has at most 10 checkouts. A clone may take 10 minutes and 4 GiB; the model reads which of the two was too little.
 - **SBX-27** A command of `exec` gets 10 minutes, one of `verify` the time the run has left, and none goes on for longer than its run. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
-- **SBX-28** A run that works on code has 150 steps and 60 minutes.
 - **SBX-29** When the disk of a sandbox is full, the model reads so. The changes made until then are still stored.
 - **SBX-30** Downloaded packages are kept for the next sandbox of the same project. A thread gets them only if its channel may read every project they were used for. One sandbox at a time uses such a cache; it goes after 7 days without use.
 

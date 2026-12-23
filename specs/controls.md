@@ -38,11 +38,6 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-18** A correction nobody has read yet survives a restart and a question.
 - **CTL-19** A message with files corrects nothing. It is a request of its own and runs afterwards, like the mention of a colleague.
 
-## Going on without a mention
-- **CTL-20** Once a run has ended, the next reply in the thread that is meant for the bot goes on with the conversation, also when it is sent to the channel as well. Whose reply counts, and when, is in [replies](replies.md).
-- **CTL-36** A run that such a reply started has no tools that change something, also when it is tried again. A change needs a mention, except one of a schedule or a webhook, which needs a click (SCH-5).
-- **CTL-21** Ignored without a mention: messages that start with `!`, replies in threads the bot has not worked in, new messages in a channel that does not answer them (SET-12), and everything where the bot is off.
-
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.
 - **CTL-23** When the first message of a thread is deleted, all requests in the thread are withdrawn, and a later one is refused. Who had mentioned the bot in a reply is told (ACC-13).

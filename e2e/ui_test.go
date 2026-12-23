@@ -154,7 +154,7 @@ func TestAScheduleFromThePagesPosts(t *testing.T) {
 
 func TestWithoutAnAddressThereAreNoPages(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-1", "UIX-37")
+	spec.Covers(t, "UIX-1", "OPS-6")
 	w := world.New(t)
 	p := w.Start()
 	for path, want := range map[string]int{"/healthz": http.StatusOK, "/login": http.StatusNotFound, "/api/installations": http.StatusNotFound} {

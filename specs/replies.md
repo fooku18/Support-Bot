@@ -9,7 +9,7 @@ run or answering a question, is in [controls](controls.md).
 app an administrator listed for the channel or the workspace (SET-5).
 
 ## In a thread
-- **REP-1** In a thread the bot has worked in, an unmentioned message starts a run when it is meant for the bot: a question, a request, however short, an answer to what the bot asked, a correction, or a problem with its work. Thanks, a remark, small talk, a status update and what is said to somebody else start nothing, and nobody is told. This needs the channel's automatic replies.
+- **REP-1** In a thread the bot has worked in, an unmentioned message starts a run when it is meant for the bot, also when it is sent to the channel as well: a question, a request, however short, an answer to what the bot asked, a correction, or a problem with its work. Thanks, a remark, small talk, a status update and what is said to somebody else start nothing, and nobody is told. This needs the channel's automatic replies.
 - **REP-2** That holds for everybody in the thread, not only for the person who asked first. The run belongs to whoever wrote the message.
 - **REP-3** A model decides whether a message is meant for the bot. It sees the last messages of the thread and who wrote each: the bot, the writer of the new message, colleague A, colleague B, an app. Mentions show those names, and links only their label.
 - **REP-34** It also sees what was said in the thread before the first request, such as the alert that everybody there talks about.
@@ -30,7 +30,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them. For the same reason it proposes no change to code (PLN-29).
 
 ## Runs nobody asked for
-- **REP-14** A run that an unmentioned message started has no tools that change something. A person's run has the ones for schedules and webhooks (SCH-6), which change nothing before that person pressed Apply.
+- **REP-14** A run that an unmentioned message started has no tools that change something, also when it is tried again. A person's run has the ones for schedules and webhooks (SCH-6), which change nothing before that person pressed Apply.
 - **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it in two tries, it gives way to the mention.
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person just now. Those of follow-ups, schedules and webhooks count among them. The other places stay free for mentions.
 - **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, its thread says so once, such as "Something went wrong and I couldn’t finish this. Mention me to try again.", and has no **Try again**, which only the sender could press. So people can tell an alert with nothing to add from one nobody looked into.
@@ -56,7 +56,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-30** The log names every verdict with its reason, channel, message and thread, never with text.
 
 ## Settings
-- **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does. A key that is not in the catalog stops the start.
+- **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does.
 
 ## Dropped
 - The classifier (`THREAD_REPLY_DECIDER_URL`, `_MODEL`, `_CLIENT_ID`). It could not tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the classifier in 102.

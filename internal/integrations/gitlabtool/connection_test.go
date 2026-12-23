@@ -101,7 +101,7 @@ func TestTheConnectionIsChecked(t *testing.T) {
 
 func TestTheTokenStaysAtItsHost(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "GLB-3")
+	spec.Covers(t, "SVC-1")
 	b := newBench(t)
 	b.gitlab.Add(&fakegitlab.Project{Data: object{"id": 82, "path_with_namespace": "group/new"}, FormerPath: "group/old", Branches: []object{fakegitlab.Branch("main", nil)}})
 	if got := b.names("name", "list_branches", object{"project": "group/old"}); got != "main" {
@@ -190,7 +190,7 @@ func TestFailuresAreToldApart(t *testing.T) {
 
 func TestARateLimitIsWaitedFor(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "GLB-18")
+	spec.Covers(t, "SVC-3", "SVC-5")
 	b := newBench(t)
 	limited := func(times int, after string) {
 		b.gitlab.SetFault(func(fakegitlab.Call) *fakegitlab.Fault {
@@ -220,7 +220,7 @@ func TestARateLimitIsWaitedFor(t *testing.T) {
 
 func TestADamagedAnswerIsAFailure(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "GLB-19")
+	spec.Covers(t, "GLB-11", "SVC-6", "SVC-7")
 	b := newBench(t)
 	broken := map[string]string{"Content-Length": "5000"}
 	for _, c := range []struct {

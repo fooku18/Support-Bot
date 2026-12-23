@@ -16,7 +16,7 @@ import (
 
 func TestAWrongModelStopsTheStart(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-31", "FBK-16")
+	spec.Covers(t, "OPS-1")
 	w := world.New(t)
 	for name, wrong := range map[string]string{"THREAD_REPLY_MODEL": "tiny", "REANSWER_LADDER": `{"claude":["sonnet","tiny"]}`} {
 		w.Env[name] = wrong

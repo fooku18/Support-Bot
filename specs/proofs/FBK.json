@@ -89,12 +89,6 @@
     "old": "cmp.Or(refusal(err), f.Failed)",
     "new": "cmp.Or(refusal(err), \"\")"
   },
-  "FBK-16": {
-    "break": "a model that does not exist is taken",
-    "file": "internal/bot/ladder.go",
-    "old": "if models.Model(key).Key != key {",
-    "new": "if models.Model(key).Key != key && false {"
-  },
   "FBK-17": {
     "break": "the details can be of any length",
     "file": "internal/bot/votes.go",

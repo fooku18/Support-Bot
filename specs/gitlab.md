@@ -12,7 +12,6 @@ cloning to [sandbox](sandbox.md).
 ## Connection
 - **GLB-1** A connection has a host and an access token. The host is a bare host name such as `gitlab.example.com`, served on port 443. A scheme, port or path is refused with a message that shows an example.
 - **GLB-2** The check of a connection makes the same kind of read as the tools. A token that is wrong, expired, revoked, blocked or without the scope `read_api` shows as refused with the reason, and so does a host that does not answer like GitLab. When GitLab does not answer or has a problem of its own, nothing changes.
-- **GLB-3** The token goes to the API of the connection's host over HTTPS and nowhere else. A redirect is followed only there and at most three times, which is how GitLab answers for a renamed project. Any other redirect is a failure.
 - **GLB-24** Changing the host needs the access token again, on the settings pages and for a script. The stored one is never sent to another host, so nobody who may only change settings learns it that way.
 - **GLB-4** What the model passes reaches GitLab as one literal value, also with spaces, slashes, `%`, `#`, `?` or umlauts. It never changes the host or the kind of read. A project given as a URL is refused with a message that says what to pass.
 
@@ -23,7 +22,7 @@ cloning to [sandbox](sandbox.md).
 - **GLB-8** What changed in a time window is a list of commits, merged merge requests, deployments or tags. A merge window lists merged ones without saying so. A window that ends before it starts is refused instead of being empty.
 - **GLB-9** Projects are listed with the most recently active first, 50 at a time, so that the model picks from the list instead of guessing a path.
 - **GLB-10** A file is returned as text from any line. When it is longer than one result, the result says which lines it holds and where to read on. Of a single line that is longer than that, only the start is returned. A binary file, and a file that is only a pointer to Git LFS, are reported as such.
-- **GLB-11** Of a job's log the end is returned, or its beginning, or a part from any byte. The result says which bytes of how many it holds and how to read the rest. It holds whole lines, so no value appears without the name before it.
+- **GLB-11** Of a job's log the end is returned, or its beginning, or a part from any byte. The result says which bytes of how many it holds and how to read the rest. It holds whole lines, so no value appears without the name before it. A web page in place of a log is an error (SVC-7).
 - **GLB-12** A log reads like text: no colours and control characters, of a progress line only its last state, sections by name, and the time of each line without its date and fractions.
 - **GLB-13** The content of files that usually hold secrets is never returned: `.env` and its variants, private keys, `.netrc`, `.npmrc`. Such a file is refused before GitLab is asked, and a search match or a patch in one keeps its path without content. Templates such as `.env.example` are read normally.
 - **GLB-14** When a list has more rows than the result, the result says which page to read next. Following it reaches every row, whether the page was full or its rows were too long to fit.
@@ -34,8 +33,6 @@ cloning to [sandbox](sandbox.md).
 ## Failures
 - **GLB-16** GitLab answers "not found" also for what the token may not see, and the model reads both possibilities. When a project path is not found, it also reads which projects of that name the token can reach.
 - **GLB-17** A refused token, a missing scope, a forbidden or rejected read and a problem of GitLab are told apart, with the reason GitLab gives and what to do.
-- **GLB-18** When GitLab asks to slow down, the bot waits and tries again (SVC-3). If that takes too long (SVC-5) or does not help, the model reads how long it would have to wait.
-- **GLB-19** An answer that breaks off, is not JSON, has another shape or does not name what it holds is a failure, also when GitLab, or a proxy in front of it, calls it a success. So is a web page in place of a log, and an answer of more than 16 MB. It never looks like an empty or a shorter result.
 
 ## Limits
 - **GLB-20** The rows of a list have at most 40,000 bytes together, a file 30,000, a log 45,000, a patch 20,000, a search match in a file 3,000, other texts 12,000 and a description in a list 240. So a result is whole when it reaches the model (TOL-18).

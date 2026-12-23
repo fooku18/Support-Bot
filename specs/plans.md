@@ -43,7 +43,7 @@ the run.
 - **PLN-16** The planning model explores and plans, the coding model carries the plan out. A channel without a planning model plans with its coding model, one without a coding model codes with its planning model, and one with neither uses the model for answers, which a vote can change for the thread (FBK-12). The effort is the same for all three.
 - **PLN-17** When the planning model is not the one for answers, the answering model hands a request to change code over with `route_to_coding`, and otherwise answers as always. The planning model goes on in the same run and knows everything found so far. The thread stays with it until a plan ends.
 - **PLN-18** When the coding model is not the planning model, it starts afresh with the original request and the whole plan, callers and notes included. It is not shown the exploration. Later requests of the thread go on from there.
-- **PLN-19** What a run may still do does not depend on how long the planning took: from the confirmation on it has the 150 steps and 60 minutes of SBX-28.
+- **PLN-19** What a run may still do does not depend on how long the planning took: from the confirmation on it has the 150 steps and 60 minutes of RUN-16.
 - **PLN-21** While a run works on a confirmed plan, the status message shows how far it is: the change with its number of files, the checks, the merge request. The model's own checklist does not replace this one.
 
 ## Create MR

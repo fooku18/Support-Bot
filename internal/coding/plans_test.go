@@ -30,7 +30,7 @@ func (f *flow) models(answers, plans, codes string) {
 
 func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-16", "PLN-17", "PLN-18", "PLN-19", "PLN-21", "SBX-28", "RUN-16")
+	spec.Covers(t, "PLN-16", "PLN-17", "PLN-18", "PLN-19", "PLN-21", "RUN-16")
 	var f *flow
 	f = newFlow(t, func(q asked) move {
 		switch q.model {

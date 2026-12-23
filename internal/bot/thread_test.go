@@ -106,7 +106,7 @@ func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
 
 func TestReplyChangesNothing(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-36")
+	spec.Covers(t, "REP-14")
 	b := newBench(t, lookup(), change(func() {}))
 	root := b.Mention(rig.Requester, "", "STUB_REPLY first")
 	b.Posted(root, "first")
@@ -205,7 +205,7 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 
 func TestGoingOnWithoutAMention(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-20", "CTL-21")
+	spec.Covers(t, "REP-1", "CMD-2", "SET-12")
 	b := newBench(t)
 	root := b.Mention(rig.Requester, "", "STUB_REPLY marker amber-7")
 	b.Posted(root, "marker amber-7")
