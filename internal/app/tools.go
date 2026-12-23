@@ -13,6 +13,7 @@ import (
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/integrations/optimizely"
+	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/integrations/web"
 	"lumi/internal/llm"
@@ -32,6 +33,7 @@ func integrations(c Config, d *db.DB, models *llm.Catalog, slack slacktool.Slack
 		cloudflare.Integration(httpClient()),
 		opsgenie.Integration(httpClient()),
 		optimizely.Integration(httpClient()),
+		remotemcp.Integration(slack.Settings, c.Outside(), slack.Log),
 		web.Reading(web.Pages{Reader: c.pageReader(), DB: d, Refused: c.refused}),
 		web.Searching(slices.ContainsFunc(models.All(), func(m llm.Model) bool { return m.WebSearch })),
 		codemode.Integration(slack.Log),

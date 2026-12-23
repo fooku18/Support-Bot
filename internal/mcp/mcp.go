@@ -151,7 +151,7 @@ func (s *Server) request(ctx context.Context, method string, params, into any) e
 	for renewed := false; ; renewed = true {
 		at, err := s.open(ctx)
 		if err != nil {
-			return err
+			return unsent{err}
 		}
 		_, err = s.send(ctx, at, method, params, into)
 		status := rest.Status(err)
@@ -234,13 +234,14 @@ func (s *Server) send(ctx context.Context, at *session, method string, params, i
 }
 
 func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (http.Header, json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(body))
+	traced, connected := watched(ctx)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, s.URL, bytes.NewReader(body))
 	if err != nil || req.URL.Scheme != "https" {
 		return nil, nil, fmt.Errorf("the address of %s must begin with https://", s.Name)
 	}
 	token, err := s.Token(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, unsent{err}
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
@@ -255,7 +256,10 @@ func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (
 	web.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := web.Do(req)
 	if err != nil {
-		return nil, nil, rest.Lost(ctx, s.Name, err)
+		if err = rest.Lost(ctx, s.Name, err); !connected.Load() {
+			err = unsent{err}
+		}
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
