@@ -16,6 +16,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/llm"
+	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -264,11 +265,14 @@ func (f *flow) hears(answers map[string]move) {
 
 func (f *flow) after(root string, act func()) fakeslack.Message {
 	f.T.Helper()
-	before := len(f.Own(root))
+	said := func() []fakeslack.Message {
+		return slices.DeleteFunc(f.Own(root), func(m fakeslack.Message) bool { return m.MetadataType() == run.StatusEvent })
+	}
+	before := len(said())
 	act()
-	rig.Eventually(f.T, "the next plan", func() bool { return len(f.Own(root)) == before+1 })
+	rig.Eventually(f.T, "the next plan", func() bool { return len(said()) == before+1 })
 	f.waits(root)
-	return f.Own(root)[before]
+	return said()[before]
 }
 
 func (f *flow) opens(m fakeslack.Message, beginning string) {
