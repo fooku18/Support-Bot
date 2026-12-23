@@ -203,6 +203,12 @@
     "old": "return http.ErrUseLastResponse }",
     "new": "return nil }"
   },
+  "SBX-35": {
+    "break": "a container that nobody started is waited for",
+    "file": "internal/coding/box/docker/docker.go",
+    "old": "return box.Found{Reason: cmp.Or(c.State.Error, \"its container was never started\")}, nil",
+    "new": "return box.Found{State: box.Starting, Reason: \"its container was never started\"}, nil"
+  },
   "SBX-36": {
     "break": "a clone that lacks a scope shows what Git says",
     "file": "internal/coding/publish/gitlab.go",

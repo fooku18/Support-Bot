@@ -211,8 +211,10 @@ func (r *Runtime) Look(ctx context.Context, name string) (box.Found, error) {
 			return box.Found{State: box.Starting, Reason: "it has no address in the network " + r.Network}, nil
 		}
 		return box.Found{State: box.Running, Address: fmt.Sprintf("http://%s:%d", address, sandbox.Port)}, nil
-	case "created", "restarting":
-		return box.Found{State: box.Starting, Reason: cmp.Or(c.State.Error, "its container is "+c.State.Status)}, nil
+	case "restarting":
+		return box.Found{State: box.Starting, Reason: cmp.Or(c.State.Error, "its container is restarting")}, nil
+	case "created":
+		return box.Found{Reason: cmp.Or(c.State.Error, "its container was never started")}, nil
 	case "exited", "dead":
 		if c.State.OOMKilled {
 			return box.Found{Reason: "it ran out of memory"}, nil

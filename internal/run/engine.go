@@ -228,11 +228,14 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 	}
 	failure, model := errors.AsType[*llm.Failure](err)
 	_, slack := errors.AsType[*slacktransport.Error](err)
-	if !model && !slack {
+	unstorable := db.Refuses(err)
+	if !model && !slack && !unstorable {
 		return err
 	}
 	if model {
 		e.Log.Error("run failed", "run", j.ID, "status", failure.Status, "reason", failure.Reason)
+	} else if unstorable {
+		e.Log.Error("run failed; the database refuses to store it", "run", j.ID, "error", err)
 	} else {
 		e.Log.Error("run failed; slack does not confirm the access", "run", j.ID, "error", err)
 	}
