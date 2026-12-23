@@ -257,6 +257,12 @@ func TestMembersOfAChannelAddAServerOpenedToThem(t *testing.T) {
 	if p.Status != http.StatusConflict || len(s.channelsOf(wiki)) != 1 || len(p.fieldsOf(alerts + "/servers")["server"]) != 2 {
 		t.Errorf("a save of the page before a server was opened: %d, used by %v, shown are %v", p.Status, s.channelsOf(wiki), p.fieldsOf(alerts+"/servers"))
 	}
+	s.failing("conversations.info")
+	failed := b.submit(stale, saveServers)
+	s.Slack.SetFault(nil)
+	if again := b.submit(failed, saveServers); failed.Status != http.StatusBadGateway || again.Status != http.StatusConflict || len(s.channelsOf(wiki)) != 1 {
+		t.Errorf("the same save when Slack failed at first: %d, then %d, used by %v", failed.Status, again.Status, s.channelsOf(wiki))
+	}
 	b.submit(p, saveServers, "server", "")
 	if len(s.channelsOf(docs))+len(s.channelsOf(wiki)) != 0 {
 		t.Error("a member cannot take the servers away")

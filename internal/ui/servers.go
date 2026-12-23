@@ -284,6 +284,9 @@ func (u *UI) channelServersNow(v *visit, channel string) (out channelServers, er
 
 func (u *UI) channelServers(v *visit, out channelServers, all []settings.Connection, channel string) (*channelServers, error) {
 	typed := v.Problem != "" && v.status != http.StatusConflict && v.PostForm.Has("fingerprint")
+	if typed {
+		out.Fingerprint = v.PostFormValue("fingerprint")
+	}
 	for _, c := range all {
 		used := slices.Contains(c.Channels, channel)
 		if c.Kind != settings.Remote || !used && !c.Enabled {
