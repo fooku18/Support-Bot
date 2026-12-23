@@ -24,6 +24,7 @@ func rewrite(pattern string, by func(string) string) func(string) string {
 
 const (
 	stopped = "Something went wrong and I couldn’t finish this."
+	noTopic = "This Slack channel currently has no topic."
 	json_   = `"(?:[^"\\]|\\.)*"`
 )
 
@@ -60,6 +61,8 @@ var Decisions = []decision{
 		swap(`Untrusted Slack input provenance: \{"identity":\{.*?"messageTs":"([^"]*)","userId":("[^"]*"|null).*?\},"file":\{.*?("name":".*?"),("mime":"[^"]*","bytes":\d+).*`, `Untrusted Slack input provenance: {$3,$4,"userId":$2,"messageTs":"$1"}`)},
 	{"FBK-12", "the conversation goes on when its model changes", swap(`The selected model changed\. This reply starts a fresh model conversation in this thread\.\n\n +`, "")},
 	{"RUN-6", "every request names the time in the zone of its requester", swap(`(Requester: <@\w+>\. Current time: TIME)\.`, "$1 (Europe/Berlin: TIME).")},
+	{"CTX-15", "every request brings the topic of its channel", swap(`(?m)^    Slack channel: .*Current time: TIME.*\.$`, "$0\n    "+noTopic)},
+	{"CTX-15", "so do schedules and webhooks", swap(`(?m)^    (?:The schedule .* was due at TIME; it is now TIME\.|A webhook delivery \()`, "    "+noTopic+"\n\n$0")},
 	{"REP-25", "a line of a message cannot look like the message of somebody else, and the status of a run is no message", threads},
 }
 

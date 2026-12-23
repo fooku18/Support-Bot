@@ -88,6 +88,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"instruction":"When?"}
  request to claude-sonnet-5-5:
@@ -102,6 +103,7 @@
      STUB_TOOL_RESULT Give either `at` for one follow-up or `cron` for a recurring one.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"tomorrow","instruction":"Not a time."}
  request to claude-sonnet-5-5:
@@ -116,6 +118,7 @@
      STUB_TOOL_RESULT Give `at` as an ISO 8601 time with a zone, e.g. TIME.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"In the past."}
  request to claude-sonnet-5-5:
@@ -130,6 +133,7 @@
      STUB_TOOL_RESULT The time must be at least one minute from now.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":"Too far away."}
  request to claude-sonnet-5-5:
@@ -144,6 +148,7 @@
      STUB_TOOL_RESULT The time must be at most 7 days from now.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","cron":"0 9 * * *","instruction":"Both.","timezone":"Europe/Berlin"}
  request to claude-sonnet-5-5:
@@ -158,6 +163,7 @@
      STUB_TOOL_RESULT Give either `at` for one follow-up or `cron` for a recurring one.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * *","instruction":"Without a zone."}
  request to claude-sonnet-5-5:
@@ -172,6 +178,7 @@
      STUB_TOOL_RESULT Give the `timezone` the schedule means, e.g. Europe/Berlin.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * *","instruction":"A wrong zone.","timezone":"Mars/Base"}
  request to claude-sonnet-5-5:
@@ -186,6 +193,7 @@
      STUB_TOOL_RESULT Give `cron` as five fields (minute hour day month weekday) and `timezone` as an IANA zone.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"* * * * *","instruction":"Too often.","timezone":"Europe/Berlin"}
  request to claude-sonnet-5-5:
@@ -200,6 +208,7 @@
      STUB_TOOL_RESULT Runs must be at least 10 minutes apart.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"every day","instruction":"Not a cron.","timezone":"Europe/Berlin"}
  request to claude-sonnet-5-5:
@@ -214,6 +223,7 @@
      STUB_TOOL_RESULT Give `cron` as five fields (minute hour day month weekday) and `timezone` as an IANA zone.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * *","instruction":"It has ended.","timezone":"Europe/Berlin","until":"TIME"}
  request to claude-sonnet-5-5:
@@ -228,6 +238,7 @@
      STUB_TOOL_RESULT The schedule has no run before it ends.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * *","instruction":"Too long.","timezone":"Europe/Berlin","until":"TIME"}
  request to claude-sonnet-5-5:
@@ -242,6 +253,7 @@
      STUB_TOOL_RESULT `until` must be at most 30 days from now.
    user:
      Slack channel: #wrong-plans. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL schedule_followup {"at":"TIME","instruction":""}
  request to claude-sonnet-5-5:

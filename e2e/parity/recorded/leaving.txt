@@ -18,6 +18,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #leaving. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_WAIT leaving-1
      STUB_REPLY never
@@ -27,5 +28,6 @@
      never
    user:
      Slack channel: #leaving. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_RECALL never|leaving

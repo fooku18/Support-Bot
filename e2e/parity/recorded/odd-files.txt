@@ -83,6 +83,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY one
  
@@ -94,6 +95,7 @@
      one
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY two
  
@@ -105,6 +107,7 @@
      two
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY three
  
@@ -116,6 +119,7 @@
      three
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY four
  
@@ -127,6 +131,7 @@
      four
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY five
  
@@ -138,6 +143,7 @@
      five
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY six
  
@@ -149,6 +155,7 @@
      six
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY seven
  
@@ -160,6 +167,7 @@
      seven
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY eight
 @ files: a file that was deleted before the request is not mentioned
@@ -172,6 +180,7 @@
      eight
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY nine
  
@@ -183,6 +192,7 @@
      nine
    user:
      Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY ten
      Untrusted Slack input provenance: {"name":"page.html","mime":"text/html","bytes":12,"userId":"ada","messageTs":"#10"}

@@ -332,6 +332,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY Before.
      STUB_REPLY
@@ -354,6 +355,7 @@
      After.
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY | **Name** | [Page](https://example.com/a) | `code` |
      STUB_REPLY | :-- | --: | :-: |
@@ -370,6 +372,7 @@
      | only one |
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY | head 1 | head 2 |
      STUB_REPLY | --- | --- |
@@ -394,6 +397,7 @@
      | 1.1 | 1.2 | 1.3 |
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY | head 1 | head 2 | head 3 | head 4 | head 5 | head 6 | head 7 | head 8 | head 9 | head 10 | head 11 | head 12 | head 13 | head 14 | head 15 | head 16 | head 17 | head 18 | head 19 | head 20 | head 21 | head 22 |
      STUB_REPLY | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -410,6 +414,7 @@
      | 3.1 | 3.2 | 3.3 | 3.4 | 3.5 | 3.6 | 3.7 | 3.8 | 3.9 | 3.10 | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 | 3.16 | 3.17 | 3.18 | 3.19 | 3.20 | 3.21 | 3.22 |
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY | head 1 | head 2 |
      STUB_REPLY | --- | --- |
@@ -640,6 +645,7 @@
      | 110.1 | 110.2 |
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY Not a table | at all
      STUB_REPLY nor | this
@@ -650,6 +656,7 @@
      nor | this
    user:
      Slack channel: #tables. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY ```
      STUB_REPLY | head 1 | head 2 |

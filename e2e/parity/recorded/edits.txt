@@ -42,6 +42,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Which team owns the cart? STUB_REPLY team one
  request to claude-sonnet-5-5:
@@ -51,6 +52,7 @@
      team one
    user:
      Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      And the search? STUB_REPLY team three
  request to claude-sonnet-5-5:
@@ -60,6 +62,7 @@
      team three
    user:
      Slack channel: #edits. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Which team owns the weather? STUB_REPLY none
  request to claude-sonnet-5-5:
@@ -69,6 +72,7 @@
      none
    user:
      Slack channel: #edits. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_RECALL team \w+|cart|basket|checkout
  decision by claude-sonnet-5-5 with the effort low:

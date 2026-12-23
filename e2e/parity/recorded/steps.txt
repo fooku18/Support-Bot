@@ -31,6 +31,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #steps. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_STEPS Read|Compare
      STUB_REPLY done
@@ -46,6 +47,7 @@
      done
    user:
      Slack channel: #steps. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL update_steps {"steps":[]}
  request to claude-sonnet-5-5:
@@ -60,6 +62,7 @@
      STUB_TOOL_RESULT Invalid steps: provide 2 to 8 non-empty step titles (each up to 80 characters after removing formatting characters) with valid statuses.
    user:
      Slack channel: #steps. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL update_steps {"steps":[{"title":"","status":"done"}]}
  request to claude-sonnet-5-5:
@@ -74,6 +77,7 @@
      STUB_TOOL_RESULT Invalid steps: provide 2 to 8 non-empty step titles (each up to 80 characters after removing formatting characters) with valid statuses.
    user:
      Slack channel: #steps. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL update_steps {"steps":[{"title":"One","status":"in_progress"},{"title":"Two","status":"in_progress"}]}
  request to claude-sonnet-5-5:

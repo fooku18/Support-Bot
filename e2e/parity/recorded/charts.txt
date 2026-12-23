@@ -88,6 +88,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY The numbers:
      STUB_REPLY ```chart
@@ -104,6 +105,7 @@
      That is all.
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY The numbers:
      STUB_REPLY ```chart
@@ -120,6 +122,7 @@
      That is all.
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY The numbers:
      STUB_REPLY ```chart
@@ -136,6 +139,7 @@
      That is all.
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_REPLY The numbers:
      STUB_REPLY ```chart
@@ -152,6 +156,7 @@
      That is all.
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL chart {"type":"line","title":"Errors","categories":["Monday","Tuesday"],"series":[{"name":"shop","values":[1,2.5]},{"name":"app","values":[0,-1]}]}
  request to claude-sonnet-5-5:
@@ -181,6 +186,7 @@
 +    ```
    user:
      Slack channel: #charts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL chart {"type":"pie","title":"Errors","categories":["Monday","Monday"],"series":[{"name":"shop","values":[1,0]}]}
  request to claude-sonnet-5-5:

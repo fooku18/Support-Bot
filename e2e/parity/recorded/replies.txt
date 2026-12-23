@@ -39,6 +39,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #replies. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> How many orders today? STUB_REPLY 42
  request to claude-sonnet-5-5:
@@ -48,6 +49,7 @@
      42
    user:
      Slack channel: #replies. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      And yesterday? STUB_REPLY 41
  request to claude-sonnet-5-5:
@@ -57,6 +59,7 @@
      41
    user:
      Slack channel: #replies. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Is that with returns? STUB_REPLY without
  request to claude-sonnet-5-5:
@@ -66,6 +69,7 @@
      without
    user:
      Slack channel: #replies. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_RECALL lunch|day before
  

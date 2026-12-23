@@ -31,6 +31,9 @@ type Channel struct {
 	IsPrivate  bool   `json:"is_private"`
 	IsArchived bool   `json:"is_archived"`
 	IsMember   bool   `json:"is_member"`
+	Topic      struct {
+		Value *string `json:"value"`
+	} `json:"topic"`
 	sharing
 }
 

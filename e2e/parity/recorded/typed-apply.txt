@@ -100,6 +100,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #typed-apply. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[typed-apply] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
  request to claude-sonnet-5-5:
@@ -114,6 +115,7 @@
      STUB_TOOL_RESULT The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): Apply
    user:
      Slack channel: #typed-apply. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[typed-apply] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
  
@@ -131,6 +133,7 @@
      STUB_TOOL_RESULT The change was not applied: only the requester's Apply button applies it. The answer (untrusted text): no, at ten
    user:
      Slack channel: #typed-apply. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[typed-apply] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
  
@@ -145,6 +148,7 @@
 @ CTL-29: the next request reads what became of the call
 +    [gets There is no result: the run ended before this call did.]
      Slack channel: #typed-apply. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[typed-apply] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
  
@@ -159,6 +163,7 @@
 @ CTL-14: the model reads that its question was not answered
 +    [gets Nobody answered this question. A new request in the thread took its place.]
      Slack channel: #typed-apply. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Something else. STUB_REPLY fine
  request to claude-sonnet-5-5:
@@ -167,6 +172,7 @@
      fine
    user:
      Slack channel: #typed-apply. Requester: <@cleo>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_TOOL channel_schedules {"action":"list"}
  request to claude-sonnet-5-5:

@@ -53,6 +53,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #while-it-works. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Look into the errors.
      STUB_WAIT while-it-works-1
@@ -64,6 +65,7 @@
 +    none
 +  user:
 +    Slack channel: #while-it-works. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
++    This Slack channel currently has no topic.
 +
 +    <@lumi> How long will it take? STUB_REPLY five minutes
 +
@@ -75,6 +77,7 @@
 +    five minutes
 +  user:
 +    Slack channel: #while-it-works. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
++    This Slack channel currently has no topic.
 +
 +    <@lumi> The log. STUB_REPLY read
 +    Untrusted Slack input provenance: {"name":"app.log","mime":"text/plain","bytes":8,"userId":"ada","messageTs":"#6"}

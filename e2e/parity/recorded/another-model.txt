@@ -78,6 +78,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #another-model. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> Who owns the cart? STUB_MODEL
  request to claude-opus-5-5:
@@ -87,6 +88,7 @@
 +    STUB_MODEL claude-sonnet-5-5
    user:
      Slack channel: #another-model. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Someone in this thread marked your previous answer as not helpful. Their reason: Didn't answer the question. Answer the request again as a fresh run: work out what the previous answer missed or got wrong, and verify with tools instead of repeating it.
  
@@ -102,6 +104,7 @@
      STUB_MODEL claude-opus-5-5
    user:
      Slack channel: #another-model. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      And the search? STUB_MODEL
  request to claude-opus-5-5:
@@ -113,6 +116,7 @@
      STUB_MODEL claude-opus-5-5
    user:
      Slack channel: #another-model. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      Someone in this thread marked your previous answer as not helpful. Their reason: Other. Answer the request again as a fresh run: work out what the previous answer missed or got wrong, and verify with tools instead of repeating it.
  
@@ -121,6 +125,7 @@
    tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
    user:
      Slack channel: #another-model. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+     This Slack channel currently has no topic.
  
      <@lumi> STUB_MODEL
  
