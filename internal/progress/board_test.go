@@ -135,6 +135,23 @@ func TestSignsOfARun(t *testing.T) {
 	s.isClear(2)
 }
 
+func TestALineInBetween(t *testing.T) {
+	spec.Covers(t, "SBX-39")
+	s := newStage(t, rig.Requester)
+	s.board.Meanwhile(s.run.ID, "Nobody sees this…")()
+	s.board.Working(t.Context(), s.run)
+	s.call("web_search", "{}")
+	s.shows("Searching the web…")
+	back := s.board.Meanwhile(s.run.ID, "Starting the sandbox…")
+	s.shows("Starting the sandbox…")
+	back()
+	s.shows("Searching the web…")
+	back = s.board.Meanwhile(s.run.ID, "Starting the sandbox…")
+	s.call("web_fetch", "{}")
+	back()
+	s.shows("Reading a web page…")
+}
+
 func TestEditsAreRare(t *testing.T) {
 	spec.Covers(t, "SLK-5")
 	s := newStage(t, rig.Requester)

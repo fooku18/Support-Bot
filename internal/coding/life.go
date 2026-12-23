@@ -170,6 +170,12 @@ func (one *session) remote(c Caller, id, url string) depot.Remote {
 			return "", "", err
 		}
 		return found.Login(ctx)
+	}, Lacks: func(ctx context.Context) string {
+		found, err := one.Find(ctx, c, id)
+		if err != nil || found.Lacks == nil {
+			return ""
+		}
+		return found.Lacks(ctx)
 	}}
 }
 
@@ -335,7 +341,7 @@ func (one *session) connected(ctx context.Context) (bool, error) {
 	if one.row.Name == "" || one.client != nil {
 		return one.row.Name != "", nil
 	}
-	reason, err := one.await(ctx)
+	reason, err := one.await(ctx, "")
 	if err == nil && reason != "" {
 		return false, one.gone(ctx, reason)
 	}

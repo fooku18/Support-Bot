@@ -131,7 +131,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.sh("printf new > c.sh && chmod +x c.sh && git config user.name x && git config user.email x@example.com && git commit -qam 'made inside' && printf ignored > .git/x")
 	s.contains(s.publish(object{"title": "[Draft] Draft: Round prices\nand more"}), "Published group/app: commit ", " on "+s.branch()+" and merge request !1 (https://gitlab.example.com/group/app/-/merge_requests/1) into main.")
 	m := s.request()
-	if m["title"] != "Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != false {
+	if m["title"] != "Round prices" || m["target_branch"] != "main" || m["source_branch"] != s.branch() || m["draft"] != false || m["force_remove_source_branch"] != false {
 		t.Errorf("the merge request is %v", m)
 	}
 	id := strings.ReplaceAll(s.run.ConversationID, "-", "")
@@ -154,8 +154,9 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.exec("update planned_projects set checkout = 'api' where project_id = $1", s.forge.ids["group/api"])
 	s.write("a.txt", "changed again\n")
 	s.hub.Edit(s.app, 1, object{"title": "Draft: Round prices"})
-	s.contains(s.publish(object{"title": "Round to cents"}), "merge request !1 ", "It is a draft, because a person made it one.", "The confirmed plan also changes files in api, with no merge request in this thread yet")
-	if got := s.commits(); len(got) != 2 || s.request()["title"] != "Draft: Round to cents" || !strings.Contains(s.described(), "Run: 2 | Commit: "+got[0]) {
+	long := "Round to cents" + strings.Repeat(" and more", 25)
+	s.contains(s.publish(object{"title": long}), "merge request !1 ", "It is a draft, because a person made it one.", "The confirmed plan also changes files in api, with no merge request in this thread yet")
+	if got := s.commits(); len(got) != 2 || s.request()["title"] != "Draft: "+long || !strings.Contains(s.described(), "Run: 2 | Commit: "+got[0]) {
 		t.Errorf("after the second change there are the commits %v and %v", got, s.request())
 	}
 }
@@ -446,6 +447,35 @@ func TestPicturesAreShown(t *testing.T) {
 	}
 	if strings.Contains(s.described(), after) {
 		t.Error("a picture that GitLab did not confirm is shown")
+	}
+}
+
+func TestPicturesOfAScriptAreShown(t *testing.T) {
+	spec.Covers(t, "SBX-37", "PUB-9")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.sh(`mkdir -p .acceptance/run; printf '\x89PNG\r\n\x1a\nkey' > .acceptance/run/before.png; echo KEY=value > .acceptance/notes.png; cp .acceptance/run/before.png b.png; ln -s /etc/hostname .acceptance/link.png`)
+	if got := s.sh("git status --short"); strings.Contains(got, ".acceptance") {
+		t.Errorf("Git shows the pictures: %s", got)
+	}
+	shown := func(name string) object {
+		return object{"media": []object{{"name": name, "caption": "Before"}}}
+	}
+	s.stopped(shown("app/b.png"), "it does not lie in app/.acceptance/")
+	s.stopped(shown("app/.acceptance/../b.png"), "it does not lie in app/.acceptance/")
+	s.stopped(shown("app/.acceptance/notes.png"), "it is no PNG picture and no WebM or MP4 recording")
+	s.stopped(shown("app/.acceptance/link.png"), "leads out of the checkout")
+	s.stopped(shown("app/.acceptance/never.png"), "not found")
+	s.sh("rm b.png")
+	for range 2 {
+		s.publish(shown("app/.acceptance/run/before.png"))
+	}
+	if got := s.hub.Uploads(); len(got) != 1 || string(got[0].Data) != "\x89PNG\r\n\x1a\nkey" {
+		t.Errorf("the uploads are %v", got)
+	}
+	s.contains(s.described(), "**Before**\n\n![screenshot-")
+	if got := s.git("git ls-tree -r --name-only " + s.branch()); got != "a.txt\nb.txt" {
+		t.Errorf("the branch holds %q", got)
 	}
 }
 
@@ -995,6 +1025,17 @@ func TestMissingRightsAreNamed(t *testing.T) {
 	s.stopped(nil, "group/app is archived, so nothing in it can be changed")
 }
 
+func (f *flow) onGitLab() *fakegitlab.Project {
+	f.T.Helper()
+	f.halt()
+	f.join()
+	f.forge.ids = map[string]string{"group/app": fakegitlab.Host + ":100"}
+	app := f.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": 100, "path_with_namespace": "group/app"}})
+	f.halt = nil
+	f.serve()
+	return app
+}
+
 func TestANoticeNamesWhatWasPublished(t *testing.T) {
 	spec.Covers(t, "PUB-15", "PLN-21")
 	begin := func(t *testing.T) (*flow, *fakegitlab.Project) {
@@ -1011,15 +1052,7 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			}
 			return written(q)
 		}))
-		f.halt()
-		f.forge.ids = map[string]string{}
-		f.join()
-		id := fakegitlab.Host + ":100"
-		f.forge.ids["group/app"] = id
-		app := f.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": 100, "path_with_namespace": "group/app"}})
-		f.halt = nil
-		f.serve()
-		return f, app
+		return f, f.onGitLab()
 	}
 	t.Run("published", func(t *testing.T) {
 		f, _ := begin(t)

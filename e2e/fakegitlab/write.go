@@ -181,7 +181,7 @@ func (g *GitLab) writes() {
 		}
 		g.described(in)
 		number := len(p.MergeRequests) + 1
-		m := MergeRequest(Object{"iid": number, "project_id": p.id(), "source_project_id": p.id(), "target_project_id": p.id(), "source_branch": source, "target_branch": target, "sha": head,
+		m := MergeRequest(Object{"iid": number, "project_id": p.id(), "source_project_id": p.id(), "target_project_id": p.id(), "source_branch": source, "target_branch": target, "sha": head, "force_remove_source_branch": in["remove_source_branch"],
 			"author": Person(Bot, "lumi-bot"), "closed_by": nil, "web_url": fmt.Sprintf("https://%s/%s/-/merge_requests/%d", Host, p.path(), number)})
 		g.save(m, Object{"title": in["title"], "description": in["description"]})
 		p.MergeRequests = append(p.MergeRequests, m)

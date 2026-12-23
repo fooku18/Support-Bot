@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lumi/e2e/fakegit"
 	"lumi/internal/coding/depot"
@@ -71,7 +74,10 @@ func TestTheServerClonesWithItsLogin(t *testing.T) {
 	must(t, os.WriteFile(half, nil, 0o600))
 	must(t, os.Truncate(half, 5<<30))
 	git.Refuse(true)
-	if _, err := d.Clone(t.Context(), remote, "main"); err == nil || strings.Contains(err.Error(), fakegit.Password) {
+	if _, err := d.Clone(t.Context(), remote, "main"); err == nil || !strings.Contains(err.Error(), "the project is larger than 4 GiB, the most a clone may have") {
+		t.Errorf("a clone of more than 4 GiB gives %v", err)
+	}
+	if _, err := d.Clone(t.Context(), remote, "main"); err == nil || strings.Contains(err.Error(), fakegit.Password) || !strings.Contains(err.Error(), "could not read Username") {
 		t.Errorf("a refused login gives %v", err)
 	}
 	git.Refuse(false)
@@ -80,6 +86,18 @@ func TestTheServerClonesWithItsLogin(t *testing.T) {
 	}
 	if _, err := d.Clone(t.Context(), remote, "main"); err != nil {
 		t.Errorf("a clone after one that failed gives %v", err)
+	}
+}
+
+func TestACloneThatTakesTooLong(t *testing.T) {
+	spec.Covers(t, "SBX-41")
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer silent.Close()
+	defer silent.CloseClientConnections()
+	d := &depot.Depot{Dir: t.TempDir()}
+	_, err := d.Clone(t.Context(), depot.Remote{URL: silent.URL + "/group/app.git", Login: login, Longest: time.Second}, "main")
+	if err == nil || err.Error() != "the project did not arrive within 1s, the longest a clone may take" {
+		t.Errorf("a clone without an end gives %v", err)
 	}
 }
 

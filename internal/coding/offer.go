@@ -25,6 +25,7 @@ const (
 	offerGone    = "This answer no longer offers a merge request."
 	offerUsed    = "Create MR was already pressed for this answer. See the thread for its plan or result, or mention me here to ask again."
 	offerClosed  = "I can’t create merge requests in this channel at the moment."
+	offerReads   = "I can’t create merge requests in this channel: its GitLab access token can only read. An administrator can enter one with the scope api."
 	offerStarted = "This thread already has a confirmed plan or a merge request. Mention me here with the change you want."
 	offerWaits   = "A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again."
 	offerStopped = "An earlier request in this thread stopped without an answer. Press Try again or reply `cancel` first, then press Create MR again."
@@ -39,6 +40,9 @@ func (s *Service) offerTool() staged {
 		Public:      true,
 		Input:       schema.Object(),
 	}, func(ctx context.Context, r tool.Request, _ struct{}) (tool.Result, error) {
+		if s.ReadsOnly(ctx, caller(r)) {
+			return tool.Result{Text: noOffer}, nil
+		}
 		tag, err := s.DB.Exec(ctx, "insert into offers (run_id) select $1 where not exists (select 1 from work_begun where conversation_id = $2) on conflict (run_id) do update set run_id = excluded.run_id", r.Run, r.Conversation)
 		if err == nil && tag.RowsAffected() == 0 {
 			return tool.Result{Text: noOffer}, nil
@@ -98,9 +102,13 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, who access.Subject, ans
 	if notice := o.refused(t); notice != "" {
 		return "", notice, nil
 	}
-	may, err := s.Reach(ctx, Caller{Team: who.Team, Channel: who.Channel})
+	by := Caller{Team: who.Team, Channel: who.Channel}
+	may, err := s.Reach(ctx, by)
 	if err != nil || !may {
 		return "", offerClosed, err
+	}
+	if s.ReadsOnly(ctx, by) {
+		return "", offerReads, nil
 	}
 	who.Source = o.TS
 	conversation, _, err = run.Accept(ctx, tx, run.Start{Subject: who, EventKey: event, Kind: run.Change, Text: changeRequest(o.Answer)})

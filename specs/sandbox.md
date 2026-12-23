@@ -7,7 +7,8 @@ thrown away at any time.
 
 ## Tools
 - **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet or nobody mentioned the bot, gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
-- **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused. A clone that fails leaves the thread as it was.
+- **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused, and so is a `ref` that is no branch, such as a tag or a commit. A clone that fails leaves the thread as it was.
+- **SBX-36** A clone that GitLab refuses because the access token lacks a scope says so: `read_repository`, or `api`, beside `read_api`. The model reads that an administrator has to enter such a token, and not Git's own words.
 - **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
@@ -16,9 +17,10 @@ thrown away at any time.
 - **SBX-8** `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
 - **SBX-9** `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
 - **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address. One that fails, also when a new sandbox needs it again, does not stop the work: the model is told.
-- **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
-- **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of a page for the merge request.
-- **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once, and once more to a model that has not read them: after `!restart` (CMD-31), and when the coding model starts afresh (PLN-18).
+- **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash. The addresses of the proxy, and `GOPRIVATE` when the operator set it for the sandbox, reach commands, services and builds.
+- **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of 1 to 30 seconds of a page for the merge request. A script of the model can click and sign in with the same browser and film that.
+- **SBX-37** What a command writes into `.acceptance/` of a checkout never belongs to the change. `publish` takes a picture (PNG) or a recording (WebM or MP4) from there by its path, shows the recording as a video of at most its first 120 seconds, and refuses every other file. So the merge request can show a flow with clicks before and after the change (PUB-9).
+- **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once, and once more to a model that has not read them: after `!restart` (CMD-31), and when the coding model starts afresh (PLN-18). `CONTRIBUTING.md` counts only at the top, and a file in `.claude/rules` whose `paths:` name files only for those. The text is that of the cloned commit, whichever branch it belongs to, and not of the working copy, so that a change cannot write its own rules. One file is shown up to 8,000 characters and one result up to 24,000; the model is told where to read the rest.
 
 ## Secrets
 - **SBX-14** The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.
@@ -40,7 +42,8 @@ thrown away at any time.
 
 ## Limits
 - **SBX-25** A sandbox that was not used for an hour is stored and deleted. When storing fails, it is tried again for a day before the sandbox goes. The stored changes are kept for 30 days after the last use.
-- **SBX-26** At most 5 sandboxes exist (`SANDBOX_MAX`). A new one takes the place of the one that is idle for longest; one with a running request is never taken.
+- **SBX-26** At most 5 sandboxes exist (`SANDBOX_MAX`). A new one takes the place of the one that is idle for longest; one with a running request is never taken. When all of them work, the model reads "all 5 sandboxes are in use by other threads right now. Try again in a few minutes, or tell the user that the work has to wait".
+- **SBX-41** A thread has at most 10 checkouts. A clone may take 10 minutes and 4 GiB; the model reads which of the two was too little.
 - **SBX-27** A command of `exec` gets 10 minutes, one of `verify` the time the run has left, and none goes on for longer than its run. The last 16,000 characters of output reach the model, and endless output fills neither memory nor disk.
 - **SBX-28** A run that works on code has 150 steps and 60 minutes.
 - **SBX-29** When the disk of a sandbox is full, the model reads so. The changes made until then are still stored.
@@ -50,17 +53,21 @@ thrown away at any time.
 - **SBX-31** With Docker, which is for development, a sandbox is a container that gets nothing of the host mounted, with limits for memory and processes, on the network the operator names. It is no wall against hostile code (D22).
 - **SBX-32** With Kubernetes, a sandbox is a pod from the operator's template, reached through the API with the service account. A template that would give it host access, a privileged container, a service account token or the default runtime is refused at the start.
 - **SBX-33** A sandbox that does not start within 5 minutes is removed, and the model reads the reason the runtime gives, such as an image that cannot be pulled. The next one does not get its package cache.
+- **SBX-38** When the image of a sandbox and the server are of versions that do not understand each other, the first answer of the sandbox decides. It is removed at once, without the 5 minutes of SBX-33, and the thread and the log name both versions and say that both images need the same tag.
+- **SBX-39** When a sandbox takes longer than 10 seconds to start, the status line says "Starting the sandbox…" until it is ready.
+- **SBX-40** `lumi sandbox-check` proves after a deploy that sandboxes work and are shut in. It makes one, and it passes only if a host the operator names answers through the proxy, a host that is on no list is refused by the proxy, an image the operator names can be pulled, and nothing answers directly: neither that host, nor the metadata service of the cloud, the database, the API of the cluster, or any other address the operator names. It prints a line for each, removes the sandbox and ends with a status other than 0 when one failed.
 
 ## Dropped
-- Keeping the disk of an idle sandbox for two days. A later message gets a new sandbox with the same files in about the time the old one took to wake up; packages come from the cache.
+- Keeping the disk of an idle sandbox for two days. A message that comes more than an hour after the last use gets a new sandbox with the same files and the package cache (SBX-17, SBX-25). Lost are installed dependencies such as `node_modules`, `.env` and other files Git ignores, Docker's images, containers and volumes, and so every database a run filled. The model reads that and sets the project up again. A small project with Postgres, Redis, an image of its own and a table of 200,000 rows took 112 seconds for that, against 10 seconds in a sandbox that was still there; a large one takes minutes, out of the 60 of its run. In return an idle thread costs no memory and no disk, and nothing has to be repaired after a crash.
 - Suspending, adopting, reaping by record files, and repairing Docker's store. They served disks that outlived their container; now nothing does.
 - The second copy of every checkout on the server, compared and synchronized after every command. On a repository of 40,000 files it cost 20 seconds for each command and four minutes for the first one.
 - Refusing the first write in a directory until its rules were shown. They come with the result of that write, and the model corrects it if they ask for something else.
-- "Starting the sandbox (up to 2 min)…" in the status line. A new sandbox is ready after about 6 seconds.
+- "Starting the sandbox (up to 2 min)…" in the status line from the first second. With Docker a sandbox is ready after 2 to 6 seconds; in a cluster it was measured at 21 to 38, and SBX-39 covers those.
 - `ci_job`, which was to run the jobs of `.gitlab-ci.yml` in the sandbox. In two weeks of use it never ran one, because real pipelines include shared files and need their runners. The pipeline itself checks the change.
 - `replaces` of `verify`. It asked for a check to be run again only to retire an older record, up to five minutes each time.
 - `preexisting` of `verify`, which marked a failure as older than the change. Only the check before a merge request read it, so it belongs there.
 - `encoding` of `read_file`. The model never needed the bytes of a binary file, and a command shows them.
 - The logins of a private registry inside the sandbox. The egress proxy signs in instead, so no command can read them.
 - One fixed sandbox that all threads of a test instance share. Docker gives each its own.
-- `sandbox-check`, a command that tried the template, the rights and the network of a cluster. A sandbox that does not start now says why in the thread and in the log (SBX-33).
+- The parts of `sandbox-check` that SBX-40 does not have. It tried whether an admission policy of the cluster refuses a forbidden pod; that policy is the operator's own and optional, the server itself refuses a template that is not shut in (SBX-32), and one `kubectl create --dry-run=server` shows what the policy does. It put a sandbox to sleep and woke it up; no sandbox sleeps any more. It ran a Compose project and took a picture; the end-to-end check does both under gVisor before the images are published.
+- `gitlab-probe`, which tried whether the token of a connection reaches the Git side of a project. A plan whose merge request the token cannot open is refused with the reason (PLN-15), and a clone it cannot read names the missing scope (SBX-36).

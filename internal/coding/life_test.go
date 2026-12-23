@@ -6,16 +6,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"lumi/e2e/boxes"
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/coding"
+	"lumi/internal/coding/box"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
@@ -375,6 +381,70 @@ func TestASandboxThatDoesNotStart(t *testing.T) {
 	b.use("clone_repository", object{"project": "group/app"})
 	if b.cache() == stuck {
 		t.Error("the next sandbox gets the cache of the one that did not start")
+	}
+}
+
+type steered struct {
+	*boxes.Processes
+	instead atomic.Pointer[box.Found]
+}
+
+func (s *steered) Look(ctx context.Context, name string) (box.Found, error) {
+	found, err := s.Processes.Look(ctx, name)
+	if instead := s.instead.Load(); instead != nil && found.State == box.Running {
+		return *instead, err
+	}
+	return found, err
+}
+
+func steer(t *testing.T) (*bench, *steered) {
+	t.Helper()
+	hosts := &steered{Processes: boxes.New(t)}
+	b := benchOn(t, hosts)
+	b.boxes = hosts.Processes
+	b.project("group/app", map[string]string{"a.txt": "one\n"})
+	return b, hosts
+}
+
+func TestASandboxOfAnotherVersionIsRefusedAtOnce(t *testing.T) {
+	spec.Covers(t, "SBX-38")
+	b, hosts := steer(t)
+	log := &said{}
+	b.Log = slog.New(slog.NewTextHandler(log, nil))
+	b.start()
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"protocol":7}`) }))
+	defer old.Close()
+	hosts.instead.Store(&box.Found{State: box.Running, Address: old.URL})
+	const both = "its image speaks version 7 and this server version 1; deploy both from the same tag"
+	b.refused("clone_repository", object{"project": "group/app"}, "the sandbox did not start: "+both)
+	b.contains(log.String(), both)
+	if got := b.names(); len(got) > 0 || len(b.boxes.Made) != 1 {
+		t.Errorf("%d sandboxes were made and %q stay", len(b.boxes.Made), got)
+	}
+}
+
+func TestASlowStartIsShown(t *testing.T) {
+	spec.Covers(t, "SBX-39")
+	b, hosts := steer(t)
+	b.use("clone_repository", object{"project": "group/app"})
+	b.box().Kill()
+	hosts.instead.Store(&box.Found{State: box.Starting})
+	call := b.begin(t.Context(), b.key(), "exec", object{"command": "cat a.txt"})
+	rig.Eventually(t, "a second sandbox", func() bool { return len(b.names()) == 1 && b.name() == b.names()[0] })
+	b.Clock.Advance(8 * time.Second)
+	time.Sleep(200 * time.Millisecond)
+	if got := b.lines.String(); got != "" {
+		t.Errorf("after 8 seconds the status says %q", got)
+	}
+	b.Clock.Advance(3 * time.Second)
+	line := b.run.ID + ": Starting the sandbox…"
+	rig.Eventually(t, "the status line", func() bool { return b.lines.String() == line })
+	hosts.instead.Store(nil)
+	if a := <-call; a.err != nil || !strings.Contains(a.Text, "one\n") {
+		t.Errorf("the command gives %+v", a)
+	}
+	if got := b.lines.String(); got != line+" over" {
+		t.Errorf("the status says %q", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"lumi/internal/gitlabapi"
 	"lumi/internal/integrations/gitlabtool"
@@ -25,9 +26,17 @@ type Repository struct {
 	URL     string
 	Branch  string
 	Login   func(ctx context.Context) (user, password string, err error)
+	Lacks   func(ctx context.Context) (reason string)
 }
 
-const gitUser = "oauth2"
+const OwnBranches = "support-agent/"
+
+const (
+	gitUser   = "oauth2"
+	shortLook = 5 * time.Second
+	readsOnly = "the access token of this channel's GitLab connection lacks the scope api, without which it can only read"
+	noClones  = "the access token of this channel's GitLab connection lacks the scope read_repository (or api), without which nothing can be cloned. An administrator has to enter a token that has it; tell the user"
+)
 
 var ErrUnreadable = errors.New("this channel's GitLab access does not reach the project")
 
@@ -119,7 +128,30 @@ func (g *GitLab) Find(ctx context.Context, by Caller, project string) (Repositor
 	}
 	return Repository{ID: a.id(p), Project: p.PathWithNamespace, URL: g.address(a.host, p.PathWithNamespace), Branch: p.DefaultBranch,
 		Login: func(context.Context) (string, string, error) { return gitUser, a.token, nil },
+		Lacks: func(ctx context.Context) string {
+			if a.lacks(ctx, "read_repository", "write_repository", "api") {
+				return noClones
+			}
+			return ""
+		},
 	}, nil
+}
+
+func (a access) scopes(ctx context.Context) ([]string, error) {
+	token, err := gitlabapi.One[gitlabapi.Token](ctx, a.api, nil, "personal_access_tokens", "self")
+	return token.Scopes, err
+}
+
+func (a access) lacks(ctx context.Context, enough ...string) bool {
+	ctx, cancel := context.WithTimeout(ctx, shortLook)
+	defer cancel()
+	has, err := a.scopes(ctx)
+	return err == nil && !slices.ContainsFunc(has, func(scope string) bool { return slices.Contains(enough, scope) })
+}
+
+func (g *GitLab) ReadsOnly(ctx context.Context, by Caller) bool {
+	a, err := g.open(ctx, by)
+	return err == nil && a.lacks(ctx, "api")
 }
 
 var roles = []struct {
@@ -156,12 +188,12 @@ func (a access) unfit(ctx context.Context, p gitlabapi.Project) (reason string, 
 	if p.Archived {
 		return archived(p), nil
 	}
-	token, err := gitlabapi.One[gitlabapi.Token](ctx, a.api, nil, "personal_access_tokens", "self")
+	scopes, err := a.scopes(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(token.Scopes, "api") {
-		return "the access token of this channel's GitLab connection lacks the scope api, without which it can only read", nil
+	if !slices.Contains(scopes, "api") {
+		return readsOnly, nil
 	}
 	user, err := a.user(ctx)
 	if err != nil {

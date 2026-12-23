@@ -60,6 +60,8 @@ type session struct {
 }
 
 const (
+	starting        = "Starting the sandbox…"
+	otherVersion    = "its image speaks version %d and this server version %d; deploy both from the same tag"
 	sandboxColumns  = "conversation_id, name, cache, coalesce(made_at, 'epoch') as made_at, used_at, saved_at, command, lost"
 	checkoutColumns = "name, project, project_id, url, branch, base, placed, changes, tree, problem"
 )
@@ -203,7 +205,7 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 		one.reach(nil)
 	}
 	if one.row.Name != "" {
-		reason, err := one.await(ctx)
+		reason, err := one.await(ctx, r.Run)
 		if err != nil {
 			return err
 		}
@@ -217,7 +219,7 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 	if err := one.make(ctx, r, project); err != nil {
 		return err
 	}
-	reason, err := one.await(ctx)
+	reason, err := one.await(ctx, r.Run)
 	if err != nil || reason == "" {
 		return err
 	}
@@ -227,40 +229,54 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 	return fmt.Errorf("the sandbox did not start: %s", reason)
 }
 
-func (one *session) await(ctx context.Context) (gone string, err error) {
-	client := &sandbox.Client{Key: one.Key(one.row.Name), HTTP: one.HTTP, Patience: time.Second}
+func (one *session) await(ctx context.Context, run string) (gone string, err error) {
 	until := one.row.MadeAt.Add(longestBoot)
 	if soon := one.Now().Add(reconnect); soon.After(until) {
 		until = soon
 	}
+	back := func() {}
+	client, gone, err := one.boot(ctx, one.row.Name, until, func() { back = one.Meanwhile(run, starting) })
+	back()
+	if client != nil {
+		one.reach(client)
+	}
+	return gone, err
+}
+
+func (c Config) boot(ctx context.Context, name string, until time.Time, slow func()) (client *sandbox.Client, gone string, err error) {
+	first := &sandbox.Client{Key: c.Key(name), HTTP: c.HTTP, Patience: time.Second}
+	noticed := c.Now().Add(slowBoot)
 	for wait := 50 * time.Millisecond; ; wait = min(2*wait, time.Second) {
-		found, err := one.Runtime.Look(ctx, one.row.Name)
+		found, err := c.Runtime.Look(ctx, name)
 		if err != nil {
-			return "", fmt.Errorf("the state of the sandbox is not known: %w", err)
+			return nil, "", fmt.Errorf("the state of the sandbox is not known: %w", err)
 		}
 		reason := found.Reason
 		switch found.State {
 		case box.Gone:
-			return orElse(reason, "it does not exist"), nil
+			return nil, orElse(reason, "it does not exist"), nil
 		case box.Running:
-			client.Base = found.Address
-			health, err := sandbox.Call[sandbox.Health](ctx, client, "health", struct{}{})
-			if err == nil && health.Protocol == sandbox.Protocol {
-				one.reach(&sandbox.Client{Base: found.Address, Key: client.Key, HTTP: one.HTTP})
-				return "", nil
+			first.Base = found.Address
+			health, err := sandbox.Call[sandbox.Health](ctx, first, "health", struct{}{})
+			if err == nil && health.Protocol != sandbox.Protocol {
+				return nil, fmt.Sprintf(otherVersion, health.Protocol, sandbox.Protocol), nil
+			}
+			if err == nil {
+				return &sandbox.Client{Base: found.Address, Key: first.Key, HTTP: c.HTTP}, "", nil
 			}
 			reason = "its daemon does not answer"
-			if err == nil {
-				reason = "its image is of another version than the server"
-			}
 		}
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return nil, "", ctx.Err()
 		}
-		if one.Now().After(until) {
-			return "it is not ready in time: " + orElse(reason, "the runtime gives no reason"), nil
+		if c.Now().After(until) {
+			return nil, "it is not ready in time: " + orElse(reason, "the runtime gives no reason"), nil
 		}
-		one.Sleep(ctx, wait)
+		if slow != nil && c.Now().After(noticed) {
+			slow()
+			slow = nil
+		}
+		c.Sleep(ctx, wait)
 	}
 }
 

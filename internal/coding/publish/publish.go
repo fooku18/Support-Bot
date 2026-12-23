@@ -91,7 +91,7 @@ func task(conversation string) string { return strings.ReplaceAll(conversation, 
 func (p *Publisher) Publish(ctx context.Context, o Order) (Published, error) {
 	o.Title = title(o.Title)
 	id := task(o.Conversation)
-	j := &job{Publisher: p, Order: o, branch: "support-agent/" + id[:16], mark: mark{task: id, tree: o.Work.Tree}}
+	j := &job{Publisher: p, Order: o, branch: OwnBranches + id[:16], mark: mark{task: id, tree: o.Work.Tree}}
 	own, into, who, err := j.ready(ctx)
 	if err != nil {
 		return Published{}, err

@@ -3,6 +3,7 @@
 package coding_test
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,6 +72,42 @@ func TestCloningAProject(t *testing.T) {
 	b.refused("exec", object{"command": "true"}, "this thread has the checkouts app, other-app")
 	b.contains(b.use("exec", object{"command": "cat b.txt", "project": "other/app"}), "other/app exit=0", "b\n")
 	b.refused("clone_repository", object{"project": "group/none"}, "not readable with this channel's GitLab access")
+	b.project("group/lib", map[string]string{"c.txt": "c\n"})
+	b.forge.git.In("group/lib", "git tag v1 main")
+	for _, ref := range []string{"v1", b.forge.git.Head("group/lib", "main")} {
+		b.refused("clone_repository", object{"project": "group/lib", "ref": ref}, fmt.Sprintf("there is no branch %q in this project", ref))
+	}
+	b.forge.git.Commit("group/lib", "support-agent/0123456789abcdef", map[string]string{"c.txt": "theirs\n"})
+	b.refused("clone_repository", object{"project": "group/lib", "ref": "support-agent/0123456789abcdef"}, "holds the change of another thread of this bot, and no change is based on it")
+}
+
+func TestACloneSaysWhatTheTokenLacks(t *testing.T) {
+	spec.Covers(t, "SBX-36")
+	s := newShop(t)
+	s.project("group/lib", map[string]string{"c.txt": "c\n"})
+	s.hub.SetToken(fakegit.Password, "read_api")
+	s.forge.git.Refuse(true)
+	const lacks = "lacks the scope read_repository (or api), without which nothing can be cloned. An administrator has to enter a token that has it"
+	s.refused("clone_repository", object{"project": "group/lib"}, lacks)
+	s.refused("provide_git_dependency", object{"project": "group/lib"}, lacks)
+	s.hub.SetToken(fakegit.Password, "read_api", "read_repository")
+	s.refused("clone_repository", object{"project": "group/lib"}, "could not read Username")
+	s.forge.git.Refuse(false)
+	s.contains(s.use("clone_repository", object{"project": "group/lib"}), "cloned group/lib")
+}
+
+func TestAThreadHasTenCheckouts(t *testing.T) {
+	spec.Covers(t, "SBX-41")
+	b := newBench(t)
+	for i := range 11 {
+		project := fmt.Sprintf("group/app%d", i)
+		b.project(project, map[string]string{"a.txt": "one\n"})
+		if i < 10 {
+			b.use("clone_repository", object{"project": project})
+		} else {
+			b.refused("clone_repository", object{"project": project}, "this thread has 10 checkouts already, which is the most")
+		}
+	}
 }
 
 func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
@@ -364,6 +401,19 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	b.contains(b.use("read_file", object{"path": "app/b.go"}), "Use tabs.", "Wrap errors.")
 	if out := b.use("read_file", object{"path": "app/c.go"}); strings.Contains(out, "<repository_rules>") {
 		t.Errorf("a coding model reads the rules twice: %s", out)
+	}
+}
+
+func TestLongRulesOfAnotherBranch(t *testing.T) {
+	spec.Covers(t, "SBX-13")
+	b := newBench(t)
+	b.project("group/app", map[string]string{"AGENTS.md": "Rules of main.\n"})
+	long := strings.Repeat("Indent. ", 1000)
+	b.forge.git.Commit("group/app", "release/1", map[string]string{"AGENTS.md": "Rules of the release.\n" + long, "CLAUDE.md": "Second. " + long[8:], "CONTRIBUTING.md": "Third. " + long[7:], ".claude/rules/all.md": "Always lint.\n"})
+	out := b.use("clone_repository", object{"project": "group/app", "ref": "release/1"})
+	b.contains(out, "## app/.claude/rules/all.md\nAlways lint.", "## app/AGENTS.md\nRules of the release.\nIndent.", "\n[cut: read the rest with read_file app/AGENTS.md]", "## app/CLAUDE.md\nSecond. Indent.", "## app/CONTRIBUTING.md\n[not shown for its size: read it with read_file]")
+	if n := strings.Count(out, "[cut:"); n != 1 || strings.Contains(out, "Rules of main") || len(out) > 17_000 {
+		t.Errorf("%d rules are cut and the result has %d characters", n, len(out))
 	}
 }
 

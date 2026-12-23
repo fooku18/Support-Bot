@@ -94,6 +94,18 @@ func (b *Board) Calling(_ context.Context, r run.Run, call llm.Block) {
 	}
 }
 
+func (b *Board) Meanwhile(run, line string) (back func()) {
+	before := ""
+	b.change(run, func(v *view) { before, v.line = v.line, line })
+	return func() {
+		b.change(run, func(v *view) {
+			if v.line == line {
+				v.line = before
+			}
+		})
+	}
+}
+
 func (b *Board) Ended(_ context.Context, r run.Run) {
 	b.set(r, func(v *view) { v.working = false })
 }
