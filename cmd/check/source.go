@@ -70,9 +70,6 @@ func checkFormat() error {
 		if lines := bytes.Count(src, []byte("\n")); lines > maxLines && !strings.HasSuffix(f, "_test.go") {
 			bad = append(bad, fmt.Sprintf("%s: %d lines, at most %d; split it by responsibility", f, lines, maxLines))
 		}
-		if strings.HasPrefix(f, "e2e/baseline/") {
-			continue
-		}
 		bad = append(bad, comments(f, src)...)
 	}
 	return problems(bad)

@@ -41,5 +41,3 @@ func (a Admin) Budget(channel, usd string) error {
 func (a Admin) Replies(channel string, inThreads, toNewMessages bool) error {
 	return a.choose(channel, func(c *settings.Choices) { c.AutoReplies, c.NewThreads = inThreads, toNewMessages })
 }
-
-func (a Admin) AlternateModel() string { return "opus" }

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -73,7 +74,7 @@ awk '(size += $2) > 40e9 && systime() - $1 > ` + goNotesAUseOncePerHour + ` { pr
 var sources = sync.OnceValues(pack)
 
 func pack() ([]byte, error) {
-	files, err := command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!apps", ":!tests")
+	files, err := command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files:\n%s", files)
 	}
@@ -166,6 +167,9 @@ func (j job) run() (string, error) {
 		"--tmpfs", "/work:exec", "-w", "/work",
 	}
 	if to := os.Getenv("E2E_TRANSCRIPTS"); to != "" {
+		if to, err = filepath.Abs(to); err != nil {
+			return "", err
+		}
 		args = append(args, "-v", to+":/transcripts", "-e", "E2E_TRANSCRIPTS=/transcripts")
 	}
 	if j.Docker {

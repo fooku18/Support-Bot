@@ -1,0 +1,38 @@
+ada says in the channel #1:
+    <@lumi> Is anybody there? STUB_REPLY never
+  lumi tells ada alone in the channel:
+    text: I can’t take this request right now.
+  signs: none
+ada invites lumi:
+  lumi posts #1.1:
+    text: Thanks for adding me, <@ada>. I'm on in this channel now, and everyone here can use me.
+    • Mention <@lumi> with a question. By default I also answer clear follow-ups in threads where I was mentioned.
+    • <@lumi> `!help` lists the tools this channel has and the ones it is missing.
+    • <@lumi> `!config` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.
+    • A new channel starts with every tool this workspace has connected. Add or remove tools in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+  signs: none
+ada says in the channel #2:
+    <@lumi> Are you there now? STUB_REPLY yes
+  lumi posts #2.1 in the thread of #2:
+    text and markdown: yes
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+an administrator sets:
+    off
+  signs: none
+ada says #3:
+    <@lumi> STUB_REPLY never
+  lumi tells ada alone in the thread of #2:
+    text: I can’t take this request right now.
+  signs: none
+ada says #4:
+    Hello? STUB_REPLY never again
+  signs: none
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #invited. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> Are you there now? STUB_REPLY yes

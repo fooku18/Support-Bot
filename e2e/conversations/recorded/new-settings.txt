@@ -1,0 +1,85 @@
+ada says in the channel #1:
+    <@lumi> The word is apple. STUB_MODEL
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: STUB_MODEL claude-sonnet-5-5
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+an administrator sets:
+    instructions
+  signs: none
+ada says #2:
+    <@lumi> Which word? STUB_RECALL apple
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: STUB_RECALL apple
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+an administrator sets:
+    another model
+  signs: none
+ada says #3:
+    <@lumi> Which word now? STUB_RECALL apple
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: STUB_RECALL apple
+    small print (mrkdwn): ✅ Done · *opus*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+an administrator sets:
+    a budget
+  signs: none
+ada says #4:
+    <@lumi> What does it cost? STUB_REPLY never
+  lumi posts #4.1 in the thread of #1:
+    text: This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.
+  signs: none
+ben says #5:
+    Is it empty? STUB_REPLY never
+  lumi posts #5.1 in the thread of #1:
+    text: This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.
+  signs: none
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> The word is apple. STUB_MODEL
+request to claude-sonnet-5-5:
+  special instructions:
+    <channel_instructions>
+    [new-settings] Say please.
+    </channel_instructions>
+  the conversation before, then
+  assistant:
+    STUB_MODEL claude-sonnet-5-5
+  user:
+    Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> Which word? STUB_RECALL apple
+request to claude-opus-5-5:
+  special instructions:
+    <channel_instructions>
+    [new-settings] Say please.
+    </channel_instructions>
+  the conversation before, then
+  assistant:
+    STUB_RECALL apple
+  user:
+    Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> Which word now? STUB_RECALL apple
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 7 messages before the newest):
+  [Colleague A] @Assistant The word is apple. STUB_MODEL
+  [Assistant] STUB_MODEL claude-sonnet-5-5
+  [Colleague A] @Assistant Which word? STUB_RECALL apple
+  [Assistant] STUB_RECALL apple
+  [Colleague A] @Assistant Which word now? STUB_RECALL apple
+  [Assistant] STUB_RECALL apple
+  [Colleague A] @Assistant What does it cost? STUB_REPLY never
+
+  Newest message, from Writer:
+  Is it empty? STUB_REPLY never

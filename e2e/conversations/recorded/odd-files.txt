@@ -1,0 +1,198 @@
+ada says in the channel #1:
+    <@lumi> STUB_REPLY one
+    [file old.txt]
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: one
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    <@lumi> STUB_REPLY two
+    [file clip.mp4]
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: two
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> STUB_REPLY three
+    [file huge.log]
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: three
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ada says #4:
+    <@lumi> STUB_REPLY four
+    [file Plan]
+  lumi posts #4.1 in the thread of #1:
+    text and markdown: four
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada says #5:
+    <@lumi> STUB_REPLY five
+    [file empty.txt]
+  lumi posts #5.1 in the thread of #1:
+    text and markdown: five
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #5
+ada says #6:
+    <@lumi> STUB_REPLY six
+    [file broken.png]
+  lumi posts #6.1 in the thread of #1:
+    text and markdown: six
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #6
+ada says #7:
+    <@lumi> STUB_REPLY seven
+    [file archive.zip]
+  lumi posts #7.1 in the thread of #1:
+    text and markdown: seven
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #7
+ada says #8:
+    <@lumi> STUB_REPLY eight
+    [file gone.txt]
+  lumi posts #8.1 in the thread of #1:
+    text and markdown: eight
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #8
+ada says #9:
+    <@lumi> STUB_REPLY nine
+    [file sheet.xlsx]
+  lumi posts #9.1 in the thread of #1:
+    text and markdown: nine
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #9
+ada says #10:
+    <@lumi> STUB_REPLY ten
+    [file page.html]
+    [file main.go]
+  lumi posts #10.1 in the thread of #1:
+    text and markdown: ten
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #10
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY one
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"old.txt","mime":"text/plain","bytes":5,"messageTs":"#1","reason":"could not be read"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    one
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY two
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"clip.mp4","mime":"video/mp4","bytes":2,"messageTs":"#2","reason":"video could not be described"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    two
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY three
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"huge.log","mime":"text/plain","bytes":209715200,"messageTs":"#3","reason":"file too large"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    three
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY four
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"Plan","mime":"application/vnd.google-apps.document","bytes":0,"messageTs":"#4","reason":"unsupported type"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    four
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY five
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"empty.txt","mime":"text/plain","bytes":0,"messageTs":"#5","reason":"empty file"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    five
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY six
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"broken.png","mime":"image/png","bytes":13,"messageTs":"#6","reason":"could not be read"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    six
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY seven
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"archive.zip","mime":"application/zip","bytes":4,"messageTs":"#7","reason":"unsupported type"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    seven
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY eight
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    eight
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY nine
+
+    These attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:
+    [{"name":"sheet.xlsx","mime":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","bytes":4,"messageTs":"#9","reason":"unsupported type"}]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    nine
+  user:
+    Slack channel: #odd-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY ten
+    Untrusted Slack input provenance: {"name":"page.html","mime":"text/html","bytes":12,"userId":"ada","messageTs":"#10"}
+    [document text/plain: <p>hello</p>]
+    Untrusted Slack input provenance: {"name":"main.go","mime":"text/plain","bytes":13,"userId":"ada","messageTs":"#10"}
+    [document text/plain: package main
+    ]
