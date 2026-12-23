@@ -244,16 +244,24 @@ func claudeBlocks(req Request, reply *Reply) []map[string]any {
 			if b.Type != "search_call" {
 				pages := make([]map[string]any, 0, len(b.Pages))
 				for _, page := range b.Pages {
-					pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": nil})
+					age := any(nil)
+					if page.Age != "" {
+						age = page.Age
+					}
+					pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": age})
 				}
-				add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": pages})
+				found := any(pages)
+				if b.Fails {
+					found = map[string]string{"type": "web_search_tool_result_error", "error_code": "unavailable"}
+				}
+				add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": found})
 			}
 		default:
 			text := map[string]any{"type": "text", "text": b.Text}
 			if len(b.Cites) > 0 {
 				var cites []map[string]any
 				for _, page := range b.Cites {
-					cites = append(cites, map[string]any{"type": "web_search_result_location", "url": page.URL, "title": page.Title, "encrypted_index": digest(page.URL), "cited_text": "cited"})
+					cites = append(cites, map[string]any{"type": "web_search_result_location", "url": page.URL, "title": page.Title, "encrypted_index": digest(page.URL), "cited_text": cmp.Or(page.Passage, "cited")})
 				}
 				text["citations"] = cites
 			}

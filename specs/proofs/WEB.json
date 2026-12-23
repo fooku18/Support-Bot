@@ -29,6 +29,12 @@
     "old": "offered.Searches = 1",
     "new": "offered.Searches = 0"
   },
+  "WEB-20": {
+    "break": "the model is not told to write down what it found before the pages are gone",
+    "file": "internal/run/step.go",
+    "old": "fill(promptValues{}, \"search\")",
+    "new": "\"\""
+  },
   "WEB-5": {
     "break": "web search counts as working although no model can search",
     "file": "internal/integrations/web/web.go",
@@ -112,5 +118,11 @@
     "file": "internal/tool/dispatch.go",
     "old": "if i < 0 && name == \"web_search\" {",
     "new": "if i < 0 && name == \"\" {"
+  },
+  "WEB-21": {
+    "break": "the model is told that nobody knows what became of a search that never ran",
+    "file": "internal/llm/earlier.go",
+    "old": "Name: \"web_search\", Text: NoSearch, Error: true}",
+    "new": "Name: \"web_search\", Text: \"\", Error: true}"
   }
 }

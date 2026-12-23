@@ -37,9 +37,10 @@ type Block struct {
 	Signature string          `json:"signature,omitempty"`
 	Pages     []Page          `json:"-"`
 	Cites     []Page          `json:"-"`
+	Fails     bool            `json:"-"`
 }
 
-type Page struct{ URL, Title string }
+type Page struct{ URL, Title, Age, Passage string }
 
 type Source struct {
 	Type      string          `json:"type"`

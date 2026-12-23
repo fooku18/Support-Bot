@@ -638,8 +638,9 @@ A conversation is a list of messages in neutral blocks (`llm.Block`). What a
 provider wrote is kept beside them in its own form. `llm.Catalog.Send` does the
 same for every route:
 
-1. Leave out what another route wrote for itself, and searches the request no
-   longer allows.
+1. Leave out what another route wrote for itself. When the request allows no
+   searches, put a record in place of each earlier one (`withRecords`): a call that
+   carries its own result in `Text`, so nothing separates or shortens the two.
 2. Leave out files over the limit, shorten the conversation to the model's
    budget, and give every tool call a result. The outcome depends on the
    conversation alone, so the next step begins with the same content and is read

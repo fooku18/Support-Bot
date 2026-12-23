@@ -191,7 +191,7 @@ func searching(id, query string) string {
 
 func TestSearchThatNeverRanIsLeftOut(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-13")
+	spec.Covers(t, "MDL-13", "WEB-21")
 	b := newBench(t, strings.ReplaceAll(entry("claude"), `"route"`, `"webSearch":true,"route"`))
 	call := claudeCall(`{"q":"x"}`, "tool_use")
 	mixed := slices.Concat(call[:1], strings.Split(searching("srvtoolu_1", "release 1"), "\n"), call[1:])
@@ -222,8 +222,8 @@ func TestSearchThatNeverRanIsLeftOut(t *testing.T) {
 	r.Searches = 0
 	r.Messages[1].Blocks = append([]llm.Block{{Kind: llm.Text, Text: "Looking."}}, r.Messages[1].Blocks...)
 	b.send("claude", r)
-	if last := b.last(); last.Messages[len(last.Messages)-1].Role != "user" || !strings.Contains(last.AllText(), "Looking.") {
-		t.Fatalf("a paused reply without its search ends the request: %s", last.Raw)
+	if last := b.last(); last.Messages[len(last.Messages)-1].Role != "user" || !strings.Contains(last.AllText(), "Looking.") || !strings.Contains(last.AllText(), "Web search is not available in this conversation.") {
+		t.Fatalf("a paused reply does not say what became of its search: %s", last.Raw)
 	}
 }
 

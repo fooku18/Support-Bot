@@ -34,6 +34,9 @@ func prepare(m Model, r Request, neutral bool) (Request, bool, error) {
 	if !m.WebSearch {
 		r.Searches = 0
 	}
+	if r.Searches == 0 {
+		r.Messages = withRecords(r.Messages)
+	}
 	messages, own := readable(m, r, neutral)
 	limit := m.ContextTokens
 	for _, s := range r.System {
@@ -52,7 +55,7 @@ func readable(m Model, r Request, neutral bool) ([]Message, bool) {
 	out := make([]Message, 0, len(r.Messages))
 	outdated := func(b Block) bool { return r.Searches > 0 && b.Kind == Call && b.Name == "web_search" }
 	for _, msg := range r.Messages {
-		searched := slices.ContainsFunc(msg.Blocks, func(b Block) bool { return r.Searches == 0 && b.Kind == Search || outdated(b) })
+		searched := slices.ContainsFunc(msg.Blocks, outdated)
 		blocks := make([]Block, 0, len(msg.Blocks))
 		for _, b := range msg.Blocks {
 			if neutral || searched || b.Route != m.Route {
@@ -90,7 +93,7 @@ func answered(messages []Message) []Message {
 		for _, call := range calls {
 			result, ok := given[call.ID]
 			if !ok {
-				result = Block{Kind: Result, ID: call.ID, Name: call.Name, Text: resultUnknown, Error: true}
+				result = Block{Kind: Result, ID: call.ID, Name: call.Name, Text: cmp.Or(call.Text, resultUnknown), Error: call.Text == "" || call.Error}
 			}
 			results = append(results, result)
 		}

@@ -261,6 +261,9 @@ func TestPrivateDataEndsWebLookups(t *testing.T) {
 	if got := h.pages(); !slices.Equal(got, []string{found}) {
 		t.Errorf("pages read: %q", got)
 	}
+	if text := h.Model.Requests()[2].AllText(); !strings.Contains(text, `"url":"`+found) {
+		t.Errorf("the model does not know of its search: %s", text)
+	}
 	if text := h.last(root); !strings.Contains(text, "END 1 "+refused) {
 		t.Errorf("the answer: %s", text)
 	}
@@ -302,6 +305,26 @@ func TestASearchThatIsNotAvailable(t *testing.T) {
 		h.mention(root, "And now?")
 		if text := h.last(root); !strings.Contains(text, "END 0 ") || strings.Contains(text, "not available") {
 			t.Errorf("%s: the next answer: %s", name, text)
+		}
+	}
+}
+
+func TestASearchBesidePrivateDataIsNotAvailable(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WEB-21")
+	const told = "Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest."
+	search, lookup := fakemodel.Block{Type: "search_call", ID: "srvtoolu_1", Text: "the port"}, fakemodel.Tool("lookup", struct{}{}).Content[0]
+	for name, step := range map[string][]fakemodel.Block{"before": {search, lookup}, "after": {lookup, search}} {
+		h := newHome(t)
+		root := h.mention("", "What is the port?", &fakemodel.Reply{StopReason: "tool_use", Content: step})
+		if text := h.last(root); !strings.Contains(text, "END 0 ") {
+			t.Fatalf("called %s: %s", name, text)
+		}
+		h.mention(root, "And now?")
+		for i, r := range h.Model.Requests()[1:] {
+			if text := r.AllText(); strings.Count(string(r.Raw), `"content":"`+told) != 1 || !strings.Contains(text, "a private number") || !strings.Contains(text, `{"query":"the port"}`) {
+				t.Errorf("called %s, request %d does not tell of the search: %s", name, i+2, r.Raw)
+			}
 		}
 	}
 }
