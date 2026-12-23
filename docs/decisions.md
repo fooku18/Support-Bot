@@ -197,6 +197,13 @@ command with a marker and a new `[redacted]`. A random-looking secret read once 
 in everything the thread shows afterwards, also where nothing around it says what it is,
 until the server restarts.
 
+A marker works only in the project its secret was read in, because a thread can hold
+projects that different people may read. What a command copies is seen when the change is
+published: a secret of another project is refused, and any other value that looks like
+one and is new to the project needs a reason, because only the model knows whether it
+made the value up for a test. A gate that always refused such values would hold back
+every change of a test with a fake key.
+
 A command can still print a secret in a form nobody recognizes, encoded for example.
 That is why no credential of the operator is in a sandbox at all: what can leak is what
 the repository holds, to people who can read the repository.
@@ -226,6 +233,40 @@ The image has what most repositories expect: Git, Docker with Compose and Buildx
 with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything
 else runs from its own image with `docker run`. There is no SSH client, because port 22
 is closed and a clone over SSH should fail at once.
+
+## D24: One run from the plan to the merge request
+
+The TypeScript version started a second run when the plan was confirmed, and a third
+when a model handed over, each with a file, a journal entry and a recovery of its own.
+Now a run asks before every step where its thread stands: the stored plans say which
+tools it has, which model works, what that model is shown and what is left of its
+time. Nothing is handed over, so nothing gets lost in between. Changing the model costs
+the prompt cache once. The coding model is shown the request and the plan and not the
+exploration, which it would pay for at full price; the plan therefore has to say
+everything, and the check of its callers makes sure that the most common gap is closed.
+
+## D25: The merge request says what was checked
+
+A gate that asks for every check on exactly the final files made the bot run whole
+suites again after an edit of one line, and it caught nothing: in 29 recorded runs of
+the acceptance case none failed after the change, and most failures came from the
+environment. What did go wrong were callers nobody looked at and defaults nobody was
+told about. So the effort went into the plan (PLN-13), and the publication reports: each
+check with its last result, the result from before the change where there is one, edits
+made since, and planned checks nobody ran. One gate is left, because it needs no second
+run: a failure has to be fixed or explained.
+
+## D26: GitLab knows what was published
+
+A publication has three writes that must not happen twice: the push, the merge request
+and its description. Each one can be asked for afterwards. A push names the commit it
+expects on the branch, and every commit is written down before it is pushed, so a
+commit on the branch is either ours or somebody else's. When somebody else's is the
+newest, GitLab is asked whether ours is below it. The merge request is found by
+its number, or by its branch when the number never arrived, and GitLab allows only one
+that is open from one branch into another. So there is no journal of steps: `publish`
+always begins with what is on GitLab and does what is missing, after a crash as after an
+answer that never came.
 
 ## D30: `golang.org/x/crypto` for scrypt
 

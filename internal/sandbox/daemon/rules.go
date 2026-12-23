@@ -37,7 +37,7 @@ func (d *Daemon) rules(ctx context.Context, in sandbox.RulesFor) (sandbox.Rules,
 		if at := strings.Index("/"+file, "/.claude/rules/"); at >= 0 {
 			scope = path.Clean(file[:at])
 		}
-		once := shown{file, in.Epoch}
+		once := shown{file, in.Reader}
 		if c.shown[once] || scope != "." && !strings.HasPrefix(rel+"/", scope+"/") {
 			continue
 		}

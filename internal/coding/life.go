@@ -268,7 +268,7 @@ func short(text string) string {
 }
 
 func (one *session) saveOne(ctx context.Context, c checkout) (problem string, err error) {
-	work, packed, bundle, err := one.take(ctx, c)
+	work, packed, bundle, err := one.take(ctx, c, c.Changes)
 	refused, bad := errors.AsType[*depot.Refused](err)
 	f, no := errors.AsType[*sandbox.Failure](err)
 	switch {
@@ -285,18 +285,24 @@ func (one *session) saveOne(ctx context.Context, c checkout) (problem string, er
 	if packed.Same {
 		return problem, nil
 	}
-	changes, tree := "", ""
 	if work != nil {
 		defer work.Close()
-		changes, tree = work.Commit, work.Tree
 	}
-	_, err = one.DB.Exec(ctx, "update checkouts set changes = $4, tree = $5, bundle = $6 where conversation_id = $1 and name = $2 and placed = $3",
-		one.row.Conversation, c.Name, one.row.Name, changes, tree, bundle)
-	return problem, err
+	return problem, one.keep(ctx, c, work, bundle)
 }
 
-func (one *session) take(ctx context.Context, c checkout) (*depot.Work, sandbox.Packed, []byte, error) {
-	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: c.Changes}, depot.MostBytes)
+func (one *session) keep(ctx context.Context, c checkout, work *depot.Work, bundle []byte) error {
+	changes, tree := "", ""
+	if work != nil {
+		changes, tree = work.Commit, work.Tree
+	}
+	_, err := one.DB.Exec(ctx, "update checkouts set changes = $4, tree = $5, bundle = $6 where conversation_id = $1 and name = $2 and placed = $3",
+		one.row.Conversation, c.Name, one.row.Name, changes, tree, bundle)
+	return err
+}
+
+func (one *session) take(ctx context.Context, c checkout, have string) (*depot.Work, sandbox.Packed, []byte, error) {
+	packed, bundle, err := one.client.Pack(ctx, sandbox.Pack{Name: c.Name, Have: have}, depot.MostBytes)
 	if err != nil || packed.Same || !packed.Changed {
 		return nil, packed, nil, one.lost(err)
 	}

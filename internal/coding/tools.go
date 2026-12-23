@@ -14,18 +14,28 @@ import (
 var (
 	//go:embed prompts/repositories.md
 	repositories string
+	//go:embed prompts/plan.md
+	planFirst string
 	//go:embed prompts/sandbox.md
 	work string
+	//go:embed prompts/publish.md
+	thenPublish string
 )
 
 const longestOpen = 20 * time.Minute
 
-func prompt(stage Stage) string {
-	text := strings.TrimSpace(repositories)
-	if stage == Changing {
-		text += "\n\n" + strings.TrimSpace(work)
+func prompt(stage Stage, mayChange bool) string {
+	parts := []string{repositories}
+	if mayChange {
+		parts = append(parts, planFirst)
 	}
-	return text
+	if mayChange && stage == Changing {
+		parts = append(parts, work, thenPublish)
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 type action[In, Out any] func(ctx context.Context, r tool.Request, one *session, in In) (Out, error)

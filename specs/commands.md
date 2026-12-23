@@ -50,7 +50,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-28** In a muted thread the bot does nothing it was not asked for: a message without a mention starts, corrects and answers nothing and gets no note, and no run starts by itself.
 - **CMD-29** The words that control (CTL-1), `continue <answer>` and the buttons work in a muted thread, and it stays muted. A run at work finishes and posts its answer.
 - **CMD-30** `!unmute` ends it, and so does a new request by mention, also `retry`.
-- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread, the bot's answers in it and its files again. Everything else of the thread stays, such as a request that can be tried again, the mute, and the limits on web lookups after private data (TOL-11).
+- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread, the bot's answers in it and its files again. Everything else of the thread stays, such as a request that can be tried again, a confirmed plan with its files and merge requests, the mute, and the limits on web lookups after private data (TOL-11).
 - **CMD-32** `!restart` is refused while the bot works in the thread, a request waits or a question is open.
 - **CMD-33** These three work inside a thread the bot has worked in. Elsewhere, and when nothing would change, only the sender is told.
 

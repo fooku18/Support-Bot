@@ -4,6 +4,7 @@ package depot_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -111,6 +112,100 @@ echo $commit`)
 		f.t.Cleanup(func() { w.Close() })
 	}
 	return w, err
+}
+
+func TestOnlyTheChangeIsSent(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PUB-25")
+	git := fakegit.New(t)
+	files := map[string]string{}
+	for i := range 300 {
+		files[fmt.Sprintf("dir%d/file%d", i%20, i)] = strings.Repeat(rand.Text(), 40)
+	}
+	git.Project("group/app", files)
+	for i := range 8 {
+		git.Commit("group/app", "main", map[string]string{fmt.Sprintf("dir%d/old", i): strings.Repeat(rand.Text(), 40)})
+	}
+	f := &forge{t: t, git: git, depot: &depot.Depot{Dir: t.TempDir()}, remote: depot.Remote{URL: git.Address("group/app"), Login: login}}
+	var err error
+	f.base, err = f.depot.Clone(t.Context(), f.remote, "main")
+	must(t, err)
+	w, err := f.check("echo mine > dir1/file1; echo new > dir3/new")
+	must(t, err)
+	target := git.Commit("group/app", "main", map[string]string{"dir1/file1": "changed on main", "dir2/file2": "changed on main too"})
+	own, into, err := w.Look(t.Context(), f.remote, "work", "main")
+	if err != nil || own.Commit != "" || into.Commit != target {
+		t.Fatalf("GitLab has %+v and %+v, %v", own, into, err)
+	}
+	commit, err := w.Make(t.Context(), w.Base, "My change", depot.Person{Name: "Bot", Email: "bot@example.com"})
+	must(t, err)
+	must(t, w.Push(t.Context(), f.remote, "work", "", commit))
+	if git.Received > 3000 {
+		t.Errorf("the push of two small files took %d bytes", git.Received)
+	}
+	if files, err := w.Conflicts(t.Context(), into, commit); err != nil || fmt.Sprint(files) != "[dir1/file1]" {
+		t.Errorf("the conflicts are %v, %v", files, err)
+	}
+	if err := w.Push(t.Context(), f.remote, "work", "", commit); err != nil {
+		t.Errorf("the same push again gives %v", err)
+	}
+	git.Commit("group/app", "work", map[string]string{"theirs": "x"})
+	err = w.Push(t.Context(), f.remote, "work", commit, w.Commit)
+	if no, ok := errors.AsType[*depot.NotPushed](err); !ok || !no.Moved {
+		t.Errorf("a push over the commit of a person gives %v", err)
+	}
+	if own, _, err := w.Look(t.Context(), f.remote, "work", "main"); err != nil || own.Author != "a" || own.Title != "change work" {
+		t.Errorf("the commit of the person is %+v, %v", own, err)
+	}
+}
+
+func line(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
+
+func TestOnlyARefusalCountsAsOne(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PUB-22")
+	report := func(lines string) string { return line("\x01"+line("unpack ok\n")+lines+"0000") + "0000" }
+	whole := func(text string) func([]byte) ([]byte, bool) {
+		return func([]byte) ([]byte, bool) { return []byte(text), false }
+	}
+	broken := func(text string) func([]byte) ([]byte, bool) {
+		return func([]byte) ([]byte, bool) { return []byte(text), true }
+	}
+	for name, c := range map[string]struct {
+		answer  func([]byte) ([]byte, bool)
+		refused bool
+	}{
+		"rejected":                       {whole(report(line("ng refs/heads/work pre-receive hook declined\n"))), true},
+		"nothing":                        {whole(""), false},
+		"no word about the branch":       {whole(report("")), false},
+		"half of it":                     {func(raw []byte) ([]byte, bool) { return raw[:len(raw)/2], true }, false},
+		"a hook that names a status":     {broken(line("\x02The old API returned error: 403, HTTP 403\n")), false},
+		"a hook that names a login":      {broken(line("\x02Authentication failed for the mirror\n")), false},
+		"a hook that sounds like Git":    {broken(line("\x02! [rejected] work\n")), false},
+		"a hook, and nothing afterwards": {whole(line("\x02HTTP 403\n") + "0000"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			git := fakegit.New(t)
+			git.Project("group/app", map[string]string{"a.txt": "one"})
+			f := &forge{t: t, git: git, depot: &depot.Depot{Dir: t.TempDir()}, remote: depot.Remote{URL: git.Address("group/app"), Login: login}}
+			var err error
+			f.base, err = f.depot.Clone(t.Context(), f.remote, "main")
+			must(t, err)
+			w, err := f.check("echo two > a.txt")
+			must(t, err)
+			commit, err := w.Make(t.Context(), w.Base, "My change", depot.Person{Name: "Bot", Email: "bot@example.com"})
+			must(t, err)
+			git.SetAnswer(c.answer)
+			err = w.Push(t.Context(), f.remote, "work", "", commit)
+			if _, refused := errors.AsType[*depot.NotPushed](err); err == nil || refused != c.refused {
+				t.Errorf("the push of a commit that arrived gives %v", err)
+			}
+			if git.Head("group/app", "work") != commit {
+				t.Error("the commit did not arrive")
+			}
+		})
+	}
 }
 
 func named(directory string) string {

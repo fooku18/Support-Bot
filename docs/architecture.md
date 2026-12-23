@@ -151,9 +151,10 @@ loaded a skill when somebody edits it.
 **GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
 It only reads: every request it makes is a `GET`, whatever the caller passes.
 The tools of an answer are in `integrations/gitlabtool`, whose `Client` opens a
-connection for other packages too. What changes something in GitLab gets a
-package of its own, `gitlabapi/write`, that `boundaries.json` opens only to those
-who may, as with Slack.
+connection for other packages too. What changes something in GitLab is in
+a package of its own, `gitlabapi/write`, that `boundaries.json` opens only to
+`coding/publish`, as with Slack. It sends each write once. A `write.Refused` proves
+that nothing happened; every other error means that nobody knows.
 
 **Slack as a source.** Which channel a person may read through the bot is decided in
 one place, `Guard.Readable`, before and after a read. `integrations/slacktool` calls it
@@ -202,14 +203,16 @@ stateDiagram-v2
   and goroutine. The answer makes the run `working` again, and the tool's second
   function gets it. What the question showed and the second function needs stands in
   `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
-  what the person read. `ask_user` is the first such tool; an approval is another and
-  sets `Question.Approval`, so that a reply to somebody else does not answer it. A
-  mention ends an open question; a run of another kind stays queued behind it.
+  what the person read. `ask_user` is the first such tool; an approval, such as the
+  one of `propose_plan`, sets `Question.Approval`, so that a reply to somebody else
+  does not answer it. A mention ends an open question, unless the question says
+  `Holds`: then a mention of the requester answers it. A run of another kind stays
+  queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
-  corrections, have tools with `Writes: true`, end an open question, start in a muted
-  thread, give way to a mention, fail without a post, be answered again after a
-  vote. An unattended run shows no progress and may end with nothing to say
+  corrections, have tools with `Writes` or `Changes`, end an open question, start in
+  a muted thread, give way to a mention, fail without a post, be answered again after
+  a vote. An unattended run shows no progress and may end with nothing to say
   (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer`
   leaves the writing tools out before the model or `search_tools` sees them, and a
   call of one of them finds no tool. It does the same for the first turn after a run
@@ -235,7 +238,9 @@ stateDiagram-v2
 **What the engine posts** goes through `Engine.post`: an answer, "Stopped." or a
 question, each once, in simpler forms when Slack refuses one. The metadata names
 the run, and the call of a question. Below an answer stand its footer, **Try
-again** when it can be repeated, and what `Buttons` of `run.Config` adds. A post
+again** when it can be repeated, and what `Buttons` of `run.Config` adds. `run.Below`
+puts those of several packages in their order; the vote stands last. `Aside`
+adds to a notice what a run did before it ended without an answer. A post
 outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.Announce` and `effect`. A post in another channel goes through
 `Guard.PostAcross`, which checks both channels, the switch and the person again;
@@ -258,8 +263,8 @@ is moved on without a run.
 `followups` belong to the run that planned them; the thread, the person and the
 message whose access counts are those of that run. A follow-up that is due waits
 while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
-the source message for a request, and the start of the run for an unattended one and
-for one that answers again.
+the source message for a request, and the start of the run for an unattended one, for
+one that answers again and for **Create MR**.
 
 `triggers` belong to a channel, and `settings` owns them: `AddTrigger`,
 `EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
@@ -424,8 +429,10 @@ flowchart LR
 
 | Package | Owns |
 | --- | --- |
-| `coding` | the tools, the life of a sandbox, secrets in files, stored work |
-| `coding/depot` | clones, bundles, and the check of what a sandbox hands back |
+| `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
+| `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
+| `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
+| `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
 | `sandbox` | the messages between server and sandbox, and the client |
 | `sandbox/daemon` | the other end: commands, files, search, Git, dockerd, Chromium |
@@ -445,33 +452,61 @@ flowchart LR
   sandbox there, and if not, a new one with the stored work. One lock for each thread
   keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds.
 - **Secrets in files** go through `session.mask` on the way to the model and
-  `session.unmask` on the way back (D21). A tool that shows output of the sandbox
-  must use them.
-- **Rule files** are shown once for each `epoch` of the conversation. The daemon
+  `place.restoreSecrets` on the way back (D21). A tool that shows output of the sandbox
+  must use them. What goes to GitLab goes through `session.hide`, which leaves no
+  markers either, and `session.newSecrets` looks for secrets in a change.
+- **Rule files** are shown once for each `epoch` of the conversation, and once more
+  to a coding model that starts afresh with a plan (`session.reader`). The daemon
   keeps which ones, because a new sandbox shows them again anyway.
 - **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
   tool that changes the sandbox and nothing outside. It is not an effect, because the
   daemon knows the call, and it is left out where a run may only read.
 
-**What is still missing** is a plan, its confirmation and the merge request. Their
-place is prepared:
+- **Stages.** Before each step `Service.stands` reads from the database where the
+  thread stands: answering, planning or changing. That decides which tools the run
+  has, its model and its limits, and what this model is shown (`run.Stage`). Nothing
+  is handed from one run to another (D24). `Service.tools` pairs each tool with the
+  stages it exists in. A run nobody asked for (`Run.Unprompted`) has no tools for code
+  and the limits of an answer. An app has no tool that asks for a plan, because only a
+  person can confirm one.
+- **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
+  asks. The plan in force is the last one that was asked about, if it is confirmed and
+  nobody canceled since: the view `plans_in_force`. Its projects are in
+  `planned_projects`. A row in `publications` refers to the row of its project there,
+  so the database refuses one for a project or a target nobody confirmed.
+- **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
+  takes the files, checks and stores them, `session.evidence` decides from the table
+  `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
+  at GitLab and does what is missing: push, uploads, merge request. `job.admit` asks
+  before each write whether it is still allowed. `publications.commits` has each commit
+  before it is pushed, and `sending` is true while an outcome is open.
+  `Publisher.Claim` looks at both before an error may say that nothing was published.
+  `publish` is therefore no tool with `Writes`: the engine calls it again, and it finds
+  its own work.
+- **What the thread shows** of a change comes from `Service.Calling`, which observes
+  the calls of a run and pins the steps on its status message.
+
+The pipeline watch, repairs, comments and reviews do not exist yet. What they can use:
 
 | For | Use |
 | --- | --- |
-| deciding whether a run works on code | `codingStage` in `internal/app/coding.go` returns `Nothing`, `Reading` (clone and read, before a plan is confirmed) or `Changing`. It is asked before each step, and it also sets the steps and time of the run |
-| finding a project with the channel's access | `findProject` next to it: ID, path, clone address, default branch and a login that is asked for at each use. `coding.ErrUnreadable` closes the sandbox to the channel |
-| the changes as a commit | `session.take` returns a `depot.Work` whose tree was checked against the base. Push from there, never from the sandbox |
-| whether the checks passed | the table `checks`, with the tree each one ran on. Compare it with the tree of the work |
-| failures that were there before the change | nothing yet. `verify` had a field `preexisting` for them; add it with the gate that reads it |
-| callers a change may break | `session.references` |
-| pictures and videos for a merge request | `Service.Media` |
+| which merge requests to watch | `publications`: `project_id` is `host:number`, `iid`, `commit` is the newest commit of the bot and `commits` are all of them, `target`, and the run and plan of the last publication. `sending` false and `iid` not 0 mean that it is done |
+| the thread of a merge request | `publications` by `project_id` and `iid` |
+| a run that repairs | a kind of its own in `internal/run/kinds.go` with `Changes`, started with `run.Accept` and an event key that names the pipeline. The plan in force lets it change and publish into the same merge request; without one it can only plan |
+| a draft and its end, reviewers | `write.Change`, which is the body of the update, and `job.create`. `job.change` keeps the draft mark it finds |
+| comments and replies | new functions in `gitlabapi/write`. `boundaries.json` names who may call them |
+| a review before publishing | in `Service.publishOne` between `evidence` and `Publisher.Publish`: there the work is a checked tree, and nothing is at GitLab yet |
+| the result of a pipeline as evidence | `publish.Check`, which the description lists |
 | keeping a sandbox while a pipeline runs | set `sandboxes.used_at` |
 
 **Tests** start the daemon as a process through `e2e/boxes`, with a real Git server
-in `e2e/fakegit`. `internal/coding/docker_test.go` uses containers of the engine the
-gate runs in: it has the build tag `docker`, and the gate gives the socket of the
-engine only to the tests with that tag. `e2e/fakekube` is the API of a cluster. No test
-covers gVisor or a real cluster.
+in `e2e/fakegit` that also takes pushes. `e2e/fakegitlab` reads its branches and can
+lose an answer before or after it did what was asked. `e2e/coding_test.go` goes from
+the message in Slack to the merge request and kills the server on the way.
+`internal/coding/docker_test.go` uses containers of the engine the gate runs in: it
+has the build tag `docker`, and the gate gives the socket of the engine only to the
+tests with that tag. `e2e/fakekube` is the API of a cluster. No test covers gVisor, a
+real cluster or a real GitLab.
 
 ## Code Mode
 

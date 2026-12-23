@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"lumi/internal/access"
@@ -29,7 +30,7 @@ const (
 	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
 	overtakenPrefix  = "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\n"
 	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
-	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
+	RetryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
 	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
 )
 
@@ -120,6 +121,9 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.State == stateAsking {
 		return "", e.sendQuestion(ctx, r)
 	}
+	if e.Aside != nil && r.Outcome != outcomeAnswer {
+		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.Aside(ctx, r))
+	}
 	if r.Outcome == outcomeCanceled {
 		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, origin: origin{Run: r.ID}, text: r.Answer})
 	}
@@ -149,7 +153,7 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
 	if e.Buttons != nil {
-		below = append(below, e.Buttons(r)...)
+		below = append(below, e.Buttons(ctx, r, !long || file != "")...)
 	}
 	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }

@@ -35,8 +35,8 @@ type checkout struct {
 }
 
 type shown struct {
-	rule  string
-	epoch int
+	rule   string
+	reader string
 }
 
 func clean(given string) (string, error) {

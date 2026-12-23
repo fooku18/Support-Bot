@@ -88,6 +88,14 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 			if then, done, err := b.controlled(ctx, tx, t, m); done || err != nil {
 				return then, err
 			}
+			if holds, err := t.Held(ctx); err != nil {
+				return Then{}, err
+			} else if holds && m.mentioned {
+				if m.files > 0 || m.text == "" || t.Asked().UserID != m.User {
+					return says(run.OpenQuestion)
+				}
+				return b.answer(ctx, t, m, m.text)
+			}
 			if r := t.Correctable(m.User, true); r != nil && r.SourceTS != m.Source && m.files == 0 && m.text != "" {
 				return Then{Seen: true}, t.Correct(ctx, r, m.Source, m.text)
 			}
@@ -291,7 +299,7 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 
 func (b *Bot) answerTyped(ctx context.Context, t *run.Thread, m message) (Then, error) {
 	if m.toSomebodyElse() {
-		approves, err := t.Approves(ctx, t.Asked())
+		approves, err := t.Approves(ctx)
 		if err != nil {
 			return Then{}, err
 		}
