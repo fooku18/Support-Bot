@@ -1,6 +1,7 @@
 package fakemodel
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -232,14 +233,21 @@ func claudeBlocks(req Request, reply *Reply) []map[string]any {
 			out = append(out, map[string]any{"type": "thinking", "thinking": b.Thinking, "signature": signature})
 		case "tool_use":
 			add(map[string]any{"type": "tool_use", "id": b.ID, "name": b.Name, "input": b.Input})
-		case "search":
-			id := "srvtoolu_" + unique(b.Text)
-			pages := make([]map[string]any, 0, len(b.Pages))
-			for _, page := range b.Pages {
-				pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": nil})
+		case "search", "search_call", "search_result":
+			id := cmp.Or(b.ID, b.ToolUseID)
+			if id == "" {
+				id = "srvtoolu_" + unique(b.Text)
 			}
-			add(map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]string{"query": b.Text}})
-			add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": pages})
+			if b.Type != "search_result" {
+				add(map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]string{"query": b.Text}})
+			}
+			if b.Type != "search_call" {
+				pages := make([]map[string]any, 0, len(b.Pages))
+				for _, page := range b.Pages {
+					pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": nil})
+				}
+				add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": pages})
+			}
 		default:
 			text := map[string]any{"type": "text", "text": b.Text}
 			if len(b.Cites) > 0 {
@@ -255,12 +263,20 @@ func claudeBlocks(req Request, reply *Reply) []map[string]any {
 	return out
 }
 
+func overdue(reply *Reply) int {
+	n := slices.IndexFunc(reply.Content, func(b Block) bool { return b.Type != "search_result" })
+	if n < 0 {
+		return len(reply.Content)
+	}
+	return n
+}
+
 func (m *Model) sendClaude(w http.ResponseWriter, req Request, reply *Reply, size int) {
 	content := claudeBlocks(req, reply)
 	usage := map[string]any{"input_tokens": tokens(size), "output_tokens": written(reply), "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
 	searches := 0
 	for _, b := range reply.Content {
-		if b.Type == "search" {
+		if b.Type == "search" || b.Type == "search_result" {
 			searches++
 		}
 	}
@@ -277,9 +293,11 @@ func (m *Model) sendClaude(w http.ResponseWriter, req Request, reply *Reply, siz
 		fields["type"] = kind
 		event(w, kind, fields)
 	}
-	message["content"], message["stop_reason"], message["usage"] = []any{}, nil, map[string]any{"input_tokens": usage["input_tokens"], "output_tokens": 0}
+	early := overdue(reply)
+	message["content"], message["stop_reason"], message["usage"] = append([]map[string]any{}, content[:early]...), nil, map[string]any{"input_tokens": usage["input_tokens"], "output_tokens": 0}
 	send("message_start", map[string]any{"message": message})
-	for i, b := range content {
+	for i := early; i < len(content); i++ {
+		b := content[i]
 		start, deltas := map[string]any{}, []map[string]any{}
 		for k, v := range b {
 			start[k] = v

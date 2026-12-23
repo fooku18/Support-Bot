@@ -136,5 +136,17 @@
     "file": "internal/codemode/machine.go",
     "old": "ctx, stop := context.WithCancelCause(ctx)",
     "new": "ctx, stop := context.WithCancelCause(context.WithoutCancel(ctx))"
+  },
+  "JSM-24": {
+    "break": "a script gets the clocks of Greenwich for every zone",
+    "file": "internal/codemode/bridge.go",
+    "old": "at = at.In(zone)",
+    "new": "at = at.UTC()"
+  },
+  "JSM-25": {
+    "break": "a time zone, a locale and options are ignored without an error",
+    "file": "internal/codemode/guest.go",
+    "old": "if (arguments[i] !== undefined) throw refusal(name, instead);",
+    "new": "if (arguments[i] === null) throw refusal(name, instead);"
   }
 }

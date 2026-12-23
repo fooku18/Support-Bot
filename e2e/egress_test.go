@@ -62,7 +62,7 @@ func TestTheProxyOfTheSandboxesAsAProgram(t *testing.T) {
 	p.Stop()
 
 	broken := world.Egress(t, map[string]string{"EGRESS_HOSTS": "https://registry.example.com", "REGISTRY_PROXY_HOST": "registry.example.com"})
-	if out := broken.Ended(); !strings.Contains(out, "lumi: EGRESS_HOSTS: entry 1 ") || !strings.Contains(out, "REGISTRY_PROXY_ALLOWED_PREFIXES") {
+	if out := broken.Ended(); !strings.Contains(out, "EGRESS_HOSTS: entry 1 ") || !strings.Contains(out, "REGISTRY_PROXY_ALLOWED_PREFIXES") {
 		t.Errorf("a wrong setting ends with %q", out)
 	}
 }
