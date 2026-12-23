@@ -212,8 +212,8 @@
   "CTL-36": {
     "break": "a reply starts a run that can change things",
     "file": "internal/run/kinds.go",
-    "old": "Reply:    {Retry: true, Asks: true, Correct: true},",
-    "new": "Reply:    {Retry: true, Asks: true, Correct: true, Changes: true},"
+    "old": "Reply:    {ByPerson: true, Retry: true, Asks: true, Correct: true},",
+    "new": "Reply:    {ByPerson: true, Retry: true, Asks: true, Correct: true, Changes: true},"
   },
   "CTL-37": {
     "break": "events overtake each other",

@@ -57,10 +57,10 @@ func (all servers) call(m *remote) tool.Tool {
 			return tool.Result{}, err
 		}
 		if _, claims := arguments[reserved]; claims {
-			return tool.Result{}, errors.New(notByTheBot)
+			return tool.Result{Text: notByTheBot, Error: true}, nil
 		}
 		if r.Script && (t.Reserved || t.Class == settings.NameBlocked) {
-			return tool.Result{}, errors.New(notInScripts)
+			return tool.Result{Text: notInScripts, Error: true}, nil
 		}
 		got, err := m.send(ctx, s, t, r.Channel, arguments, usual)
 		if err != nil {

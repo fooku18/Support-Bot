@@ -73,20 +73,20 @@ func check(given map[string]any, credential settings.Credential) error {
 	}
 	endpoint, ok := address(text("endpoint"))
 	if !ok {
-		return errors.New("Endpoint must be " + place)
+		return errors.New("the endpoint must be " + place)
 	}
 	if !client {
 		return nil
 	}
 	if len(credential["clientSecret"]) > longestSecret {
-		return fmt.Errorf("Client secret must have at most %d characters", longestSecret)
+		return fmt.Errorf("the client secret must have at most %d characters", longestSecret)
 	}
 	token, ok := address(text("tokenUrl"))
 	if !ok {
-		return errors.New("Token URL must be " + place)
+		return errors.New("the token URL must be " + place)
 	}
 	if !strings.EqualFold(token.Hostname(), endpoint.Hostname()) {
-		return errors.New("Token URL must have the host of the endpoint, because the secret is sent there")
+		return errors.New("the token URL must have the host of the endpoint, because the secret is sent there")
 	}
 	return nil
 }

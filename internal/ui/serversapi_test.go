@@ -61,7 +61,7 @@ func TestMCPServersByScript(t *testing.T) {
 	if status, _ := c.call("PATCH", path, `{"expectedConfigRevision":`+stale+`,"mode":"auto"}`); status != http.StatusConflict {
 		t.Errorf("a change made on what was there before answers %d", status)
 	}
-	now = made(`"whenToUse":{"read_page":"Reads one page.","find_page":"Finds pages."},"giveToNewChannels":false`)
+	made(`"whenToUse":{"read_page":"Reads one page.","find_page":"Finds pages."},"giveToNewChannels":false`)
 	now = made(`"label":"Handbook","whenToUse":{"read_page":"Reads a page."}`)
 	same(t, "the texts", []any{now["whenToUse"], now["giveToNewChannels"], now["label"]}, `[{"read_page": "Reads a page."}, false, "Handbook"]`)
 	now = made(`"mode":"auto","denied":["find_page"]`)

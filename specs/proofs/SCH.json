@@ -32,8 +32,8 @@
   "SCH-6": {
     "break": "a reply without a mention can change schedules",
     "file": "internal/run/kinds.go",
-    "old": "Reply:    {Retry: true, Asks: true, Correct: true},",
-    "new": "Reply:    {Retry: true, Asks: true, Correct: true, Changes: true},"
+    "old": "Reply:    {ByPerson: true, Retry: true, Asks: true, Correct: true},",
+    "new": "Reply:    {ByPerson: true, Retry: true, Asks: true, Correct: true, Changes: true},"
   },
   "SCH-7": {
     "break": "a member who rewrites the instructions leaves them running as somebody else",

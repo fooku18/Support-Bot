@@ -67,12 +67,11 @@ func (s *site) furnish() {
 }
 
 var (
-	linkTag   = regexp.MustCompile(`<a([^>]*)>`)
-	loads     = regexp.MustCompile(`(?i)<(script|link|img|iframe|object|embed|style|base|meta)\b[^>]*>`)
-	allowed   = regexp.MustCompile(`^<(meta charset="utf-8"|meta name="viewport" content="[^"]*"|link rel="stylesheet" href="/style\.css\?v=[0-9a-f]+")>$`)
-	inTag     = regexp.MustCompile(`(?i)<[a-z][^>]*\s(style|on[a-z]+)=`)
-	quoted    = regexp.MustCompile(`"[^"]*"`)
-	formStart = regexp.MustCompile(`<form([^>]*)>`)
+	linkTag = regexp.MustCompile(`<a([^>]*)>`)
+	loads   = regexp.MustCompile(`(?i)<(script|link|img|iframe|object|embed|style|base|meta)\b[^>]*>`)
+	allowed = regexp.MustCompile(`^<(meta charset="utf-8"|meta name="viewport" content="[^"]*"|link rel="stylesheet" href="/style\.css\?v=[0-9a-f]+")>$`)
+	inTag   = regexp.MustCompile(`(?i)<[a-z][^>]*\s(style|on[a-z]+)=`)
+	quoted  = regexp.MustCompile(`"[^"]*"`)
 )
 
 func (b *browser) crawl(each func(p page_)) {

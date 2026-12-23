@@ -86,8 +86,8 @@
   "EGR-15": {
     "break": "a host the operator refuses is reached",
     "file": "internal/netguard/netguard.go",
-    "old": "if d.Refused.host(host) {",
-    "new": "if d.Refused.host(host) && false {"
+    "old": "if d.Refused.Host(host) {",
+    "new": "if d.Refused.Host(host) && false {"
   },
   "EGR-16": {
     "break": "a host that cannot be reached is reported as denied",

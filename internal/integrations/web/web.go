@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"time"
 
@@ -16,13 +15,10 @@ import (
 )
 
 const (
-	Fetch   = "web_fetch"
-	longest = 50 * time.Second
-)
-
-var (
-	errRefused  = errors.New("web_fetch refused: it reads only a link a person sent in this conversation exactly as sent, or before any private tool ran, a link from this run’s web search results. Do not retry with another URL; ask the person to send the link.")
-	errInternal = errors.New("web_fetch requires a public HTTP(S) URL without credentials")
+	Fetch    = "web_fetch"
+	longest  = 50 * time.Second
+	refused  = pagereader.Refusal("web_fetch refused: it reads only a link a person sent in this conversation exactly as sent, or before any private tool ran, a link from this run’s web search results. Do not retry with another URL; ask the person to send the link.")
+	internal = pagereader.Refusal("web_fetch requires a public HTTP(S) URL without credentials")
 )
 
 type Pages struct {
@@ -77,14 +73,14 @@ func (p Pages) fetch() tool.Tool {
 	}, func(ctx context.Context, r tool.Request, in struct{ URL, Question string }) (tool.Result, error) {
 		address, ok := weblink.Public(in.URL)
 		if u, err := url.Parse(address); !ok || err != nil || p.Refused.Host(u.Hostname()) {
-			return tool.Result{}, errInternal
+			return tool.Result{}, internal
 		}
 		known, err := weblink.Known(ctx, p.DB, r.Conversation, r.Run, address)
 		if err != nil {
 			return tool.Result{}, err
 		}
 		if !known {
-			return tool.Result{}, errRefused
+			return tool.Result{}, refused
 		}
 		text, err := p.Reader.Page(ctx, address, in.Question)
 		return tool.Result{Text: text}, err

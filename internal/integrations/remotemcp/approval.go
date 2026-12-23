@@ -59,10 +59,10 @@ func (m *remote) ask(r tool.Request, s server, t settings.ServerTool, arguments,
 	switch {
 	case render.Head(text, mostOnCard) != text || len(render.Show(text)[0].Blocks) > mostBlocks:
 		m.note(r, f, "refused", "reason", "too_long")
-		return tool.Result{}, errors.New(tooLong)
+		return tool.Result{Text: tooLong, Error: true}, nil
 	case redact.Text(text) != text:
 		m.note(r, f, "refused", "reason", "credential")
-		return tool.Result{}, errors.New(withSecret)
+		return tool.Result{Text: withSecret, Error: true}, nil
 	}
 	m.note(r, f, "prepared")
 	return tool.Result{Ask: &tool.Question{Text: text, Choices: []string{run, cancel}, Frozen: compact(f)}}, nil
