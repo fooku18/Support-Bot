@@ -71,6 +71,7 @@ data from outside.
 - The switch for all remote servers of the deployment, off at first. Nothing happens until an administrator adds a server and gives it to a channel. **Turn off** on the page of a server stops it from the next call on, in every channel, and keeps its permissions and channels. A workspace has a handful of servers, so stopping all of them is as many clicks.
 - Checking arguments and results against the server's schema in the bot. The server checks its arguments and its error reaches the model; the schema only told the model twice.
 - The proxy of its own (`mcp-egress`), its list of hosts and the notice about hosts of a cluster mesh. The server checks every connection itself; `REFUSED_DESTINATIONS` names internal hosts that look public.
+- How many tools a server offers, in the list of connections. Its page lists them, and the list says when one does not work.
 - Looking for changes every minute. It is every 5 minutes, like for all connections, and at once with **Check now**.
 - The limit of 128 KB for the inputs of all tools of a channel. They no longer travel together; the model gets those of one tool when it asks.
 - Ending a running request's use of a server when its permissions, tools or texts change. Each call asks what is allowed at that moment, so a permission that was taken away counts at once and a new one does not cost the request its server.
