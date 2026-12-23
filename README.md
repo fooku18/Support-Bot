@@ -100,4 +100,4 @@ sandbox holds none either, and reaches only the hosts an operator allowed.
 - **Set it up and run it:** [operations](docs/operations.md).
 - **What it does, in detail:** the [specs](specs/README.md).
 - **Change it:** [AGENTS.md](AGENTS.md), the [architecture](docs/architecture.md) and the
-  [decisions](docs/decisions.md). `go run ./cmd/check fast` needs only Go and Docker.
+  [decisions](docs/decisions.md). `go run ./cmd/check` tests it all and needs only Go and Docker.
