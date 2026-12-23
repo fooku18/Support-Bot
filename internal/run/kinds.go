@@ -2,6 +2,7 @@ package run
 
 import (
 	"lumi/internal/access"
+	"lumi/internal/llm"
 	"lumi/internal/settings"
 )
 
@@ -19,6 +20,7 @@ const (
 	FollowUp   = "followup"
 	Schedule   = settings.Schedule
 	Webhook    = settings.Webhook
+	Ask        = "ask"
 )
 
 type Kind struct {
@@ -51,6 +53,7 @@ var kinds = map[string]Kind{
 	FollowUp:   {Correct: true, Unattended: true},
 	Schedule:   {Unattended: true},
 	Webhook:    {Unattended: true, Quiet: true},
+	Ask:        {Links: true, Asks: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
@@ -58,6 +61,14 @@ func (r Run) kind() Kind { return kinds[r.Kind] }
 func (r Run) SendsLinks() bool { return r.kind().Links }
 
 func (r Run) mayAsk() bool { return r.kind().Asks && !r.Borrowed() && !r.Subject().IsBot() }
+
+func (r Run) caller() llm.Caller {
+	c := llm.Caller{Purpose: "run", Run: r.ID, Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID}
+	if r.Kind == Ask {
+		c.Purpose, c.Thread = Ask, ""
+	}
+	return c
+}
 
 func (r Run) Unattended() bool { return r.kind().Unattended }
 

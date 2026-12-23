@@ -136,3 +136,28 @@ func TestAClickOutlivesTheConnection(t *testing.T) {
 	slack.Cut()
 	rig.Eventually(t, "the end of the click", finished.Load)
 }
+
+func TestACrashLeavesTheConnection(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-10")
+	var tries atomic.Int32
+	var seen sync.Map
+	slack := listen(t, func(_ context.Context, e slackapi.Envelope) (any, error) {
+		if text(e) == "broken" && tries.Add(1) == 1 {
+			panic("a bug")
+		}
+		seen.Store(text(e), true)
+		return nil, nil
+	})
+	handled := func(what string) func() bool {
+		return func() bool { _, ok := seen.Load(what); return ok }
+	}
+	slack.Send(fakeslack.Draft{User: person, Channel: channel, Text: "broken"})
+	slack.Send(fakeslack.Draft{User: person, Channel: channel, Text: "next"})
+	rig.Eventually(t, "the event after the crash", handled("next"))
+	if handled("broken")() {
+		t.Fatal("the event that crashed counts as handled")
+	}
+	slack.Redeliver()
+	rig.Eventually(t, "the event that slack sends again", handled("broken"))
+}

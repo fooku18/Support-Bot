@@ -1,0 +1,435 @@
+package run_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
+	"lumi/internal/access"
+	"lumi/internal/crash"
+	"lumi/internal/llm"
+	"lumi/internal/run"
+	"lumi/internal/settings"
+	"lumi/internal/spec"
+	"lumi/internal/tool"
+)
+
+type journal struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (j *journal) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.Write(p)
+}
+
+func (j *journal) lines(message string) []map[string]any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []map[string]any
+	for line := range strings.Lines(j.text.String()) {
+		var fields map[string]any
+		if json.Unmarshal([]byte(line), &fields) == nil && fields["msg"] == message {
+			out = append(out, fields)
+		}
+	}
+	return out
+}
+
+func (b *bench) journal() *journal {
+	j := &journal{}
+	b.Log = slog.New(slog.NewJSONHandler(j, nil))
+	return j
+}
+
+func asks(r llm.Request, word string) bool {
+	return strings.Contains(llm.JoinText(r.Messages[len(r.Messages)-1].Blocks), word)
+}
+
+func TestACrashEndsOneRequest(t *testing.T) {
+	spec.Covers(t, "OPS-9")
+	b := newBench(t, func(ctx context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if asks(r, "in the model") {
+			panic("a bug in the model")
+		}
+		if asks(r, "held") {
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		}
+		return text("fine")
+	})
+	log := b.journal()
+	b.compose = func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
+		if strings.Contains(r.Request, "beside the request") {
+			var all crash.Group
+			all.Go(func() { panic("a bug in a goroutine") })
+			all.Wait()
+		}
+		return bare(ctx, r, c)
+	}
+	b.below = func(_ context.Context, r run.Run, _ bool) []any {
+		if strings.Contains(r.Request, "at the answer") && r.Outcome == "answer" || strings.Contains(r.Request, "always at the end") {
+			panic("a bug in the buttons")
+		}
+		return nil
+	}
+	e, _ := b.engine()
+	held := b.ask(e, "held")
+	for _, where := range []string{"in the model", "beside the request", "at the answer"} {
+		s := b.ask(e, where)
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Press Try again")
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("%s: outcome %q", where, got)
+		}
+	}
+	if s := b.ask(e, "always at the end"); b.ended(s) != "withheld" || len(b.Own(s.Thread)) != 0 {
+		t.Fatal("a request whose notice crashes too is not closed")
+	}
+	contains(t, b.answers(b.ask(e, "an ordinary one"), 1)[0], "fine")
+	if n := len(b.Own(held.Thread)); n != 0 {
+		t.Fatalf("a crash elsewhere posted %d times in the thread of a request that works", n)
+	}
+	if n := len(log.lines("run crashed")); n != 5 {
+		t.Fatalf("%d crashes in the log, want 5", n)
+	}
+}
+
+func TestACrashPostsNothingWhereNobodyAsked(t *testing.T) {
+	spec.Covers(t, "OPS-9", "HOK-13")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { panic("a bug in the model") })
+	log := b.journal()
+	e, _ := b.engine()
+	alert := b.Ask(rig.Requester, "", "disk full")
+	for i, start := range []run.Start{
+		{Subject: access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}, Kind: run.Webhook, Trigger: settings.Trigger{ID: "one"}},
+		{Subject: alert, Kind: run.Alert},
+	} {
+		start.EventKey, start.Text = "delivery "+start.Kind, "x"
+		var conversation string
+		b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+			conversation, _, err = run.Accept(t.Context(), tx, start)
+			return err
+		}))
+		e.Wake(conversation)
+		if got := b.ended(start.Subject); got != "failed" {
+			t.Errorf("%s: outcome %s", start.Kind, got)
+		}
+		if n := len(b.Slack.Channel(rig.Channel)); n != 1 {
+			t.Errorf("%s: %d messages in the channel, want only the alert", start.Kind, n)
+		}
+		if told := log.lines("run ended without an answer; nothing is posted"); len(told) != i+1 || told[i]["trigger"] != start.Trigger.ID {
+			t.Errorf("%s: logged %v", start.Kind, told)
+		}
+	}
+	if n := len(b.Own(alert.Thread)); n != 0 {
+		t.Errorf("%d posts below the alert", n)
+	}
+}
+
+func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
+	spec.Covers(t, "OPS-12")
+	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
+		if len(r.Messages) == 1 {
+			return call("a", "lookup", "{}")
+		}
+		return text("fine")
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+	e, _ := b.engine()
+	died := func(source string, times int) (crashes int) {
+		for range times {
+			b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.CountCrash(t.Context(), tx) }))
+		}
+		b.Must(b.DB.QueryRow(t.Context(), "select crashes from runs where source_ts = $1", source).Scan(&crashes))
+		return crashes
+	}
+	s := b.Ask(rig.Requester, "", "too much")
+	conversation := b.accept(s, "too much")
+	b.accept(b.Ask(rig.Requester, s.Thread, "behind it"), "behind it")
+	died(s.Source, 2)
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.ForgiveCrashes(t.Context(), tx) }))
+	if n := died(s.Source, 3); n != 3 {
+		t.Fatalf("%d deaths counted after a stop that went well, want 3", n)
+	}
+	e.Wake(conversation)
+	answers := b.answers(s, 2)
+	contains(t, answers[0], "Something went wrong and I couldn’t finish this.", "Press Try again")
+	contains(t, answers[1], "fine")
+	for _, r := range b.model.seen() {
+		if asks(r, "too much") {
+			t.Fatal("the request that kills the process was tried again")
+		}
+	}
+	s = b.Ask(rig.Requester, "", "enough")
+	conversation = b.accept(s, "enough")
+	died(s.Source, 2)
+	e.Wake(conversation)
+	contains(t, b.answers(s, 1)[0], "fine")
+	if n := died(s.Source, 0); n != 0 {
+		t.Fatalf("%d deaths still counted after a stored step", n)
+	}
+}
+
+func TestOneLineForEachRequest(t *testing.T) {
+	spec.Covers(t, "OPS-7")
+	b := newBench(t, func(ctx context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		switch {
+		case asks(r, "ask"):
+			return call("q", "ask_user", `{"question":"Which one?"}`)
+		case asks(r, "hold"):
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		case asks(r, "look"):
+			return llm.Reply{Stop: llm.StopCalls, Blocks: []llm.Block{
+				{Kind: llm.Call, ID: "a", Name: "lookup", Input: json.RawMessage("{}")},
+				{Kind: llm.Call, ID: "b", Name: "gone", Input: json.RawMessage("{}")},
+			}}, nil
+		}
+		return text("fine")
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+	log := b.journal()
+	e, stop := b.engine()
+	line := func(source string) map[string]any {
+		t.Helper()
+		var id string
+		b.Must(b.DB.QueryRow(t.Context(), "select id::text from runs where source_ts = $1", source).Scan(&id))
+		var found []map[string]any
+		rig.Eventually(t, "the line of the request", func() bool {
+			found = nil
+			for _, one := range log.lines("request finished") {
+				if one["run"] == id {
+					found = append(found, one)
+				}
+			}
+			return len(found) > 0
+		})
+		if len(found) != 1 {
+			t.Fatalf("%d lines for one request", len(found))
+		}
+		return found[0]
+	}
+	s := b.ask(e, "look")
+	b.ended(s)
+	got := line(s.Source)
+	for name, want := range map[string]any{"channel": rig.Channel, "thread": s.Thread, "user": rig.Requester, "kind": "mention", "outcome": "answer", "model": "sonnet", "steps": 2.0, "tools": 2.0, "tools_failed": 1.0, "usd": nil} {
+		if value, ok := got[name]; !ok || value != want {
+			t.Errorf("%s is %v, want %v", name, value, want)
+		}
+	}
+	for _, name := range []string{"input", "output", "cache_read", "cache_write", "worked_s", "took_s", "effort"} {
+		if _, ok := got[name]; !ok {
+			t.Errorf("the line lacks %s", name)
+		}
+	}
+	asked := b.ask(e, "ask")
+	b.answers(asked, 1)
+	b.ended(b.follow(e, asked, "another"))
+	if got := line(asked.Source)["outcome"]; got != "unanswered" {
+		t.Errorf("outcome %v of a question that was given up", got)
+	}
+	held := b.ask(e, "hold")
+	rig.Eventually(t, "the model request", func() bool { seen := b.model.seen(); return asks(seen[len(seen)-1], "hold") })
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		gone, err := run.Withdraw(t.Context(), tx, held)
+		for _, r := range gone {
+			defer e.Interrupt(t.Context(), r)
+		}
+		return err
+	}))
+	if got := line(held.Source)["outcome"]; got != "canceled" {
+		t.Errorf("outcome %v of a withdrawn request", got)
+	}
+	stop()
+	last := b.Ask(rig.Requester, "", "over")
+	b.accept(last, "over")
+	_, err := b.DB.Exec(t.Context(), "update runs set state = 'done', outcome = 'answer', ended_at = now() where source_ts = $1", last.Source)
+	b.Must(err)
+	e, _ = b.engine()
+	_, err = e.Recover(t.Context())
+	b.Must(err)
+	line(last.Source)
+	if n := len(log.lines("request finished")); n != 5 {
+		t.Errorf("%d lines for 5 requests", n)
+	}
+}
+
+func TestOldConversationsAreForgotten(t *testing.T) {
+	spec.Covers(t, "OPS-15")
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if asks(r, "look") {
+			return call("a", "lookup", "{}")
+		}
+		return text("fine")
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+	e, _ := b.engine()
+	old, recent, revived := b.ask(e, "look at the old one"), b.ask(e, "look at the recent one"), b.ask(e, "look at the revived one")
+	for _, s := range []string{old.Source, recent.Source, revived.Source} {
+		rig.Eventually(t, "the answer", func() bool {
+			var done bool
+			b.Must(b.DB.QueryRow(t.Context(), "select state = 'done' from runs where source_ts = $1", s).Scan(&done))
+			return done
+		})
+	}
+	days := func(source string, n int) {
+		_, err := b.DB.Exec(t.Context(), `with r as (update runs set created_at = now() - make_interval(days => $2) where source_ts = $1 returning id, conversation_id),
+			e as (update effects set started_at = now() - make_interval(days => $2) where key like '%' || (select id from r) || '%'),
+			l as (insert into conversation_links (conversation_id, link) select conversation_id, 'x' from r)
+			update conversations set created_at = now() - make_interval(days => $2), muted = true where id = (select conversation_id from r)`, source, n)
+		b.Must(err)
+	}
+	days(old.Source, 91)
+	days(recent.Source, 89)
+	days(revived.Source, 200)
+	b.ended(b.follow(e, revived, "again"))
+	held := func(thread string) (messages, results, links, runs, effects, epoch int) {
+		b.Must(b.DB.QueryRow(t.Context(), `select (select count(*) from messages m where m.conversation_id = c.id), (select count(*) from tool_results t join runs r on r.id = t.run_id where r.conversation_id = c.id),
+			(select count(*) from conversation_links l where l.conversation_id = c.id),
+			(select count(*) from runs r where r.conversation_id = c.id and r.request <> '' and r.answer <> ''), (select count(*) from effects e join runs r on e.key like '%' || r.id || '%' where r.conversation_id = c.id), epoch
+			from conversations c where thread_ts = $1 and muted`, thread).Scan(&messages, &results, &links, &runs, &effects, &epoch))
+		return
+	}
+	b.Must(run.Forget(t.Context(), b.DB, time.Now()))
+	b.Must(run.Forget(t.Context(), b.DB, time.Now()))
+	if messages, results, links, runs, effects, epoch := held(old.Thread); messages+results+links+effects != 0 || runs != 1 || epoch != 2 {
+		t.Errorf("of the old conversation are left %d messages, %d results, %d links, %d effects and %d runs; epoch %d", messages, results, links, effects, runs, epoch)
+	}
+	for _, s := range []string{recent.Thread, revived.Thread} {
+		if messages, results, links, _, _, epoch := held(s); messages < 4 || results != 1 || links != 1 || epoch != 1 {
+			t.Errorf("a conversation in use has %d messages, %d results, %d links, epoch %d", messages, results, links, epoch)
+		}
+	}
+	s := b.follow(e, old, "are you still there")
+	b.ended(s)
+	seen := b.model.seen()
+	if last := seen[len(seen)-1]; len(last.Messages) != 1 {
+		t.Errorf("the first request after that has %d messages, want its own only", len(last.Messages))
+	}
+}
+
+func TestAQuestionNobodyAnsweredIsForgotten(t *testing.T) {
+	spec.Covers(t, "OPS-15")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
+		return call("q", "ask_user", `{"question":"Which one?"}`)
+	})
+	e, _ := b.engine()
+	s := b.ask(e, "ask")
+	b.answers(s, 1)
+	rig.Eventually(t, "the question", func() bool {
+		var waits bool
+		b.Must(b.DB.QueryRow(t.Context(), "select state = 'waiting' from runs").Scan(&waits))
+		return waits
+	})
+	b.Must(run.Forget(t.Context(), b.DB, time.Now().Add(91*24*time.Hour)))
+	var state, outcome string
+	var messages int
+	b.Must(b.DB.QueryRow(t.Context(), "select state, outcome, (select count(*) from messages) from runs").Scan(&state, &outcome, &messages))
+	if state != "done" || outcome != "unanswered" || messages != 0 {
+		t.Errorf("the run is %s, %s with %d messages", state, outcome, messages)
+	}
+}
+
+func TestACrashInAGoroutineIsOneOfItsCaller(t *testing.T) {
+	spec.Covers(t, "OPS-9")
+	err := crash.Guard(func() error {
+		var all crash.Group
+		all.Go(func() {})
+		all.Go(func() { panic("a bug") })
+		all.Wait()
+		return errors.New("went on")
+	})
+	if bug := crash.Of(err); bug == nil || bug.Cause != "a bug" || !strings.Contains(bug.Stack, "TestACrashInAGoroutineIsOneOfItsCaller") {
+		t.Fatalf("got %v", err)
+	}
+	if strings.Contains(err.Error(), "a bug in") || crash.Of(errors.New("x")) != nil {
+		t.Fatal("the text of the error shows the cause")
+	}
+}
+
+func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
+	spec.Covers(t, "OPS-13")
+	begun, finish := make(chan struct{}), make(chan struct{})
+	var changes atomic.Int32
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if last := r.Messages[len(r.Messages)-1].Blocks[0]; last.Kind == llm.Result {
+			return text("the change says " + last.Text)
+		}
+		return call("c1", "change", "{}")
+	}, change(func(ctx context.Context) (tool.Result, error) {
+		changes.Add(1)
+		close(begun)
+		<-finish
+		return tool.Result{Text: "made"}, ctx.Err()
+	}))
+	e, stop := b.engine()
+	s := b.ask(e, "go")
+	<-begun
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("the engine stopped in the middle of a change")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(finish)
+	<-stopped
+	if n := len(b.model.seen()); n != 1 || len(b.Own(s.Thread)) != 0 {
+		t.Fatalf("a stopped engine went on: %d model requests", n)
+	}
+	e, _ = b.engine()
+	if _, err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.answers(s, 1)[0], "the change says made")
+	if n := changes.Load(); n != 1 {
+		t.Fatalf("the change was made %d times", n)
+	}
+}
+
+func TestAskChangesNothing(t *testing.T) {
+	spec.Covers(t, "OPS-20")
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if len(r.Messages) == 1 {
+			return call("c1", "change", "{}")
+		}
+		return call("q", "ask_user", `{"question":"Which one?"}`)
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{}, nil }), change(func(context.Context) (tool.Result, error) {
+		t.Error("lumi ask changed something")
+		return tool.Result{}, nil
+	}))
+	e, _ := b.engine()
+	var conversation string
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, run.Start{Subject: b.Ask(rig.Requester, "", "go"), EventKey: "ask", Kind: run.Ask, Text: "go"})
+		return err
+	}))
+	tried, err := e.Try(t.Context(), conversation)
+	b.Must(err)
+	if tried.Question == nil || tried.Question.Text != "Which one?" {
+		t.Errorf("the question of the model: %+v", tried.Question)
+	}
+	requests := b.model.seen()
+	if len(requests) != 2 || !offers(requests[0], "lookup") || !offers(requests[0], "ask_user") || offers(requests[0], "change") {
+		t.Errorf("%d requests with %+v", len(requests), requests[0].Tools)
+	}
+	contains(t, requests[1].Messages[2].Blocks[0].Text, `There is no tool named "change" here now`)
+}
+
+func offers(r llm.Request, name string) bool {
+	return slices.ContainsFunc(r.Tools, func(one llm.ToolDef) bool { return one.Name == name })
+}

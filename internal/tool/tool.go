@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"runtime/debug"
 	"time"
 
 	"lumi/internal/access"
@@ -85,22 +84,4 @@ func typed[In any](f func(ctx context.Context, r Request, in In) (Result, error)
 		}
 		return f(ctx, r, in)
 	}
-}
-
-type crash struct {
-	cause any
-	stack []byte
-}
-
-func (c *crash) Error() string {
-	return "the tool crashed; this is a bug of the bot, so the same call will fail again"
-}
-
-func safely[T any](do func() (T, error)) (result T, err error) {
-	defer func() {
-		if cause := recover(); cause != nil {
-			err = &crash{cause, debug.Stack()}
-		}
-	}()
-	return do()
 }

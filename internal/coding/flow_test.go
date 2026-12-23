@@ -53,9 +53,15 @@ type flow struct {
 	halt   func()
 }
 
+const amongPeople = "Between us: "
+
 func (f *flow) Send(_ context.Context, m llm.Model, r llm.Request) (llm.Reply, error) {
 	if r.For.Purpose == decide.Purpose {
-		return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: `{"verdict":"reply"}`}}, Stop: llm.StopEnd}, nil
+		verdict := `{"verdict":"reply"}`
+		if strings.Contains(llm.JoinText(r.Messages[len(r.Messages)-1].Blocks), amongPeople) {
+			verdict = `{"verdict":"silent"}`
+		}
+		return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: verdict}}, Stop: llm.StopEnd}, nil
 	}
 	q := asked{model: m.Key, Request: r}
 	for _, one := range r.Messages {

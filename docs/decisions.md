@@ -325,3 +325,57 @@ under the TypeScript version has no mark, and neither has a post that another
 conversation left there. The thread itself shows both: an own post without a known run
 of an open conversation sets the mark. Lost: some old threads without private data can no
 longer use the web. A new thread can.
+
+## D50: A crash ends one request, three deaths end one too
+
+In one process a bug in one place could end everything else. So `internal/crash` turns a
+panic into an error of the piece of work it happened in. What no program can catch, such
+as too little memory, ends the process; the request that was at work is counted, and with
+the third time in a row it is given up. Without the count one file that needs too much
+memory would keep the bot down for everybody. Three, because a machine can also fail
+twice for its own reasons.
+
+## D51: Conversations are kept for 90 days, events for 7
+
+The TypeScript version kept conversations for ever, and used the last 40 messages of
+each. A thread is hardly ever continued after three months, and then the bot
+reads it in Slack again. What stays says who asked what. Slack repeats an
+event for an hour at most; seven days leave time to look into a failure. Neither is a
+setting (D6): nobody could say which other number would be better.
+
+## D52: A restored database knows that it is one
+
+After a restore the bot must not post an answer twice or repeat a write that happened
+after the backup. The TypeScript version left that to a checklist. PostgreSQL gives each
+cluster an ID and each database a number, and `pg_dump` takes neither along, so the server
+compares them with those it noted at its last start. A copy of the disk keeps both; there
+the operator has to say it, with one statement.
+
+## D53: One Dockerfile, two images, a rolling deploy
+
+The server and the proxy are one program and one image, because an operator must keep
+them on the same version anyway. The sandbox has compilers and browsers and is an image of
+its own, ten times as large, from the same build. Both are published together
+or not at all, under `sha-<commit>`, after the server has run as a Compose stack with the
+fakes and the sandbox has worked under gVisor. The record `main-pair` answered which two images
+belong together; the common tag does.
+
+The server waits for its predecessor by a lock in the database. So a new pod may start
+beside the old one, and a wrong setting or a failed migration never takes the bot down.
+For that it must look for everything that would stop it before it answers the first probe,
+not once it has the lock: by then the old pod is gone. The lock hangs on a connection, and
+PostgreSQL notices a machine that is gone after two hours by default; the server asks for
+one minute.
+
+## D54: `lumi ask` runs in the real tables
+
+A second store for tries would mean a second engine, and the answer would differ from the
+one in Slack exactly where one looks for the reason. So it is a run of a kind of its own
+that the server passes over, without tools that change something, and it is deleted at the
+end. It needs no new permission: whoever can start it has the database and the key.
+
+## D55: No metrics
+
+The log has one line for each request with everything the metrics of the TypeScript version
+had, and the ledger has the costs. A page of counters would need a system that reads it, and
+that version offered its own only inside Mastra Studio.

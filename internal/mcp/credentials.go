@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/crash"
 	"lumi/internal/redact"
 )
 
@@ -99,7 +100,12 @@ func (c *Credentials) begin(now time.Time) (*renewal, error) {
 	c.renewal = r
 	go func() {
 		defer close(r.done)
-		t, pause, err := c.ask(now)
+		var t *access
+		var pause time.Duration
+		err := crash.Guard(func() (err error) {
+			t, pause, err = c.ask(now)
+			return err
+		})
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.renewal = nil

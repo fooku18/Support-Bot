@@ -2,8 +2,8 @@ package ui
 
 import (
 	"strings"
-	"sync"
 
+	"lumi/internal/crash"
 	"lumi/internal/settings"
 )
 
@@ -36,7 +36,7 @@ func (u *UI) overview(v *visit) error {
 		return err
 	}
 	rows, needs, errs := make([]workspaceRow, len(all)), make([][]attention, len(all)), make([]error, len(all))
-	var each sync.WaitGroup
+	var each crash.Group
 	for i, w := range all {
 		each.Go(func() { rows[i], needs[i], errs[i] = u.look(v, w) })
 	}
