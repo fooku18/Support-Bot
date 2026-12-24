@@ -134,7 +134,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    instructions you edited are kept. Check it and save again. A change on
    the other tab does not block a Save. Only the tools you changed are
    written, so a tool someone assigned meanwhile stays.
-5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection. A remote MCP server is assigned by an administrator, or by a member of the channel if an administrator opened it for them.
+5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools, names the workspace’s remote MCP servers that are off in the channel and who can add them, and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection. A remote MCP server is assigned by an administrator, or by a member of the channel if an administrator opened it for them.
 
 ### Default tools
 

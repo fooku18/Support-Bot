@@ -2578,9 +2578,11 @@ describe('the bot joining a channel', () => {
     await join(t, {}, 'EvRetry');
     expect(t.ack).toHaveBeenCalledTimes(2);
     expect(t.postMessage).toHaveBeenCalledOnce();
-    expect((t.postMessage.mock.calls[0]![0] as { text: string }).text).toContain(
-      'A new channel starts with every tool this workspace has connected. Add or remove tools in the channel settings.',
+    const { text } = t.postMessage.mock.calls[0]![0] as { text: string };
+    expect(text).toContain(
+      '• A new channel starts with the tools your admins give to new channels. `!help` shows what else is available. Add or remove tools in the channel settings.',
     );
+    expect(text).not.toContain('every tool');
   });
 
   it('acknowledges a join the settings service refuses, without a welcome', async () => {

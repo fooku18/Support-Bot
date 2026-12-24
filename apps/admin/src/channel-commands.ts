@@ -355,6 +355,21 @@ export class ChannelCommands {
       );
     }
   }
+  /** The remote MCP servers of the workspace that are not assigned to the channel. */
+  private async serversOffHere(
+    team: string,
+    channel: string,
+  ): Promise<CommandReceiptHelp['offHere']> {
+    if (!(await this.store.mcp.enabled())) return undefined;
+    const assigned = new Set(await this.store.mcp.assignments(team, channel));
+    const off = (await this.store.mcp.list(team))
+      .filter((server) => !assigned.has(server.id))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    if (!off.length) return undefined;
+    const labels = (open: boolean) =>
+      off.filter((server) => server.membersCanAssign === open).map((server) => server.label);
+    return { open: labels(true), adminOnly: labels(false) };
+  }
   async execute(source: CommandSource): Promise<CommandOutcome> {
     return await this.store.transaction(async () => {
       const { teamId: team, channelId: channel, userId: actor } = source;
@@ -465,17 +480,21 @@ export class ChannelCommands {
           'What did we decide in this thread?',
           'Can you chart these numbers?',
         ].slice(0, 3);
+        const offHere = await this.serversOffHere(team, channel);
         shown = {
           help: {
             tools,
             missing,
             examples,
             ...(assignment?.crossPost ? { crossPost: true as const } : {}),
+            ...(offHere ? { offHere } : {}),
             ...(this.publicUrl
               ? { settingsUrl: channelToolsUrl(this.publicUrl, team, channel) }
               : {}),
           },
         };
+        // `offHere` stays out of this text: the adapter shows it only in a channel
+        // that is not shared, and a long list would split the receipt.
         receipt = [
           'Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
           ...(assignment?.crossPost ? [CROSS_POST_HELP] : []),

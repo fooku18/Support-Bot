@@ -348,5 +348,17 @@ built-in tools that are not assigned or not ready here, with a link to the
 channel's **Tools** tab (when `ADMIN_PUBLIC_URL` is set), up to three example
 questions and a short command list. MCP server labels are escaped, so they
 cannot mention anyone or use Slack's `<…>` link markup; formatting characters
-(`*`, `_`, `` ` ``) and bare URLs in a label still format or link that label. An unknown or invalid `!` command returns the full command
-syntax as plain text.
+(`*`, `_`, `` ` ``) and bare URLs in a label still format or link that label.
+
+While remote MCP servers are switched on, the reply also names the
+workspace's servers that are not assigned to the channel, under **In this
+workspace, off here**: those that channel members (not guests) can add, and
+those that only an admin can add
+([who can add a server](mcp.md#let-channel-members-add-a-server)). An assigned
+server that does not work is in neither list. A long section names as many
+servers as fit in one Slack section and counts the rest. A channel shared
+beyond the workspace, or one whose sharing status Slack does not report, gets
+the reply without this section; the adapter checks that right before it posts.
+
+An unknown or invalid `!` command returns the full command syntax as plain
+text.

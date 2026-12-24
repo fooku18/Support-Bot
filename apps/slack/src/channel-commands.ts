@@ -811,6 +811,12 @@ export class ChannelCommandHandler {
         channel: receipt.channelId,
       });
       if (channel.channel?.is_member !== true) return;
+      // Other organizations do not learn which servers this workspace has. Checked
+      // here, not when the receipt was stored; a missing flag counts as shared.
+      const { is_ext_shared, is_pending_ext_shared, is_org_shared } = channel.channel;
+      const internal =
+        is_ext_shared === false && is_pending_ext_shared === false && is_org_shared === false;
+      if (receipt.help && !internal) delete receipt.help.offHere;
       const result = await receiptSlack.webClient.chat.postMessage({
         channel: receipt.channelId,
         thread_ts: receipt.threadTs,
@@ -860,7 +866,7 @@ function joinMessage(
     `• Mention <@${bot}> with a question. By default I also answer clear follow-ups in threads where I was mentioned.`,
     `• <@${bot}> \`!help\` lists the tools this channel has and the ones it is missing.`,
     `• <@${bot}> \`!config\` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.`,
-    `• A new channel starts with every tool this workspace has connected. Add or remove tools in the ${settings}.`,
+    `• A new channel starts with the tools your admins give to new channels. \`!help\` shows what else is available. Add or remove tools in the ${settings}.`,
   ].join('\n');
 }
 
@@ -874,6 +880,43 @@ function toolSections(tools: string[]) {
   }
   if (!tools.length) texts[0] += '_None yet._';
   return texts.map((text) => ({ type: 'section', text: mrkdwn(text) }));
+}
+
+/** Whole labels within `room` characters, then how many are left out. */
+function fitLabels(labels: string[], room: number): string {
+  let text = labels.join(' · ');
+  for (let shown = labels.length - 1; text.length > room && shown >= 0; shown--)
+    text = `${labels.slice(0, shown).join(' · ')}${shown ? ' and ' : ''}${labels.length - shown} more`;
+  return text;
+}
+
+/** The workspace's MCP servers that are off in the channel, in one section Slack accepts. */
+function offHereSection(offHere: CommandReceiptHelp['offHere'], settings: string) {
+  const lines = [
+    { intro: 'Channel members can add (not guests): ', labels: offHere?.open ?? [] },
+    { intro: 'An admin can add: ', labels: offHere?.adminOnly ?? [] },
+  ]
+    .filter((line) => line.labels.length)
+    .map((line) => ({ ...line, labels: line.labels.map(mrkdwnEscape) }));
+  if (!lines.length) return [];
+  const section = (lists: string[]) =>
+    [
+      '*In this workspace, off here*',
+      ...lines.map((line, index) => line.intro + lists[index]),
+      `Add a server on the Tools tab in the ${settings}.`,
+    ].join('\n');
+  let room = 3000 - section(lines.map(() => '')).length;
+  const lists = lines.map(({ labels }, index) => {
+    // A list may use what the next one leaves, and at least an equal share.
+    const next = lines[index + 1]?.labels.join(' · ').length ?? 0;
+    const list = fitLabels(
+      labels,
+      Math.max(room - next, Math.floor(room / (lines.length - index))),
+    );
+    room -= list.length;
+    return list;
+  });
+  return [{ type: 'section', text: mrkdwn(section(lists)) }];
 }
 
 function helpBlocks(help: CommandReceiptHelp) {
@@ -901,6 +944,7 @@ function helpBlocks(help: CommandReceiptHelp) {
           },
         ]
       : []),
+    ...offHereSection(help.offHere, settings),
     {
       type: 'section',
       text: mrkdwn(`*Try asking*\n${help.examples.map((q) => `• ${mrkdwnEscape(q)}`).join('\n')}`),

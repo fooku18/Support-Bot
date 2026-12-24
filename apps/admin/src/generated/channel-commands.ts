@@ -197,6 +197,12 @@ export interface CommandReceiptHelp {
   settingsUrl?: string;
   /** An admin turned cross-posting (`slack_cross_post`) on for the channel's workspace. */
   crossPost?: true;
+  /**
+   * Labels of the workspace's remote MCP servers that are not assigned to the
+   * channel: `open` to its members, or for an admin to add. Absent when there
+   * are none, and in receipts from before the field existed.
+   */
+  offHere?: { open: string[]; adminOnly: string[] };
 }
 
 /** The help line of a channel with cross-posting on. */
