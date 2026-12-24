@@ -1050,6 +1050,149 @@ it('renders the help reply as formatted sections with escaped labels and a setti
   expect(shared).toContain(JSON.stringify(CROSS_POST_HELP).slice(1, -1));
 });
 
+describe('the help section of MCP servers that are off in the channel', () => {
+  type Section = { type: string; text?: { type: string; text: string } };
+  const base = { tools: ['GitLab'], missing: ['Datadog'], examples: ['Q?'] };
+  const settingsUrl = 'https://settings.example.com/workspaces/T1/channels/C1/tools';
+  const render = (offHere?: { open: string[]; adminOnly: string[] }, url?: string) =>
+    receiptBlocks({
+      body: 'x',
+      help: { ...base, ...(url ? { settingsUrl: url } : {}), ...(offHere ? { offHere } : {}) },
+    }) as Section[];
+  const sectionOf = (blocks: Section[]) =>
+    blocks.filter((block) => block.text?.text.startsWith('*In this workspace, off here*'));
+
+  it('names each server under who can add it, after the missing tools', () => {
+    const offHere = { open: ['Inventory data', 'Release notes'], adminOnly: ['Audit archive'] };
+    const blocks = render(offHere, settingsUrl);
+    const index = blocks.findIndex((b) => b.text?.text.startsWith('*Not available here*'));
+    expect(blocks[index + 1]).toEqual({
+      type: 'section',
+      text: expect.objectContaining({
+        type: 'mrkdwn',
+        text: [
+          '*In this workspace, off here*',
+          'Channel members can add (not guests): Inventory data · Release notes',
+          'An admin can add: Audit archive',
+          `Add a server on the Tools tab in the <${settingsUrl}|channel settings>.`,
+        ].join('\n'),
+      }),
+    });
+    expect(sectionOf(render(offHere))[0]!.text!.text).toMatch(
+      /\nAdd a server on the Tools tab in the channel settings\.$/,
+    );
+  });
+  it('leaves out an empty line, and the section without any server', () => {
+    const open = sectionOf(render({ open: ['Inventory data'], adminOnly: [] }))[0]!.text!.text;
+    expect(open).toContain('Channel members can add');
+    expect(open).not.toContain('An admin can add');
+    const admin = sectionOf(render({ open: [], adminOnly: ['Audit archive'] }))[0]!.text!.text;
+    expect(admin).not.toContain('Channel members can add');
+    expect(admin).toContain('An admin can add: Audit archive');
+    const before = render();
+    expect(before.map((block) => block.text?.text.split('\n')[0])).toEqual([
+      '*What I can do here*',
+      '*Tools here*',
+      '*Not available here*',
+      '*Try asking*',
+      undefined,
+    ]);
+    expect(render({ open: [], adminOnly: [] })).toEqual(before);
+  });
+  it('escapes labels, so that they mention nobody', () => {
+    const { text } = sectionOf(render({ open: ['<!channel>'], adminOnly: ['<@U0123456789>'] }))[0]!
+      .text!;
+    expect(text).toContain('(not guests): &lt;!channel&gt;\n');
+    expect(text).toContain('An admin can add: &lt;@U0123456789&gt;\n');
+    expect(text).not.toMatch(/<[!@]/);
+  });
+
+  const many = (count: number, fill: string, prefix = '') =>
+    Array.from({ length: count }, (_, i) => `${prefix}${i}-`.padEnd(80, fill));
+  it.each(
+    ['x', '&'].flatMap((fill) =>
+      [
+        [200, 0],
+        [0, 200],
+        [100, 100],
+        [199, 1],
+        [1, 199],
+      ].map(([open, admin]) => ({ fill, open: open!, admin: admin! })),
+    ),
+  )(
+    'fits $open open and $admin admin-only labels of "$fill" in one section',
+    ({ fill, open, admin }) => {
+      const offHere = { open: many(open, fill, 'o'), adminOnly: many(admin, fill, 'a') };
+      const sections = sectionOf(render(offHere, settingsUrl));
+      expect(sections).toHaveLength(1);
+      const { text } = sections[0]!.text!;
+      expect(text.length).toBeLessThanOrEqual(3000);
+      const lines = text.split('\n');
+      expect(lines).toHaveLength(2 + Number(open > 0) + Number(admin > 0));
+      let shownInAll = 0;
+      for (const [intro, labels] of [
+        ['Channel members can add (not guests): ', offHere.open],
+        ['An admin can add: ', offHere.adminOnly],
+      ] as const) {
+        const line = lines.find((candidate) => candidate.startsWith(intro));
+        expect(line !== undefined).toBe(labels.length > 0);
+        if (!line) continue;
+        const [, list, more] = /^(.*?)(?: and (\d+) more)?$/.exec(line.slice(intro.length))!;
+        const shown = list!.split(' · ');
+        // Whole labels in order, and the count covers exactly the rest.
+        const escaped = labels.map((label) => label.replaceAll('&', '&amp;'));
+        expect(shown).toEqual(escaped.slice(0, shown.length));
+        expect(Number(more ?? 0)).toBe(labels.length - shown.length);
+        shownInAll += shown.length;
+      }
+      // The room is used: one more label would not have fitted.
+      const size = fill === '&' ? 390 : 80;
+      expect(text.length + (lines.length - 2) * (size + 3)).toBeGreaterThan(3000);
+      expect(shownInAll).toBeLessThan(200);
+    },
+  );
+
+  const internal = { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false };
+  const deliver = async (flags: Record<string, unknown>) => {
+    const { handler, request, webClient } = setup();
+    webClient.conversations.info.mockResolvedValue({
+      ok: true,
+      channel: { is_member: true, ...flags },
+    });
+    request
+      .mockResolvedValueOnce({
+        id: 'op:0',
+        teamId: 'T1',
+        channelId: 'C1',
+        threadTs: '1792940000.123456',
+        body: 'text',
+        help: { ...base, offHere: { open: ['Inventory data'], adminOnly: ['Audit archive'] } },
+        reconcile: false,
+        lease: 'lease',
+      })
+      .mockResolvedValue({ ok: true });
+    await handler.deliverOne();
+    expect(webClient.conversations.info).toHaveBeenCalledOnce();
+    expect(webClient.chat.postMessage).toHaveBeenCalledOnce();
+    return webClient.chat.postMessage.mock.calls[0]![0].blocks as Section[];
+  };
+  it('is posted in a channel that is not shared', async () => {
+    expect(await deliver(internal)).toEqual(
+      render({ open: ['Inventory data'], adminOnly: ['Audit archive'] }),
+    );
+  });
+  it.each(
+    Object.keys(internal).flatMap((flag) => [
+      { flag, value: true },
+      { flag, value: undefined },
+    ]),
+  )('is left out of a queued receipt when $flag is $value at delivery', async ({ flag, value }) => {
+    const flags: Record<string, unknown> = { ...internal, [flag]: value };
+    if (value === undefined) delete flags[flag];
+    expect(await deliver(flags)).toEqual(render());
+  });
+});
+
 it('never sends the admin credentials after a redirect', async () => {
   const seen: string[] = [];
   const elsewhere = createServer((req, res) => {

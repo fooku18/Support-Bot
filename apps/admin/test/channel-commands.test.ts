@@ -474,6 +474,118 @@ describe('channel command grammar', () => {
     expect(receipt.body).toContain('Tools here: Data <warehouse>.');
     expect(receipt.body).not.toContain('Broken');
   });
+  describe('the MCP servers of the workspace that are off in the channel', () => {
+    async function withServers() {
+      const t = await setup();
+      const add = async (
+        label: string,
+        membersCanAssign: boolean,
+        slug = label.toLowerCase().replaceAll(' ', '-'),
+        teamId = 'T1',
+      ) => {
+        await t.store.mcp.create('test', teamId, {
+          slug,
+          label,
+          endpoint: 'https://mcp.example.org/mcp',
+          token: 'synthetic-token-value',
+          membersCanAssign,
+        });
+        return (await t.store.mcp.list(teamId)).find((server) => server.slug === slug)!;
+      };
+      const assign = async (ids: string[]) =>
+        await t.store.mcp.assign(
+          'test',
+          'T1',
+          'C1',
+          ids,
+          (await t.store.mcp.assignmentView('T1', 'C1')).fingerprint,
+        );
+      const help = async () => {
+        await t.commands.execute(t.source('!help'));
+        const receipt = (await t.commands.claimReceipt())!;
+        await t.commands.reportReceipt(receipt.id, receipt.lease, 'delivered', '1792940000.123456');
+        return receipt;
+      };
+      return { ...t, add, assign, help };
+    }
+    it('names them by who can add them, sorted by label, and keeps them out of the text', async () => {
+      const { store, add, help } = await withServers();
+      await store.mcp.switch('test', true);
+      await add('Release notes', true, 'a');
+      await add('Inventory data', true, 'b');
+      await add('Audit archive', false);
+      const receipt = await help();
+      expect(receipt.help!.offHere).toEqual({
+        open: ['Inventory data', 'Release notes'],
+        adminOnly: ['Audit archive'],
+      });
+      expect(receipt.body).not.toMatch(/Inventory data|Release notes|Audit archive/);
+    });
+    it('leaves out an assigned server, ready or not', async () => {
+      const { store, add, assign, help } = await withServers();
+      await store.mcp.switch('test', true);
+      const ready = await add('Inventory data', true);
+      const broken = await add('Audit archive', false);
+      await add('Release notes', true);
+      await assign([ready.id, broken.id]);
+      const tool = { name: 'read', schemaHash: 'a'.repeat(64) };
+      const report = async (configRevision: number) =>
+        await store.mcp.report(ready.id, {
+          configRevision,
+          ready: true,
+          detail: null,
+          checks: { auth: 'passed', initialize: 'passed' },
+          inventory: [{ ...tool, classification: 'unannotated', inputSchemaBytes: 32 }],
+        });
+      await report(1);
+      await store.mcp.update('test', 'T1', ready.id, {
+        expectedConfigRevision: 1,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [tool],
+      });
+      await report(2);
+      const { mcpServers } = (await store.currentDocument())!.toolAssignments[0]!;
+      expect(mcpServers!.map((server) => server.ready).sort()).toEqual([false, true]);
+      expect((await help()).help!.offHere).toEqual({ open: ['Release notes'], adminOnly: [] });
+      const rest = (await store.mcp.list('T1')).map((server) => server.id);
+      await assign(rest);
+      expect((await help()).help).not.toHaveProperty('offHere');
+    });
+    it('has no field while remote MCP is off, without a server, or for another workspace', async () => {
+      const { store, add, help } = await withServers();
+      await store.mcp.switch('test', true);
+      expect((await help()).help).not.toHaveProperty('offHere');
+      await store.saveInstallation('test', {
+        teamId: 'T2',
+        teamName: 'Other',
+        botUserId: 'UBOT2',
+        botId: 'B2',
+        botToken: 'xoxb-fake-2',
+        scopes: '',
+      });
+      await add('Inventory data', true, 'inventory', 'T2');
+      expect((await help()).help).not.toHaveProperty('offHere');
+      await add('Release notes', true);
+      expect((await help()).help!.offHere).toEqual({ open: ['Release notes'], adminOnly: [] });
+      await store.mcp.switch('test', false);
+      expect((await help()).help).not.toHaveProperty('offHere');
+    });
+    it('stores and returns 200 servers with 80-character labels in one receipt', async () => {
+      const { store, commands, source } = await withServers();
+      await store.mcp.switch('test', true);
+      const servers = Array.from({ length: 200 }, (_, i) => ({
+        id: String(i),
+        membersCanAssign: true,
+        label: String(i).padStart(3, '0').padEnd(80, '&'),
+      }));
+      vi.spyOn(store.mcp, 'list').mockResolvedValue(servers as never);
+      await commands.execute(source('!help'));
+      const receipt = (await commands.claimReceipt())!;
+      expect(receipt.help!.offHere!.open).toEqual(servers.map((server) => server.label));
+      expect(await commands.claimReceipt()).toBeNull();
+    });
+  });
   it('keeps the full command syntax for invalid commands, without a Committed line', async () => {
     const { commands, source } = await setup();
     await commands.execute(source('!nope'));
