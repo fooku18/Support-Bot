@@ -92,7 +92,7 @@ type health struct {
 func (h *health) reachable(r *http.Request) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	return h.db.Ping(ctx) == nil
+	return h.db.Ping(ctx) == nil && h.db.Stores()
 }
 
 func (h *health) answer(w http.ResponseWriter, usable bool, body any) {

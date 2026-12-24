@@ -65,6 +65,7 @@ func TestARestoredCopyContinuesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const atWork = "update runs set at_work = true where state = 'working'"
 	const state = `select (select string_agg(state || ' ' || outcome || ' ' || crashes || ' ' || retry, ', ' order by thread_ts) from runs)
 		|| '; ' || (select count(*) from slack_events where handled_at is null and payload <> '{}') || '; ' || (select stopped::text from installation)`
 	is := func(when, want string) {
@@ -89,13 +90,15 @@ func TestARestoredCopyContinuesNothing(t *testing.T) {
 	exec(`insert into slack_events (id, lane, payload) values ('mention:T0E2E:C0E2EC0001:5', 'x', '{"event":{}}')`)
 	start()
 	is("first start", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
+	exec(atWork)
 	start()
 	is("after a crash", "working  1 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
-	leave(d, log)
+	exec(atWork)
+	leave(t.Context(), d, log)
 	is("after a stop", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; true")
 	start()
 	is("after a start", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
-	leave(d, log)
+	leave(t.Context(), d, log)
 	exec("update installation set home = ''")
 	start()
 	is("moved while it was stopped", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
@@ -219,6 +222,19 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 	ask("/readyz", 200, `{"database":true,"slack":false,"working":false}`)
 	state.working.Store(true)
 	state.connected.Store(true)
+	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
+	space := false
+	if err := d.Insist(t.Context(), func() (err error) {
+		if !space {
+			_, err = d.Exec(t.Context(), "do $$ begin raise exception 'no space' using errcode = '53100'; end $$")
+		}
+		return err
+	}, func(error) {
+		ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
+		space = true
+	}); err != nil || !space {
+		t.Errorf("the write ended with %v, there is space: %v", err, space)
+	}
 	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
 	d.Close()
 	ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)

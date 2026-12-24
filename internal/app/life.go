@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	crashPause  = time.Minute
-	forgetEvery = time.Hour
+	crashPause    = time.Minute
+	forgetEvery   = time.Hour
+	awaitDatabase = 2 * time.Minute
 )
 
 const whichDatabase = "(select system_identifier from pg_control_system()) || '/' || (select oid from pg_database where datname = current_database())"
@@ -45,7 +46,7 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 			if err == nil {
 				err = trigger.Abandon(ctx, tx, time.Now())
 			}
-		case !stopped:
+		default:
 			err = run.CountCrash(ctx, tx)
 		}
 		if err != nil {
@@ -68,16 +69,21 @@ func arrive(ctx context.Context, d *db.DB, log *slog.Logger) error {
 	return nil
 }
 
-func leave(d *db.DB, log *slog.Logger) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := d.Tx(ctx, func(tx pgx.Tx) error {
-		if err := run.ForgiveCrashes(ctx, tx); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "update installation set stopped = true")
-		return err
-	})
+func leave(stopWanted context.Context, d *db.DB, log *slog.Logger) {
+	record := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return d.Tx(ctx, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "update installation set stopped = true"); err != nil {
+				return err
+			}
+			return run.ForgiveCrashes(ctx, tx)
+		})
+	}
+	err := record()
+	for began := time.Now(); err != nil && stopWanted.Err() == nil && time.Since(began) < awaitDatabase; err = record() {
+		pause(stopWanted, time.Second)
+	}
 	if err != nil {
 		log.Warn("the stop is not recorded; the next start counts it as a crash", "error", err)
 	}

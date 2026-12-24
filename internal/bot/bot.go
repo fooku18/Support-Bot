@@ -325,6 +325,7 @@ func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error
 	case kindJoined:
 		err = b.joined(ctx, id, d, self.BotUserID)
 	case kindDeletion:
+		b.Guard.Forget(m.Subject)
 		do = func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.deleted(ctx, tx, m) }
 	case kindMention:
 		if err = b.awaitInvitation(ctx, m.Team, m.Channel); err == nil {

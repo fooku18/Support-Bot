@@ -2,7 +2,6 @@ package run
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,9 +20,9 @@ func (e *Engine) attempt(ctx context.Context, r Run) error {
 		return err
 	}
 	e.Log.Error("run crashed", "run", r.ID, "error", err)
-	now, found, err := e.store.next(ctx, r.ConversationID)
-	if err != nil || !found || now.ID != r.ID {
-		return errors.Join(err, errMoved)
+	now, err := e.reread(ctx, r)
+	if err != nil {
+		return err
 	}
 	return e.crashed(ctx, now)
 }

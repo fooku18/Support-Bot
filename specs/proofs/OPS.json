@@ -160,5 +160,17 @@
     "file": "internal/db/db.go",
     "old": "set tcp_keepalives_idle = 30;",
     "new": "set tcp_keepalives_idle = 7200;"
+  },
+  "OPS-29": {
+    "break": "a death counts for every open request",
+    "file": "internal/run/life.go",
+    "old": "at_work = false where at_work and",
+    "new": "at_work = false where"
+  },
+  "OPS-30": {
+    "break": "an end without the database is not recorded",
+    "file": "internal/app/life.go",
+    "old": "err != nil && stopWanted.Err() == nil &&",
+    "new": "false && err != nil && stopWanted.Err() == nil &&"
   }
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ import (
 
 type DB struct {
 	*pgxpool.Pool
+	unstored atomic.Int32
 }
 
 type Querier interface {
@@ -90,7 +92,7 @@ func Open(ctx context.Context, url string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{pool}, nil
+	return &DB{Pool: pool}, nil
 }
 
 func (d *DB) Tx(ctx context.Context, f func(tx pgx.Tx) error) error {

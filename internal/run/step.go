@@ -63,7 +63,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.permitted(ctx, j.Subject()); err != nil {
+	if _, err := e.Guard.DuringRun(ctx, j.Subject()); err != nil {
 		return err
 	}
 	start := e.Now()
@@ -172,17 +172,17 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	}
 	answer := turn{Message: llm.Message{Role: llm.User, Run: j.ID}}
 	var images []llm.Block
-	start := e.Now()
 	for _, call := range calls(last) {
 		key := j.key(call)
 		result, ok := known[key]
 		if !ok {
-			if result, err = e.callTool(ctx, j, call, key, j.stage.Limits.Work-j.worked-e.Now().Sub(start)); err != nil {
+			start := e.Now()
+			result, err = e.callTool(ctx, j, call, key, j.stage.Limits.Work-j.worked)
+			j.worked += e.Now().Sub(start)
+			if err != nil {
 				return err
 			}
 			if result.Ask != nil {
-				j.worked += e.Now().Sub(start)
-				start = e.Now()
 				asked, err := e.store.ask(ctx, j.Run, key, *result.Ask)
 				if err != nil {
 					return err
@@ -201,7 +201,6 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 		images = append(images, result.Images...)
 	}
 	answer.Blocks = append(answer.Blocks, images...)
-	j.worked += e.Now().Sub(start)
 	if err := e.store.step(ctx, j.Run, len(j.turns), answer); err != nil {
 		return err
 	}
@@ -213,7 +212,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
-	if _, err := e.permitted(ctx, j.Subject()); err != nil {
+	if _, err := e.Guard.DuringRun(ctx, j.Subject()); err != nil {
 		return tool.Result{}, err
 	}
 	offered, err := e.offer(ctx, j)

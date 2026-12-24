@@ -459,7 +459,7 @@ func TestAnsweringAgainInAMutedThread(t *testing.T) {
 
 func TestAPressThatComesTooLate(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FBK-14")
+	spec.Covers(t, "FBK-14", "ACC-14")
 	b := newBench(t)
 	b.climbs("")
 	moved := b.finished("one")
@@ -474,7 +474,6 @@ func TestAPressThatComesTooLate(t *testing.T) {
 	gone := b.offered(rig.Colleague, b.Own(deleted)[0], "wrong", "")
 	b.Slack.Delete(rig.Channel, deleted)
 	b.handled()
-	b.Clock.Advance(11 * time.Second)
 	b.take(rig.Colleague, gone, "Try again")
 	b.Told(rig.Colleague, "The original message is gone, so I can’t answer it again. Mention me here with the request.")
 	rig.Eventually(t, "the end of the run", func() bool { return b.Count("select count(*) from runs where state <> 'done'") == 0 })

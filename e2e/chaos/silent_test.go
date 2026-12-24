@@ -13,9 +13,8 @@ import (
 	"lumi/internal/spec"
 )
 
-func TestASilentDatabaseEndsTheProcess(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "RUN-21")
+func wired(t *testing.T) (*world.World, *wire) {
+	t.Helper()
 	w := world.New(t)
 	address, err := url.Parse(w.Env["DATABASE_URL"])
 	if err != nil {
@@ -24,6 +23,46 @@ func TestASilentDatabaseEndsTheProcess(t *testing.T) {
 	wire := newWire(t, address.Host, func([]byte) blow { return pass })
 	address.Host = wire.address()
 	w.Env["DATABASE_URL"] = address.String()
+	return w, wire
+}
+
+func TestAnEndWithoutTheDatabaseIsNoDeath(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-30")
+	w, wire := wired(t)
+	channel, user := w.Channel("alerts")
+	p := w.Start()
+	resume := w.Model.Pause()
+	defer resume()
+	root := w.Say(channel, user, "", "STUB_REPLY finished")
+	p.Until("the model request", func() bool { return w.Asked("STUB_REPLY finished") })
+	wire.leave(true)
+	p.Until("the end of the work", func() bool { return strings.Contains(p.Log(), "stopping after the current writes") })
+	time.Sleep(2 * time.Second)
+	wire.leave(false)
+	for from := time.Now(); p.Running(); time.Sleep(100 * time.Millisecond) {
+		if time.Since(from) > patience.For(30*time.Second) {
+			t.Fatal("the process does not end")
+		}
+	}
+	next := w.Start()
+	var crashes int
+	if err := w.DB.QueryRow(t.Context(), "select crashes from runs").Scan(&crashes); err != nil || crashes != 0 {
+		t.Errorf("the end counts as %d deaths (%v)", crashes, err)
+	}
+	resume()
+	if strings.Contains(next.Log(), "ended without a stop") {
+		t.Error("the next process takes the end for a death")
+	}
+	if n := len(w.Await(channel, root, 1)); n != 1 {
+		t.Errorf("%d answers", n)
+	}
+}
+
+func TestASilentDatabaseEndsTheProcess(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "RUN-21")
+	w, wire := wired(t)
 	channel, user := w.Channel("alerts")
 	p := w.Start()
 	w.Await(channel, w.Say(channel, user, "", "STUB_REPLY heard"), 1)

@@ -17,6 +17,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/crash"
+	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -143,46 +144,88 @@ func TestACrashWhereNobodyAsked(t *testing.T) {
 	}
 }
 
+func (b *bench) dies(at string, waiting ...string) {
+	b.T.Helper()
+	own, err := db.Open(context.Background(), b.DB.Config().ConnString())
+	b.Must(err)
+	shared, asked := b.DB, len(b.model.seen())
+	b.DB = own
+	e, stop := b.engine()
+	b.DB = shared
+	e.Wake(at)
+	rig.Eventually(b.T, "the work on the request", func() bool { return len(b.model.seen()) > asked })
+	for _, conversation := range waiting {
+		e.Wake(conversation)
+	}
+	own.Close()
+	stop()
+	b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) error { return run.CountCrash(context.Background(), tx) }))
+}
+
+func (b *bench) deaths(s access.Subject) int {
+	b.T.Helper()
+	return b.Count("select crashes from runs where source_ts = $1", s.Source)
+}
+
 func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-12")
-	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
+	spec.Covers(t, "OPS-12", "OPS-29")
+	var deadly atomic.Bool
+	b := newBench(t, func(ctx context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		if deadly.Load() {
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		}
 		if len(r.Messages) == 1 {
 			return call("a", "lookup", "{}")
 		}
 		return text("fine")
 	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
-	e, _ := b.engine()
-	died := func(source string, times int) (crashes int) {
-		for range times {
-			b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.CountCrash(t.Context(), tx) }))
-		}
-		b.Must(b.DB.QueryRow(t.Context(), "select crashes from runs where source_ts = $1", source).Scan(&crashes))
-		return crashes
-	}
+	b.limits.Parallel = 1
 	s := b.Ask(rig.Requester, "", "too much")
 	conversation := b.accept(s, "too much")
-	b.accept(b.Ask(rig.Requester, s.Thread, "behind it"), "behind it")
-	died(s.Source, 2)
+	behind := b.Ask(rig.Requester, s.Thread, "behind it")
+	b.accept(behind, "behind it")
+	elsewhere := b.Ask(rig.Colleague, "", "elsewhere")
+	other := b.accept(elsewhere, "elsewhere")
+	deadly.Store(true)
+	for range 2 {
+		b.dies(conversation, other)
+	}
 	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.ForgiveCrashes(t.Context(), tx) }))
-	if n := died(s.Source, 3); n != 3 {
+	for range 3 {
+		b.dies(conversation, other)
+	}
+	if n := b.deaths(s); n != 3 {
 		t.Fatalf("%d deaths counted after a stop that went well, want 3", n)
 	}
+	if n, more := b.deaths(behind), b.deaths(elsewhere); n+more != 0 {
+		t.Errorf("%d deaths counted for the request behind it and %d for the one in another thread, which only waited", n, more)
+	}
+	deadly.Store(false)
+	asked := len(b.model.seen())
+	e, _ := b.engine()
 	e.Wake(conversation)
+	e.Wake(other)
 	answers := b.answers(s, 2)
 	contains(t, answers[0], "Something went wrong and I couldn’t finish this.", "Press Try again")
 	contains(t, answers[1], "fine")
-	for _, r := range b.model.seen() {
+	contains(t, b.answers(elsewhere, 1)[0], "fine")
+	for _, r := range b.model.seen()[asked:] {
 		if asks(r, "too much") {
 			t.Fatal("the request that kills the process was tried again")
 		}
 	}
 	s = b.Ask(rig.Requester, "", "enough")
 	conversation = b.accept(s, "enough")
-	died(s.Source, 2)
+	deadly.Store(true)
+	for range 2 {
+		b.dies(conversation)
+	}
+	deadly.Store(false)
 	e.Wake(conversation)
 	contains(t, b.answers(s, 1)[0], "fine")
-	if n := died(s.Source, 0); n != 0 {
+	if n := b.deaths(s); n != 0 {
 		t.Fatalf("%d deaths still counted after a stored step", n)
 	}
 }

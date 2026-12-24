@@ -394,10 +394,17 @@ still cannot use the web. A new thread can.
 
 In one process a bug in one place could end everything else. So `internal/crash` turns a
 panic into an error of the piece of work it happened in. What no program can catch, such
-as too little memory, ends the process; the request that was at work is counted, and with
-the third time in a row it is given up. Without the count one file that needs too much
-memory would keep the bot down for everybody. Three, because a machine can also fail
+as too little memory, ends the process; the requests that were at work are counted, and
+with the third time in a row they are given up. Without the count one file that needs too
+much memory would keep the bot down for everybody. Three, because a machine can also fail
 twice for its own reasons.
+
+Only a mark that the engine sets while it works says who was at work (`runs.at_work`).
+Every open request used to count, so three ends in a row gave up all of them. An end the
+process chose removes the marks, also when it lost its database: it waits two minutes for
+that. A longer wait would hide the outage from whatever starts the process again. So an
+outage that is longer, and a database that says nothing, still count for the requests at
+work.
 
 ## D51: Conversations are kept for 90 days, events for 7
 

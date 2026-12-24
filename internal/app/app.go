@@ -113,6 +113,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	defer leader.Release()
+	stopWanted := ctx
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	go func() {
@@ -177,10 +178,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	log.Info("stopping after the current writes")
 	beside.Wait()
 	all.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+	leave(stopWanted, d, log)
+	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
 		return cause
 	}
-	leave(d, log)
 	return nil
 }
 

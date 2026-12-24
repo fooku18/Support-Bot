@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -79,9 +80,8 @@ func PostRefused(err error) bool {
 }
 
 const (
-	memberDuringRun = 60 * time.Second
-	sourceDuringRun = 10 * time.Second
-	beforePost      = 5 * time.Second
+	duringRun  = 60 * time.Second
+	beforePost = 5 * time.Second
 )
 
 type Guard struct {
@@ -111,11 +111,11 @@ func ForOperator(s *settings.Store, e *effect.Store, t *slacktransport.Transport
 }
 
 func (g *Guard) DuringRun(ctx context.Context, s Subject) (settings.Channel, error) {
-	channel, _, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
+	channel, _, err := g.check(ctx, s, duringRun)
 	return channel, err
 }
 
-func (g *Guard) check(ctx context.Context, s Subject, member, source time.Duration) (settings.Channel, string, error) {
+func (g *Guard) check(ctx context.Context, s Subject, reuse time.Duration) (settings.Channel, string, error) {
 	if g.operator != nil {
 		channel, err := g.operator(ctx, s.Team, s.Channel)
 		return channel, "", err
@@ -142,13 +142,21 @@ func (g *Guard) check(ctx context.Context, s Subject, member, source time.Durati
 			return channel, "", &Denied{"sender_not_trusted"}
 		}
 	}
-	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, member, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
+	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, reuse, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
 		return channel, "", err
 	}
 	if s.Source == "" {
 		return channel, token, nil
 	}
-	return channel, token, g.confirm("source "+s.Team+" "+s.Channel+" "+s.Source, source, func() error { return stands(ctx, slack, s) })
+	return channel, token, g.confirm(sourcesIn(s)+s.Source, reuse, func() error { return stands(ctx, slack, s) })
+}
+
+func sourcesIn(s Subject) string { return "source " + s.Team + " " + s.Channel + " " }
+
+func (g *Guard) Forget(s Subject) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	maps.DeleteFunc(g.confirmed, func(key string, _ time.Time) bool { return strings.HasPrefix(key, sourcesIn(s)) })
 }
 
 func (g *Guard) confirm(key string, reuse time.Duration, ask func() error) error {
@@ -168,7 +176,7 @@ func (g *Guard) confirm(key string, reuse time.Duration, ask func() error) error
 	}
 	g.confirmed[key] = asked
 	for k, t := range g.confirmed {
-		if asked.Sub(t) > memberDuringRun {
+		if asked.Sub(t) > duringRun {
 			delete(g.confirmed, k)
 		}
 	}
@@ -231,7 +239,7 @@ func (g *Guard) Topic(team, channel string) (topic string, known bool) {
 }
 
 func (g *Guard) FullMember(ctx context.Context, s Subject) error {
-	return g.fullMember(ctx, s, memberDuringRun)
+	return g.fullMember(ctx, s, duringRun)
 }
 
 func (g *Guard) fullMember(ctx context.Context, s Subject, reuse time.Duration) error {
@@ -290,7 +298,7 @@ func (m Message) whisper(s Subject) slacktransport.Params {
 }
 
 func (g *Guard) forPost(ctx context.Context, s Subject) (*write.Writer, error) {
-	_, token, err := g.check(ctx, s, beforePost, beforePost)
+	_, token, err := g.check(ctx, s, beforePost)
 	if err != nil {
 		return nil, notPosted{err}
 	}
@@ -355,7 +363,7 @@ func (g *Guard) Share(ctx context.Context, s Subject, file, title string) error 
 }
 
 func (g *Guard) Update(ctx context.Context, s Subject, ts string, forms ...Message) error {
-	_, token, err := g.check(ctx, s, memberDuringRun, sourceDuringRun)
+	_, token, err := g.check(ctx, s, duringRun)
 	if err != nil {
 		return err
 	}
