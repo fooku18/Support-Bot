@@ -278,9 +278,9 @@ func (s *Storm) weather(ctx context.Context) {
 	for ctx.Err() == nil {
 		rest(some(100*time.Millisecond, 2500*time.Millisecond))
 		s.revive()
-		what := roll.IntN(20)
+		what := roll.IntN(21)
 		if !s.Kills && what < 11 {
-			what = 11 + what%9
+			what = 11 + what%10
 		}
 		switch what {
 		case 0, 1:
@@ -351,6 +351,12 @@ func (s *Storm) weather(ctx context.Context) {
 		case 19:
 			s.note("slack sends the last events again")
 			s.w.Slack.Repeat(100)
+		case 20:
+			d := some(2*time.Second, 8*time.Second)
+			s.note("slack takes five calls of a kind in ten seconds, for %s", d)
+			s.w.Slack.Limit(fakeslack.Limit{Calls: 5, Per: 10 * time.Second, Least: 2 * time.Second, Now: time.Now})
+			rest(d)
+			s.w.Slack.Limit(fakeslack.Limit{})
 		}
 	}
 	s.armed.Store(nil)
