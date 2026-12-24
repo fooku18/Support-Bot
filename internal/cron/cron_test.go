@@ -40,7 +40,7 @@ func next(t *testing.T, pattern, zone, after string, count int) string {
 
 func TestPatterns(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FUP-1", "SCH-4")
+	spec.Covers(t, "FUP-1", "FUP-17", "SCH-4")
 	const saturday = "2026-12-12T10:00:00Z"
 	for _, c := range []struct{ pattern, want string }{
 		{"* * * * *", "2026-12-12T10:01Z 2026-12-12T10:02Z"},
@@ -57,6 +57,14 @@ func TestPatterns(t *testing.T) {
 		{"0 9 * * FRI#L", "2026-12-25T09:00Z 2027-01-29T09:00Z"},
 		{"0 9 L * *", "2026-12-31T09:00Z 2027-01-31T09:00Z 2027-02-28T09:00Z"},
 		{"0 9 31 2 *", "never"},
+		{"0 9 * * SAT-SUN", "2026-12-13T09:00Z 2026-12-19T09:00Z 2026-12-20T09:00Z"},
+		{"0 9 * * fri-sun", "2026-12-13T09:00Z 2026-12-18T09:00Z 2026-12-19T09:00Z 2026-12-20T09:00Z"},
+		{"0 9 * * MON-SUN", "2026-12-13T09:00Z 2026-12-14T09:00Z 2026-12-15T09:00Z"},
+		{"0 9 * * MON-SUN/3", "2026-12-13T09:00Z 2026-12-14T09:00Z 2026-12-17T09:00Z"},
+		{"0 9 * * SAT-SUN#1", "2027-01-02T09:00Z 2027-01-03T09:00Z 2027-02-06T09:00Z"},
+		{"0 9 * * 6-SUN,WED", "2026-12-13T09:00Z 2026-12-16T09:00Z 2026-12-19T09:00Z"},
+		{"0 9 * * SUN-SUN", "2026-12-13T09:00Z 2026-12-20T09:00Z"},
+		{"0 9 * * SUN-TUE", "2026-12-13T09:00Z 2026-12-14T09:00Z 2026-12-15T09:00Z 2026-12-20T09:00Z"},
 	} {
 		if got := next(t, c.pattern, "UTC", saturday, strings.Count(c.want, " ")+1); got != c.want {
 			t.Errorf("%q gives %s, want %s", c.pattern, got, c.want)
@@ -89,7 +97,8 @@ func TestTheClockOfTheZone(t *testing.T) {
 
 func TestWhatIsNoPattern(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FUP-12", "SCH-14")
+	spec.Covers(t, "FUP-12", "FUP-18", "SCH-14")
+	wrong := func(name, text string) error { return cron.WrongField{Name: name, Text: text} }
 	for _, c := range []struct {
 		pattern, zone string
 		want          error
@@ -97,21 +106,25 @@ func TestWhatIsNoPattern(t *testing.T) {
 		{"0 9 * *", "UTC", cron.ErrFields},
 		{"0 0 9 * * *", "UTC", cron.ErrFields},
 		{"2027-01-01T09:00:00", "UTC", cron.ErrFields},
-		{"60 9 * * *", "UTC", cron.ErrFields},
-		{"0 24 * * *", "UTC", cron.ErrFields},
-		{"0 9 0 * *", "UTC", cron.ErrFields},
-		{"0 9 32 * *", "UTC", cron.ErrFields},
-		{"0 9 * 13 *", "UTC", cron.ErrFields},
-		{"0 9 * * 8", "UTC", cron.ErrFields},
-		{"0 9 * * MON#6", "UTC", cron.ErrFields},
-		{"0 9 * * MONDAY", "UTC", cron.ErrFields},
-		{"0 9 * * #1", "UTC", cron.ErrFields},
-		{"0 17-9 * * *", "UTC", cron.ErrFields},
-		{"*/0 9 * * *", "UTC", cron.ErrFields},
-		{"*/-5 9 * * *", "UTC", cron.ErrFields},
-		{"+5 9 * * *", "UTC", cron.ErrFields},
-		{"1, 9 * * *", "UTC", cron.ErrFields},
-		{", 9 * * *", "UTC", cron.ErrFields},
+		{"60 9 * * *", "UTC", wrong("minute", "60")},
+		{"0 24 * * *", "UTC", wrong("hour", "24")},
+		{"0 9 0 * *", "UTC", wrong("day", "0")},
+		{"0 9 32 * *", "UTC", wrong("day", "32")},
+		{"0 9 * 13 *", "UTC", wrong("month", "13")},
+		{"0 9 * * 8", "UTC", wrong("weekday", "8")},
+		{"0 9 * * MON#6", "UTC", wrong("weekday", "MON#6")},
+		{"0 9 * * MONDAY", "UTC", wrong("weekday", "MONDAY")},
+		{"0 9 * * #1", "UTC", wrong("weekday", "#1")},
+		{"0 17-9 * * *", "UTC", wrong("hour", "17-9")},
+		{"*/0 9 * * *", "UTC", wrong("minute", "*/0")},
+		{"*/-5 9 * * *", "UTC", wrong("minute", "*/-5")},
+		{"+5 9 * * *", "UTC", wrong("minute", "+5")},
+		{"1, 9 * * *", "UTC", wrong("minute", "1,")},
+		{", 9 * * *", "UTC", wrong("minute", ",")},
+		{"0 9 * * FRI-MON", "UTC", wrong("weekday", "FRI-MON")},
+		{"0 9 * * 6-0", "UTC", wrong("weekday", "6-0")},
+		{"0 9 * JAN-SUN *", "UTC", wrong("month", "JAN-SUN")},
+		{"0 25 * 13 MONDAY", "UTC", wrong("hour", "25")},
 		{"0 9 ? * 1", "UTC", cron.ErrQuestionMark},
 		{"0 9 * * *", "", cron.ErrZone},
 		{"0 9 * * *", "Local", cron.ErrZone},

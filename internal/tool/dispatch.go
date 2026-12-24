@@ -15,6 +15,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/crash"
 	"lumi/internal/effect"
+	"lumi/internal/llm"
 	"lumi/internal/redact"
 )
 
@@ -47,7 +48,7 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 		}
 	}
 	if i < 0 && name == "web_search" {
-		return refusal("Web search is not available in this conversation. Do not retry it. Say so briefly and answer the rest."), nil
+		return refusal(llm.NoSearch), nil
 	}
 	if i < 0 {
 		return refusal("There is no tool named %q here now. Use another one, or go on without it.", name), nil

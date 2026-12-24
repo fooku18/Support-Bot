@@ -164,7 +164,11 @@ func sendOpenAI(w http.ResponseWriter, req Request, reply *Reply, size int) {
 			for _, page := range b.Pages {
 				sources = append(sources, map[string]string{"type": "url", "url": page.URL})
 			}
-			items = append(items, map[string]any{"type": "web_search_call", "id": "ws_" + id, "status": "completed", "action": map[string]any{"type": "search", "query": b.Text, "sources": sources}})
+			status := "completed"
+			if b.Fails {
+				status = "failed"
+			}
+			items = append(items, map[string]any{"type": "web_search_call", "id": "ws_" + id, "status": status, "action": map[string]any{"type": "search", "query": b.Text, "sources": sources}})
 		default:
 			cited := []map[string]any{}
 			for _, page := range b.Cites {

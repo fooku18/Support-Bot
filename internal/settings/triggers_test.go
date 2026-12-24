@@ -206,7 +206,7 @@ func TestChangesOfSchedulesAreRecorded(t *testing.T) {
 
 func TestWhatIsNoSchedule(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SCH-14", "SCH-15", "SCH-16")
+	spec.Covers(t, "FUP-18", "SCH-14", "SCH-15", "SCH-16")
 	b, _, _ := timed(t)
 	add := func(e settings.TriggerEdit) error {
 		_, err := b.AddTrigger(t.Context(), page, team, channel, settings.Schedule, e)
@@ -222,11 +222,12 @@ func TestWhatIsNoSchedule(t *testing.T) {
 		"The schedule must not be empty.":                                       schedule("x", "x", "", "UTC"),
 		"The schedule must be 100 characters or fewer.":                         schedule("x", "x", "0 9 * * "+strings.Repeat("1,", 60)+"1", "UTC"),
 		"Give the schedule as five cron fields: minute hour day month weekday.": schedule("x", "x", "every day", "UTC"),
-		"Use * instead of ? in the schedule.":                                   schedule("x", "x", "0 9 ? * *", "UTC"),
-		"Give the time zone as an IANA name, e.g. Europe/Berlin.":               schedule("x", "x", "0 9 * * *", "Mars/Base"),
-		"The schedule never runs.":                                              schedule("x", "x", "0 9 30 2 *", "UTC"),
-		"Runs must be at least one hour apart.":                                 schedule("x", "x", "0,59 9 * * *", "UTC"),
-		"The time zone must not be empty.":                                      schedule("x", "x", "0 9 * * *", ""),
+		`In the schedule, the weekday "MO-FR" is wrong; it takes 0-7 or SUN-SAT, with #1 to #5 or #L for one week of the month, and a range goes upwards.`: schedule("x", "x", "0 9 * * MO-FR", "UTC"),
+		"Use * instead of ? in the schedule.":                     schedule("x", "x", "0 9 ? * *", "UTC"),
+		"Give the time zone as an IANA name, e.g. Europe/Berlin.": schedule("x", "x", "0 9 * * *", "Mars/Base"),
+		"The schedule never runs.":                                schedule("x", "x", "0 9 30 2 *", "UTC"),
+		"Runs must be at least one hour apart.":                   schedule("x", "x", "0,59 9 * * *", "UTC"),
+		"The time zone must not be empty.":                        schedule("x", "x", "0 9 * * *", ""),
 	} {
 		b.refused(add(e), words)
 	}

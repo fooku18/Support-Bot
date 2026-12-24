@@ -39,6 +39,7 @@ type Block struct {
 type Source struct {
 	URL   string `json:"url"`
 	Title string `json:"title,omitempty"`
+	Age   string `json:"page_age,omitempty"`
 }
 
 type Role string

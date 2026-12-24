@@ -3,10 +3,14 @@ package run_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"lumi/e2e/rig"
 	"lumi/internal/llm"
+	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
@@ -23,6 +27,12 @@ func sent(r llm.Request) string {
 
 func more(context.Context) (tool.Result, error) { return tool.Result{Text: "more"}, nil }
 
+func searching(times int) func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
+	return func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
+		return tool.Offered{Searches: times}, nil
+	}
+}
+
 func TestPausedReplyGoesOn(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MDL-10")
@@ -33,6 +43,7 @@ func TestPausedReplyGoesOn(t *testing.T) {
 		}
 		return text("found")
 	})
+	b.part.Offer = searching(1)
 	e, _ := b.engine()
 	contains(t, b.answers(b.ask(e, "go"), 1)[0], "found")
 	requests := b.model.seen()
@@ -149,5 +160,43 @@ func TestRequestLargerThanTheBudgetIsSaid(t *testing.T) {
 	contains(t, b.answers(b.ask(e, strings.Repeat("a long log ", 20_000)), 1)[0], "This is more than I can read at once.")
 	if n := len(b.model.seen()); n != 0 {
 		t.Fatalf("%d requests", n)
+	}
+}
+
+func TestHowToSearchIsTold(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WEB-20")
+	const told = "When web_search is available, call it alone, never in the same step as another tool. Before the next tool call, write down in a few sentences what you need from its results, with their URLs: web search and its page contents are gone once a tool has read internal data."
+	for name, c := range map[string]struct {
+		model    string
+		searches int
+		want     bool
+	}{
+		"with web search":           {"sonnet", 1, true},
+		"without web search":        {"sonnet", 0, false},
+		"a model that cannot do it": {"opus", 1, false},
+	} {
+		b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			if n == 1 {
+				return call("c1", "lookup", "{}")
+			}
+			return text("found")
+		}, lookup(more))
+		b.part.Offer = searching(c.searches)
+		b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(choices *settings.Choices) { choices.Model = c.model }))
+		e, _ := b.engine()
+		b.answers(b.ask(e, "go"), 1)
+		seen := b.model.seen()
+		if len(seen) != 2 || (seen[0].Searches > 0) != c.want || seen[1].Searches != 0 {
+			t.Fatalf("%s: %d requests, the first with %d searches", name, len(seen), seen[0].Searches)
+		}
+		for i, r := range seen {
+			if slices.Contains(r.System, told) != c.want {
+				t.Errorf("%s: the instructions of request %d: %q", name, i+1, r.System)
+			}
+		}
+		if !slices.Equal(seen[0].System, seen[1].System) {
+			t.Errorf("%s: private data changed the instructions", name)
+		}
 	}
 }

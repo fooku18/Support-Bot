@@ -112,7 +112,8 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		Effort:   j.Effort,
 		For:      j.caller(),
 	}
-	if offered.Searches > 0 {
+	if offered.Searches > 0 && j.model.WebSearch {
+		r.System = append(r.System, fill(promptValues{}, "search"))
 		private, err := e.store.private(ctx, j.ConversationID)
 		if err != nil {
 			return llm.Request{}, err

@@ -74,7 +74,7 @@ func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Reques
 
 func (b *bench) engine() (*run.Engine, func()) {
 	b.T.Helper()
-	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m"},{"key":"opus","route":"fake","model":"m","label":"Claude Opus 5.5"}]`, "sonnet",
+	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"fake","model":"m","webSearch":true},{"key":"opus","route":"fake","model":"m","label":"Claude Opus 5.5"}]`, "sonnet",
 		map[string]llm.Provider{"fake": b.model}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())

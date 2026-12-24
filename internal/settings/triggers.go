@@ -143,7 +143,10 @@ func (t *Trigger) fill(e TriggerEdit) error {
 
 func (t *Trigger) plan(now time.Time) error {
 	schedule, err := cron.Parse(t.Cron, t.Zone)
+	wrong, one := errors.AsType[cron.WrongField](err)
 	switch {
+	case one:
+		return invalid("In the schedule, %s.", wrong)
 	case errors.Is(err, cron.ErrZone):
 		return invalid("Give the time zone as an IANA name, e.g. Europe/Berlin.")
 	case errors.Is(err, cron.ErrQuestionMark):

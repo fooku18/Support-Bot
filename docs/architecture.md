@@ -651,8 +651,9 @@ A conversation is a list of messages in neutral blocks (`llm.Block`). What a
 provider wrote is kept beside them in its own form. `llm.Catalog.Send` does the
 same for every route:
 
-1. Leave out what another route wrote for itself, and searches the request no
-   longer allows.
+1. Leave out what another route wrote for itself. When the request allows no
+   searches, put a record in place of each earlier one (`withRecords`): a call that
+   carries its own result in `Text`, so nothing separates or shortens the two.
 2. Leave out files over the limit, shorten the conversation to the model's
    budget, and give every tool call a result. The outcome depends on the
    conversation alone, so the next step begins with the same content and is read
@@ -814,4 +815,7 @@ interpreter in one of four reserved blocks of memory. `guest.go` is the JavaScri
 lines and the result as lines of JSON to its standard output and reads answers
 from its standard input; `bridge.go` is the other end and trusts nothing it
 reads. An empty line there means that no answer has come yet, so the script can go
-on. Four scripts need up to 300 MiB, on top of what the server uses.
+on. `inZone` is the one question that is answered at once, between two reads, with the
+data of the time zones in `cron`; the interpreter has neither zones nor locales, so
+`guest.go` refuses the calls that would ignore them. Four scripts need up to 300 MiB,
+on top of what the server uses.

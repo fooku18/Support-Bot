@@ -23,7 +23,9 @@ const (
 		"- Call the available tools via the `external_*` functions declared below. Each\n  returns a Promise — `await` it.\n" +
 		"- Batch independent calls with `Promise.all`. Do arithmetic and data shaping in\n  JavaScript, not in your head.\n" +
 		"- End the program by `return`-ing the final value (objects/arrays are fine).\n" +
-		"- The only supported capabilities are the `external_*` functions. There is no\n  filesystem, network, process, timer or module access.\n" +
+		"- The only supported capabilities are the `external_*` functions and `inZone`. There is no\n  filesystem, network, process, timer or module access.\n" +
+		"- Dates are in UTC. For the hour, day or weekday in a time zone call `inZone(date, 'Europe/Berlin')`\n  with a Date, an ISO string or milliseconds. It returns { year, month, day, hour, minute, second, weekday, iso },\n  such as { ..., month: 7, ..., weekday: 'Monday', iso: '2026-07-06T09:30:00+02:00' }.\n" +
+		"- There is no `Intl`. `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString` and `localeCompare` refuse\n  a locale and options.\n" +
 		"- Use `console.log` for debugging; logs are captured and returned.\n\nAvailable functions:"
 	shape = "Every external_* function resolves to { ok: true, data } with the parsed JSON response, or to { ok, output } with the text of a non-JSON response or of a failed read (ok false, output says why). A read that is refused or cannot run rejects instead; use Promise.allSettled to keep the other results of a batch."
 	what  = "A TypeScript program that orchestrates the available external_* tools and returns a final value. Use Promise.all to batch calls; do arithmetic in JS. End with `return <value>`."

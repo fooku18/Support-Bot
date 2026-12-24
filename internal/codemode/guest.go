@@ -52,6 +52,35 @@ const call = (tool, input) => new Promise((resolve, reject) => {
 });
 for (const name in functions) globalThis[name] = (input) => call(functions[name], input);
 
+globalThis.inZone = (time, zone) => {
+  const at = new Date(time ?? NaN).getTime();
+  if (Number.isNaN(at)) throw new RangeError('inZone needs a Date, an ISO string or milliseconds');
+  send('{"zone":' + stringify(String(zone)) + ',"at":' + at + '}');
+  const clocks = parse(std.in.getline());
+  if (clocks === null) throw new RangeError('there is no time zone ' + zone + '; use an IANA name such as Europe/Berlin');
+  return clocks;
+};
+const refusal = (name, instead) => new RangeError(name + ' knows no locales and no options here; ' + instead);
+const zones = "inZone(date, 'Europe/Berlin') gives the hour, day and weekday in a time zone";
+const numbers = 'return numbers as they are, or round them with toFixed';
+for (const [owner, name, before, instead] of [
+  [Date.prototype, 'toLocaleString', 0, zones],
+  [Date.prototype, 'toLocaleDateString', 0, zones],
+  [Date.prototype, 'toLocaleTimeString', 0, zones],
+  [Number.prototype, 'toLocaleString', 0, numbers],
+  [BigInt.prototype, 'toLocaleString', 0, numbers],
+  [Array.prototype, 'toLocaleString', 0, numbers + '; ' + zones],
+  [String.prototype, 'localeCompare', 1, 'compare numbers as numbers, and text after toLowerCase()'],
+]) {
+  const original = owner[name];
+  const value = function () {
+    for (let i = before; i < arguments.length; i++) if (arguments[i] !== undefined) throw refusal(name, instead);
+    return original.apply(this, arguments);
+  };
+  Object.defineProperty(owner, name, { value, writable: true, configurable: true });
+}
+Object.defineProperty(globalThis, 'Intl', { configurable: true, get: () => { throw refusal('Intl', zones + '; ' + numbers); } });
+
 const shown = (value) => {
   if (typeof value === 'string') return value;
   if (value instanceof Error) return String(value);

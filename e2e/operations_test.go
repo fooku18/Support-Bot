@@ -84,6 +84,44 @@ func TestAServerThatCannotWorkDoesNotStart(t *testing.T) {
 	}
 }
 
+func TestTheLogSaysWhyTheProcessEnded(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-8", "OPS-28")
+	w := world.New(t)
+	says := func(log string, reasons ...string) {
+		t.Helper()
+		var why []string
+		for line := range strings.Lines(log) {
+			var one struct{ Level, Msg, Error string }
+			if err := json.Unmarshal([]byte(line), &one); err != nil {
+				t.Errorf("a line of the log is not JSON: %s", line)
+			}
+			if one.Level == "ERROR" && one.Msg == "the process ends" {
+				why = append(why, one.Error)
+			}
+		}
+		if len(why) != 1 {
+			t.Fatalf("%d lines say why the process ended:\n%s", len(why), log)
+		}
+		for _, reason := range reasons {
+			if !strings.Contains(why[0], reason) {
+				t.Errorf("the reason lacks %q: %s", reason, why[0])
+			}
+		}
+	}
+	p := w.Start()
+	if _, err := w.DB.Exec(t.Context(), "select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())"); err != nil {
+		t.Fatal(err)
+	}
+	says(p.Ended(), "lost the lock that makes this the only working process")
+	says(world.Egress(t, map[string]string{"EGRESS_HOSTS": "https://registry.example.com"}).Ended(), "EGRESS_HOSTS: entry 1 ")
+	w.Env["ENCRYPTION_KEY"], w.Env["MODEL_CATALOG"] = "synthetic-short-key", ""
+	says(w.Launch().Ended(), "ENCRYPTION_KEY", "MODEL_CATALOG is not set")
+	if got := w.Run("", "check"); !strings.HasPrefix(got.Err, "lumi: ") {
+		t.Errorf("on a terminal: %s", got.Err)
+	}
+}
+
 func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8", "OPS-27")
