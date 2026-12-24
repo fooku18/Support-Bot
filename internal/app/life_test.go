@@ -231,6 +231,7 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 		return err
 	}, func(error) {
 		ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
+		ask("/healthz", 200, `{"database":true}`)
 		space = true
 	}); err != nil || !space {
 		t.Errorf("the write ended with %v, there is space: %v", err, space)
@@ -238,6 +239,7 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
 	d.Close()
 	ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
+	ask("/healthz", 503, `{"database":false}`)
 	ask("/livez", 200, "")
 }
 

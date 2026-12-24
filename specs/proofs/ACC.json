@@ -80,7 +80,7 @@
   "ACC-14": {
     "break": "a deletion that Slack reports changes nothing for a minute",
     "file": "internal/bot/bot.go",
-    "old": "b.Guard.Forget(m.Subject)",
+    "old": "b.Guard.Forget(s)",
     "new": ""
   }
 }

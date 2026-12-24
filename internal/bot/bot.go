@@ -118,8 +118,11 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 		return err
 	}
 	id, lane := strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), laneOf(s)
-	if kind == kindNew {
+	switch kind {
+	case kindNew:
 		lane = id
+	case kindDeletion:
+		b.Guard.Forget(s)
 	}
 	if b.Searches != nil && tokenShape.MatchString(d.Event.ActionToken) {
 		b.Searches.Keep(s, d.Event.ActionToken)
@@ -325,7 +328,6 @@ func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error
 	case kindJoined:
 		err = b.joined(ctx, id, d, self.BotUserID)
 	case kindDeletion:
-		b.Guard.Forget(m.Subject)
 		do = func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.deleted(ctx, tx, m) }
 	case kindMention:
 		if err = b.awaitInvitation(ctx, m.Team, m.Channel); err == nil {

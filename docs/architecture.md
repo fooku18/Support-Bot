@@ -226,7 +226,8 @@ order, `Guard` returns the error, and nothing is called or posted. `Engine.work`
 waits as long as Slack asks and works on the run again from its last stored step, six
 hours at most (`keepAnswer`). The run keeps its place among the 16, which also keeps the
 bot from asking for more threads than that. `Guard.DuringRun` reuses what Slack said for
-a minute; a deletion that Slack reports ends that at once (`Guard.Forget`).
+a minute; a deletion that Slack reports ends that at once (`Guard.Forget` in
+`bot.Receive`), before its turn in the thread comes.
 
 ## The states of a run
 

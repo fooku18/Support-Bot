@@ -410,7 +410,8 @@ Every open request used to count, so three ends in a row gave up all of them. An
 process chose removes the marks, also when it lost its database: it waits two minutes for
 that. A longer wait would hide the outage from whatever starts the process again. So an
 outage that is longer, and a database that says nothing, still count for the requests at
-work.
+work. When a second server took over meanwhile, the marks of its requests go too, so one
+death less is counted; that is cheaper than marks that know their server.
 
 ## D51: Conversations are kept for 90 days, events for 7
 

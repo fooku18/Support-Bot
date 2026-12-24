@@ -319,8 +319,8 @@ sender: requests without it are refused. Only the health checks work without HTT
 | Address | Answers 200 | For |
 | --- | --- | --- |
 | `/livez` | always | restarting a process that hangs |
-| `/healthz` | while the process can use its database and store in it | the proxy |
-| `/readyz` | the same, and says whether this process works and is connected to Slack | people and monitors |
+| `/healthz` | while the process can use its database | the proxy |
+| `/readyz` | the same, unless a request waits because the database does not store, and says whether this process works and is connected to Slack | people and monitors |
 
 Create the first administrator with `lumi admin <name>` where the server runs, with
 its environment. It prints a password once; sign in and change it under your name.
