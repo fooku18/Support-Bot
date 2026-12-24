@@ -17,12 +17,13 @@ const typeReply = "reply"
 
 type Reply struct {
 	access.Subject
-	After   string
-	Text    string
-	Blocks  []any
-	Private bool
-	Notice  bool
-	News    bool
+	After    string
+	Text     string
+	Blocks   []any
+	Unshared []any
+	Private  bool
+	Notice   bool
+	News     bool
 }
 
 type storedReply struct {
@@ -92,7 +93,7 @@ func (b *Bot) post(ctx context.Context, key string, r Reply) error {
 		p.Event = request.NewsEvent
 	}
 	if len(r.Blocks) > 0 {
-		p.Forms = []access.Message{{Text: r.Text, Blocks: r.Blocks}, {Text: r.Text}}
+		p.Forms = []access.Message{{Text: r.Text, Blocks: r.Blocks, Unshared: r.Unshared}, {Text: r.Text}}
 	}
 	_, err := b.Guard.PostOnce(ctx, p)
 	return err

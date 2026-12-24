@@ -24,6 +24,8 @@ paired workspace who is no guest, no bot and not deactivated.
 
 ## `!help`
 - **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it. Below the missing kinds it links to the channel's tools, when the settings pages have a public address.
+- **CMD-45** Below that `!help` names the MCP servers of the workspace that the channel does not have, by label: first those that members of the channel can add and guests cannot (MCP-43), then those that only an administrator can. It says where to add one. A server of the channel is not among them, whether it works or not, and neither is one that is turned off, because it cannot be added. Without such a server this part is missing.
+- **CMD-46** In a channel that is shared beyond the workspace this part is missing too, because outsiders do not need to know which servers there are. What counts is what Slack says right before the post, also when the answer is posted late or after a restart. It is posted without this part unless Slack said within the 5 seconds before that the channel is neither shared, nor about to be, nor shared within an organization.
 
 ## `!config`
 - **CMD-12** `!config` tells its sender in a sentence when the bot answers here, how many tools it has, the model with its effort, the model for code changes if that is another one and the channel has GitLab, and whose instructions it follows. A second line names tools that do not work. Below stand **Edit settings** and, when the settings pages have a public address, **Open full settings**.
@@ -67,6 +69,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-38** A page of notes has at most ten notes and 8,500 characters, an emoji counted as two; Slack takes 10,000 in a table.
 - **CMD-39** A report has 1 to 3,000 characters, which Slack allows in an input. The form says so when it cut a longer text.
 - **CMD-40** The form has two boxes for the instructions, because Slack allows 3,000 characters in one and the settings 4,000 together. The parts are joined as they are.
+- **CMD-47** The list of servers in `!help` has at most 3,000 characters, which Slack allows in a section, counted with its escapes. It names whole labels and then says how many more there are. When members can add some servers and only administrators others, neither list takes the place of the other.
 
 ## Dropped
 - Refusing `!config` itself to guests and people of other organizations. What it says is no secret in the channel, `!help` names the same tools; the form stays closed to them.

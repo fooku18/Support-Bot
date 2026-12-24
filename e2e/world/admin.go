@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"strings"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
@@ -40,4 +41,14 @@ func (a Admin) Budget(channel, usd string) error {
 
 func (a Admin) Replies(channel string, inThreads, toNewMessages bool) error {
 	return a.choose(channel, func(c *settings.Choices) { c.AutoReplies, c.NewThreads = inThreads, toNewMessages })
+}
+
+func (a Admin) Server(label string, forMembers bool) error {
+	slug := strings.ToLower(strings.Fields(label)[0])
+	kind := settings.Kind{Name: settings.Remote, Fields: []settings.Field{{Name: "slug", Label: "Slug"}}}
+	c, err := rig.Connect(context.Background(), a.World.Settings, kind, label, map[string]any{"slug": slug}, nil)
+	if err != nil {
+		return err
+	}
+	return a.World.Settings.OpenToMembers(context.Background(), rig.Actor, fakeslack.TeamID, c.ID, forMembers)
 }

@@ -256,5 +256,23 @@
     "file": "internal/bot/config.go",
     "old": "a.Called(b.Kinds[i].Title), b.Kinds[i].Ask",
     "new": "b.Kinds[i].Title, b.Kinds[i].Ask"
+  },
+  "CMD-45": {
+    "break": "help offers a server that is turned off",
+    "file": "internal/settings/channel.go",
+    "old": "where c.team_id = $1 and c.enabled and not exists",
+    "new": "where c.team_id = $1 and not exists"
+  },
+  "CMD-46": {
+    "break": "a shared channel reads which servers the workspace has",
+    "file": "internal/access/access.go",
+    "old": "if !info.Shared() && g.now().Sub(asked) < beforePost {",
+    "new": "if !info.Shared() || g.now().Sub(asked) < beforePost {"
+  },
+  "CMD-47": {
+    "break": "the first list takes all the room",
+    "file": "internal/render/names.go",
+    "old": "max(room-next, room/(len(lists)-i))",
+    "new": "max(room-next, room)"
   }
 }

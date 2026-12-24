@@ -311,6 +311,23 @@ func (s *Store) Assign(ctx context.Context, actor, team, channel string, tools m
 	})
 }
 
+func (s *Store) ServersOff(ctx context.Context, team, channel string) (forMembers, forAdmins []string, err error) {
+	rows, err := db.All[struct {
+		Label      string `db:"label"`
+		ForMembers bool   `db:"for_members"`
+	}](ctx, s.db, `select label, for_members from connections c join mcp_servers on connection_id = c.id
+		where c.team_id = $1 and c.enabled and not exists (select 1 from channel_connections a where a.team_id = $1 and a.channel_id = $2 and a.connection_id = c.id)
+		order by c.label, c.id`, team, channel)
+	for _, r := range rows {
+		if r.ForMembers {
+			forMembers = append(forMembers, r.Label)
+		} else {
+			forAdmins = append(forAdmins, r.Label)
+		}
+	}
+	return forMembers, forAdmins, err
+}
+
 func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, servers bool, tools map[string]string) error {
 	rows, err := db.All[assignment](ctx, tx, "select slot, connection_id from channel_connections where team_id = $1 and channel_id = $2", team, channel)
 	if err != nil {

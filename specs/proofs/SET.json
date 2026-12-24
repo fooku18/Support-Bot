@@ -160,5 +160,17 @@
     "file": "internal/settings/kind.go",
     "old": "if fresh || len(e.Settings) > 0 || len(e.Credential) > 0 {",
     "new": "if fresh || true {"
+  },
+  "SET-33": {
+    "break": "the bot says that a new channel has every tool",
+    "file": "internal/bot/joined.go",
+    "old": "the tools your admins give to new channels",
+    "new": "every tool this workspace has connected"
+  },
+  "SET-34": {
+    "break": "the message does not say where to see what else there is",
+    "file": "internal/bot/joined.go",
+    "old": "` + \"`!help`\" + ` shows what else is available. Add",
+    "new": "Add"
   }
 }

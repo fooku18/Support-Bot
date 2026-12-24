@@ -273,6 +273,7 @@ func stands(ctx context.Context, slack *slackapi.Client, s Subject) error {
 type Message struct {
 	Text     string
 	Blocks   []any
+	Unshared []any
 	Metadata *slackapi.Metadata
 	InThread bool
 }
@@ -309,6 +310,19 @@ func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) 
 	w, err := g.forPost(ctx, s)
 	if err != nil {
 		return "", err
+	}
+	if len(m.Unshared) > 0 {
+		asked := g.now()
+		info, err := g.Present(ctx, s.Team, s.Channel)
+		if err != nil {
+			return "", notPosted{err}
+		}
+		if w, err = g.forPost(ctx, s); err != nil {
+			return "", err
+		}
+		if !info.Shared() && g.now().Sub(asked) < beforePost {
+			m.Blocks = m.Unshared
+		}
 	}
 	p := m.params(s)
 	p["thread_ts"] = s.Thread
