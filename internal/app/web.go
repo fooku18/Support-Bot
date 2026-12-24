@@ -111,7 +111,7 @@ func (h *health) routes(pages, hooks http.Handler) http.Handler {
 		h.answer(w, usable, map[string]bool{"database": usable})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		usable := h.reachable(r)
+		usable := h.reachable(r) && h.db.Stores()
 		h.answer(w, usable, map[string]bool{"database": usable, "working": h.working.Load(), "slack": h.connected.Load() || !h.slack})
 	})
 	if pages != nil {

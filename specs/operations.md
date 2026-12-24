@@ -14,7 +14,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-26** When a server is gone without a word, because its machine or its network failed, the database gives up its connections within about a minute. Then a second server takes over.
 
 ## State
-- **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer. `GET /healthz` has the same status and no details. None of them needs an account or HTTPS.
+- **OPS-6** `GET /livez` answers as long as the process does. `GET /readyz` says whether the database answers and stores, whether this is the process that works, and whether Slack is connected; its status is 503 when the database does not answer, and while a run waits because it does not store (RUN-23). `GET /healthz` says only whether the database answers, with 503 when it does not, so a run that waits takes the settings pages from nobody. None of them needs an account or HTTPS.
 - **OPS-7** When a request ends, whatever ended it, the log has one line `request finished`: run, channel, thread, person, what started it, outcome, model, effort, steps, tool calls and how many failed, tokens, price, and the seconds it worked and took.
 - **OPS-27** Before that the log has a line for each step, with the model, its tokens and its time, and one for each call of a tool, with its size, its time and whether it failed. All of them name the run. So whoever finds the run of a thread in Slack sees what it did, how long each part took and what it used.
 - **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
@@ -24,7 +24,9 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-9** A bug that crashes the work on a request ends that request: its thread says that something went wrong and offers to try again, or below the message of an app to mention the bot (REP-17). For a webhook nothing is posted (HOK-13). Every other request goes on, and the log has the place in the code.
 - **OPS-10** A bug that crashes the handling of a message, a click or a form is treated like any other failure of it: the bot tries again, then gives up and tells the person.
 - **OPS-11** Work in the background that crashes, such as the check of connections, starts again a minute later.
-- **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and a stop that went well, start the count again.
+- **OPS-12** When the whole process dies three times in a row while it works on the same request, the request is ended as in OPS-9 at the next start. So one that needs too much memory cannot stop the bot for everybody. A step that was stored, and an end that is no death (OPS-30), start the count again.
+- **OPS-29** Only the requests the process worked on when it died are counted. One that waited for its turn or for a request before it is not.
+- **OPS-30** An end that the process chose itself is no death: a stop, and the end after it lost its connection to the database. When the database is away, the process waits up to two minutes for it to record that, but after a stop only a moment. Only when the database is away for longer, or does not answer at all (RUN-21), it counts.
 
 ## Stop
 - **OPS-13** On SIGTERM the server takes nothing new, finishes the change a tool has begun, and ends. Everything else goes on after the start: requests, answers, messages that came in between. So a stop takes a moment, or as long as that change, which is two minutes at most.

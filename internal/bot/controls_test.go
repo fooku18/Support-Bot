@@ -279,6 +279,38 @@ func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
 	}
 }
 
+func TestADeletionCountsBeforeItsTurn(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "ACC-14")
+	var calls atomic.Int32
+	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+		calls.Add(1)
+		return tool.Result{Text: "found"}, nil
+	}))
+	b.model.SetScript(inTurn(fakemodel.Tool("lookup", struct{}{})))
+	resume, release := b.model.Pause(), make(chan struct{})
+	root := b.Mention(rig.Requester, "", "look")
+	b.requests(1)
+	b.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			return &fakeslack.Fault{Hold: release}
+		}
+		return nil
+	})
+	asked := len(b.Slack.Calls("conversations.members"))
+	b.Mention(rig.Colleague, root, "status")
+	rig.Eventually(t, "a message whose handling holds up the thread", func() bool { return len(b.Slack.Calls("conversations.members")) > asked })
+	b.Slack.Delete(rig.Channel, root)
+	rig.Eventually(t, "the report of the deletion", func() bool { return b.Slack.Unacknowledged() == 0 })
+	resume()
+	b.until(root, "done")
+	if n := calls.Load(); n != 0 {
+		t.Errorf("%d calls for a request that was deleted", n)
+	}
+	close(release)
+	b.handled()
+}
+
 func TestDroppedRequest(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-7")

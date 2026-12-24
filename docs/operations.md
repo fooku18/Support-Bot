@@ -195,9 +195,11 @@ the tokens and the size of each.
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
+| `the database answers but does not store; the run waits` | `error` has the reason, most likely a full disk. Make space; the requests wait and go on by themselves. Until then `/readyz` answers 503 |
+| `run waits: slack does not say who may use the bot` | Slack limits the calls or is out of order. The request goes on by itself; after six hours it ends |
 | `the process ends` | `error` says why the server or the proxy did not start or could not go on, such as every wrong setting |
 | `the process ends` with `lost the lock that makes this the only working process` | the connection to the database broke, so another process may work now. This one ended with status 1, and whatever runs it has to start it again. If it happens often, look at PostgreSQL, the network to it and what stands between them |
-| `the process before this one ended without a stop` | it was killed, its machine was, or it lost the database |
+| `the process before this one ended without a stop` | it was killed, its machine was, or it lost the database for more than two minutes |
 
 `lumi ask` runs one question the way the bot would and prints the answer with
 everything behind it: the instructions, the tools, each step, each call with its
@@ -318,7 +320,7 @@ sender: requests without it are refused. Only the health checks work without HTT
 | --- | --- | --- |
 | `/livez` | always | restarting a process that hangs |
 | `/healthz` | while the process can use its database | the proxy |
-| `/readyz` | the same, and says whether this process works and is connected to Slack | people and monitors |
+| `/readyz` | the same, unless a request waits because the database does not store, and says whether this process works and is connected to Slack | people and monitors |
 
 Create the first administrator with `lumi admin <name>` where the server runs, with
 its environment. It prints a password once; sign in and change it under your name.

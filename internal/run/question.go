@@ -109,6 +109,7 @@ func (s store) unanswered(ctx context.Context, run string) (question, error) {
 
 func (s store) ask(ctx context.Context, r Run, call string, q tool.Question) (asked bool, err error) {
 	err = s.locked(ctx, r, func(tx pgx.Tx) error {
+		asked = false
 		var others bool
 		if err := tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and id <> $2 and state <> 'done')", r.ConversationID, r.ID).Scan(&others); err != nil || others {
 			return err

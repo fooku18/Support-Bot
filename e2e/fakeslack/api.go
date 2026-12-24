@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -59,6 +60,10 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, Call{Method: method, Params: p, At: time.Now()})
+	if wait := s.tooOften(method); wait > 0 {
+		writeFault(w, &Fault{RetryAfter: int(math.Ceil(wait.Seconds()))})
+		return
+	}
 	var fault *Fault
 	if s.fault != nil {
 		fault = s.fault(method, p)

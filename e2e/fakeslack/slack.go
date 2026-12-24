@@ -126,6 +126,8 @@ type Slack struct {
 	calls      []Call
 	refused    []string
 	fault      func(method string, params url.Values) *Fault
+	limit      Limit
+	rates      map[string]*rate
 	installed  map[string]any
 	elsewhere  []string
 	lacking    []string

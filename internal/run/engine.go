@@ -69,10 +69,15 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, ask: AskUser(c.Now), active: map[string]*active{}, tools: &tool.Dispatcher{Guard: c.Guard, Latch: Latch(c.DB), Log: c.Log}}
+	e := &Engine{Config: c, store: store{c.DB, c.full}, ask: AskUser(c.Now), active: map[string]*active{}, tools: &tool.Dispatcher{Guard: c.Guard, Latch: Latch(c.DB), Log: c.Log}}
 	e.slots, e.unasked, e.inChannel = make(chan struct{}, c.Limits.Parallel), make(chan struct{}, c.Limits.Unasked), make(chan struct{}, mostInChannel)
 	e.group = keyed.New(ctx, e.serve)
 	return e
+}
+
+func (c Config) full(ctx context.Context, err error) {
+	c.Log.Error("the database answers but does not store; the run waits", "error", err)
+	c.Sleep(ctx, 5*time.Second)
 }
 
 func (e *Engine) Wake(conversation string) { e.group.Wake(conversation) }
@@ -175,8 +180,41 @@ type job struct {
 }
 
 func (e *Engine) work(ctx context.Context, r Run) error {
-	j := &job{Run: r}
-	err := e.loop(ctx, j)
+	waited := time.Duration(0)
+	for wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {
+		j := &job{Run: r}
+		err := e.atWork(ctx, r.ID, func() error { return e.loop(ctx, j) })
+		pause := cmp.Or(slacktransport.RetryAfter(err), wait)
+		if ctx.Err() != nil || !slacktransport.Unsaid(err) || waited+pause > keepAnswer {
+			return e.settle(ctx, j, err)
+		}
+		e.Log.Warn("run waits: slack does not say who may use the bot", "run", r.ID, "error", err, "retry_in", pause)
+		e.Sleep(ctx, pause)
+		waited += pause
+		if r, err = e.reread(ctx, r); err != nil || !r.underWay() {
+			return err
+		}
+		r.worked = j.worked
+	}
+}
+
+func (e *Engine) atWork(ctx context.Context, run string, do func() error) error {
+	if err := e.store.insist(ctx, func() error { return e.store.atWork(ctx, run, true) }); err != nil {
+		return err
+	}
+	defer e.store.atWork(context.WithoutCancel(ctx), run, false)
+	return do()
+}
+
+func (e *Engine) reread(ctx context.Context, r Run) (Run, error) {
+	now, found, err := e.store.next(ctx, r.ConversationID)
+	if err != nil || !found || now.ID != r.ID {
+		return now, errors.Join(err, errMoved)
+	}
+	return now, nil
+}
+
+func (e *Engine) settle(ctx context.Context, j *job, err error) error {
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
@@ -202,7 +240,7 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 
 func (e *Engine) loop(ctx context.Context, j *job) error {
 	var err error
-	if j.channel, err = e.permitted(ctx, j.Subject()); err != nil {
+	if j.channel, err = e.Guard.DuringRun(ctx, j.Subject()); err != nil {
 		return err
 	}
 	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
@@ -254,17 +292,6 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		}
 	}
 	return nil
-}
-
-func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Channel, error) {
-	waits := []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
-	for attempt := 0; ; attempt++ {
-		channel, err := e.Guard.DuringRun(ctx, s)
-		if _, slack := errors.AsType[*slacktransport.Error](err); !slack || attempt == len(waits) {
-			return channel, err
-		}
-		e.Sleep(ctx, waits[attempt])
-	}
 }
 
 func (e *Engine) choose(ctx context.Context, j *job) error {

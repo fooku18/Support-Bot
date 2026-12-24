@@ -118,8 +118,11 @@ func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
 		return err
 	}
 	id, lane := strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), laneOf(s)
-	if kind == kindNew {
+	switch kind {
+	case kindNew:
 		lane = id
+	case kindDeletion:
+		b.Guard.Forget(s)
 	}
 	if b.Searches != nil && tokenShape.MatchString(d.Event.ActionToken) {
 		b.Searches.Keep(s, d.Event.ActionToken)

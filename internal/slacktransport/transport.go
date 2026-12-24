@@ -57,6 +57,11 @@ func Refused(err error) bool {
 	return ok && !e.Unknown && e.RetryAfter == 0
 }
 
+func Unsaid(err error) bool {
+	_, ok := errors.AsType[*Error](err)
+	return ok && !Refused(err)
+}
+
 func (t *Transport) Call(ctx context.Context, token, method string, params Params, out any) error {
 	if !t.mayCall(method) {
 		return &Error{Method: method, Code: "nothing is written from here"}

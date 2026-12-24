@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -217,6 +218,52 @@ func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
 		t.Errorf("%d model requests", n)
 	}
 	w.Await(other, w.Say(other, colleague, "", "STUB_REPLY still here"), 1)
+}
+
+func TestAFullDiskCostsNothingAndIsSeen(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "RUN-23", "OPS-6")
+	w := world.New(t)
+	channel, user := w.Channel("alerts")
+	tables := []string{"messages", "model_requests", "tool_results"}
+	sql := func(text string) {
+		if _, err := w.DB.Exec(context.Background(), text); err != nil {
+			t.Error(err)
+		}
+	}
+	sql("create function no_space() returns trigger language plpgsql as $$ begin raise exception 'could not extend file' using errcode = '53100'; end $$")
+	fill := sync.OnceFunc(func() {
+		for _, table := range tables {
+			sql("create trigger no_space before insert on " + table + " for each row execute function no_space()")
+		}
+	})
+	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+		fill()
+		return nil
+	})
+	p := w.Start()
+	thread := w.Say(channel, user, "", "STUB_TOOL slack_get_user {\"user\":\""+user+"\"}\nSTUB_REPLY there is space again")
+	p.Until("three tries to store the step", func() bool {
+		return strings.Count(p.Log(), "the database answers but does not store; the run waits") > 2 || len(w.Model.Requests()) > 1
+	})
+	if n := len(w.Model.Requests()); n != 1 {
+		t.Errorf("%d model requests although no step could be stored", n)
+	}
+	if status, got, err := p.Read("/readyz"); err != nil || status != 503 || !strings.Contains(got, `"database":false`) {
+		t.Errorf("/readyz while the disk is full: %d %s (%v)", status, got, err)
+	}
+	for _, table := range tables {
+		sql("drop trigger no_space on " + table)
+	}
+	if text := w.Await(channel, thread, 1)[0].Plain(); !strings.Contains(text, "there is space again") {
+		t.Errorf("answer: %s", text)
+	}
+	if n := len(w.Model.Requests()); n != 3 {
+		t.Errorf("%d model requests, want 3", n)
+	}
+	if status, got, err := p.Read("/readyz"); err != nil || status != 200 {
+		t.Errorf("/readyz with space again: %d %s (%v)", status, got, err)
+	}
 }
 
 func TestAStopIsQuickAndLosesNothing(t *testing.T) {

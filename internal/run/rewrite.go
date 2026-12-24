@@ -15,7 +15,7 @@ import (
 const fileRefused = "The model provider did not accept this file, so you cannot see it. If it matters, say so."
 
 func Rewrite(ctx context.Context, d *db.DB, conversation, note string, gone func(run string, b llm.Block) bool) error {
-	turns, err := store{d}.history(ctx, conversation)
+	turns, err := store{db: d}.history(ctx, conversation)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (e *Engine) think(ctx context.Context, j *job, r llm.Request) (llm.Reply, e
 			return llm.Reply{}, err
 		}
 		e.Log.Warn("the provider accepts the conversation only without its files", "run", j.ID, "all", all, "reason", first)
-		if err := Rewrite(ctx, e.DB, j.ConversationID, fileRefused, gone); err != nil {
+		if err := e.store.insist(ctx, func() error { return Rewrite(ctx, e.DB, j.ConversationID, fileRefused, gone) }); err != nil {
 			return llm.Reply{}, err
 		}
 		for i, t := range j.turns {

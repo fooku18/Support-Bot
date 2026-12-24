@@ -132,7 +132,7 @@ func lockThread(ctx context.Context, tx pgx.Tx, s access.Subject) (conversation,
 }
 
 func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+	return s.write(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "select 1 from conversations where id = $1 for update", r.ConversationID); err != nil {
 			return err
 		}
@@ -141,7 +141,16 @@ func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) 
 }
 
 type store struct {
-	db *db.DB
+	db   *db.DB
+	full func(ctx context.Context, err error)
+}
+
+func (s store) insist(ctx context.Context, write func() error) error {
+	return s.db.Insist(ctx, write, func(err error) { s.full(ctx, err) })
+}
+
+func (s store) write(ctx context.Context, change func(tx pgx.Tx) error) error {
+	return s.insist(ctx, func() error { return s.db.Tx(ctx, change) })
 }
 
 func (s store) next(ctx context.Context, conversation string) (Run, bool, error) {
@@ -187,7 +196,7 @@ func (s store) history(ctx context.Context, conversation string) ([]turn, error)
 }
 
 func (s store) begin(ctx context.Context, r Run, seq int, turns ...turn) error {
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+	return s.write(ctx, func(tx pgx.Tx) error {
 		for i, t := range turns {
 			if err := appendTurn(ctx, tx, r.ConversationID, seq+i, t); err != nil {
 				return err
@@ -198,7 +207,7 @@ func (s store) begin(ctx context.Context, r Run, seq int, turns ...turn) error {
 }
 
 func (s store) step(ctx context.Context, r Run, seq int, t turn) error {
-	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+	return s.write(ctx, func(tx pgx.Tx) error {
 		if err := appendTurn(ctx, tx, r.ConversationID, seq, t); err != nil {
 			return err
 		}
@@ -222,7 +231,8 @@ type correction struct {
 
 func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 	t := turn{Message: llm.Message{Role: llm.User, Run: r.ID}}
-	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		t.Blocks = nil
 		texts, err := db.All[correction](ctx, tx, `with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, text)
 			select text, exists (select 1 from corrections where run_id = $1 and read and source_ts > taken.source_ts) as overtaken from taken order by source_ts`, r.ID)
 		if err != nil || len(texts) == 0 {
@@ -307,8 +317,10 @@ func (s store) results(ctx context.Context, run string) (map[string]tool.Result,
 }
 
 func (s store) saveResult(ctx context.Context, run, call string, r tool.Result) error {
-	_, err := s.db.Exec(context.WithoutCancel(ctx), "insert into tool_results (run_id, call_id, result) values ($1, $2, $3) on conflict do nothing", run, call, r)
-	return err
+	return s.insist(ctx, func() error {
+		_, err := s.db.Exec(context.WithoutCancel(ctx), "insert into tool_results (run_id, call_id, result) values ($1, $2, $3) on conflict do nothing", run, call, r)
+		return err
+	})
 }
 
 func (s store) answered(ctx context.Context, r Run) error {
@@ -327,6 +339,11 @@ func (s store) answered(ctx context.Context, r Run) error {
 
 func nameLate(ctx context.Context, tx pgx.Tx, r Run) error {
 	_, err := tx.Exec(ctx, "update runs set answer = answer || $2 where id = $1 and exists (select 1 from corrections where run_id = $1 and not read)", r.ID, "\n\n"+lateCorrection)
+	return err
+}
+
+func (s store) atWork(ctx context.Context, run string, yes bool) error {
+	_, err := s.db.Exec(ctx, "update runs set at_work = $2 where id = $1", run, yes)
 	return err
 }
 

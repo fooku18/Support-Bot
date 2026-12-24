@@ -80,7 +80,7 @@ type source struct {
 
 func (c *Crossing) source(ctx context.Context) (source, error) {
 	g := c.guard
-	channel, token, err := g.check(ctx, c.Subject, c.reuse, c.reuse)
+	channel, token, err := g.check(ctx, c.Subject, c.reuse)
 	if NotMember(err) {
 		return source{}, &Denied{RequesterRefused}
 	}

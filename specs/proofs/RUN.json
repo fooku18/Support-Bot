@@ -124,5 +124,17 @@
     "file": "internal/app/silent.go",
     "old": "if d.Silent(context.Background()) {",
     "new": "if d.Silent(context.Background()) && false {"
+  },
+  "RUN-22": {
+    "break": "a run ends when Slack does not say who may use the bot",
+    "file": "internal/run/engine.go",
+    "old": "!slacktransport.Unsaid(err) ||",
+    "new": "true ||"
+  },
+  "RUN-23": {
+    "break": "a run goes on without what the database did not store",
+    "file": "internal/db/insist.go",
+    "old": "for full(err) && ctx.Err() == nil {",
+    "new": "for false && full(err) && ctx.Err() == nil {"
   }
 }

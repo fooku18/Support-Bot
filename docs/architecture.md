@@ -214,8 +214,20 @@ Then something is open and nobody was woken for it, so `lookAgain` in `app` repe
 the look of the start every few seconds. A new kind of open work needs a `Recover` and
 its place there. `bot.Receive` waits for the database for a moment before it refuses an
 event. An error that `db.Refuses` ends the run, because a repetition brings the same.
+When the database answers that it cannot store now, such as with a full disk, `db.Insist`
+repeats the write where the run stands. So what was paid for or done stays in memory, and
+`/readyz` says that something waits. Every write of `run.store` for a run at work goes
+through it.
 Writes that must not be torn use a context without an end, so a database that says
 nothing would hold the process for ever: after the lock is lost, `endIfSilent` ends it.
+
+**When Slack does not say who may use the bot,** because it limits the calls or is out of
+order, `Guard` returns the error, and nothing is called or posted. `Engine.work` then
+waits as long as Slack asks and works on the run again from its last stored step, six
+hours at most (`keepAnswer`). The run keeps its place among the 16, which also keeps the
+bot from asking for more threads than that. `Guard.DuringRun` reuses what Slack said for
+a minute; a deletion that Slack reports ends that at once (`Guard.Forget` in
+`bot.Receive`), before its turn in the thread comes.
 
 ## The states of a run
 
@@ -355,9 +367,11 @@ write a bare `go` around code that can fail.
 **`arrive` in `internal/app/life.go`** runs once before the first work and compares two
 things with the row `installation`:
 
-- Was there a stop? If not, `run.CountCrash` counts one for each request that was at
-  work. `Engine.attempt` gives up a request with three. A stored step sets the count to
-  zero, and so does a stop.
+- Was there a request at work? `runs.at_work` is set while the engine works on a run, not
+  while the run waits for its turn or for Slack. `run.CountCrash` counts one for each run
+  that has it. `Engine.attempt` gives up a request with three. A stored step sets the
+  count to zero, and so does `leave`, which runs at every end the process chose: a stop,
+  and the loss of the lock. It waits two minutes for a database that is away.
 - Is this the same database? `home` holds the ID that PostgreSQL gave its cluster and
   the OID of the database, and neither goes into a dump. On another one the open rows of
   `run`, `bot` and `trigger` are closed, each by the function `Abandon` of its package. A
