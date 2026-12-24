@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"errors"
 	"strings"
 
 	"lumi/e2e/fakeslack"
@@ -19,6 +20,10 @@ var commands = map[string]func(p *Play){
 		p.Say("ada", "!help")
 		p.Say("ada", "!config")
 		p.Mention("cleo", "!help")
+		p.Set("servers that the channel does not have", func() error {
+			return errors.Join(p.Admin.Server("Release notes", true), p.Admin.Server("Inventory <data>", true), p.Admin.Server("Audit archive", false))
+		})
+		p.Mention("ada", "!help")
 	},
 	"memory": func(p *Play) {
 		p.Mention("ada", "!memory")

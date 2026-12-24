@@ -9,7 +9,7 @@ ada invites lumi:
     • Mention <@lumi> with a question. By default I also answer clear follow-ups in threads where I was mentioned.
     • <@lumi> `!help` lists the tools this channel has and the ones it is missing.
     • <@lumi> `!config` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.
-    • A new channel starts with every tool this workspace has connected. Add or remove tools in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    • A new channel starts with the tools your admins give to new channels. `!help` shows what else is available. Add or remove tools in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
   signs: none
 ada says in the channel #2:
     <@lumi> Are you there now? STUB_REPLY yes

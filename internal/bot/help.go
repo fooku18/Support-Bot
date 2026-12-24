@@ -42,6 +42,11 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	if len(missing) > 0 {
 		blocks = append(blocks, markup("*Not available here*\n"+strings.Join(escaped(missing), " · ")+"\nAssign a ready connection on the Tools tab in the "+b.channelSettings(c.Team, c.Channel)+"."))
 	}
+	members, admins, err := b.Settings.ServersOff(ctx, c.Team, c.Channel)
+	if err != nil {
+		return nil, err
+	}
+	above := len(blocks)
 	var examples []string
 	for _, t := range o.tools {
 		if t.works && t.ask != "" && !slices.Contains(examples, t.ask) {
@@ -50,7 +55,14 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	}
 	examples = append(examples, "What did we decide in this thread?", "Can you chart these numbers?")
 	blocks = append(blocks, markup("*Try asking*\n• "+strings.Join(escaped(examples[:min(len(examples), 3)]), "\n• ")), render.Context(b.commandLine()))
-	return answers(Reply{Subject: c.Subject, Text: "What I can do in this channel", Blocks: blocks}), nil
+	reply := Reply{Subject: c.Subject, Text: "What I can do in this channel", Blocks: blocks}
+	if len(members)+len(admins) > 0 {
+		reply.Unshared = slices.Insert(slices.Clone(blocks), above, any(render.Lists("*In this workspace, off here*", []render.Names{
+			{Intro: "Channel members can add (not guests): ", Names: members},
+			{Intro: "An admin can add: ", Names: admins},
+		}, "Add a server on the Tools tab in the "+b.channelSettings(c.Team, c.Channel)+".")))
+	}
+	return answers(reply), nil
 }
 
 func markup(text string) render.Block { return render.Section(render.Mrkdwn(render.Head(text, 3000))) }

@@ -78,3 +78,28 @@ cleo says #9:
     • Can you chart these numbers?
     small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
   signs: none
+an administrator sets:
+    servers that the channel does not have
+  signs: none
+ada says #10:
+    <@lumi> !help
+  lumi posts #10.1 in the thread of #1:
+    text: What I can do in this channel
+    section (mrkdwn): *What I can do here*
+    Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.
+    Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview.
+    section (mrkdwn): *Tools here*
+    Slack
+    section (mrkdwn): *Not available here*
+    GitLab · Jira/Confluence · Datadog · Cloudflare · Opsgenie · Optimizely · Web fetch · Web search · Code Mode
+    Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    section (mrkdwn): *In this workspace, off here*
+    Channel members can add (not guests): Inventory &lt;data&gt; · Release notes
+    An admin can add: Audit archive
+    Add a server on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
+    section (mrkdwn): *Try asking*
+    • Has anyone reported this error before?
+    • What did we decide in this thread?
+    • Can you chart these numbers?
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+  signs: none

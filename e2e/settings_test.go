@@ -34,7 +34,7 @@ func greetings(w *world.World, channel string) []string {
 
 func TestAnInvitationTurnsTheChannelOn(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SET-7", "SET-11")
+	spec.Covers(t, "SET-7", "SET-11", "SET-28")
 	const early, late, again = "C0E2EC0901", "C0E2EC0902", "C0E2EC0903"
 	w := world.New(t)
 	_, user := w.Channel("elsewhere")
@@ -73,7 +73,7 @@ func TestAnInvitationTurnsTheChannelOn(t *testing.T) {
 			t.Errorf("%s is off", channel)
 		}
 		got := greetings(w, channel)
-		if len(got) != 1 || !strings.HasPrefix(got[0], start) || !strings.Contains(got[0], "• Mention <@"+fakeslack.BotUser+"> with a question.") || !strings.Contains(got[0], "• A new channel starts with every tool") ||
+		if len(got) != 1 || !strings.HasPrefix(got[0], start) || !strings.Contains(got[0], "• Mention <@"+fakeslack.BotUser+"> with a question.") || !strings.Contains(got[0], "\n• A new channel starts with the tools your admins give to new channels. `!help` shows what else is available. Add or remove tools in the <") ||
 			!strings.HasSuffix(got[0], "Add or remove tools in the <"+publicURL+"/workspaces/"+fakeslack.TeamID+"/channels/"+channel+"/tools|channel settings>.") {
 			t.Errorf("%s was greeted with %q", channel, got)
 		}

@@ -19,7 +19,7 @@ const (
 • Mention <@%[1]s> with a question. By default I also answer clear follow-ups in threads where I was mentioned.
 • <@%[1]s> ` + "`!help`" + ` lists the tools this channel has and the ones it is missing.
 • <@%[1]s> ` + "`!config`" + ` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.
-• A new channel starts with every tool this workspace has connected. Add or remove tools in the %[2]s.`
+• A new channel starts with the tools your admins give to new channels. ` + "`!help`" + ` shows what else is available. Add or remove tools in the %[2]s.`
 
 	invitationMayTake = 3 * time.Second
 )

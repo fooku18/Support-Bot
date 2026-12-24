@@ -524,7 +524,9 @@ registered commands.
   the reply with `Reply.queue` in the transaction of its change. Replies are posted
   once, in lanes of their own, one for each thread and one for each person there who
   is told something privately. So they keep their order and hold up nothing else in
-  the thread.
+  the thread. What only people of this workspace may read goes into `Reply.Unshared`, all
+  the blocks with it: `Guard.Post` takes them instead of `Blocks` when Slack says right
+  before the post that the channel is not shared.
 - **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
   them out of what the model reads.
 - **Forms** store nothing before they are sent. What a form is about travels in its
