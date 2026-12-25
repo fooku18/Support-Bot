@@ -8,7 +8,7 @@
   "REP-2": {
     "break": "only the person who asked first can go on",
     "file": "internal/bot/requests.go",
-    "old": "case !mine && (m.text == \"\" || m.control != \"\" && m.control != controlAnswer || t.Newest().Retry):",
+    "old": "case !mine && (m.text == \"\" || m.control != \"\" && m.control != controlAnswer || t.Newest().Retry && !t.Newest().Belongs(m.User)):",
     "new": "case !mine:"
   },
   "REP-3": {

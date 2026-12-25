@@ -164,8 +164,8 @@
   "CMD-29": {
     "break": "the words that control are ignored in a muted thread",
     "file": "internal/bot/requests.go",
-    "old": "if mine || m.dropped || t.Concerns(m.User) {",
-    "new": "if (mine || m.dropped || t.Concerns(m.User)) && !t.Muted {"
+    "old": "if mine || ofBot || m.dropped || t.Concerns(m.User) {",
+    "new": "if (mine || ofBot || m.dropped || t.Concerns(m.User)) && !t.Muted {"
   },
   "CMD-30": {
     "break": "a new request leaves the thread muted",

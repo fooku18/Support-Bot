@@ -38,8 +38,8 @@
   "CTL-7": {
     "break": "everybody can try a request again",
     "file": "internal/bot/requests.go",
-    "old": "if r.UserID != user {",
-    "new": "if r.UserID != user && false {"
+    "old": "if !r.Belongs(user) {",
+    "new": "if !r.Belongs(user) && false {"
   },
   "CTL-8": {
     "break": "the turn after a stopped run can change things",
