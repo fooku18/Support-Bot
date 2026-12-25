@@ -333,6 +333,24 @@ func TestATypedWordCountsOnceSlackKnowsItsSender(t *testing.T) {
 	b.requests(tries + 1)
 }
 
+func TestAnAlertDoesNotHoldUpACancel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-2")
+	b := newBench(t)
+	root, _ := b.stoppedAlert()
+	own := b.Mention(rig.Colleague, root, held)
+	b.until(own, "working")
+	b.Clock.Advance(2 * time.Minute)
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	b.Say(rig.Colleague, root, "cancel")
+	rig.Eventually(t, "the end of the own request", func() bool { return b.state(own) != "working" })
+}
+
 func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-5", "CTL-6", "CTL-7")

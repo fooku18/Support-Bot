@@ -101,7 +101,7 @@ func (t *Thread) Stopped(user string) *Run {
 
 func (t *Thread) StoppedOfBot(user string) bool {
 	r := t.Stopped(user)
-	return r != nil && r.UserID != user && r.Belongs(user)
+	return r != nil && r.Belongs(user) && !t.Concerns(user)
 }
 
 func (t *Thread) Concerns(user string) bool {
