@@ -50,6 +50,7 @@ function setup({ recorded = false, cron = null as string | null } = {}) {
           expect(values).toEqual([s.row.task_key]);
           return recorded ? none : { rows: [{}], rowCount: 1 };
         }
+        if (sql.includes("a.action IN ('outstanding:length'")) return none;
         if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
           return { rows: [s.row], rowCount: 1 };
         if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id'))

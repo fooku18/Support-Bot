@@ -40,6 +40,13 @@ function setup(
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-change-'));
   const reads: unknown[] = [];
   const source = () => ({ ...s.row, accepted: { ...request, ...state.source } });
+  const latestStop = () =>
+    state.stopped
+      ? {
+          rows: [{ ...source(), cause: 'length', open: true, stopped_ts: request.messageTs }],
+          rowCount: 1,
+        }
+      : none;
   const s = setupSandboxService(
     { publish: true, storageDir, ...state.coding },
     {
@@ -74,19 +81,16 @@ function setup(
                   }
                 : sql.startsWith('SELECT 1 FROM native_agents.actions')
                   ? none
-                  : null,
+                  : sql.includes("a.action IN ('outstanding:length'")
+                    ? latestStop()
+                    : null,
       clientQuery: (sql, values) =>
         sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
           ? { rows: [s.row], rowCount: 1 }
           : sql.startsWith('SELECT 1 FROM native_agents.publications') && state.published
             ? { rows: [{}], rowCount: 1 }
             : sql.includes("a.action IN ('outstanding:length'") && state.stopped
-              ? {
-                  rows: [
-                    { ...source(), cause: 'length', open: true, stopped_ts: request.messageTs },
-                  ],
-                  rowCount: 1,
-                }
+              ? latestStop()
               : sql.startsWith('SELECT d.text FROM native_agents.deliveries') &&
                   (state.offered ?? true) &&
                   values[0] === RUN &&
@@ -286,6 +290,41 @@ describe("a teammate's stopped change", () => {
       code: 'stop_requester_required',
     });
     expect(s.inserted()).toEqual([]);
+  });
+});
+
+describe("a bot's stopped request", () => {
+  const source = { userId: 'UALERTS', authorBotId: 'BALERTS' };
+  const configuration = {
+    teamId: 'T1',
+    channelId: 'C1',
+    installation: { trustedBotSenders: [{ botId: 'BALERTS', channelIds: ['C1'] }] },
+  };
+  const reply = { ...CLICK, userId: 'U2', text: 'continue', canonicalText: 'continue' };
+
+  it('runs again as the bot when a person replies continue, after Slack confirms that person', async () => {
+    const s = setup({ stopped: true, source, configuration });
+    await s.service.resumeStop(reply);
+    expect(s.accepted()).toMatchObject({
+      ...source,
+      reanswerBy: 'U2',
+      messageTs: request.messageTs,
+      contextThrough: CLICK.messageTs,
+    });
+    expect(s.authority.mock.calls[0]![0]).toMatchObject({
+      userId: 'U2',
+      authorBotId: null,
+      messageTs: CLICK.messageTs,
+    });
+  });
+
+  it('starts nothing for a sender Slack refuses', async () => {
+    const s = setup({ stopped: true, source, configuration });
+    s.authority.mockImplementation(async (identity: { userId: string }) => {
+      if (identity.userId === 'U2') throw new Error('requester membership revoked');
+    });
+    await expect(s.service.resumeStop(reply)).rejects.toThrow('requester membership revoked');
+    expect(s.connect).not.toHaveBeenCalled();
   });
 });
 

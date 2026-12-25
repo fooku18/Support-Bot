@@ -358,6 +358,20 @@ interface Reanswer {
 }
 export const reanswerEventId = (answerRunId: string) => `reanswer:${answerRunId}`;
 
+function sameRequester(
+  a: Pick<NativeAgentInput, 'userId' | 'authorBotId'>,
+  b: Pick<NativeAgentInput, 'userId' | 'authorBotId'>,
+) {
+  return a.userId === b.userId && (a.authorBotId ?? null) === (b.authorBotId ?? null);
+}
+
+function botStopOpenTo(
+  stopped: Pick<NativeAgentInput, 'authorBotId'>,
+  actor: Pick<NativeAgentInput, 'authorBotId'>,
+) {
+  return Boolean(stopped.authorBotId) && !actor.authorBotId;
+}
+
 function foreignPress(input: NativeAgentInput) {
   return (
     input.reanswerBy !== undefined &&
@@ -2205,6 +2219,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       )
     ).rows[0];
   }
+  async function botStopToResume(identity: NativeAgentInput) {
+    const stop = await latestStop(options.pool, buildTaskKey(identity));
+    if (!stop || !botStopOpenTo(stop.accepted, identity)) return undefined;
+    if (staleResume(identity.messageTs, stop)) fail('no_outstanding_stop');
+    await authorize({ ...stop, accepted: identity }, 'task.start', undefined, true);
+    return stop.run_id;
+  }
   async function consumeStop(tx: PoolClient, runId: string, actor: string) {
     return claimAction(tx, runId, 'outstanding-consumed', actor);
   }
@@ -2729,11 +2750,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       } else if (createChange) {
         // Any person may press. An answer to a bot's message has no button.
         if (safe.authorBotId || source.accepted.authorBotId) fail(gone);
-      } else if (
-        source.accepted.userId !== safe.userId ||
-        (source.accepted.authorBotId ?? null) !== safe.authorBotId
-      )
-        fail('stop_requester_required');
+      } else if (!sameRequester(source.accepted, safe)) {
+        if (!botStopOpenTo(source.accepted, safe)) fail('stop_requester_required');
+        safe.userId = source.accepted.userId;
+        safe.authorBotId = source.accepted.authorBotId ?? null;
+        safe.reanswerBy = presser;
+      }
       const sourceTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
       if (!SLACK_READ_TS.test(accepted.messageTs) || accepted.messageTs <= sourceTs) fail(gone);
       safe.contextThrough = accepted.messageTs;
@@ -3063,7 +3085,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry')))
         )
           fail('retry_source_unavailable');
-        if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
+        if (!(await consumeStop(tx, stop.run_id, presser))) fail('no_outstanding_stop');
         safe.phase = stop.accepted.phase;
         safe.readOnly = stop.accepted.readOnly;
         safe.changeOf = stop.accepted.changeOf;
@@ -3218,6 +3240,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       handedOff = true;
       if (
         !reanswer &&
+        !foreignPress(safe) &&
         typeof accepted.actionToken === 'string' &&
         ACTION_TOKEN_SHAPE.test(accepted.actionToken)
       )
@@ -3998,10 +4021,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const stop = await latestStop(tx, taskKey);
       if (!current || !stop?.open || stop.run_id !== stoppedRunId || active.has(current.run_id))
         fail('no_outstanding_stop');
-      if (
-        stop.accepted.userId !== identity.userId ||
-        (stop.accepted.authorBotId ?? null) !== (identity.authorBotId ?? null)
-      )
+      if (!sameRequester(stop.accepted, identity) && !botStopOpenTo(stop.accepted, identity))
         fail('cancel_requester_required');
       if (
         !SLACK_TS_PATTERN.test(identity.messageTs) ||
@@ -5288,9 +5308,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? accept(() => digestCommand(accepted, newThread))
         : Promise.resolve(null);
     },
-    resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
+    async resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
       if (accepted.files?.length) fail('invalid_input');
-      return accept(() => start(accepted, { resumeStop: stoppedRunId ?? true }));
+      const handle = await accept(async () =>
+        start(accepted, { resumeStop: stoppedRunId ?? (await botStopToResume(accepted)) ?? true }),
+      );
+      return { ...handle, actor: await admittedRequester(handle.runId) };
     },
     /**
      * A channel member's Create MR click under `answerRunId`'s answer: one run

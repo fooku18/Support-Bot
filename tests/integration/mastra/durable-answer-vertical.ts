@@ -228,7 +228,7 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSenders: /^(mcp|review)/.test(phase)
+        trustedBotSenders: /^(mcp|review|boundary-busy)/.test(phase)
           ? [{ botId: 'BALERTS', channelIds: ['CDURABLE'] }]
           : [],
       },
@@ -4508,6 +4508,88 @@ try {
         return { cleared: h.runId, status: next.runId };
       },
     );
+    await check('anyone-may-continue-or-cancel-a-stop-of-a-bot-request', async () => {
+      const alert = (rootTs: string, eventId: string) => ({
+        ...makeInput('An alert to analyse', rootTs, eventId),
+        userId: 'UALERTS',
+        authorBotId: 'BALERTS',
+      });
+      let n = 0;
+      const by = (input: ReturnType<typeof alert>, userId: string, text = 'continue') => ({
+        ...input,
+        userId,
+        authorBotId: null as string | null,
+        text,
+        canonicalText: text,
+        eventId: input.eventId + '-' + userId + n++,
+        messageTs: ((Date.now() + n) / 1000).toFixed(6),
+      });
+      const cut = async (input: ReturnType<typeof alert>) => {
+        truncateNext = true;
+        const h = await service.start(input, true);
+        const ended = (await service.result(h.runId, input.userId, h.owner)) as { cause?: string };
+        assert.equal(ended.cause, 'length');
+        originalRequests.set(
+          JSON.stringify([buildTaskKey(input), input.userId, input.messageTs]),
+          input.canonicalText,
+        );
+        return h;
+      };
+      const input = alert('1794740050.100120', 'bot-stop');
+      const h = await cut(input);
+      await assert.rejects(
+        service.resumeStop({ ...by(input, 'UOTHERBOT'), authorBotId: 'BOTHER' }, h.runId),
+        /stop_requester_required/,
+      );
+      truncateNext = true;
+      const pressed = await service.resumeStop(by(input, 'UOTHER'), h.runId);
+      assert.equal(pressed.actor, 'UALERTS');
+      await service.result(pressed.runId, 'UALERTS', pressed.owner);
+      const runs = serviceRuns.length;
+      const typedMessage = { ...by(input, 'UTHIRD'), actionToken: 'xoxe-synthetic-person-token' };
+      const typed = await service.resumeStop(typedMessage);
+      assert.equal(typed.actor, 'UALERTS');
+      await service.result(typed.runId, 'UALERTS', typed.owner);
+      const repeated = await service.resumeStop(typedMessage);
+      assert.partialDeepStrictEqual(repeated, { runId: typed.runId, duplicate: true });
+      for (const [runId, reanswerBy] of [
+        [pressed.runId, 'UOTHER'],
+        [typed.runId, 'UTHIRD'],
+      ] as const)
+        assert.partialDeepStrictEqual(
+          (await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [runId]))
+            .rows[0].accepted,
+          {
+            userId: 'UALERTS',
+            authorBotId: 'BALERTS',
+            reanswerBy,
+            readOnly: true,
+            messageTs: input.messageTs,
+            retryMessageTs: input.messageTs,
+          },
+        );
+      const consumed = await pool.query(
+        "SELECT actor FROM native_agents.actions WHERE run_id=$1 AND action='outstanding-consumed'",
+        [h.runId],
+      );
+      assert.deepEqual(consumed.rows, [{ actor: 'UOTHER' }]);
+      const later = await service.start({
+        ...by(input, 'UALERTS', 'A later alert'),
+        authorBotId: 'BALERTS',
+      });
+      await service.result(later.runId, 'UALERTS', later.owner);
+      assert(serviceRuns.length > runs);
+      assert(serviceRuns.slice(runs).every((run) => !run?.actionToken));
+
+      const dropped = alert('1794740050.100121', 'bot-stop-cancel');
+      const second = await cut(dropped);
+      await service.cancelStop(by(dropped, 'UOTHER', 'cancel'), second.runId);
+      await assert.rejects(
+        service.resumeStop(by(dropped, 'UOTHER'), second.runId),
+        /no_outstanding_stop/,
+      );
+      return { pressed: pressed.runId, typed: typed.runId, cancelled: second.runId };
+    });
     await check('requester-stop-closes-the-outstanding-stop-after-ownership-transfer', async () => {
       const input = makeInput('stop after status', '1794740050.100010', 'stop-after-status');
       truncateNext = true;
