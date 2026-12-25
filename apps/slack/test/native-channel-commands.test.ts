@@ -2841,6 +2841,35 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
   });
 
+  it('presents a retried bot request as the bot, whether pressed or typed', async () => {
+    const t = await setup();
+    t.responses.set('/agents/resume-stop', () =>
+      Response.json({ runId: 'synthetic-run', owner: 'owner', actor: 'UALERTS' }),
+    );
+    const presented = () =>
+      t.calls
+        .filter((c) => c.path === '/agents/present')
+        .map((c) => (c.body as { actor: string }).actor);
+    await t.send('<@UBOT> continue', { ...thread, user: 'U2' });
+    await vi.waitFor(() => expect(presented()).toEqual(['UALERTS']));
+    await t.interact({
+      type: 'block_actions',
+      team: { id: 'T1' },
+      user: { id: 'U2' },
+      channel: { id: 'C1' },
+      container: { type: 'message', message_ts: '1792940000.000002', ...thread },
+      actions: [
+        {
+          type: 'button',
+          action_id: RESUME_STOP_ACTION,
+          value: '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90',
+          action_ts: '1792940000.000005',
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(presented()).toEqual(['UALERTS', 'UALERTS']));
+  });
+
   it.each([
     { actions: [{ action: 'notice:failure' }], path: '/agents/resume-stop' },
     { actions: [], path: '/agents/resume' },

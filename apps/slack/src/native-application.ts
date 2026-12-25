@@ -2120,14 +2120,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   async function resumeStopClick(envelope: EnvelopeArgs, installation: Installation) {
     const click = await runButtonClick(envelope, installation, RESUME_STOP_ACTION, 'continue');
     if (!click) return click === null;
-    const { runId, event, user, request } = click;
+    const { runId, event, request } = click;
     try {
       const handle = (await transport('/agents/resume-stop', {
         ...request,
         stoppedRunId: runId,
         eventId: `resume-stop:${runId}:${request.messageTs}`,
-      })) as { runId: string; owner: string };
-      void present(handle, user, { event, installation }, { react: false });
+      })) as { runId: string; owner: string; actor: string };
+      void present(handle, handle.actor, { event, installation }, { react: false });
     } catch (error) {
       await click.refuse(refusalNotice(error));
     }
@@ -3024,8 +3024,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               ...decision.request,
               ...(event.action_token ? { actionToken: event.action_token } : {}),
               eventId,
-            })) as { runId: string; owner: string };
-            void present(handle, decision.request.userId, { event, installation }, { notify });
+            })) as { runId: string; owner: string; actor: string };
+            void present(handle, handle.actor, { event, installation }, { notify });
             return;
           }
           if (!suspended) throw new Error('no native question awaits an answer');

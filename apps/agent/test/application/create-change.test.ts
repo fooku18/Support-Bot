@@ -40,6 +40,13 @@ function setup(
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-change-'));
   const reads: unknown[] = [];
   const source = () => ({ ...s.row, accepted: { ...request, ...state.source } });
+  const latestStop = () =>
+    state.stopped
+      ? {
+          rows: [{ ...source(), cause: 'length', open: true, stopped_ts: request.messageTs }],
+          rowCount: 1,
+        }
+      : none;
   const s = setupSandboxService(
     { publish: true, storageDir, ...state.coding },
     {
@@ -74,19 +81,16 @@ function setup(
                   }
                 : sql.startsWith('SELECT 1 FROM native_agents.actions')
                   ? none
-                  : null,
+                  : sql.includes("a.action IN ('outstanding:length'")
+                    ? latestStop()
+                    : null,
       clientQuery: (sql, values) =>
         sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
           ? { rows: [s.row], rowCount: 1 }
           : sql.startsWith('SELECT 1 FROM native_agents.publications') && state.published
             ? { rows: [{}], rowCount: 1 }
             : sql.includes("a.action IN ('outstanding:length'") && state.stopped
-              ? {
-                  rows: [
-                    { ...source(), cause: 'length', open: true, stopped_ts: request.messageTs },
-                  ],
-                  rowCount: 1,
-                }
+              ? latestStop()
               : sql.startsWith('SELECT d.text FROM native_agents.deliveries') &&
                   (state.offered ?? true) &&
                   values[0] === RUN &&
