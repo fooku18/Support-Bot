@@ -256,6 +256,101 @@ func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
 	b.requests(tries + 1)
 }
 
+func (b *bench) stoppedAlert() (root string, notice fakeslack.Message) {
+	b.T.Helper()
+	b.answersNewMessages("")
+	b.trust(alerts, "B0E2EOTHER")
+	root = b.app(alerts, "", "STUB_LENGTH")
+	notice = b.Posted(root, "Press Try again or reply `continue`")
+	b.until(root, "done")
+	return root, notice
+}
+
+func TestAnybodyTriesTheRequestOfABotAgain(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-46")
+	for name, try := range map[string]func(b *bench, root string, m fakeslack.Message){
+		"button":   func(b *bench, _ string, m fakeslack.Message) { b.Press(rig.Colleague, m, "Try again") },
+		"continue": func(b *bench, root string, _ fakeslack.Message) { b.Say(rig.Colleague, root, "continue") },
+		"mention":  func(b *bench, root string, _ fakeslack.Message) { b.Mention(rig.Colleague, root, "retry") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, change(func() {}))
+			root, notice := b.stoppedAlert()
+			b.app("B0E2EOTHER", root, "continue")
+			b.never("another bot tried it again", func() bool { return len(b.model.Requests()) != tries })
+			try(b, root, notice)
+			last := b.requests(tries + 1)[tries]
+			if !rig.Has(last.AllText(), "Retry the stopped request as a fresh run.") || last.HasTool("change") || last.HasTool("ask_user") {
+				t.Fatalf("the second try asks: %s", last.AllText())
+			}
+			b.handled()
+			got := b.startedBy(root)
+			if len(got) != 2 || got[1].User != alerts || got[1].Kind != run.Alert {
+				t.Fatalf("the runs of the alert: %+v", got)
+			}
+		})
+	}
+}
+
+func TestAnybodyDropsTheRequestOfABot(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-46")
+	b := newBench(t)
+	root, notice := b.stoppedAlert()
+	b.app("B0E2EOTHER", root, "cancel")
+	b.Say(rig.Colleague, root, "What now?")
+	b.Told(rig.Colleague, "Mention me to continue: at this point I act in this thread only on messages that mention me.")
+	b.Say(rig.Colleague, root, "cancel")
+	b.Told(rig.Colleague, "Stopped.")
+	b.Press(rig.Requester, notice, "Try again")
+	b.Told(rig.Requester, "There’s nothing here to try again.")
+}
+
+func TestATypedWordCountsOnceSlackKnowsItsSender(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-30", "CTL-46")
+	b := newBench(t)
+	root, _ := b.stoppedAlert()
+	b.Say("U0E2EP0009", root, "continue")
+	b.handled()
+	b.never("somebody outside of the channel tried it again", func() bool { return len(b.model.Requests()) != tries })
+	b.Clock.Advance(2 * time.Minute)
+	var asked atomic.Int32
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			asked.Add(1)
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	b.Say(rig.Colleague, root, "continue")
+	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
+	if n := len(b.model.Requests()); n != tries {
+		t.Fatalf("%d model requests before Slack confirmed who may use the bot", n)
+	}
+	b.Slack.SetFault(nil)
+	b.requests(tries + 1)
+}
+
+func TestAnAlertDoesNotHoldUpACancel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-2")
+	b := newBench(t)
+	root, _ := b.stoppedAlert()
+	own := b.Mention(rig.Colleague, root, held)
+	b.until(own, "working")
+	b.Clock.Advance(2 * time.Minute)
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	b.Say(rig.Colleague, root, "cancel")
+	rig.Eventually(t, "the end of the own request", func() bool { return b.state(own) != "working" })
+}
+
 func TestControlsAfterTheRequestOfAColleague(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-5", "CTL-6", "CTL-7")

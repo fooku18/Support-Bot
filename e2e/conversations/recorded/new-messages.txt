@@ -32,8 +32,11 @@ B0E2EALERT says in the channel #5:
 B0E2EALERT says in the channel #6:
     Search is slow. STUB_FAIL 400
   lumi posts #6.1 in the thread of #6:
-    text and markdown: Something went wrong and I couldn’t finish this. Mention me to try again.
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
     small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #6
 B0E2EALERT says in the channel #7:

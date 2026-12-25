@@ -139,7 +139,7 @@ func TestACrashWhereNobodyAsked(t *testing.T) {
 	if n := len(b.Slack.Channel(rig.Channel)); n != 2 || len(posts) != 1 {
 		t.Fatalf("%d messages in the channel, %d below the alert, want one there and none for the webhook", n, len(posts))
 	}
-	if got := posts[0].Plain(); !strings.HasPrefix(got, "Something went wrong and I couldn’t finish this. Mention me to try again.") || len(posts[0].Buttons()) != 0 {
+	if got := posts[0].Plain(); !strings.HasPrefix(got, "Something went wrong and I couldn’t finish this.") || len(posts[0].Buttons()) != 1 {
 		t.Errorf("below the alert stands %q", got)
 	}
 }

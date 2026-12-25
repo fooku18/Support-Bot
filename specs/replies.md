@@ -33,7 +33,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-14** A run that an unmentioned message started has no tools that change something, also when it is tried again. A person's run has the ones for schedules and webhooks (SCH-6), which change nothing before that person pressed Apply.
 - **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it in two tries, it gives way to the mention.
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person just now. Those of follow-ups, schedules and webhooks count among them. The other places stay free for mentions.
-- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, its thread says so once, such as "Something went wrong and I couldn’t finish this. Mention me to try again.", and has no **Try again**, which only the sender could press. So people can tell an alert with nothing to add from one nobody looked into.
+- **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, its thread says so once, and everybody in the channel can try it again (CTL-46). So people can tell an alert with nothing to add from one nobody looked into.
 
 ## While it decides
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
@@ -62,6 +62,6 @@ app an administrator listed for the channel or the workspace (SET-5).
 - A classification service in place of a model (D18). It cannot tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it would have answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the service in 102.
 - An answer to every new message, as if it mentioned the bot, in a channel that answers new messages. Every announcement and every thanks would get a thread. Who wants an answer to every message writes that into the channel's instructions, which come first (REP-7).
 - A run for an app's message without any text. There is nothing in it to answer.
-- `cancel`, `status`, `continue` and `retry` of other people without a mention. `stop` works for everybody (CTL-5), the others need a mention.
+- `cancel`, `status`, `continue` and `retry` of other people without a mention. `stop` works for everybody (CTL-5), the others need a mention, except after a bot's request that stopped (CTL-46).
 - Follow-ups that an app plans (REP-33). They would run and post for days with nobody who asked for them.
 - Naming a trusted bot as the requester. Only its own app would read the mention.

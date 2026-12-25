@@ -38,8 +38,8 @@
   "CTL-7": {
     "break": "everybody can try a request again",
     "file": "internal/bot/requests.go",
-    "old": "if r.UserID != user {",
-    "new": "if r.UserID != user && false {"
+    "old": "if !r.Belongs(user) {",
+    "new": "if !r.Belongs(user) && false {"
   },
   "CTL-8": {
     "break": "the turn after a stopped run can change things",
@@ -250,5 +250,11 @@
     "file": "internal/bot/requests.go",
     "old": "case m.mentioned || t.Newest().UserID == m.User:\n\t\t\treturn Then{Tell: noticeNotToStop}, true, err",
     "new": "default:\n\t\t\treturn Then{Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}}, true, err"
+  },
+  "CTL-46": {
+    "break": "the stopped request of a bot belongs to nobody but that bot",
+    "file": "internal/run/kinds.go",
+    "old": "r.Subject().IsBot() && !access.IsBot(user)",
+    "new": "false"
   }
 }

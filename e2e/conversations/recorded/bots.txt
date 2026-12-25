@@ -53,9 +53,14 @@ B0E2EALERT says #9:
   signs: none; came and went: :hourglass_flowing_sand: on #9
 ada presses:
     Try again
-  lumi tells ada alone in the thread of #6:
-    text: Only the person who asked can try this again.
-  signs: none
+  lumi posts #9.2 in the thread of #6:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #9
 B0E2EALERT says #10:
     <@lumi> !config
   signs: none
@@ -122,6 +127,17 @@ request to claude-sonnet-5-5:
 
     (below: the messages posted since the previous request)
     {"messages":[{"ts":"#8","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"the first one"}],"omitted":0,"truncated":false}
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Retry the stopped request as a fresh run. Use the thread for context.
+
+    <@lumi> STUB_FAIL 400
 request to claude-sonnet-5-5:
   the conversation before, then
 decision by claude-sonnet-5-5 with the effort low:

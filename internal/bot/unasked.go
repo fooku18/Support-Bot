@@ -268,7 +268,7 @@ func (b *Bot) joinIn(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (
 		return Then{}, true, err
 	case read:
 		return b.skipped(m, "later_request"), true, nil
-	case t.Newest().Retry && t.Newest().UserID == m.User:
+	case t.Newest().Retry && t.Newest().Belongs(m.User):
 		return Then{Tell: noticeMention}, true, nil
 	case t.Newest().Retry:
 		return b.skipped(m, "stopped_request"), true, nil

@@ -35,8 +35,12 @@ func says(notice string) (Then, error) { return Then{Tell: notice}, nil }
 func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 	if !m.mentioned && m.control != controlStop {
 		channel, err := b.Settings.Channel(ctx, m.Team, m.Channel)
+		var unsure error
+		if m.control != "" {
+			_, unsure = b.Guard.DuringRun(ctx, m.Subject)
+		}
 		return func(ctx context.Context, tx pgx.Tx) (Then, error) {
-			return b.reply(ctx, tx, m, channel.Enabled && channel.AutoReplies)
+			return b.reply(ctx, tx, m, channel.Enabled && channel.AutoReplies, unsure)
 		}, err
 	}
 	_, unsure := b.Guard.DuringRun(ctx, m.Subject)
@@ -226,7 +230,7 @@ func (b *Bot) controlled(ctx context.Context, tx pgx.Tx, t *run.Thread, m messag
 			return then, true, err
 		}
 		switch {
-		case stopped != nil && stopped.UserID == m.User:
+		case stopped != nil && stopped.Belongs(m.User):
 			return Then{Tell: textStopped}, true, t.Drop(ctx, stopped)
 		case m.dropped:
 			return Then{Tell: textStopped}, true, nil
@@ -263,13 +267,13 @@ func (b *Bot) answer(ctx context.Context, t *run.Thread, m message, text string)
 }
 
 func (b *Bot) again(ctx context.Context, t *run.Thread, r *run.Run, user string) (Then, error) {
-	if r.UserID != user {
+	if !r.Belongs(user) {
 		return says(noticeRetry)
 	}
 	return Then{Wake: []string{r.ConversationID}}, t.Again(ctx, r)
 }
 
-func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (Then, error) {
+func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool, unsure error) (Then, error) {
 	dropped, err := drop(ctx, tx, m)
 	if err != nil {
 		return Then{}, err
@@ -294,7 +298,14 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 	if asked != nil {
 		mine = asked.UserID == m.User
 	}
-	if mine || m.dropped || t.Concerns(m.User) {
+	ofBot := m.control != "" && asked == nil && t.StoppedOfBot(m.User)
+	switch {
+	case ofBot && access.IsDenied(unsure):
+		return Then{}, nil
+	case ofBot && unsure != nil:
+		return Then{}, unsure
+	}
+	if mine || ofBot || m.dropped || t.Concerns(m.User) {
 		if then, done, err := b.controlled(ctx, tx, t, m); done || err != nil {
 			return then, err
 		}
@@ -308,7 +319,7 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 		return Then{}, nil
 	case asked != nil:
 		return says(run.OpenQuestion)
-	case !mine && (m.text == "" || m.control != "" && m.control != controlAnswer || t.Newest().Retry):
+	case !mine && (m.text == "" || m.control != "" && m.control != controlAnswer || t.Newest().Retry && !t.Newest().Belongs(m.User)):
 		return Then{}, nil
 	}
 	return Then{Lane: m.event}, nil

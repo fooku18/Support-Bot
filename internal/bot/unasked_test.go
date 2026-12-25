@@ -297,11 +297,11 @@ func TestAlerts(t *testing.T) {
 		t.Error("the run can ask, and nobody could answer")
 	}
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
-	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish. Mention me to try again.", "STUB_SILENT": "I stopped before writing an answer. Mention me to try again."} {
+	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish.", "STUB_SILENT": "I stopped before writing an answer."} {
 		root := b.app(alerts, "", text)
 		notice := b.Posted(root, want)
 		b.until(root, "done")
-		if n := len(b.Own(root)); n != 1 || rig.Labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Plain(), "continue") {
+		if n := len(b.Own(root)); n != 1 || rig.Labels(notice.Buttons()) != "Try again, Helpful, Not helpful" || !strings.Contains(notice.Plain(), "reply `continue`") {
 			t.Errorf("after %s the thread has %d messages, the last with %s", text, n, notice.Plain())
 		}
 		b.Mention(rig.Colleague, root, "again STUB_REPLY looked at it")

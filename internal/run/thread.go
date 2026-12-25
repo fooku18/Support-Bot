@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,10 +92,16 @@ func (t *Thread) ShowAgain(ctx context.Context) error {
 }
 
 func (t *Thread) Stopped(user string) *Run {
-	if own := t.last(func(r Run) bool { return r.UserID == user && r.Retry }); own != nil {
-		return own
-	}
-	return t.last(func(r Run) bool { return r.Retry })
+	return cmp.Or(
+		t.last(func(r Run) bool { return r.Retry && r.UserID == user }),
+		t.last(func(r Run) bool { return r.Retry && r.Belongs(user) }),
+		t.last(func(r Run) bool { return r.Retry }),
+	)
+}
+
+func (t *Thread) StoppedOfBot(user string) bool {
+	r := t.Stopped(user)
+	return r != nil && r.Belongs(user) && !t.Concerns(user)
 }
 
 func (t *Thread) Concerns(user string) bool {
