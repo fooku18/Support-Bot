@@ -20,7 +20,7 @@ itself is `!feedback`, see [commands](commands.md).
 - **FBK-10** The run belongs to the person who asked, and to their message. It reads the original text, the reason, the details as quoted data, and what others wrote in the thread since, and is told to find out what the previous answer missed and to check it with tools.
 - **FBK-11** Pressed by the person who asked, it has the tools of the first run, also when somebody else had it answered again before. Pressed by anybody else, it has none that change something or that act in the name of the person who asked, which are the search in Slack and planning a follow-up, and a mention sent while it works is a request of its own.
 - **FBK-20** Pressed by anybody else, it reads no linked message of Slack either. SLT-2 would look at the channels of the person who asked, and whoever pressed, a guest for example, may not be in them, but can name a link in the details. What the first run read is still in the conversation.
-- **FBK-19** The new answer to a message of an app asks no question, and when that run ends without an answer, its notice has no **Try again**: both would wait for the app, and nobody else could use them.
+- **FBK-19** The new answer to a message of an app asks no question, because the question would wait for the app. When that run ends without an answer, everybody in the channel can try it again (CTL-46).
 - **FBK-12** The run uses the model and effort of the button, and its footer names them. After a button that changes the model, later requests of the thread stay on that model until `!restart`; the conversation goes on.
 - **FBK-13** The buttons work in a muted thread, and it stays muted.
 

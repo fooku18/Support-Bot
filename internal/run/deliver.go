@@ -21,7 +21,6 @@ const (
 	noticeEmpty   = "I stopped before writing an answer."
 	noticeRefused = "The model declined to answer this."
 	retryHint     = "Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."
-	mentionHint   = "Mention me to try again."
 	OpenQuestion  = "A question is waiting in this thread. Answer it or reply `stop`."
 
 	NoticeWithheld = "I can’t show the result here, because access to this thread changed. Ask again in a new thread."

@@ -250,5 +250,11 @@
     "file": "internal/bot/requests.go",
     "old": "case m.mentioned || t.Newest().UserID == m.User:\n\t\t\treturn Then{Tell: noticeNotToStop}, true, err",
     "new": "default:\n\t\t\treturn Then{Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}}, true, err"
+  },
+  "CTL-46": {
+    "break": "the stopped request of a bot belongs to nobody but that bot",
+    "file": "internal/run/kinds.go",
+    "old": "r.Subject().IsBot() && !access.IsBot(user)",
+    "new": "false"
   }
 }

@@ -53,11 +53,11 @@ var kinds = map[string]Kind{
 	BotMention: {Links: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true, Again: true},
 	Reply:      {Links: true, Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
 	NewMessage: {Links: true, Retry: true, Asks: true, Correct: true, Yields: true, Again: true},
-	Alert:      {Links: true, Yields: true, Again: true},
+	Alert:      {Links: true, Retry: true, Yields: true, Again: true},
 	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true, Again: true, Repeats: true},
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Late: true, Again: true, Repeats: true},
 	AgainOther: {Asked: true, Retry: true, Asks: true, Correct: true, Late: true, Again: true, Repeats: true, Borrowed: true},
-	AgainApp:   {Asked: true, Late: true, Again: true, Repeats: true, Borrowed: true},
+	AgainApp:   {Asked: true, Retry: true, Late: true, Again: true, Repeats: true, Borrowed: true},
 	Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},
 	Repair:     {Asks: true, Correct: true, Changes: true, Late: true, Narrow: true},
 	Comment:    {Asked: true, Changes: true, Narrow: true, Apart: true},
@@ -85,6 +85,10 @@ func (r Run) IsMessage() bool { return !slices.Contains(NoMessage, r.Kind) }
 func (r Run) SendsLinks() bool { return r.kind().Links }
 
 func (r Run) mayAsk() bool { return r.kind().Asks && !r.Borrowed() && !r.Subject().IsBot() }
+
+func (r Run) Belongs(user string) bool {
+	return r.UserID == user || r.Subject().IsBot() && !access.IsBot(user)
+}
 
 func (r Run) Without(t tool.Tool) bool {
 	return t.InThread && r.InChannel() ||

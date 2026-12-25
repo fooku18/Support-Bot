@@ -375,11 +375,8 @@ func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string)
 }
 
 func (r Run) goesOn(notice string) string {
-	switch {
-	case r.kind().Retry:
+	if r.kind().Retry {
 		return notice + "\n\n" + retryHint
-	case r.kind().Again:
-		return notice + " " + mentionHint
 	}
 	return notice
 }

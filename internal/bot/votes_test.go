@@ -432,7 +432,7 @@ func TestAnsweringAnAppAgain(t *testing.T) {
 		if r := b.requests(asked + 1)[asked]; r.HasTool("ask_user") || r.HasTool("change") || !r.HasTool("lookup") {
 			t.Errorf("after a run of the kind %s the next has the tools %v", first, r.Tools)
 		}
-		if notice := b.Posted(root, "output limit"); rig.Labels(notice.Buttons()) != "Helpful, Not helpful" || strings.Contains(notice.Text, "Try again") {
+		if notice := b.Posted(root, "output limit"); rig.Labels(notice.Buttons()) != "Try again, Helpful, Not helpful" {
 			t.Errorf("%q with the buttons %s", notice.Text, rig.Labels(notice.Buttons()))
 		}
 		if got := b.startedBy(root); len(got) != 2 || got[0].Kind != first || got[1].User != alerts {
