@@ -293,6 +293,41 @@ describe("a teammate's stopped change", () => {
   });
 });
 
+describe("a bot's stopped request", () => {
+  const source = { userId: 'UALERTS', authorBotId: 'BALERTS' };
+  const configuration = {
+    teamId: 'T1',
+    channelId: 'C1',
+    installation: { trustedBotSenders: [{ botId: 'BALERTS', channelIds: ['C1'] }] },
+  };
+  const reply = { ...CLICK, userId: 'U2', text: 'continue', canonicalText: 'continue' };
+
+  it('runs again as the bot when a person replies continue, after Slack confirms that person', async () => {
+    const s = setup({ stopped: true, source, configuration });
+    await s.service.resumeStop(reply);
+    expect(s.accepted()).toMatchObject({
+      ...source,
+      reanswerBy: 'U2',
+      messageTs: request.messageTs,
+      contextThrough: CLICK.messageTs,
+    });
+    expect(s.authority.mock.calls[0]![0]).toMatchObject({
+      userId: 'U2',
+      authorBotId: null,
+      messageTs: CLICK.messageTs,
+    });
+  });
+
+  it('starts nothing for a sender Slack refuses', async () => {
+    const s = setup({ stopped: true, source, configuration });
+    s.authority.mockImplementation(async (identity: { userId: string }) => {
+      if (identity.userId === 'U2') throw new Error('requester membership revoked');
+    });
+    await expect(s.service.resumeStop(reply)).rejects.toThrow('requester membership revoked');
+    expect(s.connect).not.toHaveBeenCalled();
+  });
+});
+
 it.each([
   ['the channel lost its GitLab assignment', { gitlab: false }, 'change_unavailable'],
   ['publication is off', { coding: { publish: false } }, 'change_unavailable'],

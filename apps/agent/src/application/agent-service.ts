@@ -2223,6 +2223,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const stop = await latestStop(options.pool, buildTaskKey(identity));
     if (!stop || !botStopOpenTo(stop.accepted, identity)) return undefined;
     if (staleResume(identity.messageTs, stop)) fail('no_outstanding_stop');
+    await authorize({ ...stop, accepted: identity }, 'task.start', undefined, true);
     return stop.run_id;
   }
   async function consumeStop(tx: PoolClient, runId: string, actor: string) {
@@ -2771,7 +2772,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
     }
     const admissionConfig = await forkGate(() => authorize(r, 'task.start', undefined, true));
-    if ((reanswer || resumeStop) && foreignPress(safe))
+    if (reanswer && foreignPress(safe))
       await authorize(
         { ...r, accepted: { ...safe, userId: presser, authorBotId: null } },
         'task.start',

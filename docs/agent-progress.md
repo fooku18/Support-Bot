@@ -73,8 +73,8 @@ in the thread is the answer; a reply of just `cancel` stops the run.
 When a run stops without an answer, its notice offers **Try again**, `continue`
 and `cancel`. Only the person who asked can use them. For a request from a bot,
 such as an alert, any channel member can. The new run keeps the bot as its
-requester and its original permissions, without the tools and the Slack search
-permission that belong to a person who asks.
+requester and its original permissions, but can't schedule follow-ups or search
+Slack with the permission of the person who retried it.
 
 Inspect execution in [Mastra Studio](mastra-studio.md). For authenticated
 stack inspection, use the [deployment runbook](production-recovery.md).
