@@ -198,7 +198,7 @@ the tokens and the size of each.
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
 | `merge requests not followed` | the database, `error` has the reason. It is tried again every half a minute; until then nobody reads how a pipeline ends |
-| `merge request not read…`, `a GitLab comment waits…`, `the to-dos of the GitLab user are not read…` | GitLab did not answer or refused; `error` has the reason. The next look follows by itself |
+| `merge request not read…`, `a GitLab comment waits…`, `the to-dos of the GitLab user are not read…` | GitLab or Slack did not answer or refused; `error` has the reason. The next look follows by itself |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
 | `the database answers but does not store; the run waits` | `error` has the reason, most likely a full disk. Make space; the requests wait and go on by themselves. Until then `/readyz` answers 503 |
 | `run waits: slack does not say who may use the bot` | Slack limits the calls or is out of order. The request goes on by itself; after six hours it ends |
