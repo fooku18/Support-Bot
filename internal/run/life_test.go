@@ -454,6 +454,29 @@ func TestAStopFinishesTheChangeThatHasBegun(t *testing.T) {
 	}
 }
 
+func TestAStopAtTheMomentOfTheAnswerHolds(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-2")
+	var b *bench
+	var s access.Subject
+	b = newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
+		b.Must(b.DB.Tx(ctx, func(tx pgx.Tx) error {
+			thread, err := run.Lock(ctx, tx, s)
+			b.Must(err)
+			_, err = thread.Cancel(ctx, thread.Newest(), "Stopped.")
+			return err
+		}))
+		return llm.Reply{Stop: llm.StopRefuse}, nil
+	})
+	e, _ := b.engine()
+	s = b.Ask(rig.Requester, "", "go")
+	e.Wake(b.accept(s, "go"))
+	outcome := b.ended(s)
+	if posts := b.answers(s, 1); outcome != "canceled" || len(posts) != 1 || !strings.HasPrefix(posts[0], "Stopped.") {
+		t.Fatalf("the run ended as %q and the thread says %q", outcome, posts)
+	}
+}
+
 func TestAskChangesNothing(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-20")
