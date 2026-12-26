@@ -237,7 +237,7 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 	candidates := split(raw)
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
-	var take []string
+	var take, large []string
 	for _, p := range candidates {
 		if strings.HasSuffix(p, "/") {
 			leftOut = append(leftOut, strings.TrimSuffix(p, "/")+" (a repository of its own)")
@@ -245,6 +245,7 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 		}
 		if info, err := c.files.Lstat(p); err == nil && info.Size() > largestFile {
 			leftOut = append(leftOut, fmt.Sprintf("%s (%d MiB)", p, info.Size()>>20))
+			large = append(large, p)
 			continue
 		}
 		take = append(take, p)
@@ -254,6 +255,11 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 	}
 	if len(take) > 0 {
 		if _, err := d.git(ctx, c, []byte(strings.Join(take, "\x00")+"\x00"), "update-index", "-z", "--add", "--remove", "--stdin"); err != nil {
+			return "", nil, err
+		}
+	}
+	if len(large) > 0 {
+		if _, err := d.git(ctx, c, []byte(strings.Join(large, "\x00")+"\x00"), "reset", "-q", c.base, "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return "", nil, err
 		}
 	}

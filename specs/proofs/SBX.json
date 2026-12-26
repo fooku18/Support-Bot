@@ -238,5 +238,11 @@
     "file": "internal/coding/projects.go",
     "old": "mostCheckout = 10",
     "new": "mostCheckout = 1000"
+  },
+  "SBX-44": {
+    "break": "the change keeps the last small state of a file that is too large now",
+    "file": "internal/sandbox/daemon/repository.go",
+    "old": "if len(large) > 0 {",
+    "new": "if len(large) < 0 {"
   }
 }
