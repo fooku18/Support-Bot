@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
@@ -757,6 +758,17 @@ func TestAProjectThatMovedIsPublished(t *testing.T) {
 	s.contains(s.publish(nil), "Published team/shop: ", "merge request !1 ")
 	if n := len(s.commits()); n != 2 {
 		t.Errorf("%d commits at the new place, want 2", n)
+	}
+	s.end()
+	s.Clock.Advance(2 * time.Hour)
+	s.svc.Sweep(t.Context())
+	s.Must(os.RemoveAll(s.depot.Dir))
+	s.hub.Move(s.app, "team/store")
+	s.again()
+	s.write("b.txt", "changed\n")
+	s.contains(s.publish(nil), "Published team/store: ", "merge request !1 ")
+	if got := s.git("git show " + s.branch() + ":a.txt"); got != "changed again" || len(s.commits()) != 3 {
+		t.Errorf("after the second move there are %d commits, and a.txt holds %q", len(s.commits()), got)
 	}
 }
 
