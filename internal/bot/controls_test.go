@@ -601,19 +601,30 @@ func TestRefusingDatabaseIsNotHammered(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-38")
 	b := newBench(t)
-	_, err := b.DB.Exec(context.Background(), `create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
-		create trigger refuse before update on slack_events for each row execute function refuse()`)
-	b.Must(err)
-	began := time.Now()
-	root := b.Mention(rig.Requester, "", "STUB_REPLY fine")
-	rig.Eventually(t, "the first failure", func() bool { return strings.Contains(b.Logged(), "slack event failed") })
-	time.Sleep(300 * time.Millisecond)
-	if n, took := strings.Count(b.Logged(), "slack event failed"), time.Since(began); n > 1+int(took/time.Second) {
-		t.Fatalf("%d tries within %s", n, took)
+	change := func(sql string) {
+		_, err := b.DB.Exec(context.Background(), sql)
+		b.Must(err)
 	}
-	_, err = b.DB.Exec(context.Background(), "drop trigger refuse on slack_events")
-	b.Must(err)
+	refused := func(failure string) (root string) {
+		began := time.Now()
+		root = b.Mention(rig.Requester, "", "STUB_REPLY fine")
+		rig.Eventually(t, "the first failure", func() bool { return strings.Contains(b.Logged(), failure) })
+		time.Sleep(300 * time.Millisecond)
+		if n, took := strings.Count(b.Logged(), failure), time.Since(began); n > 1+int(took/time.Second) {
+			t.Fatalf("%d times %q within %s", n, failure, took)
+		}
+		return root
+	}
+	change(`create function refuse() returns trigger language plpgsql as $$ begin raise exception 'synthetic'; end $$;
+		create trigger refuse before update on slack_events for each row execute function refuse()`)
+	root := refused("slack event failed")
+	change("drop trigger refuse on slack_events")
 	b.Posted(root, "fine")
+	b.handled()
+	change(`alter table slack_events alter attempts set default 4;
+		create trigger refuse before insert on runs for each row execute function refuse();
+		create trigger refuse before insert on slack_events for each row when (new.id like 'out:%') execute function refuse()`)
+	refused("slack event not closed")
 }
 
 func TestAPrivateNoteIsNotLost(t *testing.T) {
