@@ -28,6 +28,7 @@ func TestSandboxSettingsThatDoNotFitAreRefused(t *testing.T) {
 		{map[string]string{"SANDBOX_IMAGE": "x", "SANDBOX_POD_TEMPLATE": strings.Replace(podTemplate, "gvisor", "''", 1)}, "SANDBOX_POD_TEMPLATE: the pod needs a runtimeClassName", 5},
 		{map[string]string{"SANDBOX_IMAGE": "x", "SANDBOX_NETWORK": "n", "SANDBOX_MAX": "0"}, "SANDBOX_MAX must be", 0},
 		{map[string]string{"SANDBOX_IMAGE": "x", "SANDBOX_NETWORK": "n", "SANDBOX_PROXY": "egress:3128"}, "SANDBOX_PROXY must be", 5},
+		{map[string]string{"SANDBOX_IMAGE": "x", "SANDBOX_POD_TEMPLATE": podTemplate, "SANDBOX_PROXY": "http://$(LUMI_EGRESS_SERVICE_HOST):3128"}, "SANDBOX_PROXY must be", 5},
 	} {
 		env := maps.Clone(needed)
 		maps.Copy(env, c.given)

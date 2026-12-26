@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"lumi/internal/coding"
@@ -66,7 +67,7 @@ func (s *Sandboxes) read() error {
 	} else if _, err = docker.New(s.DockerHost, "", s.Image, s.Network, s.Proxy); err != nil {
 		problems = append(problems, err)
 	}
-	if at, err := url.Parse(s.Proxy); s.Proxy != "" && (err != nil || at.Scheme != "http" || at.Host == "") {
+	if at, err := url.Parse(s.Proxy); s.Proxy != "" && (err != nil || at.Scheme != "http" || at.Host == "" || strings.Contains(at.Host, "$")) {
 		problems = append(problems, errors.New("SANDBOX_PROXY must be an address such as http://egress:3128"))
 	}
 	if s.most, err = strconv.Atoi(s.Most); err != nil || s.most < 1 {

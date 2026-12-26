@@ -87,7 +87,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	source := slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}
 	kinds := integrations(c, d, models, source)
 	ledger := &usage.Store{DB: d, Log: log}
-	state := &health{db: d, slack: c.SlackAppToken != ""}
+	state := &health{db: d, now: time.Now}
+	if c.SlackAppToken != "" {
+		state.hears(false)
+	}
 	var pages http.Handler
 	if c.Pages.URL != "" {
 		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Usage: ledger, Slack: transport, People: people, Log: log, Now: time.Now}
@@ -168,7 +171,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {
-		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: all.Bot.Receive, Connected: state.connected.Store, Log: log}
+		socket := &slackapi.Socket{Transport: transport, AppToken: c.SlackAppToken, Handle: all.Bot.Receive, Connected: state.hears, Log: log}
 		socket.Run(ctx)
 	} else {
 		log.Warn("SLACK_APP_TOKEN is not set; the bot hears nothing")

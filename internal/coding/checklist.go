@@ -20,7 +20,7 @@ const (
 )
 
 var phases = map[string]phase{
-	"write_file": implementing, "edit_file": implementing, "mkdir": implementing, "delete": implementing,
+	"write_file": implementing, "edit_file": implementing, "delete": implementing,
 	"verify": verifying, "publish": publishing,
 }
 

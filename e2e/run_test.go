@@ -156,12 +156,15 @@ func TestStoredEventIsHandledAfterACrash(t *testing.T) {
 
 func TestSecondProcessWaits(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "RUN-12")
+	spec.Covers(t, "RUN-12", "OPS-6")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
 	first := w.Start()
 	second := w.Launch()
 	second.Until("the second process to wait", func() bool { return strings.Contains(second.Log(), "another process is working") })
+	if status, got, err := second.Read("/readyz"); err != nil || status != 200 || strings.TrimSpace(got) != `{"database":true,"slack":false,"working":false}` {
+		t.Errorf("/readyz of the one that waits: %d %s (%v)", status, got, err)
+	}
 	w.Await(channel, w.Say(channel, user, "", "STUB_REPLY one"), 1)
 	if strings.Contains(second.Log(), `"msg":"working"`) {
 		t.Fatal("two processes work at the same time")

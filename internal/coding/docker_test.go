@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/boxes"
+	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box/docker"
@@ -112,6 +113,20 @@ func (e engine) image(name string) {
 	e.t.Cleanup(func() { e.ask("DELETE", "/images/"+name+"?force=true", "", nil) })
 }
 
+func (e engine) join(network string, aliases ...string) {
+	e.t.Helper()
+	e.do("POST", "/networks/create", object{"Name": network, "Internal": true, "Labels": object{checkLabel: "1"}})
+	self, err := os.Hostname()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.do("POST", "/networks/"+network+"/connect", object{"Container": self, "EndpointConfig": object{"Aliases": aliases}})
+	e.t.Cleanup(func() {
+		e.ask("POST", "/networks/"+network+"/disconnect", "application/json", strings.NewReader(`{"Container":"`+self+`","Force":true}`))
+		e.ask("DELETE", "/networks/"+network, "", nil)
+	})
+}
+
 func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 	t.Helper()
 	e := engine{t, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -119,16 +134,7 @@ func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 	}}}}
 	name := "lumi-check-" + strings.ToLower(rand.Text()[:10])
 	e.image(name)
-	e.do("POST", "/networks/create", object{"Name": name, "Internal": true, "Labels": object{checkLabel: "1"}})
-	self, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.do("POST", "/networks/"+name+"/connect", object{"Container": self})
-	t.Cleanup(func() {
-		e.ask("POST", "/networks/"+name+"/disconnect", "application/json", strings.NewReader(`{"Container":"`+self+`","Force":true}`))
-		e.ask("DELETE", "/networks/"+name, "", nil)
-	})
+	e.join(name)
 	r, err := docker.New("", name, name, name, "")
 	if err != nil {
 		t.Fatal(err)
@@ -243,15 +249,17 @@ func compiled(t *testing.T) string {
 
 func TestASandboxIsShutIn(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SBX-40")
-	b, _, r := onDocker(t)
+	spec.Covers(t, "SBX-40", "SBX-42")
+	b, e, r := onDocker(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
 	b.use("clone_repository", object{"project": "group/app"})
 	own, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := net.LookupHost(own)
+	const elsewhere = "registry.example.com"
+	e.join(r.Network+"-outside", elsewhere)
+	addresses, err := net.LookupHost(elsewhere)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +270,7 @@ func TestASandboxIsShutIn(t *testing.T) {
 	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.NotFoundHandler()}}
 	site.Start()
 	defer site.Close()
-	inside := fmt.Sprintf("%s:%d", own, listener.Addr().(*net.TCPAddr).Port)
+	inside := fmt.Sprintf("%s:%d", elsewhere, listener.Addr().(*net.TCPAddr).Port)
 	proxy := world.Egress(t, map[string]string{"EGRESS_INTERNAL_HOSTS": inside, "LISTEN": ":0"})
 	proxy.Until("the proxy", func() bool { return proxy.Address() != "" })
 	_, port, _ := net.SplitHostPort(proxy.Address())
@@ -274,7 +282,7 @@ func TestASandboxIsShutIn(t *testing.T) {
 	var lines []string
 	config := coding.Config{Runtime: r, HTTP: http.DefaultClient, Key: func(string) string { return "the key" }, Now: time.Now, Sleep: soon}
 	err = config.Isolated(t.Context(), coding.Isolation{Allowed: inside, Closed: []string{fmt.Sprintf("%s:%d", database.Host, database.Port)}}, func(line string) { lines = append(lines, line) })
-	if err != nil || len(lines) != 6 {
+	if err != nil || len(lines) != 7 {
 		t.Errorf("%v after\n%s", err, strings.Join(lines, "\n"))
 	}
 	if left, err := r.List(t.Context()); err != nil || len(left) > 0 {
@@ -297,16 +305,16 @@ func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 		"ask.sh": "docker compose run --rm web ask http://db:9000/\ndocker-compose ps --services | sort\n",
 	})
 	b.use("clone_repository", object{"project": "group/app"})
-	b.contains(b.use("compose_up", object{}), "- db, running: port 9000\n", "- web, running: port 8080 (published as 80)\n")
+	b.contains(b.sh("docker compose up -d --build"), "The command succeeded", "- db, running: port 9000\n", "- web, running: port 8080 (published as 80)\n")
 	b.use("wait_for_port", object{"port": 8080, "timeoutSeconds": 10})
 	b.contains(b.sh("curl -fsS http://127.0.0.1:8080/"), "8080 heard hello from 9000")
-	b.contains(b.sh("export COMPOSE_PROJECT_NAME=$(docker compose ls -q); bash ask.sh"), "hello from 9000", "db\nweb\n")
+	b.contains(b.sh("bash ask.sh"), "hello from 9000", "db\nweb\n")
 	b.contains(b.sh("docker build -q -t own . && docker run --rm own ask http://localhost:8080/"), "8080 heard hello from 9000")
-	b.contains(b.use("compose_up", object{"profiles": []string{"twin"}}), "PORT CONFLICT: db, twin all listen on 9000.")
-	b.use("compose_down", object{"profiles": []string{"twin"}})
-	if left := b.sh("docker ps -aq | wc -l"); !strings.Contains(left, "0\n") {
-		t.Errorf("after compose_down there are %s containers", left)
-	}
+	b.use("start_process", object{"command": "docker compose --profile twin up -d --build"})
+	rig.Eventually(t, "the conflict", func() bool {
+		return strings.Contains(b.use("process_logs", object{"id": "p1"}), "PORT CONFLICT: db, twin all listen on 9000.")
+	})
+	b.contains(b.sh("docker compose --profile twin down; echo $(docker ps -aq | wc -l) left"), "\n0 left\n")
 }
 
 func TestTheModelSeesAPage(t *testing.T) {
@@ -358,8 +366,4 @@ await browser.close()
 	}
 	b.refused("screenshot", object{"url": "http://localhost:3999/"}, "ERR_CONNECTION_REFUSED")
 	b.refused("screenshot", object{"url": "file:///etc/passwd"}, "http or https")
-	video := b.use("record_video", object{"url": "http://localhost:3000/", "seconds": 2, "width": 641, "height": 480})
-	name := strings.Fields(video)[1]
-	b.contains(b.sh("ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of csv=p=0 /workspace/.media/"+name), "h264,640,480,50")
-	b.contains(b.sh("ffmpeg -v error -i /workspace/.media/"+name+" -vf mpdecimate -f framemd5 - | grep -vc '^#' | awk '{print ($1 > 5) ? \"moves\" : \"stands\"}'"), "moves")
 }

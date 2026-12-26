@@ -46,7 +46,7 @@ jobs:
         run: |
           build() {
             docker buildx build --load --provenance=false -f deploy/Dockerfile --target "$1" -t "$2:sha-$GITHUB_SHA" \
-              --cache-from "type=gha,scope=$1" --cache-to "type=gha,scope=$1,mode=max" \
+              --no-cache-filter lumi --cache-from "type=gha,scope=$1" --cache-to "type=gha,scope=$1,mode=max" \
               --label org.opencontainers.image.source=https://github.com/fooku18/Support-Bot \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.title=$3" .
           }

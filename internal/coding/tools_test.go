@@ -37,7 +37,7 @@ func TestTheToolsOfAStage(t *testing.T) {
 		return names
 	}
 	b.exec("update plans set confirmed_at = null")
-	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files offer_change propose_plan read_file" {
+	if got := strings.Join(offered(), " "); got != "clone_repository find_references grep list_files offer_change propose_plan read_file" {
 		t.Errorf("reading has %s", got)
 	}
 	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at ")
@@ -145,7 +145,6 @@ func TestReadingAndEditingFiles(t *testing.T) {
 		{"grep", object{"pattern": "RETURN", "caseSensitive": false, "contextLines": 1}, "1 matches across 1 files\n---\napp/src/a.go:3- func One() int {\napp/src/a.go:4:2: \treturn 1\napp/src/a.go:5- }\n"},
 		{"edit_file", object{"path": "app/src/a.go", "old_string": "\treturn 1\n", "new_string": "\t// two\n\treturn 2\n"}, "Replaced 1 occurrence in app/src/a.go (lines 4-6)"},
 		{"edit_file", object{"path": "app/crlf.txt", "old_string": "one\ntwo", "new_string": "1\n2"}, "Replaced 1 occurrence in app/crlf.txt (lines 1-2)"},
-		{"mkdir", object{"path": "app/new/deep"}, "Created directory app/new/deep"},
 		{"write_file", object{"path": "app/new/deep/c.txt", "content": "c c\n"}, "Wrote 4 bytes to app/new/deep/c.txt"},
 		{"edit_file", object{"path": "app/new/deep/c.txt", "old_string": "c", "new_string": "d", "replace_all": true}, "Replaced 2 occurrences in app/new/deep/c.txt (lines 1, 1)"},
 		{"delete", object{"path": "app/src/b.go"}, "Deleted app/src/b.go"},
@@ -155,8 +154,9 @@ func TestReadingAndEditingFiles(t *testing.T) {
 		}
 	}
 	b.contains(b.sh("cat src/a.go crlf.txt new/deep/c.txt; ls src"), "// two\n\treturn 2\n}\n1\r\n2\r\nd d\na.go\n")
-	b.contains(b.use("file_stat", object{"path": "app/new"}), "Type: directory")
 	b.contains(b.use("read_file", object{"path": "app/long.txt"}), "app/long.txt (lines 1-", "of 9000, 135000 bytes)", "[cut: read on with offset ")
+	b.sh(": > empty")
+	b.contains(b.use("read_file", object{"path": "app/empty", "limit": 5}), "app/empty (lines 1-0 of 0, 0 bytes)")
 	if logo := b.result("read_file", object{"path": "app/logo.png"}); len(logo.Images) != 1 || logo.Images[0].MIME != "image/png" || logo.Text != "app/logo.png (10 bytes, image/png)" {
 		t.Errorf("a picture is read as %+v", logo)
 	}
@@ -165,6 +165,28 @@ func TestReadingAndEditingFiles(t *testing.T) {
 	b.refused("delete", object{"path": "app/new"}, "pass recursive")
 	b.refused("write_file", object{"path": "app/src/a.go", "content": "x", "overwrite": false}, "exists already")
 	b.refused("read_file", object{"path": "app/none"}, "not found")
+}
+
+func TestASearchSaysWhatItDidNotRead(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-43")
+	b := newBench(t)
+	b.project("group/api", map[string]string{"b.txt": "a needle\n"})
+	b.project("group/app", map[string]string{"a.txt": "a needle\n"})
+	b.use("clone_repository", object{"project": "group/api"})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.sh2("api", "yes 'a line' | head -c 5000000 > dump.json; echo needle >> dump.json; cp dump.json more.json")
+	const left = " (2 files over 4 MiB were not searched, such as api/dump.json: only a command can search those)"
+	for path, want := range map[string]string{
+		"api/dump.json": "0 matches across 0 files (1 files over 4 MiB were not searched, such as api/dump.json: only a command can search those)",
+		"api/*.json":    "0 matches across 0 files" + left,
+		".":             "2 matches across 2 files" + left + "\n---\napi/b.txt:1:3: a needle\napp/a.txt:1:3: a needle\n",
+		"app":           "1 matches across 1 files\n---\napp/a.txt:1:3: a needle\n",
+	} {
+		if got := b.use("grep", object{"pattern": "needle", "path": path}); got != want {
+			t.Errorf("in %s the search says %q, want %q", path, got, want)
+		}
+	}
 }
 
 func TestSecretsInFilesShowAsMarkers(t *testing.T) {
@@ -192,6 +214,7 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 	}
 	pem := b.use("read_file", object{"path": "app/tls.pem"})
 	b.contains(pem, "     1→first\n     2→[secret-", "\n     6→last\n")
+	b.contains(b.use("read_file", object{"path": "app/tls.pem", "offset": 6}), "app/tls.pem (lines 6-6 of 6, ")
 	b.use("edit_file", object{"path": "app/tls.pem", "old_string": "last", "new_string": "end"})
 	if got := b.file("app/tls.pem"); got != "first\n"+key+"\nend\n" {
 		t.Errorf("the key became %q", got)

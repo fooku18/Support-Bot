@@ -649,12 +649,12 @@ func TestWhoCannotPlan(t *testing.T) {
 	}
 	var root string
 	first := newest("a mention", func() { root = f.Mention(rig.Requester, "", "hello") })
-	if got := first.names(); got != " ask_user clone_repository file_stat find_references grep list_files offer_change propose_plan read_file update_steps " {
+	if got := first.names(); got != " ask_user clone_repository find_references grep list_files offer_change propose_plan read_file update_steps " {
 		t.Errorf("without a plan a mention has%s", got)
 	}
 	f.quiet(root)
 	answered := newest("a reply", func() { f.Say(rig.Requester, root, "and this?") })
-	if got := answered.names(); got != " ask_user clone_repository file_stat find_references grep list_files offer_change read_file update_steps " || strings.Contains(answered.system(), "## Plan first") {
+	if got := answered.names(); got != " ask_user clone_repository find_references grep list_files offer_change read_file update_steps " || strings.Contains(answered.system(), "## Plan first") {
 		t.Errorf("a reply has%s", got)
 	}
 	f.quiet(root)

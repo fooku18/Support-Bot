@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -58,7 +59,7 @@ func Serve(ctx context.Context) error {
 		return err
 	}
 	d := &Daemon{
-		root: or(os.Getenv("SANDBOX_ROOT"), sandbox.Root), cache: or(os.Getenv("SANDBOX_CACHE"), sandbox.Cache),
+		root: cmp.Or(os.Getenv("SANDBOX_ROOT"), sandbox.Root), cache: cmp.Or(os.Getenv("SANDBOX_CACHE"), sandbox.Cache),
 		self: self, worker: worker, keyHash: keyHash, checkouts: map[string]*checkout{},
 		log: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 	}
@@ -72,7 +73,7 @@ func Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", or(os.Getenv("SANDBOX_LISTEN"), fmt.Sprintf(":%d", sandbox.Port)))
+	listener, err := net.Listen("tcp", cmp.Or(os.Getenv("SANDBOX_LISTEN"), fmt.Sprintf(":%d", sandbox.Port)))
 	if err != nil {
 		return err
 	}
@@ -88,13 +89,6 @@ func Serve(ctx context.Context) error {
 		return err
 	}
 	return nil
-}
-
-func or(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
 }
 
 func (d *Daemon) hidden(parts ...string) string {
@@ -161,13 +155,13 @@ func (d *Daemon) environment() []string {
 		}
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
-		value := or(env[name], env[strings.ToLower(name)])
+		value := cmp.Or(env[name], env[strings.ToLower(name)])
 		if value != "" {
 			env[name], env[strings.ToLower(name)] = value, value
 		}
 	}
 	for name, value := range map[string]string{
-		"PATH": d.hidden("bin") + ":" + or(env["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+		"PATH": d.hidden("bin") + ":" + cmp.Or(env["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
 		"HOME": d.home(), "USER": "sandbox", "LOGNAME": "sandbox", "SHELL": "/bin/bash", "LANG": "C.UTF-8",
 		"TMPDIR":            filepath.Join(d.root, ".tmp"),
 		"GIT_CONFIG_GLOBAL": filepath.Join(d.root, ".git-deps", "gitconfig"), "GIT_TERMINAL_PROMPT": "0",
@@ -200,10 +194,8 @@ func (d *Daemon) handler() http.Handler {
 	plain(mux, "stop", d.stop)
 	plain(mux, "stop-run", d.stopRun)
 	plain(mux, "listening", d.listening)
-	plain(mux, "stat", d.stat)
 	plain(mux, "read", d.read)
 	once(mux, d, "write", func(in sandbox.Write) string { return in.Call }, d.write)
-	once(mux, d, "mkdir", func(in sandbox.MakeDir) string { return in.Call }, d.mkdir)
 	once(mux, d, "delete", func(in sandbox.Delete) string { return in.Call }, d.delete)
 	plain(mux, "list", d.list)
 	plain(mux, "search", d.search)
@@ -211,7 +203,6 @@ func (d *Daemon) handler() http.Handler {
 	plain(mux, "tree", d.tree)
 	plain(mux, "references", d.references)
 	once(mux, d, "screenshot", func(in sandbox.Page) string { return in.Call }, d.screenshot)
-	once(mux, d, "video", func(in sandbox.Page) string { return in.Call }, d.video)
 	plain(mux, "attach", d.attach)
 	mux.HandleFunc("PUT /v1/import", d.upload(d.importProject))
 	mux.HandleFunc("PUT /v1/restore", d.upload(d.restore))

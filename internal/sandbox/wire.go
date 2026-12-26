@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Protocol    = 1
+	Protocol    = 2
 	Port        = 17080
 	Root        = "/workspace"
 	Cache       = "/cache"
@@ -98,11 +98,9 @@ type Path struct {
 }
 
 type File struct {
-	Content  []byte    `json:"content,omitempty"`
-	Sum      string    `json:"sum,omitempty"`
-	Size     int64     `json:"size"`
-	Dir      bool      `json:"dir,omitempty"`
-	Modified time.Time `json:"modified"`
+	Content []byte `json:"content,omitempty"`
+	Sum     string `json:"sum,omitempty"`
+	Size    int64  `json:"size"`
 }
 
 type Write struct {
@@ -112,12 +110,6 @@ type Write struct {
 	New     bool   `json:"new"`
 	Sum     string `json:"sum,omitempty"`
 	Answer  string `json:"answer"`
-}
-
-type MakeDir struct {
-	Call    string `json:"call"`
-	Path    string `json:"path"`
-	Parents bool   `json:"parents"`
 }
 
 type Delete struct {
@@ -172,9 +164,10 @@ type Found struct {
 }
 
 type Matches struct {
-	Files  []Found `json:"files"`
-	Count  int     `json:"count"`
-	Partly string  `json:"partly,omitempty"`
+	Files  []Found  `json:"files"`
+	Count  int      `json:"count"`
+	Partly string   `json:"partly,omitempty"`
+	Large  []string `json:"large,omitempty"`
 }
 
 type RulesFor struct {
@@ -247,16 +240,13 @@ type Provided struct {
 }
 
 type Page struct {
-	Call    string `json:"call"`
-	URL     string `json:"url"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Seconds int    `json:"seconds"`
+	Call   string `json:"call"`
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 type Media struct {
-	Name   string        `json:"name"`
-	Size   int           `json:"size"`
-	Length time.Duration `json:"length,omitempty"`
-	Errors []string      `json:"errors,omitempty"`
+	Name   string   `json:"name"`
+	Errors []string `json:"errors,omitempty"`
 }

@@ -271,17 +271,24 @@ func (t *trial) page(ctx context.Context) error {
 	if _, err := t.run(ctx, "curl -fsS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:3000/"); err != nil {
 		return err
 	}
-	for name, signature := range map[string]string{"screenshot": "\x89PNG", "video": "ftyp"} {
-		media, err := sandbox.CallFor[sandbox.Media](ctx, t.client, name, sandbox.Page{Call: t.call(), URL: "http://localhost:3000/", Width: 640, Height: 480, Seconds: 2}, patience)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		raw, err := t.client.Media(ctx, media.Name)
+	shot, err := sandbox.CallFor[sandbox.Media](ctx, t.client, "screenshot", sandbox.Page{Call: t.call(), URL: "http://localhost:3000/", Width: 640, Height: 480}, patience)
+	if err != nil {
+		return fmt.Errorf("screenshot: %w", err)
+	}
+	if !strings.Contains(strings.Join(shot.Errors, "\n"), "marker in the console") {
+		return fmt.Errorf("the screenshot names the errors %q", shot.Errors)
+	}
+	if _, err := t.run(ctx, "mkdir .acceptance; ffmpeg -v error -f lavfi -i testsrc=duration=1:size=64x64 .acceptance/film.mp4"); err != nil {
+		return err
+	}
+	film, err := sandbox.CallFor[sandbox.Media](ctx, t.client, "attach", sandbox.Path{Path: "app/.acceptance/film.mp4"}, patience)
+	if err != nil {
+		return fmt.Errorf("a recording: %w", err)
+	}
+	for name, signature := range map[string]string{shot.Name: "\x89PNG", film.Name: "ftyp"} {
+		raw, err := t.client.Media(ctx, name)
 		if err != nil || len(raw) < 100 || !strings.Contains(string(raw[:12]), signature) {
-			return errors.Join(fmt.Errorf("the %s has %d bytes", name, len(raw)), err)
-		}
-		if !strings.Contains(strings.Join(media.Errors, "\n"), "marker in the console") {
-			return fmt.Errorf("the %s names the errors %q", name, media.Errors)
+			return errors.Join(fmt.Errorf("%s has %d bytes", name, len(raw)), err)
 		}
 	}
 	return nil

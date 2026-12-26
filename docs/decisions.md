@@ -240,9 +240,10 @@ shares the network of the sandbox and 8080 is what many of them want.
 
 ## D23: The browser is driven from Go
 
-A screenshot and a video take a dozen DevTools messages over a pipe, so the daemon sends
-them itself. The image still has Playwright's Chromium and `playwright-core`, for
-scripts of the model that click through a page.
+A screenshot takes a dozen DevTools messages over a pipe, so the daemon sends them
+itself. The image still has Playwright's Chromium and `playwright-core`, for scripts of
+the model that click through a page. A video comes only from such a script (SBX-37): a
+tool that films a page can show no click.
 
 The image has what most repositories expect: Git, Docker with Compose and Buildx, Node
 with npm, pnpm and yarn, Go, Python, Task, make, jq, ripgrep, curl and ffmpeg. Anything

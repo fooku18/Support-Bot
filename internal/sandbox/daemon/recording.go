@@ -25,10 +25,7 @@ const (
 	longestConversion = 3 * time.Minute
 )
 
-var (
-	recordings = map[string]string{"video/webm": "matroska", "video/mp4": "mov"}
-	asMP4      = []string{"-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"}
-)
+var recordings = map[string]string{"video/webm": "matroska", "video/mp4": "mov"}
 
 func (d *Daemon) attach(ctx context.Context, in sandbox.Path) (sandbox.Media, error) {
 	c, rel, err := d.locate(in.Path)
@@ -51,8 +48,8 @@ func (d *Daemon) attach(ctx context.Context, in sandbox.Path) (sandbox.Media, er
 	}
 	name := "video-" + sum(content)[:20] + ".mp4"
 	at := filepath.Join(d.root, ".media", name)
-	if known, err := os.Stat(at); err == nil {
-		return sandbox.Media{Name: name, Size: int(known.Size())}, nil
+	if _, err := os.Stat(at); err == nil {
+		return sandbox.Media{Name: name}, nil
 	}
 	film, err := d.converted(ctx, content, format)
 	if err != nil {
@@ -62,7 +59,7 @@ func (d *Daemon) attach(ctx context.Context, in sandbox.Path) (sandbox.Media, er
 		return sandbox.Media{}, fail(sandbox.TooLarge, "it has more than %d MiB; record a shorter flow or a smaller window", sandbox.MostMedia>>20)
 	}
 	part := at + ".part"
-	return sandbox.Media{Name: name, Size: len(film)}, errors.Join(os.WriteFile(part, film, 0o644), os.Rename(part, at))
+	return sandbox.Media{Name: name}, errors.Join(os.WriteFile(part, film, 0o644), os.Rename(part, at))
 }
 
 func (d *Daemon) converted(ctx context.Context, content []byte, format string) ([]byte, error) {
@@ -77,8 +74,8 @@ func (d *Daemon) converted(ctx context.Context, content []byte, format string) (
 	if err := errors.Join(os.WriteFile(source, content, 0o644), os.Chown(dir, d.worker, d.worker)); err != nil {
 		return nil, err
 	}
-	args := append([]string{"-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", format, "-i", source, "-t", strconv.Itoa(longestRecording)}, asMP4...)
-	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, "film.mp4")...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", format, "-i", source, "-t", strconv.Itoa(longestRecording),
+		"-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart", "film.mp4")
 	cmd.Dir, cmd.Env = dir, d.env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(d.worker), Gid: uint32(d.worker)}}
 	if _, err := run(cmd); err != nil {

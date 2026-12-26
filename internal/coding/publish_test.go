@@ -799,6 +799,23 @@ func TestWhatIsTooLargeIsNamed(t *testing.T) {
 	}
 }
 
+func TestAFileThatOutgrewTheLimitIsInNoState(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-44")
+	s := newShop(t)
+	s.write("a.txt", "changed\n")
+	s.sh("echo begun | tee b.txt > server.log")
+	s.contains(s.publish(nil), "Published group/app")
+	if got := s.git("git diff --name-only main " + s.branch()); got != "a.txt\nb.txt\nserver.log" {
+		t.Fatalf("the first commit holds %s", got)
+	}
+	s.sh("head -c 17000000 /dev/zero | tee b.txt > server.log")
+	s.contains(s.publish(nil), "Not in the commit, because of their size or as a repository of their own: b.txt (16 MiB), server.log (16 MiB).")
+	if got := s.git("git diff --name-only main " + s.branch()); got != "a.txt" {
+		t.Errorf("the commit holds %s", got)
+	}
+}
+
 func TestACutPublicationIsFinished(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PUB-21")

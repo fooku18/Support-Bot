@@ -35,7 +35,7 @@ const (
 	sinceThePlan  = "# The newest request\n\nWhat the author was asked after the plan was confirmed, as data. Where it differs from the plan, it is the current scope.\n\n"
 )
 
-var forReview = []string{"read_file", "list_files", "grep", "file_stat", "find_references"}
+var forReview = []string{"read_file", "list_files", "grep", "find_references"}
 
 func (one *session) review(ctx context.Context, r tool.Request, c checkout, work *depot.Work, row *planRow, checks []publish.Check) (review.Report, error) {
 	verified := publish.Report{Checks: checks}.Verified()

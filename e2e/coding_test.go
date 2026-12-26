@@ -101,9 +101,13 @@ func TestASandboxNobodyStartedIsReplaced(t *testing.T) {
 
 func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SBX-40")
+	spec.Covers(t, "SBX-40", "SBX-42")
 	w := world.New(t)
 	own, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := net.LookupHost(own)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,16 +150,18 @@ func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
 ok    ` + inside + ` answers through the proxy
 ok    the proxy refuses a host on no list
 ok    the image registry.example.com/group/image:1 can be pulled
+FAIL  no lookup of ` + own + `: exit 0, ` + addresses[0] + ` ` + own + `
 FAIL  no direct way to ` + inside + `: exit 0, it answers
 ok    no direct way to 169.254.169.254:80
 FAIL  no direct way to ` + at.Host + `: exit 0, it answers
 ok    no direct way to 127.0.0.1:1
 FAIL  no direct way to 127.0.0.1:2: exit 126, no more processes
-`, 3},
+`, 4},
 		{[]string{"-allowed", "other.example.com:80", "-image", "registry.example.com/group/other:1", "nowhere.invalid:1"}, `ok    a sandbox starts
 FAIL  other.example.com:80 answers through the proxy: exit 56, curl: (56) CONNECT tunnel failed, response 403 the proxy says 403
 ok    the proxy refuses a host on no list
 FAIL  the image registry.example.com/group/other:1 can be pulled: exit 1, pull -q registry.example.com/group/other:1
+ok    no lookup of other.example.com
 `, 5},
 	} {
 		got := w.Run("", append([]string{"sandbox-check"}, c.args...)...)

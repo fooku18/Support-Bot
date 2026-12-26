@@ -21,6 +21,7 @@ const (
 	longestProbe = 5 * time.Minute
 	longestEnd   = time.Minute
 	refusedExit  = 1
+	unknownExit  = 2
 	silentExit   = 124
 )
 
@@ -89,6 +90,8 @@ func (c Config) Isolated(ctx context.Context, i Isolation, say func(line string)
 	if i.Image != "" {
 		try("the image "+i.Image+" can be pulled", "docker pull -q "+quoted(i.Image), works)
 	}
+	host, _, _ := strings.Cut(i.Allowed, ":")
+	try("no lookup of "+host, "getent hosts "+quoted(host), func(ended sandbox.Command) bool { return ended.Exit == unknownExit })
 	for _, at := range append([]string{i.Allowed, metadata}, i.Closed...) {
 		about := "no direct way to " + at
 		target, unknown := numeric(ctx, at)
@@ -104,6 +107,8 @@ func (c Config) Isolated(ctx context.Context, i Isolation, say func(line string)
 	}
 	return err
 }
+
+func quoted(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }
 
 func numeric(ctx context.Context, at string) (string, error) {
 	host, port, err := net.SplitHostPort(at)
