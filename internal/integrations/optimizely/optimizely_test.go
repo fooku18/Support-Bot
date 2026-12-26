@@ -52,7 +52,7 @@ var shop = fakehost.Answers{
 	banner + "/environments/development/ruleset": `{"id":9002,"enabled":false,"rule_priorities":[],"rules":{}}`,
 	banner + "/variations":                       `{"items":[{"key":"a","name":"A","enabled":true,"variables":{"banner_text":{"value":"Hi"},"size":7}},{"key":"off","name":"Off","enabled":false,"variables":{}}]}`,
 	v2 + "audiences/301":                         `{"name":"Testers in DE","conditions":"[\"and\",[\"or\",{\"name\":\"x-storefront\",\"match_type\":\"exact\",\"value\":\"de\"}],[\"not\",[\"or\",{\"name\":\"user_id\",\"value\":\"` + user + `\"}]],[\"or\",{\"name\":\"plan\",\"match_type\":\"exists\"},{\"name\":\"age\",\"match_type\":\"gt\",\"value\":30}]]"}`,
-	v2 + "audiences/302":                         `{"name":"Staff","conditions":"[\"or\",{\"name\":\"email\",\"match_type\":\"substring\",\"value\":\"` + email + `\"}]"}`,
+	v2 + "audiences/302":                         `{"name":"Staff","conditions":"[\"or\",{\"name\":\"email\",\"match_type\":\"substring\",\"value\":\"` + email + `\"},{\"name\":\"ip\",\"value\":\"203.0.113.5\"},{\"name\":\"clientIp\",\"value\":\"203.0.113.6\"},{\"name\":\"zip\",\"value\":\"10115\"}]"}`,
 	v2 + "experiments/7001/results": `{"start_time":"2026-11-01T00:00:00Z","last_calculated_time":"2026-11-03T00:00:00Z","is_stale":false,"confidence_threshold":0.9,
 		"reach":{"total_count":200,"variations":{"1":{"name":"a","count":100,"variation_reach":0.5}}},
 		"metrics":[{"name":"Clicks","aggregator":"unique","scope":"visitor","winning_direction":"increasing","results":{
@@ -251,7 +251,7 @@ func TestAFlagIsRead(t *testing.T) {
 		`"otherEnvironments":[{"environment":"development","enabled":false,"status":"paused","rules":["banner_dev (a/b, paused)"]},{"environment":"testing","enabled":false,"status":"paused","rules":[]}],` +
 		`"environment":{"key":"production","enabled":true,"status":"running","defaultVariation":"off","updated":"2026-11-02T00:00:00Z","rules":[` +
 		`{"position":1,"key":"banner_test","name":"Banner test","type":"a/b","status":"running","enabled":true,"audience":"Testers in DE","audiences":[{"id":"301","name":"Testers in DE","conditions":"(x-storefront exact \"de\" AND NOT (user_id exact <hidden>) AND (plan exists OR age gt 30))"}],"percentIncluded":50,"variations":[{"key":"a","percent":66.67},{"key":"b","percent":33.33}],"metrics":["Clicks","event 12"],"hypothesis":"More clicks","created":"2026-11-01T00:00:00Z","updated":"2026-11-02T00:00:00Z","resultsUrl":"https://app.optimizely.com/r/7001","allowListedUsers":1},` +
-		`{"position":2,"key":"banner_rollout","name":"Rollout","type":"targeted_delivery","status":"running","enabled":true,"audience":"Staff","audiences":[{"id":"302","name":"Staff","conditions":"email substring <hidden>"}],"percentIncluded":100,"variations":[{"key":"a","percent":100}],"allowListedUsers":0}]},` +
+		`{"position":2,"key":"banner_rollout","name":"Rollout","type":"targeted_delivery","status":"running","enabled":true,"audience":"Staff","audiences":[{"id":"302","name":"Staff","conditions":"(email substring <hidden> OR ip exact <hidden> OR clientIp exact <hidden> OR zip exact \"10115\")"}],"percentIncluded":100,"variations":[{"key":"a","percent":100}],"allowListedUsers":0}]},` +
 		`"variations":[{"key":"a","name":"A","enabled":true,"archived":false,"variables":{"banner_text":"Hi","size":"7"}},{"key":"off","name":"Off","enabled":false,"archived":false,"variables":{}}]}`
 	if got != want {
 		t.Errorf("the flag is %s", got)
@@ -344,6 +344,17 @@ func TestChangesAreRead(t *testing.T) {
 		if got := desk.Call("optimizely_changes", input); !got.Error || got.Text != says {
 			t.Errorf("%s gives %s", input, got.Text)
 		}
+	}
+	four := fakehost.Answers{flags + "1001/environments": `{"items":[{"key":"production"},{"key":"development"},{"key":"qa"},{"key":"staging"}]}`,
+		banner: `{"id":501,"key":"shop_banner","environments":{"production":{},"development":{},"qa":{},"staging":{}}}`}
+	for i, name := range []string{"production", "development", "qa", "staging"} {
+		four[banner+"/environments/"+name+"/ruleset"] = fmt.Sprintf(`{"id":%d}`, i+1)
+	}
+	desk, log = use(t, four)
+	got = desk.Call("optimizely_changes", `{"flagKey":"shop_banner","project":"Shop"}`).Text
+	seen = log.Take()
+	if q := fmt.Sprint(seen[len(seen)-1].Query["entity"]); q != "[flag:501 ruleset:1 ruleset:2 ruleset:3 ruleset:4]" || !strings.Contains(got, `"environments":["production","development","qa","staging"],"note"`) {
+		t.Errorf("with four environments it asks for %s and answers %s", q, got)
 	}
 	full := "[" + strings.TrimSuffix(strings.Repeat(`{"created":"T","summary":"s"},`, 25), ",") + "]"
 	desk, _ = use(t, fakehost.Answers{v2 + "changes": full})
