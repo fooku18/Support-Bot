@@ -1,0 +1,15 @@
+{{define "actions"}}{{if .Admin}}<a class="button" href="/workspaces/{{.Workspace.TeamID}}/tools/new">{{icon "plus"}}Add a connection</a>{{end}}{{end}}
+
+{{define "body"}}
+<div class="card rows">
+{{- range .Data}}
+<div class="row"><span class="avatar">{{icon "connections"}}</span>
+<div class="grow"><a class="whole" href="/workspaces/{{.TeamID}}/tools/{{.ID}}"><strong>{{.Label}}</strong></a>
+<p class="help">{{.Title}} · {{.Used}}</p>
+{{- with .State}}{{if .Detail}}<p class="trouble {{.Tone}}">{{.Detail}}</p>{{end}}{{end}}</div>
+{{template "state" .State}}</div>
+{{- else}}
+<p class="empty">No connection yet.{{if not .Admin}} An administrator adds them.{{end}}</p>
+{{- end}}
+</div>
+{{end}}

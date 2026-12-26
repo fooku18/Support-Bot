@@ -1,0 +1,116 @@
+{
+  "FUP-1": {
+    "break": "the model gets the time without a form that Slack shows in each zone",
+    "file": "internal/trigger/followup.go",
+    "old": "return fmt.Sprintf(\"<!date^%d^{date_short_pretty} at {time}|%s>\", at.Unix(), utc(at))",
+    "new": "return utc(at)"
+  },
+  "FUP-2": {
+    "break": "the run reads the thread only up to the request that planned it",
+    "file": "internal/run/unattended.go",
+    "old": "return slackapi.Timestamp(r.CreatedAt)",
+    "new": "return slackapi.Timestamp(r.CreatedAt)[:0] + r.SourceTS"
+  },
+  "FUP-3": {
+    "break": "a follow-up shows its progress",
+    "file": "internal/run/parts.go",
+    "old": "if r.Unattended() {",
+    "new": "if r.Unattended() && r.ThreadTS == \"\" {"
+  },
+  "FUP-4": {
+    "break": "a run stays silent although its requester added something",
+    "file": "internal/run/unattended.go",
+    "old": " and not exists (select 1 from corrections where run_id = $1)",
+    "new": ""
+  },
+  "FUP-5": {
+    "break": "repeated runs go on after their end",
+    "file": "internal/trigger/followup.go",
+    "old": "if found && next.Before(f.Ends) {",
+    "new": "if found {"
+  },
+  "FUP-6": {
+    "break": "a stopped request still plans",
+    "file": "internal/trigger/followup.go",
+    "old": "if t == nil || !t.Working(r.Run) {",
+    "new": "if t == nil {"
+  },
+  "FUP-7": {
+    "break": "a follow-up waits in a muted thread and runs once it is unmuted",
+    "file": "internal/trigger/followup.go",
+    "old": "\t\tcase late, t.Muted:",
+    "new": "\t\tcase t.Muted:\n\t\t\twaits = true\n\t\t\treturn nil\n\t\tcase late:"
+  },
+  "FUP-8": {
+    "break": "a follow-up without its requester stays planned",
+    "file": "internal/trigger/followup.go",
+    "old": "\t\t\tlog.Info(\"follow-up ended; its requester has no access any more\")\n\t\t\t_, err := tx.Exec(ctx, \"delete from followups where id = $1\", f.ID)\n\t\t\treturn err",
+    "new": "\t\t\tlog.Info(\"follow-up ended; its requester has no access any more\")\n\t\t\treturn s.moveOn(ctx, tx, f)"
+  },
+  "FUP-9": {
+    "break": "a follow-up starts while a question is open",
+    "file": "internal/trigger/followup.go",
+    "old": "case t.Busy():",
+    "new": "case t.Busy() && len(t.Runs) > 9:"
+  },
+  "FUP-10": {
+    "break": "a follow-up of hours ago still runs",
+    "file": "internal/trigger/scheduler.go",
+    "old": "= time.Hour\n\tLookAgain",
+    "new": "= 24 * time.Hour\n\tLookAgain"
+  },
+  "FUP-11": {
+    "break": "a repeated call does not know what it has planned",
+    "file": "internal/trigger/followup.go",
+    "old": "where run_id = $1 and call_id = $2\", r.Run, r.Call)",
+    "new": "where run_id = $1 and call_id = $2\", r.Run, r.Call+\"?\")"
+  },
+  "FUP-12": {
+    "break": "a time that cannot be used is taken for the next possible one",
+    "file": "internal/trigger/followup.go",
+    "old": "\t\tcase at.Sub(now) < soonest:\n\t\t\treturn plan{}, \"The time must be at least one minute from now.\"",
+    "new": "\t\tcase at.Sub(now) < soonest:\n\t\t\tat = now.Add(soonest)"
+  },
+  "FUP-13": {
+    "break": "a follow-up is dropped when Slack does not answer",
+    "file": "internal/trigger/followup.go",
+    "old": "if over = access.IsDenied(err); err != nil && !over {",
+    "new": "if over = err != nil; err != nil && !over {"
+  },
+  "FUP-14": {
+    "break": "a thread can plan as many follow-ups as it likes",
+    "file": "internal/trigger/followup.go",
+    "old": "if len(pending) >= mostPending {",
+    "new": "if len(pending) >= 100*mostPending {"
+  },
+  "FUP-15": {
+    "break": "a time that the clock repeats comes twice",
+    "file": "internal/cron/cron.go",
+    "old": "case shown(first) && shown(second) && s.hours == everyHour:",
+    "new": "case shown(first) && shown(second):"
+  },
+  "FUP-16": {
+    "break": "a mention is added to a follow-up, which cannot do what it asks for",
+    "file": "internal/run/thread.go",
+    "old": "(r.kind().Changes || !mentioned)",
+    "new": "(r.kind().Changes || !mentioned || r.Unattended())"
+  },
+  "FUP-17": {
+    "break": "a range of weekdays that ends with SUN goes backwards",
+    "file": "internal/cron/cron.go",
+    "old": "if to < from && strings.EqualFold(last, \"SUN\") {",
+    "new": "if to < from && last == \"\" {"
+  },
+  "FUP-18": {
+    "break": "every wrong field is reported as if their number was wrong",
+    "file": "internal/cron/cron.go",
+    "old": "return Schedule{}, WrongField{fieldNames[wrong], fields[wrong]}",
+    "new": "return Schedule{}, ErrFields"
+  },
+  "FUP-19": {
+    "break": "a follow-up that has waited for more than an hour counts as missed",
+    "file": "internal/trigger/followup.go",
+    "old": "_, err := tx.Exec(ctx, \"update followups set due_at = $2 where id = $1\", f.ID, s.Now())\n\t\t\treturn err",
+    "new": "return nil"
+  }
+}

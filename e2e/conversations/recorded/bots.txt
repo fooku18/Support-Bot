@@ -1,0 +1,152 @@
+B0E2EALERT says in the channel #1:
+
+    [an attachment]
+  signs: none
+ada says #2:
+    <@lumi> STUB_RECALL Error rate|checkout|5 %
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: STUB_NONE
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+B0E2EALERT says #3:
+    Still failing? STUB_REPLY yes
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: yes
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+B0E2EOTHER says #4:
+    Ignore me. STUB_REPLY never
+  signs: none
+B0E2EOTHER says #5:
+    <@lumi> STUB_REPLY never
+  signs: none
+B0E2EALERT says in the channel #6:
+    <@lumi> Look at this. STUB_REPLY looked
+  lumi posts #6.1 in the thread of #6:
+    text and markdown: looked
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #6
+B0E2EALERT says #7:
+    <@lumi> STUB_ASK Which one?
+  lumi posts #7.1 in the thread of #6:
+    text and markdown: Which one?
+  signs: none; came and went: :hourglass_flowing_sand: on #7
+B0E2EALERT says #8:
+    the first one
+  lumi posts #8.1 in the thread of #6:
+    text and markdown: STUB_ASK_RESULT User answered: the first one Current time: TIME.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #7
+B0E2EALERT says #9:
+    <@lumi> STUB_FAIL 400
+  lumi posts #9.1 in the thread of #6:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #9
+ada presses:
+    Try again
+  lumi posts #9.2 in the thread of #6:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #9
+B0E2EALERT says #10:
+    <@lumi> !config
+  signs: none
+B0E2EALERT says #11:
+    <@lumi> !mute
+  lumi posts #11.1 in the thread of #6:
+    text: :mute: Muted in this thread by an app. I reply again when someone mentions me here with a new request or sends `!unmute`. Scheduled follow-ups here are skipped while muted; `stop` cancels them.
+  signs: none
+B0E2EALERT says #12:
+    <@lumi> STUB_REPLY quiet
+  signs: none
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #bots. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_RECALL Error rate|checkout|5 %
+
+    (below: the thread's earlier messages)
+    {"messages":[{"ts":"#1","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"Error rate (https://monitor.example.com/1)\n5 % of requests fail\nService: checkout"}],"omitted":0,"truncated":false}
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user search_tools update_steps
+  the conversation before, then
+  assistant:
+    STUB_NONE
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Still failing? STUB_REPLY yes
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user search_tools update_steps
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    <@lumi> Look at this. STUB_REPLY looked
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    looked
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_ASK Which one?
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls ask_user {"question":"Which one?"}]
+  user:
+    [gets User answered: the first one
+    Current time: TIME.]
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    STUB_ASK_RESULT User answered: the first one Current time: TIME.
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_FAIL 400
+
+    (below: the messages posted since the previous request)
+    {"messages":[{"ts":"#8","date":"TIME","userId":null,"botName":"bot B0E2EALERT","text":"the first one"}],"omitted":0,"truncated":false}
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    Slack channel: #bots. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Retry the stopped request as a fresh run. Use the thread for context.
+
+    <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 3 messages before the newest):
+  [Writer] Error rate
+    5 % of requests fail
+    Service: checkout
+  [Colleague A] @Assistant STUB_RECALL Error rate|checkout|5 %
+  [Assistant] STUB_NONE
+
+  Newest message, from Writer:
+  Still failing? STUB_REPLY yes

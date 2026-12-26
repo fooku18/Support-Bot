@@ -1,0 +1,58 @@
+ada says in the channel #1:
+    <@lumi> STUB_FAIL 529 1
+    STUB_REPLY after a pause
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: after a pause
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    <@lumi> STUB_FAIL 429 1
+    STUB_REPLY after another pause
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: after another pause
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> STUB_FAIL 500 1
+    STUB_REPLY after a failure
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: after a failure
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_FAIL 529 1
+    STUB_REPLY after a pause
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    after a pause
+  user:
+    Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_FAIL 429 1
+    STUB_REPLY after another pause
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    after another pause
+  user:
+    Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_FAIL 500 1
+    STUB_REPLY after a failure
+request to claude-sonnet-5-5:
+  the conversation before, then

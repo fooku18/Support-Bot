@@ -1,0 +1,11 @@
+{{define "actions"}}{{template "channel-switch" .}}{{end}}
+
+{{define "body"}}
+{{template "waits" .}}
+<section class="card rows">
+<h2>Webhooks</h2>
+<p class="help">Any system that can send an HTTP POST can wake the assistant in this channel. For each delivery it follows the instructions of the webhook and posts a new message here, or stays silent when the instructions say so. It only reads, as the person named. Members of the channel can also ask the assistant for a webhook in a thread.</p>
+{{template "triggers" .}}
+</section>
+{{template "add-trigger" list . "webhook"}}
+{{end}}

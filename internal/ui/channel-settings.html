@@ -1,0 +1,44 @@
+{{define "actions"}}{{template "channel-switch" .}}{{end}}
+
+{{define "body"}}
+{{template "waits" .}}
+{{- $base := printf "/workspaces/%s/channels/%s" .Data.TeamID .Data.ChannelID}}
+<form method="post" action="{{$base}}/settings">
+<input type="hidden" name="fingerprint" value="{{.Data.Fingerprint}}">
+<input type="hidden" name="was_instructions" value="{{.Data.Stored}}">
+<section class="card">
+<h2>When the assistant answers</h2>
+<p class="help">Always when someone mentions it. Also:</p>
+<label class="choice"><input type="checkbox" name="auto_replies" value="true"{{if .Data.Draft.AutoReplies}} checked{{end}}>
+<span><strong>Follow-ups in a thread where it was mentioned</strong></span></label>
+<label class="choice"><input type="checkbox" name="new_threads" value="true"{{if .Data.Draft.NewThreads}} checked{{end}}>
+<span><strong>New top-level messages in the channel</strong>
+<span class="help">For alert channels. A new message in the channel itself, not a reply in an existing thread, can start an answer without a mention. Messages from people count; messages from bots only for the trusted bots under Defaults.</span></span></label>
+</section>
+<section class="card">
+<h2>Instructions</h2>
+<p class="help" id="about-instructions">What the assistant should know or do in this channel. It reads the workspace instructions first, then these. At most 4,000 characters.</p>
+<textarea name="instructions" rows="8" maxlength="4000" aria-label="Instructions" aria-describedby="about-instructions" placeholder="Nothing yet.">
+{{.Data.Draft.Instructions}}</textarea>
+{{- with .Data.WorkspaceInstructions}}
+<details class="more"><summary>Workspace instructions</summary><pre>{{.}}</pre></details>
+{{- end}}
+</section>
+<section class="card">
+<h2>Model</h2>
+<p class="help">Counts from the next request, also in threads that exist. More effort answers slower and costs more.</p>
+{{template "choose-models" .Data.Draft}}
+</section>
+<div class="save"><button>Save changes</button></div>
+</form>
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Test channel</h2>
+<p class="help">{{if .Data.Test}}Analytics leave this channel out unless asked to include it.{{else}}Analytics include this channel.{{end}}</p></div>
+<form method="post" action="{{$base}}/test"><button class="quiet" name="test" value="{{not .Data.Test}}">{{if .Data.Test}}Not a test channel{{else}}Mark as test channel{{end}}</button></form></div>
+{{- if .Admin}}
+<div class="row"><div class="grow"><h2>Reset this channel</h2>
+<p class="help">Starts it from the workspace defaults, turned off.</p></div>
+{{template "confirm" (list (printf "%s/delete" $base) "Reset channel" "Turns the channel off and deletes its instructions, models, tools, skills, schedules, webhooks, notes and everything else kept for it here. This cannot be undone. The Slack channel is unchanged.")}}</div>
+{{- end}}
+</section>
+{{end}}

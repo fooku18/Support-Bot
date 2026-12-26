@@ -1,0 +1,42 @@
+package run
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"lumi/internal/crash"
+)
+
+const mostCrashes = 3
+
+func (e *Engine) attempt(ctx context.Context, r Run) error {
+	if r.Crashes >= mostCrashes && (r.State == stateQueued || r.State == stateWorking) {
+		e.Log.Error("run given up: it broke off again and again before a step was stored", "run", r.ID, "times", r.Crashes)
+		return e.crashed(ctx, r)
+	}
+	err := crash.Guard(func() error { return e.advance(ctx, r) })
+	if crash.Of(err) == nil || ctx.Err() != nil {
+		return err
+	}
+	e.Log.Error("run crashed", "run", r.ID, "error", err)
+	now, err := e.reread(ctx, r)
+	if err != nil {
+		return err
+	}
+	return e.crashed(ctx, now)
+}
+
+func (e *Engine) crashed(ctx context.Context, r Run) error {
+	if r.State == stateAnswered && r.Outcome == outcomeFailed {
+		r.Outcome = outcomeWithheld
+		return e.close(ctx, r)
+	}
+	r.Outcome, r.Answer, r.Retry = outcomeFailed, r.goesOn(noticeFailed), r.kind().Retry
+	return e.store.locked(ctx, r, func(tx pgx.Tx) error {
+		if err := moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $3, answer = $4, retry = $5 where id = $1 and state = $2", r.ID, r.State, r.Outcome, r.Answer, r.Retry)); err != nil {
+			return err
+		}
+		return nameLate(ctx, tx, r)
+	})
+}

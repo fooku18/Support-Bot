@@ -1,0 +1,46 @@
+Comes over
+- 3 workspaces with bot token and defaults: Second <Team>, Third, Example. Cross-posting is on in 1.
+- 2 trusted bots.
+- 4 channels, 3 of them on.
+- 2 notes of channels.
+- 4 skills.
+- 1 skill chosen for a channel.
+- 2 monthly budgets. What was spent this month counts.
+- 13 connections with settings and credentials: 1 Slack, 1 GitLab, 1 Jira/Confluence, 1 Datadog, 1 Cloudflare, 1 Opsgenie, 2 Optimizely, 2 MCP server, 1 Web fetch, 1 Web search, 1 Code Mode.
+- 14 tools chosen for channels.
+- 2 daily limits of MCP tools.
+- 1 call of MCP tools in the last 30 days. Those of today count for the daily limits.
+- 2 webhooks.
+- 3 schedules.
+- 4 accounts, passwords and single sign-on as before.
+- 2 API tokens.
+- Another API token named "deploy", as "deploy-2", because names are unique here.
+- 2 feedback reports.
+- 4 model requests, together 0.88 USD.
+- 73 entries in the record of changes.
+
+Does not come over
+- The bot token of Third: it does not open, so it was stored with an earlier key or is damaged. Install the app there again.
+- The connection "Old GitLab" (GitLab): Host must be a bare hostname served on port 443, such as gitlab.example.com (no scheme, port or path). Used in #general (Second <Team>).
+- The credential of the connection "Lost" (Optimizely): it does not open, so it was stored with an earlier key or is damaged. Enter it again.
+- 2 records of Mastra Studio: they did not count for the figures.
+- 7 entries in the record of changes that only the old services needed, such as which one read a credential.
+- 1 choice of a model of a workspace or channel that is not in the old settings any more.
+- 1 vote on an answer: each belongs to an answer of the TypeScript version, and those do not come over.
+- 1 webhook delivery that waits: the TypeScript version has to work them off before it stops.
+- 2 results of checks of connections, 1 result of a check of an MCP server: the server checks every connection when it starts.
+- 1 session, 1 failed sign-in that still counts: everybody signs in once more.
+- 1 installation link that was not used: the settings pages make a new one.
+- 3 feedback forms, 1 button for the settings of a channel: whoever has one open in Slack asks for it again.
+- 9 results, 9 message IDs, 5 replies, 5 tables in replies: they belong to commands that were handled; what those changed comes over.
+- 1 compiled configuration: this version reads the settings themselves.
+- Conversations, follow-ups, plans, open questions, muted threads and the watch over merge requests: the TypeScript version keeps them in its other database, and this version starts without them.
+
+To do afterwards
+- A channel shared with another organization stays silent until an administrator confirms it once. Turn it off and on again in the settings, or wait until somebody mentions the bot there: then the first page of the settings names it. The old store does not say which channels are shared: look at the 3 channels that are on.
+- Choose another model than "retired", or add it to MODEL_CATALOG: this deployment does not offer it, so the default model works instead. It is set for #alerts (Example).
+- Keep ADMIN_PUBLIC_URL as it was, or give every sender of a webhook its new address.
+- Give the schedule "the day" in #alerts (Example) another pattern and switch it on: this version cannot read "@daily" in the zone Europe/Berlin, so it comes over switched off.
+- Stop the TypeScript version before you start `lumi serve`: Slack gives each event to only one of two connected bots. Threads go on when somebody mentions the bot in them; it then reads them from Slack.
+
+The import is complete.

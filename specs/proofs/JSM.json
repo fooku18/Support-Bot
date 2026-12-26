@@ -1,0 +1,152 @@
+{
+  "JSM-1": {
+    "break": "Code Mode is offered to a channel without anything a script could call",
+    "file": "internal/tool/offer.go",
+    "old": "if len(reads.Tools) > 0 {",
+    "new": "if true {"
+  },
+  "JSM-2": {
+    "break": "a script can call tools that write",
+    "file": "internal/tool/reads.go",
+    "old": "return t.Writes || t.Public",
+    "new": "return t.Public"
+  },
+  "JSM-3": {
+    "break": "the signatures are listed and searched",
+    "file": "internal/codemode/integration.go",
+    "old": "\t\tShort:       purpose,\n",
+    "new": ""
+  },
+  "JSM-4": {
+    "break": "a script keeps the tools it had at its start",
+    "file": "internal/tool/reads.go",
+    "old": "tools, err := s.now(ctx)",
+    "new": "tools, err := s.Tools, error(nil)"
+  },
+  "JSM-5": {
+    "break": "JSON reaches the script as text",
+    "file": "internal/codemode/bridge.go",
+    "old": "case json.Compact(&body, []byte(r.Text)) == nil:",
+    "new": "case r.Text == \"\":"
+  },
+  "JSM-6": {
+    "break": "a read waits for the end of the one before",
+    "file": "internal/codemode/bridge.go",
+    "old": "slots: make(chan struct{}, readsAtOnce)",
+    "new": "slots: make(chan struct{}, 1)"
+  },
+  "JSM-7": {
+    "break": "what a script logs is lost",
+    "file": "internal/codemode/machine.go",
+    "old": "b.done.Logs = b.logs",
+    "new": "b.done.Logs = nil"
+  },
+  "JSM-8": {
+    "break": "a script sees a made-up date",
+    "file": "internal/codemode/machine.go",
+    "old": "WithName(\"\").WithSysWalltime().",
+    "new": "WithName(\"\")."
+  },
+  "JSM-9": {
+    "break": "a script can read the files of the server",
+    "file": "internal/codemode/machine.go",
+    "old": "WithName(\"\").WithSysWalltime().",
+    "new": "WithName(\"\").WithSysWalltime().WithFSConfig(wazero.NewFSConfig().WithReadOnlyDirMount(\"/\", \"/\"))."
+  },
+  "JSM-10": {
+    "break": "a tool takes a call from a script for a direct one",
+    "file": "internal/tool/reads.go",
+    "old": "by.Script = true",
+    "new": "by.Script = false"
+  },
+  "JSM-11": {
+    "break": "a canceled run waits for its script",
+    "file": "internal/codemode/machine.go",
+    "old": "ctx, stop := context.WithCancelCause(ctx)",
+    "new": "ctx, stop := context.WithCancelCause(context.WithoutCancel(ctx))"
+  },
+  "JSM-12": {
+    "break": "a script goes on after the access ended",
+    "file": "internal/codemode/bridge.go",
+    "old": "\t\tb.stop(err)\n",
+    "new": "\t\tb.answers <- answer(f.ID, tool.Result{Text: err.Error(), Refused: true})\n"
+  },
+  "JSM-13": {
+    "break": "a script that waits for nothing ends without a reason",
+    "file": "internal/codemode/guest.go",
+    "old": "os.setTimeout(() => fail(",
+    "new": "os.setTimeout(() => console.log("
+  },
+  "JSM-14": {
+    "break": "a script can fill the memory of the server with what it writes",
+    "file": "internal/codemode/bridge.go",
+    "old": "if b.out.Len()+len(line) > longestLine {",
+    "new": "if b.out.Len() < 0 {"
+  },
+  "JSM-15": {
+    "break": "a script may take 30 seconds",
+    "file": "internal/codemode/machine.go",
+    "old": "longest       = 15 * time.Second",
+    "new": "longest       = 30 * time.Second"
+  },
+  "JSM-16": {
+    "break": "a script may use 256 MiB",
+    "file": "internal/codemode/memory.go",
+    "old": "memoryPages = 1024",
+    "new": "memoryPages = 4096"
+  },
+  "JSM-17": {
+    "break": "a script can make 60 reads",
+    "file": "internal/codemode/bridge.go",
+    "old": "mostReads   = 50",
+    "new": "mostReads   = 60"
+  },
+  "JSM-18": {
+    "break": "a large result is cut in the middle",
+    "file": "internal/codemode/integration.go",
+    "old": "if len(result.Text) > mostOutput {",
+    "new": "if len(result.Text) < 0 {"
+  },
+  "JSM-19": {
+    "break": "a script gets no more of one read than a conversation",
+    "file": "internal/tool/dispatch.go",
+    "old": "len(result.Text) > maxInScript {",
+    "new": "len(result.Text) > maxText {"
+  },
+  "JSM-20": {
+    "break": "six scripts run at the same time",
+    "file": "internal/codemode/machine.go",
+    "old": "scriptsAtOnce = 4",
+    "new": "scriptsAtOnce = 6"
+  },
+  "JSM-21": {
+    "break": "the log holds the program",
+    "file": "internal/codemode/integration.go",
+    "old": "\"read\", used.names(),",
+    "new": "\"read\", in.Code,"
+  },
+  "JSM-22": {
+    "break": "a script takes a question for a person as the result",
+    "file": "internal/tool/dispatch.go",
+    "old": "if result.Ask != nil {\n\t\treturn refusal(",
+    "new": "if result.Ask != nil && false {\n\t\treturn refusal("
+  },
+  "JSM-23": {
+    "break": "a server that stops waits for its scripts",
+    "file": "internal/codemode/machine.go",
+    "old": "ctx, stop := context.WithCancelCause(ctx)",
+    "new": "ctx, stop := context.WithCancelCause(context.WithoutCancel(ctx))"
+  },
+  "JSM-24": {
+    "break": "a script gets the clocks of Greenwich for every zone",
+    "file": "internal/codemode/bridge.go",
+    "old": "at = at.In(zone)",
+    "new": "at = at.UTC()"
+  },
+  "JSM-25": {
+    "break": "a time zone, a locale and options are ignored without an error",
+    "file": "internal/codemode/guest.go",
+    "old": "if (arguments[i] !== undefined) throw refusal(name, instead);",
+    "new": "if (arguments[i] === null) throw refusal(name, instead);"
+  }
+}

@@ -27,9 +27,9 @@ All of these are true:
    enough for a small fix.
 5. **Acceptance criteria.** Each is a checkbox that someone else can answer
    with yes or no.
-6. **Verification.** The test tiers are named
-   ([testing.md](../../../docs/testing.md)), and the live scenario, or why none
-   applies.
+6. **Verification.** It names the requirements in [specs/](../../../specs/README.md)
+   that are new or change, which the gate then proves, and what to try live, or
+   why nothing.
 7. **No open questions.** Every decision is under _Decisions_ with its answer
    and who decided.
 8. **Nothing to wait for.** No unfinished "blocked by" issue, and no missing
@@ -48,8 +48,8 @@ under _Open items_.
    issues waiting on it. Let the person choose.
 2. **Read** the issue, its comments, its related and blocking issues, and
    search the project for duplicates.
-3. **Check the facts yourself.** Read the affected code, tests and `docs/` on
-   current `main`. If the problem is gone or covered elsewhere, say so and
+3. **Check the facts yourself.** Read the affected specs, code, tests and `docs/`
+   on current `main`. If the problem is gone or covered elsewhere, say so and
    propose closing the issue instead.
 4. **Go through the checklist** and find the gaps. Close each gap that the
    code, the docs or an earlier decision answers.

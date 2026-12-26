@@ -1,0 +1,89 @@
+{
+  "layers": [
+    {
+      "owns": "helpers without state; rest is how a tool talks to its service",
+      "packages": [
+        "internal/spec",
+        "internal/crash",
+        "internal/redact",
+        "internal/secretbox",
+        "internal/netguard",
+        "internal/schema",
+        "internal/keyed",
+        "internal/cron",
+        "internal/pdf",
+        "internal/rest",
+        "internal/slacktransport",
+        "internal/render"
+      ]
+    },
+    {
+      "owns": "the database, and the clients of Slack, GitLab, the models, the page reader, MCP servers, single sign-on and the sandbox; the daemon in the sandbox and its proxy",
+      "packages": [
+        "internal/db/...",
+        "internal/slackapi/...",
+        "internal/gitlabapi/...",
+        "internal/llm/...",
+        "internal/mcp",
+        "internal/oidc",
+        "internal/pagereader",
+        "internal/sandbox/...",
+        "internal/egress",
+        "internal/coding/depot"
+      ]
+    },
+    {
+      "owns": "stored settings, usage records and prices, which web addresses a person sent, and writing once",
+      "packages": ["internal/settings/...", "internal/usage", "internal/weblink", "internal/effect"]
+    },
+    {
+      "owns": "who may do what now, the only way to post and to post once, and who may use the settings pages and the API",
+      "packages": ["internal/access", "internal/accounts"]
+    },
+    { "owns": "what a tool is, and the only way to call one", "packages": ["internal/tool"] },
+    { "owns": "tools and the services behind them", "packages": ["internal/integrations/...", "internal/codemode"] },
+    {
+      "owns": "the agent loop, conversations, recovery and delivery; what changes something in GitLab",
+      "packages": ["internal/run/...", "internal/coding/publish"]
+    },
+    {
+      "owns": "what a thread shows while a run works, what the model reads of a request, runs that start without a message, and whether a message is meant for the bot",
+      "packages": ["internal/progress", "internal/request", "internal/trigger", "internal/decide"]
+    },
+    { "owns": "plans, sandboxes, publication, what becomes of a merge request, reviews", "packages": ["internal/coding/..."] },
+    { "owns": "Slack events, commands and messages; the settings pages and the API", "packages": ["internal/bot/...", "internal/ui/..."] },
+    { "owns": "the engine, the bot, coding and what follows a merge request, joined for the program and the tests", "packages": ["internal/assembly"] },
+    { "owns": "configuration and wiring; it alone knows every package", "packages": ["internal/app/..."] }
+  ],
+  "only": {
+    "internal/slackapi/write": ["internal/access"],
+    "internal/gitlabapi/write": ["internal/coding/publish"],
+    "internal/secretbox": ["internal/settings/...", "internal/app"],
+    "BotToken": ["internal/settings", "internal/access"]
+  },
+  "tables": {
+    "*": ["internal/settings/legacy"],
+    "change_reviews": ["internal/coding", "internal/run"],
+    "conversation_links": ["internal/run", "internal/weblink"],
+    "conversations": ["internal/app", "internal/run"],
+    "effects": ["internal/effect", "internal/run"],
+    "followed": ["internal/coding", "internal/coding/follow"],
+    "followups": ["internal/run", "internal/trigger"],
+    "publications": ["internal/coding", "internal/coding/follow", "internal/coding/publish"],
+    "runs": ["internal/request", "internal/run", "internal/settings"],
+    "triggers": ["internal/settings", "internal/trigger"]
+  },
+  "banned": {
+    "log": { "except": [], "use": "log with log/slog" },
+    "math/rand": { "except": [], "use": "use crypto/rand" },
+    "math/rand/v2": { "except": [], "use": "use crypto/rand" },
+    "os/exec": {
+      "except": ["internal/codemode", "internal/coding/depot", "internal/sandbox/..."],
+      "use": "run a program in the sandbox; the server itself starts only Git and its own reader of TypeScript"
+    },
+    "database/sql": {
+      "except": ["internal/settings/..."],
+      "use": "use internal/db; only the import of the old settings reads SQLite"
+    }
+  }
+}

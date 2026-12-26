@@ -1,0 +1,212 @@
+{
+  "MDL-1": {
+    "break": "a channel whose model is gone gets none",
+    "file": "internal/llm/catalog.go",
+    "old": "if m.Key == c.fallback {",
+    "new": "if m.Key == \"\" {"
+  },
+  "MDL-2": {
+    "break": "every gateway gets the key in the same header",
+    "file": "internal/llm/open.go",
+    "old": "h.Set(mode, key)",
+    "new": "h.Set(\"x-api-key\", key)"
+  },
+  "MDL-3": {
+    "break": "the first access token is used for ever",
+    "file": "internal/llm/vertex.go",
+    "old": "if time.Until(s.until) < renewEarly {",
+    "new": "if s.token == \"\" {"
+  },
+  "MDL-4": {
+    "break": "OpenAI gets the name of a text document instead of its content",
+    "file": "internal/llm/openai.go",
+    "old": "return oaiText(string(b.Data))",
+    "new": "return oaiText(b.Name)"
+  },
+  "MDL-5": {
+    "break": "a provider gets what another one wrote for itself",
+    "file": "internal/llm/prepare.go",
+    "old": "if neutral || searched || b.Route != m.Route {",
+    "new": "if neutral || searched || b.Route == \"\" {"
+  },
+  "MDL-6": {
+    "break": "thinking behind a change is sent",
+    "file": "internal/llm/anthropic.go",
+    "old": "changed = len(parts)",
+    "new": "changed = -1"
+  },
+  "MDL-7": {
+    "break": "Claude 4.6 gets a level it does not have",
+    "file": "internal/llm/anthropic.go",
+    "old": "return \"high\", true",
+    "new": "return effort, true"
+  },
+  "MDL-8": {
+    "break": "the instructions are not marked for the cache",
+    "file": "internal/llm/anthropic.go",
+    "old": "if i == len(parts)-1 {",
+    "new": "if i == len(parts) {"
+  },
+  "MDL-9": {
+    "break": "the calls of a refused reply are run",
+    "file": "internal/llm/anthropic.go",
+    "old": "return StopRefuse, nil",
+    "new": "return StopCalls, nil"
+  },
+  "MDL-10": {
+    "break": "a paused reply ends the run",
+    "file": "internal/run/engine.go",
+    "old": "case last.Role == llm.User || last.stop == llm.StopPause:",
+    "new": "case last.Role == llm.User:"
+  },
+  "MDL-11": {
+    "break": "the model does not learn that this is the last step",
+    "file": "internal/run/notes.go",
+    "old": "if last && j.Steps > 0 {",
+    "new": "if last && j.Steps < 0 {"
+  },
+  "MDL-12": {
+    "break": "the pages a search found are not read",
+    "file": "internal/llm/anthropic.go",
+    "old": "b.Error = json.Unmarshal(a.open[\"content\"], &b.Sources) != nil",
+    "new": "b.Error = len(a.open[\"content\"]) == 0"
+  },
+  "MDL-13": {
+    "break": "search results stay in a request that allows no search",
+    "file": "internal/llm/prepare.go",
+    "old": "if r.Searches == 0 {",
+    "new": "if r.Searches < 0 {"
+  },
+  "MDL-36": {
+    "break": "an earlier search is gone and nothing says that it ran",
+    "file": "internal/llm/earlier.go",
+    "old": "b = earlier(messages[i:], j)",
+    "new": "if b = earlier(messages[i:], j); b.Name == earlierSearch { continue }"
+  },
+  "MDL-34": {
+    "break": "a cited page has to be among the first ten",
+    "file": "internal/llm/earlier.go",
+    "old": "if first {",
+    "new": "if first && false {"
+  },
+  "MDL-35": {
+    "break": "a record is replaced by a note that asks to call the tool again",
+    "file": "internal/llm/prepare.go",
+    "old": "if b.Kind != Result || n <= smallResult {",
+    "new": "if b.Kind != Result && b.Name != earlierSearch || n <= smallResult {"
+  },
+  "MDL-32": {
+    "break": "a request that can search still says that there is no web search",
+    "file": "internal/llm/prepare.go",
+    "old": "return r.Searches > 0 && b.Kind == Call",
+    "new": "return r.Searches < 0 && b.Kind == Call"
+  },
+  "MDL-14": {
+    "break": "results of the current request are left out before older ones",
+    "file": "internal/llm/prepare.go",
+    "old": "shrink(messages[:current], goal)",
+    "new": "shrink(messages[current:newest], goal)"
+  },
+  "MDL-15": {
+    "break": "a request larger than the budget is sent",
+    "file": "internal/llm/prepare.go",
+    "old": "return nil, ErrTooLong",
+    "new": "return messages, nil"
+  },
+  "MDL-16": {
+    "break": "every step shortens a little more",
+    "file": "internal/llm/prepare.go",
+    "old": "goal := (over + third - 1) / third * third",
+    "new": "goal := over + 0*third"
+  },
+  "MDL-17": {
+    "break": "a short answer may take fifty seconds",
+    "file": "internal/llm/send.go",
+    "old": "context.WithTimeout(ctx, askTime)",
+    "new": "context.WithTimeout(ctx, 10*askTime)"
+  },
+  "MDL-18": {
+    "break": "a row does not name its run",
+    "file": "internal/run/kinds.go",
+    "old": "Purpose: \"run\", Run: r.ID,",
+    "new": "Purpose: \"run\", Run: \"\","
+  },
+  "MDL-19": {
+    "break": "a model without a known price costs nothing",
+    "file": "internal/usage/prices.go",
+    "old": "if !known || math.IsNaN(usd) {",
+    "new": "if !known && math.IsNaN(usd) {"
+  },
+  "MDL-20": {
+    "break": "a lost row leaves no trace",
+    "file": "internal/usage/usage.go",
+    "old": "if err != nil {",
+    "new": "if err == nil {"
+  },
+  "MDL-21": {
+    "break": "a busy provider is asked only twice",
+    "file": "internal/llm/send.go",
+    "old": "if f.Retry && attempt < len(waits) {",
+    "new": "if f.Retry && attempt < 1 {"
+  },
+  "MDL-22": {
+    "break": "the log repeats what a provider says about a key",
+    "file": "internal/llm/wire.go",
+    "old": "f.Reason = p.reason()",
+    "new": "f.Reason = p.detail()"
+  },
+  "MDL-23": {
+    "break": "refused reasoning ends the run",
+    "file": "internal/llm/send.go",
+    "old": "if f.Status == http.StatusBadRequest && own {",
+    "new": "if f.Status == http.StatusTeapot && own {"
+  },
+  "MDL-24": {
+    "break": "a refused request stays in the conversation",
+    "file": "internal/run/store.go",
+    "old": "if r.declined {",
+    "new": "if r.declined && r.ID == \"\" {"
+  },
+  "MDL-25": {
+    "break": "the first reply over the limit ends the run",
+    "file": "internal/run/notes.go",
+    "old": "lengthRetries = 2",
+    "new": "lengthRetries = 0"
+  },
+  "MDL-26": {
+    "break": "a lost result is not reported",
+    "file": "internal/llm/prepare.go",
+    "old": "Message{Role: User, Blocks: results, Run: run}",
+    "new": "Message{Role: User, Blocks: results[:0], Run: run}"
+  },
+  "MDL-27": {
+    "break": "a silent connection is kept for hours",
+    "file": "internal/llm/wire.go",
+    "old": "silent.Reset(e.silence)",
+    "new": "silent.Reset(20 * e.silence)"
+  },
+  "MDL-29": {
+    "break": "a redirect takes the key to another host",
+    "file": "internal/llm/open.go",
+    "old": "return http.ErrUseLastResponse",
+    "new": "return nil"
+  },
+  "MDL-30": {
+    "break": "a reply may be twice as long",
+    "file": "internal/llm/catalog.go",
+    "old": "cmp.Or(m.MaxOutput, 32_000)",
+    "new": "cmp.Or(m.MaxOutput, 64_000)"
+  },
+  "MDL-31": {
+    "break": "the 21st file of a conversation is sent too",
+    "file": "internal/llm/prepare.go",
+    "old": "MostFiles     = 20",
+    "new": "MostFiles     = 200"
+  },
+  "MDL-33": {
+    "break": "what comes whole with the first event of a reply is dropped",
+    "file": "internal/llm/anthropic.go",
+    "old": "for _, whole := range e.Message.Content {",
+    "new": "for _, whole := range e.Message.Content[:0] {"
+  }
+}

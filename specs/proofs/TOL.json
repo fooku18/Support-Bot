@@ -1,0 +1,140 @@
+{
+  "TOL-1": {
+    "break": "every connection of the workspace is offered",
+    "file": "internal/settings/connection.go",
+    "old": "from connections c join channel_connections used on used.connection_id = c.id\n\t\t\twhere used.team_id = $1 and used.channel_id = $2 and c.enabled",
+    "new": "from connections c where c.team_id = $1 and $2 <> '' and c.enabled"
+  },
+  "TOL-2": {
+    "break": "a connection assigned during a run waits for the next run",
+    "file": "internal/settings/connection.go",
+    "old": "from usable on conflict do nothing\n\t\t)\n\t\tselect `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.slot = c.slot\n\t\twhere r.connection_id is null or",
+    "new": "from usable where not exists (select 1 from run_connections x where x.run_id = $3::uuid) on conflict do nothing\n\t\t)\n\t\tselect `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.slot = c.slot\n\t\twhere r.connection_id is null and not exists (select 1 from run_connections x where x.run_id = $3::uuid) or"
+  },
+  "TOL-3": {
+    "break": "a replacement serves the run that used the old connection",
+    "file": "internal/settings/connection.go",
+    "old": "where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings",
+    "new": "where true"
+  },
+  "TOL-4": {
+    "break": "the note of the administrator is left out",
+    "file": "internal/tool/offer.go",
+    "old": "if one.Note == \"\" {",
+    "new": "if one.Note == \"\" || true {"
+  },
+  "TOL-5": {
+    "break": "the model does not see which tools it can find",
+    "file": "internal/tool/search.go",
+    "old": "out.System = []string{howToSearch, strings.Join(list, \"\\n\")}",
+    "new": "out.System = []string{howToSearch}"
+  },
+  "TOL-6": {
+    "break": "a tool named in the query does not come first",
+    "file": "internal/tool/search.go",
+    "old": "if a.named != b.named {",
+    "new": "if a.named != b.named && false {"
+  },
+  "TOL-7": {
+    "break": "a found tool is forgotten",
+    "file": "internal/tool/search.go",
+    "old": "add(f.Loaded...)",
+    "new": "add()"
+  },
+  "TOL-8": {
+    "break": "a tool that is always offered has to be searched",
+    "file": "internal/tool/search.go",
+    "old": "if t.Always {",
+    "new": "if t.Always && false {"
+  },
+  "TOL-9": {
+    "break": "the calls of a step run from last to first",
+    "file": "internal/run/step.go",
+    "old": "out = append(out, b)",
+    "new": "out = append([]llm.Block{b}, out...)"
+  },
+  "TOL-10": {
+    "break": "a call that does not fit is made",
+    "file": "internal/tool/dispatch.go",
+    "old": "if err := t.Input.Check(r.Input); err != nil {",
+    "new": "if err := t.Input.Check(r.Input); err != nil && false {"
+  },
+  "TOL-11": {
+    "break": "the conversation is not marked before a private tool runs",
+    "file": "internal/tool/dispatch.go",
+    "old": "if !t.Public {",
+    "new": "if !t.Public && false {"
+  },
+  "TOL-12": {
+    "break": "values assigned to secret names pass",
+    "file": "internal/redact/redact.go",
+    "old": "text = h.assignments(text)",
+    "new": ""
+  },
+  "TOL-13": {
+    "break": "the secrets of the process are not held",
+    "file": "internal/app/config.go",
+    "old": "redact.Hold(*v.into)",
+    "new": "_ = v.into"
+  },
+  "TOL-14": {
+    "break": "a branch name that starts like a token counts as one",
+    "file": "internal/redact/redact.go",
+    "old": "if plainName.MatchString(m[2] + m[3]) {",
+    "new": "if plainName.MatchString(m[2]+m[3]) && false {"
+  },
+  "TOL-15": {
+    "break": "the model does not read why a tool failed",
+    "file": "internal/tool/dispatch.go",
+    "old": "if ctx.Err() != nil {\n\t\treturn Result{}, ctx.Err()",
+    "new": "if ctx.Err() != nil || err != nil {\n\t\treturn Result{}, ctx.Err()"
+  },
+  "TOL-16": {
+    "break": "the model does not read which tools are missing",
+    "file": "internal/tool/offer.go",
+    "old": "missing = append(missing, m.one.Called(m.kind.Title))",
+    "new": "_ = m.kind"
+  },
+  "TOL-17": {
+    "break": "a refused credential is not recorded",
+    "file": "internal/tool/toolbox.go",
+    "old": "errors.AsType[*refused](err); ok {",
+    "new": "errors.AsType[*refused](err); ok && false {"
+  },
+  "TOL-18": {
+    "break": "a result may have twice the size",
+    "file": "internal/tool/dispatch.go",
+    "old": "if len(text) <= maxText {",
+    "new": "if len(text) <= 2*maxText {"
+  },
+  "TOL-19": {
+    "break": "a read may take ten minutes",
+    "file": "internal/tool/dispatch.go",
+    "old": "longestRead  = 60 * time.Second",
+    "new": "longestRead  = 10 * time.Minute"
+  },
+  "TOL-20": {
+    "break": "a search loads five tools",
+    "file": "internal/tool/search.go",
+    "old": "mostFound    = 3",
+    "new": "mostFound    = 5"
+  },
+  "TOL-21": {
+    "break": "a write whose connection is gone is reported as not made",
+    "file": "internal/tool/dispatch.go",
+    "old": "if i < 0 || offered[i].Writes && !offered[i].Stepwise {",
+    "new": "if i >= 0 && offered[i].Writes && !offered[i].Stepwise {"
+  },
+  "TOL-22": {
+    "break": "the log shows secrets in errors",
+    "file": "internal/app/log.go",
+    "old": "slog.StringValue(redact.Text(err.Error()))",
+    "new": "slog.StringValue(err.Error())"
+  },
+  "TOL-23": {
+    "break": "a call with a known ID gets the result of the earlier one",
+    "file": "internal/run/step.go",
+    "old": "keyOf(len(j.turns)-1, call.ID)",
+    "new": "keyOf(0, call.ID)"
+  }
+}

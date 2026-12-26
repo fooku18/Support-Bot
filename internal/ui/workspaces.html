@@ -1,0 +1,16 @@
+{{define "actions"}}{{template "add-to-slack" .}}{{end}}
+
+{{define "body"}}
+<div class="card rows">
+{{- range .Data}}
+<div class="row"><span class="avatar" aria-hidden="true">{{initials (or .Name .TeamID)}}</span>
+<div class="grow"><a class="whole" href="/workspaces/{{.TeamID}}/channels"><strong>{{or .Name .TeamID}}</strong></a>
+<p class="help">{{.TeamID}} · added {{time .InstalledAt}} by {{.InstalledBy}}</p></div>
+{{- if $.Admin}}
+{{template "confirm" (list (printf "/workspaces/%s/delete" .TeamID) "Remove" "Deletes the bot token and all channels, connections and credentials of this workspace. Adding it again starts from scratch.")}}
+{{- end}}</div>
+{{- else}}
+<p class="empty">No workspace yet. An administrator installs the app with Add to Slack.</p>
+{{- end}}
+</div>
+{{end}}

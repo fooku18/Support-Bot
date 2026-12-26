@@ -1,0 +1,39 @@
+ada says in the channel #1:
+    <@lumi> Count the errors.
+    STUB_WAIT correction-is-read-1
+    STUB_TOOL search_tools {"query":"errors"}
+  signs: :hourglass_flowing_sand: on #1, status
+ada says #2:
+    <@lumi> Only those of the shop.
+  signs: :eyes: on #2, :hourglass_flowing_sand: on #1, status
+ada says #3:
+    <@lumi> And of the app.
+  signs: :eyes: on #2, :eyes: on #3, :hourglass_flowing_sand: on #1, status
+the model goes on with:
+    correction-is-read-1
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: STUB_OK
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: :eyes: on #2, :eyes: on #3; came and went: :hourglass_flowing_sand: on #1
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #correction-is-read. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> Count the errors.
+    STUB_WAIT correction-is-read-1
+    STUB_TOOL search_tools {"query":"errors"}
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls search_tools {"query":"errors"}]
+  user:
+    [gets {"message":"No tools found matching \"errors\". Try different keywords.","results":[]}]
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+
+    Only those of the shop.
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+
+    And of the app.

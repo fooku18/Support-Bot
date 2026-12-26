@@ -1,0 +1,272 @@
+{
+  "CTL-1": {
+    "break": "a control word counts only in small letters",
+    "file": "internal/bot/message.go",
+    "old": "strings.ToLower(found[1])",
+    "new": "found[1]"
+  },
+  "CTL-2": {
+    "break": "the model works on after a cancel",
+    "file": "internal/run/engine.go",
+    "old": "a.run == r.ID) {\n\t\ta.stop()",
+    "new": "a.run == r.ID) {\n\t\t_ = a.stop"
+  },
+  "CTL-3": {
+    "break": "stop ends only the first request",
+    "file": "internal/run/thread.go",
+    "old": "\t\tif r.open() {\n\t\t\ttold",
+    "new": "\t\tif r.open() && len(stopped) == 0 {\n\t\t\ttold"
+  },
+  "CTL-4": {
+    "break": "status hides that the last request got no answer",
+    "file": "internal/run/thread.go",
+    "old": "if t.Newest().Retry {",
+    "new": "if t.Newest().Retry && false {"
+  },
+  "CTL-5": {
+    "break": "the last requester ends the run of somebody else without a mention",
+    "file": "internal/bot/requests.go",
+    "old": "r != nil && (r.UserID == m.User || m.mentioned && !m.dropped) {",
+    "new": "r != nil {"
+  },
+  "CTL-6": {
+    "break": "the retry has lost the request",
+    "file": "internal/run/thread.go",
+    "old": "RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix), model",
+    "new": "strings.TrimSpace(RetryPrefix), model"
+  },
+  "CTL-7": {
+    "break": "everybody can try a request again",
+    "file": "internal/bot/requests.go",
+    "old": "if !r.Belongs(user) {",
+    "new": "if !r.Belongs(user) && false {"
+  },
+  "CTL-8": {
+    "break": "the turn after a stopped run can change things",
+    "file": "internal/run/stage.go",
+    "old": "return r.kind().Changes && r.before == \"\"",
+    "new": "return r.kind().Changes"
+  },
+  "CTL-9": {
+    "break": "a question has no buttons",
+    "file": "internal/run/question.go",
+    "old": "if len(q.Question.Choices) > 0 {",
+    "new": "if len(q.Question.Choices) > 1000 {"
+  },
+  "CTL-10": {
+    "break": "a question that is in the thread is not recognised",
+    "file": "internal/access/once.go",
+    "old": "by.Key == p.Key",
+    "new": "by.Key != p.Key"
+  },
+  "CTL-11": {
+    "break": "the model does not read who answered",
+    "file": "internal/run/question.go",
+    "old": "if r.Answer.By != r.User {",
+    "new": "if r.Answer.By != r.User && false {"
+  },
+  "CTL-12": {
+    "break": "the buttons stay after the answer",
+    "file": "internal/run/step.go",
+    "old": "if asked.Answer != nil {\n\t\te.showAnswer",
+    "new": "if asked.Answer != nil && false {\n\t\te.showAnswer"
+  },
+  "CTL-13": {
+    "break": "everybody can press the button",
+    "file": "internal/bot/clicks.go",
+    "old": "case t.Asked().UserID != s.User:",
+    "new": "case t.Asked().UserID != s.User && false:"
+  },
+  "CTL-45": {
+    "break": "typing the word on the button allows the change",
+    "file": "internal/tool/ask.go",
+    "old": "(!r.Answer.Pressed || ",
+    "new": "("
+  },
+  "CTL-14": {
+    "break": "the old question stays open",
+    "file": "internal/run/store.go",
+    "old": "return conversation, true, giveUpQuestion(ctx, tx, conversation)",
+    "new": "return conversation, true, nil"
+  },
+  "CTL-15": {
+    "break": "a question is asked while another request waits",
+    "file": "internal/run/question.go",
+    "old": ".Scan(&others); err != nil || others {",
+    "new": ".Scan(&others); err != nil {"
+  },
+  "CTL-16": {
+    "break": "a mention does not correct a run",
+    "file": "internal/bot/requests.go",
+    "old": "r != nil && r.SourceTS != m.Source && m.files == 0",
+    "new": "r != nil && r.SourceTS == m.Source && m.files == 0"
+  },
+  "CTL-17": {
+    "break": "a late correction is lost silently",
+    "file": "internal/run/store.go",
+    "old": "from corrections where run_id = $1 and not read)",
+    "new": "from corrections where run_id = $1 and not read and false)"
+  },
+  "CTL-18": {
+    "break": "a correction is read only after the first step",
+    "file": "internal/run/step.go",
+    "old": "if j.last().Role == llm.User {\n\t\tif _, err",
+    "new": "if j.last().Role == llm.User && j.Steps > 0 {\n\t\tif _, err"
+  },
+  "CTL-19": {
+    "break": "a message with files counts as a correction",
+    "file": "internal/bot/unasked.go",
+    "old": "own = cmp.Or(own, asked); own != nil && m.files == 0 {",
+    "new": "own = cmp.Or(own, asked); own != nil {"
+  },
+  "CTL-22": {
+    "break": "the deletion of a request is ignored",
+    "file": "internal/run/thread.go",
+    "old": "and $3 in (source_ts, thread_ts)",
+    "new": "and $3 = thread_ts"
+  },
+  "CTL-23": {
+    "break": "the deletion of the first message ends nothing else",
+    "file": "internal/run/thread.go",
+    "old": "and $3 in (source_ts, thread_ts)",
+    "new": "and $3 = source_ts"
+  },
+  "CTL-24": {
+    "break": "a click is acknowledged only once it is handled",
+    "file": "internal/bot/clicks.go",
+    "old": "return nil, patiently(ctx, func() error { return b.store(ctx, id, id, payload) })",
+    "new": "if err := b.handleClick(ctx, id, payload); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\treturn nil, b.store(ctx, id, id, payload)"
+  },
+  "CTL-25": {
+    "break": "a form that failed is acknowledged",
+    "file": "internal/bot/clicks.go",
+    "old": "return b.submit(ctx, form, i)",
+    "new": "reply, _ := b.submit(ctx, form, i)\n\treturn reply, nil"
+  },
+  "CTL-26": {
+    "break": "an edit that adds a mention runs the message again",
+    "file": "internal/bot/message.go",
+    "old": "key: \"message:\" + place",
+    "new": "key: event + place"
+  },
+  "CTL-27": {
+    "break": "a refused mention gets no note",
+    "file": "internal/bot/requests.go",
+    "old": "return says(noticeRefused)",
+    "new": "return says(\"\")"
+  },
+  "CTL-28": {
+    "break": "somebody who left counts as a member",
+    "file": "internal/access/access.go",
+    "old": "if !in {",
+    "new": "if !in && false {"
+  },
+  "CTL-29": {
+    "break": "the results of a stopped run are forgotten",
+    "file": "internal/run/engine.go",
+    "old": "turns := append(results, ",
+    "new": "turns := append(results[:0], "
+  },
+  "CTL-30": {
+    "break": "a word counts although Slack does not say who may use the bot",
+    "file": "internal/bot/requests.go",
+    "old": "others || err != nil {\n\t\t\t\t\treturn Then{}, cmp.Or(err, unsure)",
+    "new": "others && err != nil {\n\t\t\t\t\treturn Then{}, cmp.Or(err, unsure)"
+  },
+  "CTL-31": {
+    "break": "a question can be longer than Slack shows",
+    "file": "internal/run/question.go",
+    "old": "mostQuestion  = 3000",
+    "new": "mostQuestion  = 4000"
+  },
+  "CTL-32": {
+    "break": "a handled message is kept",
+    "file": "internal/bot/bot.go",
+    "old": "\"handled_at = now(), payload = '\" + closedPayload + \"'\"",
+    "new": "\"handled_at = now()\""
+  },
+  "CTL-33": {
+    "break": "a run whose question was answered is not woken",
+    "file": "internal/run/engine.go",
+    "old": "\t}\n\te.Wake(r.ConversationID)\n}",
+    "new": "\t}\n}"
+  },
+  "CTL-34": {
+    "break": "a model decides about a file while a question waits",
+    "file": "internal/bot/requests.go",
+    "old": "\tcase asked != nil:\n\t\treturn says(run.OpenQuestion)",
+    "new": "\tcase asked != nil && false:\n\t\treturn says(run.OpenQuestion)"
+  },
+  "CTL-35": {
+    "break": "a remark corrects a run that may change something",
+    "file": "internal/bot/unasked.go",
+    "old": "case own != nil && m.files == 0 && own.MayChange():",
+    "new": "case own != nil && m.files == 0 && own.MayChange() && false:"
+  },
+  "CTL-37": {
+    "break": "events overtake each other",
+    "file": "internal/slackapi/socket.go",
+    "old": "events <- arrival{e, conn}",
+    "new": "handling.Go(func() { s.answer(outer, conn, e) })"
+  },
+  "CTL-38": {
+    "break": "a message that keeps failing is tried forever",
+    "file": "internal/bot/bot.go",
+    "old": "most, notice := maxAttempts, noticeRefused",
+    "new": "most, notice := 100*maxAttempts, noticeRefused"
+  },
+  "CTL-39": {
+    "break": "an answer that Slack does not take cannot be stopped",
+    "file": "internal/run/thread.go",
+    "old": "func (r Run) open() bool { return r.State != stateDone && r.Outcome != outcomeCanceled }",
+    "new": "func (r Run) open() bool { return r.State != stateDone && r.State != stateAnswered }"
+  },
+  "CTL-40": {
+    "break": "a private note is sent once and not kept",
+    "file": "internal/bot/bot.go",
+    "old": "then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Text: then.Tell})",
+    "new": "go b.Guard.Tell(ctx, s, then.Tell)"
+  },
+  "CTL-41": {
+    "break": "whoever answers a question goes on with the Slack search of the person who asked",
+    "file": "internal/run/store.go",
+    "old": "q.answer->>'by' <> runs.user_id",
+    "new": "q.answer->>'by' = ''"
+  },
+  "CTL-42": {
+    "break": "a run that waits for a plan loses the tool for it when the models of the channel change",
+    "file": "internal/coding/stage.go",
+    "old": "case plans == answers || now.proposed:",
+    "new": "case plans == answers:"
+  },
+  "CTL-43": {
+    "break": "a private note opens a thread below a message that has none",
+    "file": "internal/access/access.go",
+    "old": "if m.InThread || s.Thread != s.Source {",
+    "new": "if s.Thread != \"\" {"
+  },
+  "CTL-44": {
+    "break": "the whole thread reads that nothing was stopped",
+    "file": "internal/bot/requests.go",
+    "old": "case m.mentioned || t.Newest().UserID == m.User:\n\t\t\treturn Then{Tell: noticeNotToStop}, true, err",
+    "new": "default:\n\t\t\treturn Then{Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: noticeNotToStop}}}, true, err"
+  },
+  "CTL-46": {
+    "break": "the stopped request of a bot belongs to nobody but that bot",
+    "file": "internal/run/kinds.go",
+    "old": "r.Subject().IsBot() && !access.IsBot(user)",
+    "new": "false"
+  },
+  "CTL-47": {
+    "break": "a mention that waits behind another request shows nothing",
+    "file": "internal/bot/requests.go",
+    "old": "then.Seen = t.Asked() == nil && t.Busy()",
+    "new": "then.Seen = false"
+  },
+  "CTL-48": {
+    "break": "a correction during the last reply is told to have come too late",
+    "file": "internal/run/step.go",
+    "old": "if t.stop == llm.StopEnd && j.last()",
+    "new": "if false && j.last()"
+  }
+}

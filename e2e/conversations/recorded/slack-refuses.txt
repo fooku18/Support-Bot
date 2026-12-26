@@ -1,0 +1,43 @@
+Slack refuses in CHANNEL:
+    chat.postMessage invalid_blocks
+  signs: none
+ada says in the channel #1:
+    <@lumi> STUB_REPLY | a | b |
+    STUB_REPLY | --- | --- |
+    STUB_REPLY | 1 | <https://example.com|2> |
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: a, b
+    - 1, <https://example.com|2>
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+Slack refuses in CHANNEL:
+    chat.postMessage invalid_blocks, chat.postMessage invalid_blocks
+  signs: none
+ada says #2:
+    <@lumi> STUB_REPLY **bold** <!here>
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: **bold** @here
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #slack-refuses. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY | a | b |
+    STUB_REPLY | --- | --- |
+    STUB_REPLY | 1 | <https://example.com|2> |
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    | a | b |
+    | --- | --- |
+    | 1 | <https://example.com|2> |
+  user:
+    Slack channel: #slack-refuses. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY **bold** <!here>

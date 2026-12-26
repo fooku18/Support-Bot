@@ -1,0 +1,123 @@
+ada says in the channel #1:
+    <@lumi> !memory
+  lumi posts #1.1 in the thread of #1:
+    text: Channel memory · page 1/1
+    Listed TIME
+    No saved notes.
+    section (plain_text): Channel memory · page 1/1
+    Listed TIME
+    No saved notes.
+  signs: none
+ada says #2:
+    <@lumi> !memory remember The deploy day is *Tuesday*.
+  lumi posts #2.1 in the thread of #1:
+    text: <@ada> saved note #1.
+    The deploy day is *Tuesday*.
+    {"elements":[{"elements":[{"type":"user","user_id":"ada"},{"text":" saved note #1.\nThe deploy day is *Tuesday*.","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}
+  signs: none
+ada says #3:
+    <@lumi> What day? STUB_SYSTEM deploy day[^
+    ]*
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: STUB_SYSTEM STUB_ERROR invalid pattern
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ben says #4:
+    <@lumi> !memory remember Ask <@ada> about the shop.
+    Second line.
+  lumi posts #4.1 in the thread of #1:
+    text: <@ben> saved note #2.
+    Ask &lt;@ada&gt; about the shop.
+    Second line.
+    {"elements":[{"elements":[{"type":"user","user_id":"ben"},{"text":" saved note #2.\nAsk <@ada> about the shop.\nSecond line.","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}
+  signs: none
+ben says #5:
+    <@lumi> !memory list
+  lumi posts #5.1 in the thread of #1:
+    text: Channel memory · page 1/1
+    Listed TIME
+    section (plain_text): Channel memory · page 1/1
+    Listed TIME
+    {"column_settings":[{"is_wrapped":false},{"is_wrapped":true},{"is_wrapped":true}],"rows":[[{"text":"ID","type":"raw_text"},{"text":"Note","type":"raw_text"},{"text":"Last confirmed","type":"raw_text"}],[{"text":"#1","type":"raw_text"},{"text":"The deploy day is *Tuesday*.","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ada"}],"type":"rich_text_section"}],"type":"rich_text"}],[{"text":"#2","type":"raw_text"},{"text":"Ask <@ada> about the shop.\nSecond line.","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ben"}],"type":"rich_text_section"}],"type":"rich_text"}]],"type":"table"}
+  signs: none
+ben says #6:
+    <@lumi> !memory list 2
+  lumi tells ben alone in the thread of #1:
+    text: The memory has 1 page(s).
+  signs: none
+ada says #7:
+    <@lumi> !memory replace #1 The deploy day is Thursday.
+  lumi posts #7.1 in the thread of #1:
+    text: <@ada> replaced note #1.
+    The deploy day is Thursday.
+    {"elements":[{"elements":[{"type":"user","user_id":"ada"},{"text":" replaced note #1.\nThe deploy day is Thursday.","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}
+  signs: none
+ada says #8:
+    <@lumi> !memory delete #1
+  lumi posts #8.1 in the thread of #1:
+    text: <@ada> deleted note #1. Deletion does not remove Slack history, earlier requests or backups.
+    {"elements":[{"elements":[{"type":"user","user_id":"ada"},{"text":" deleted note #1. Deletion does not remove Slack history, earlier requests or backups.","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}
+  signs: none
+ada says #9:
+    <@lumi> !memory delete #1
+  lumi tells ada alone in the thread of #1:
+    text: No active note #1.
+  signs: none
+ada says #10:
+    <@lumi> !memory delete the first
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #11:
+    <@lumi> !memory remember
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+ada says #12:
+    <@lumi> !memory remember too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long
+  lumi posts #12.1 in the thread of #1:
+    text: <@ada> saved note #3.
+    too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long
+    {"elements":[{"elements":[{"type":"user","user_id":"ada"},{"text":" saved note #3.\ntoo long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long ","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}
+  signs: none
+ada says #13:
+    <@lumi> !memory forget #1
+  lumi tells ada alone in the thread of #1:
+    text: Commands: !help; !config (channel settings, including automatic thread replies); !mute (in a thread: stop my unprompted replies there); !unmute (in a thread: resume them); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !fork &lt;prompt&gt; (in a thread: continue it in a new thread in this channel); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember &lt;text&gt;; !memory replace #&lt;id&gt; &lt;text&gt;; !memory delete #&lt;id&gt;. Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups.
+  signs: none
+cleo says #14:
+    <@lumi> !memory remember A guest was here.
+  lumi tells cleo alone in the thread of #1:
+    text: Only full members of this workspace can change my settings and memory here. Mention me with your question as usual.
+  signs: none
+cleo says #15:
+    <@lumi> !memory
+  lumi posts #15.1 in the thread of #1:
+    text: Channel memory · page 1/1
+    Listed TIME
+    section (plain_text): Channel memory · page 1/1
+    Listed TIME
+    {"column_settings":[{"is_wrapped":false},{"is_wrapped":true},{"is_wrapped":true}],"rows":[[{"text":"ID","type":"raw_text"},{"text":"Note","type":"raw_text"},{"text":"Last confirmed","type":"raw_text"}],[{"text":"#2","type":"raw_text"},{"text":"Ask <@ada> about the shop.\nSecond line.","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ben"}],"type":"rich_text_section"}],"type":"rich_text"}],[{"text":"#3","type":"raw_text"},{"text":"too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long ","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ada"}],"type":"rich_text_section"}],"type":"rich_text"}]],"type":"table"}
+  signs: none
+ada says #16:
+    <@lumi> !memory
+  lumi posts #16.1 in the thread of #1:
+    text: Channel memory · page 1/1
+    Listed TIME
+    section (plain_text): Channel memory · page 1/1
+    Listed TIME
+    {"column_settings":[{"is_wrapped":false},{"is_wrapped":true},{"is_wrapped":true}],"rows":[[{"text":"ID","type":"raw_text"},{"text":"Note","type":"raw_text"},{"text":"Last confirmed","type":"raw_text"}],[{"text":"#2","type":"raw_text"},{"text":"Ask <@ada> about the shop.\nSecond line.","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ben"}],"type":"rich_text_section"}],"type":"rich_text"}],[{"text":"#3","type":"raw_text"},{"text":"too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long too long ","type":"raw_text"},{"elements":[{"elements":[{"text":"TIME\n","type":"text"},{"type":"user","user_id":"ada"}],"type":"rich_text_section"}],"type":"rich_text"}]],"type":"table"}
+  signs: none
+request to claude-sonnet-5-5:
+  special instructions:
+    <channel_memory>
+    [{"id":1,"text":"The deploy day is *Tuesday*.","channelId":"CHANNEL","threadTs":"#1","messageTs":"#2"}]
+    </channel_memory>
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #memory. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> What day? STUB_SYSTEM deploy day[^
+    ]*

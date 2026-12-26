@@ -1,0 +1,200 @@
+{
+  "XPO-1": {
+    "break": "the card leaves out the line about the origin",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "render.Verbatim(c.Body + \"\\n\\n\" + c.Origin),",
+    "new": "render.Verbatim(c.Body),"
+  },
+  "XPO-2": {
+    "break": "the message goes to the channel of the thread",
+    "file": "internal/access/across.go",
+    "old": "m.params(Subject{Channel: target})",
+    "new": "m.params(c.Subject)"
+  },
+  "XPO-3": {
+    "break": "the text of the model is posted, not the one of the card",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "_ input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Asked.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}",
+    "new": "in input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Asked.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}\n\tc.Body = in.Text"
+  },
+  "XPO-4": {
+    "break": "a typed Post posts",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "Press: post, ",
+    "new": "Approval: true, "
+  },
+  "XPO-5": {
+    "break": "the message notifies the people and groups it names",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "redact.Text(silent(in.Text))",
+    "new": "redact.Text(in.Text)"
+  },
+  "XPO-6": {
+    "break": "the model may choose any channel",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "if inThread[id] {",
+    "new": "if inThread[id] || true {"
+  },
+  "XPO-7": {
+    "break": "the check of the destination for the card counts for the post",
+    "file": "internal/access/across.go",
+    "old": "\tif err == nil {\n\t\t_, err = c.to(ctx, from, target)\n\t}\n",
+    "new": ""
+  },
+  "XPO-8": {
+    "break": "a private channel with the bot in it is a destination",
+    "file": "internal/access/across.go",
+    "old": "if !public(there) || ",
+    "new": "if !there.Not(\"is_archived\") || "
+  },
+  "XPO-9": {
+    "break": "a channel shared with another organization is a source",
+    "file": "internal/access/across.go",
+    "old": "(!public(here) || !here.Not(aloneFlags...) || ",
+    "new": "(!public(here) || "
+  },
+  "XPO-10": {
+    "break": "the model has the tool everywhere",
+    "file": "internal/app/tools.go",
+    "old": "if channel.CrossPost {",
+    "new": "if channel.Enabled {"
+  },
+  "XPO-11": {
+    "break": "a post that Slack did not confirm counts as not made",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "out.unsure = true",
+    "new": "out.failed = slackRefused"
+  },
+  "XPO-12": {
+    "break": "a refusal has no reason",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "\"Nothing was posted. \" + because(o.failed)",
+    "new": "\"Nothing was posted.\""
+  },
+  "XPO-13": {
+    "break": "the bot has to be a member of the destination",
+    "file": "internal/access/across.go",
+    "old": "if !there.Flags[\"is_member\"] && !from.uninvited {",
+    "new": "if !there.Flags[\"is_member\"] {"
+  },
+  "XPO-14": {
+    "break": "the request waits for a link that does not come",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "linkTime    = 5 * time.Second",
+    "new": "linkTime    = 50 * time.Second"
+  },
+  "XPO-15": {
+    "break": "a message that is too long is cut",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "return nil, refused{code: tooLong}",
+    "new": "c.Body = render.Head(c.Body, mostText-len(c.Origin))"
+  },
+  "XPO-16": {
+    "break": "a refusal is not in the log",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "p.note(r, \"refused\", only, \"reason\", why.code, \"error\", err)",
+    "new": "_ = only"
+  },
+  "XPO-17": {
+    "break": "the question names the channels without referring to them",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "strings.Join(channels, \", \")",
+    "new": "strings.Join(labels, \", \")"
+  },
+  "XPO-18": {
+    "break": "every public channel that Slack finds is offered",
+    "file": "internal/access/across.go",
+    "old": "there, err := c.to(ctx, from, id)",
+    "new": "there, err := placeOf(ctx, from.slack, id)"
+  },
+  "XPO-19": {
+    "break": "who gets no offer is told to try again and not to pick the channel",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "return nil, refused{code: notInThread}",
+    "new": "return nil, refused{code: tryAgain}"
+  },
+  "XPO-20": {
+    "break": "one request looks at one more channel",
+    "file": "internal/slackapi/search.go",
+    "old": "const mostChannels = 10",
+    "new": "const mostChannels = 11"
+  },
+  "XPO-21": {
+    "break": "the card names only the first of its channels",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "\"?** \" + references(channels) + \". Everyone",
+    "new": "\"?** \" + references(channels[:1]) + \". Everyone"
+  },
+  "XPO-22": {
+    "break": "the card does not say which channel is not possible and why",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "\"**Not possible in**\", grouped(not)",
+    "new": "\"**Not possible in**\""
+  },
+  "XPO-23": {
+    "break": "a channel that was taken off cannot be ticked again",
+    "file": "internal/integrations/crosspost/card.go",
+    "old": "if len(c.Chosen) == 0 {",
+    "new": "if c.Channels = c.Chosen; len(c.Chosen) == 0 {"
+  },
+  "XPO-24": {
+    "break": "Post on an outdated card sends to the saved channels",
+    "file": "internal/bot/clicks.go",
+    "old": "choice == q.Press && ",
+    "new": "choice == q.Press && false && "
+  },
+  "XPO-25": {
+    "break": "the model does not learn which channels got nothing",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "not = append(not, verdict{o.channel, o.failed})",
+    "new": "continue"
+  },
+  "XPO-26": {
+    "break": "a described set may hold a channel that is not in the list",
+    "file": "internal/access/across.go",
+    "old": "if c.Described {\n\t\t\treturn",
+    "new": "if false {\n\t\t\treturn"
+  },
+  "XPO-27": {
+    "break": "a channel that cannot be checked is missing in the list without a word",
+    "file": "internal/access/across.go",
+    "old": "if _, known := p.Flags[flag]; !known {",
+    "new": "if _, known := p.Flags[flag]; !known && false {"
+  },
+  "XPO-28": {
+    "break": "the bot does not wait when Slack asks for a moment",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "wait > 0 && wait <= longestWait && ",
+    "new": "wait > longestWait && "
+  },
+  "XPO-29": {
+    "break": "the notice of a stop does not name the channels that may have the message",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "return \"The message may already be in \" + references(channels) + \".\"",
+    "new": "return \"\""
+  },
+  "XPO-30": {
+    "break": "a request may name one channel more",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "mostChannels = 80\n",
+    "new": "mostChannels = 81\n"
+  },
+  "XPO-31": {
+    "break": "every check is made again before each post",
+    "file": "internal/access/across.go",
+    "old": "betweenPosts = 10 * time.Second",
+    "new": "betweenPosts = 0 * time.Second"
+  },
+  "XPO-32": {
+    "break": "the posts use the time that the answer needs",
+    "file": "internal/integrations/crosspost/send.go",
+    "old": "forAnswer   = time.Minute",
+    "new": "forAnswer   = 0 * time.Minute"
+  },
+  "XPO-33": {
+    "break": "a list that is too long is cut",
+    "file": "internal/integrations/crosspost/list.go",
+    "old": "len(result.Text) > mostListed",
+    "new": "len(result.Text) > 2*mostListed"
+  }
+}

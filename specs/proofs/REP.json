@@ -1,0 +1,206 @@
+{
+  "REP-1": {
+    "break": "thanks start a run",
+    "file": "internal/bot/unasked.go",
+    "old": "\tif !yes {",
+    "new": "\tif !yes && false {"
+  },
+  "REP-2": {
+    "break": "only the person who asked first can go on",
+    "file": "internal/bot/requests.go",
+    "old": "case !mine && (m.text == \"\" || m.control != \"\" && m.control != controlAnswer || t.Newest().Retry && !t.Newest().Belongs(m.User)):",
+    "new": "case !mine:"
+  },
+  "REP-3": {
+    "break": "the model does not see who wrote a message",
+    "file": "internal/decide/text.go",
+    "old": "\"[\"+who(s)+\"] \"+text)",
+    "new": "text)"
+  },
+  "REP-4": {
+    "break": "the file of a colleague starts a run",
+    "file": "internal/bot/requests.go",
+    "old": "case !mine && (m.text == \"\" || ",
+    "new": "case !mine && ("
+  },
+  "REP-5": {
+    "break": "a remark corrects the run without a decision",
+    "file": "internal/bot/requests.go",
+    "old": "\treturn Then{Lane: m.event}, nil",
+    "new": "\tif own := t.Correctable(m.User, false); own != nil && m.files == 0 {\n\t\treturn Then{Seen: true}, t.Correct(ctx, own, m.Source, m.text)\n\t}\n\treturn Then{Lane: m.event}, nil"
+  },
+  "REP-6": {
+    "break": "a word to a colleague approves a plan",
+    "file": "internal/bot/requests.go",
+    "old": "if m.toSomebodyElse() {",
+    "new": "if m.toSomebodyElse() && false {"
+  },
+  "REP-7": {
+    "break": "the model that decides does not know the instructions of the channel",
+    "file": "internal/bot/unasked.go",
+    "old": "Instructions: channel.Instructions,",
+    "new": "Instructions: \"\","
+  },
+  "REP-8": {
+    "break": "a new message to a colleague is judged",
+    "file": "internal/bot/unasked.go",
+    "old": "case m.isNew() && m.opensWithSomebodyElse():",
+    "new": "case m.isNew() && m.opensWithSomebodyElse() && false:"
+  },
+  "REP-9": {
+    "break": "everything a trusted app posts starts a run",
+    "file": "internal/decide/decide.go",
+    "old": "return d.ask(ctx, who, ofApp, n.text())",
+    "new": "return true, nil"
+  },
+  "REP-10": {
+    "break": "a forwarded mention counts as one",
+    "file": "internal/bot/message.go",
+    "old": "MatchString(e.Text):",
+    "new": "MatchString(e.Content()):"
+  },
+  "REP-11": {
+    "break": "a trusted bot has to be a member of the channel",
+    "file": "internal/access/access.go",
+    "old": "\tif s.IsBot() {\n\t\treturn nil\n\t}\n\tin, err",
+    "new": "\tin, err"
+  },
+  "REP-12": {
+    "break": "a run goes on after its bot has lost the trust",
+    "file": "internal/access/access.go",
+    "old": "} else if !trusted {",
+    "new": "} else if !trusted && false {"
+  },
+  "REP-13": {
+    "break": "a private note goes to a bot",
+    "file": "internal/access/tidy.go",
+    "old": "Tell(ctx context.Context, s Subject, notice string) error {\n\tif s.IsBot() {",
+    "new": "Tell(ctx context.Context, s Subject, notice string) error {\n\tif s.IsBot() && false {"
+  },
+  "REP-14": {
+    "break": "a new message starts a run that can change something",
+    "file": "internal/run/kinds.go",
+    "old": "NewMessage: {",
+    "new": "NewMessage: {Changes: true, "
+  },
+  "REP-15": {
+    "break": "a mention waits for a run that nobody asked for",
+    "file": "internal/bot/requests.go",
+    "old": "replaced, err := t.GiveWay(ctx)",
+    "new": "replaced, err := []run.Run(nil), error(nil)"
+  },
+  "REP-16": {
+    "break": "runs that nobody asked for take all places",
+    "file": "internal/run/engine.go",
+    "old": "pools = []chan struct{}{e.unasked, e.slots}",
+    "new": "pools = []chan struct{}{e.slots}"
+  },
+  "REP-17": {
+    "break": "a failed run for an alert says nothing",
+    "file": "internal/run/kinds.go",
+    "old": "Alert:      {",
+    "new": "Alert:      {Quiet: true, "
+  },
+  "REP-18": {
+    "break": "a decision holds up its thread",
+    "file": "internal/bot/bot.go",
+    "old": "\t\tif lane == id {",
+    "new": "\t\tif lane == id || true {"
+  },
+  "REP-19": {
+    "break": "a run starts after the channel was turned off",
+    "file": "internal/bot/unasked.go",
+    "old": "\t\tif !m.wanted(channel) {",
+    "new": "\t\tif !m.wanted(channel) && false {"
+  },
+  "REP-20": {
+    "break": "cancel ends the decisions about everybody's messages",
+    "file": "internal/bot/unasked.go",
+    "old": "whose = m.User",
+    "new": "whose = \"\""
+  },
+  "REP-21": {
+    "break": "a message is answered again after a later request has read it",
+    "file": "internal/bot/unasked.go",
+    "old": "case read:",
+    "new": "case read && false:"
+  },
+  "REP-22": {
+    "break": "a restart forgets the open decisions",
+    "file": "internal/bot/bot.go",
+    "old": "select distinct lane from slack_events where handled_at is null",
+    "new": "select distinct lane from slack_events where handled_at is null and lane <> id"
+  },
+  "REP-23": {
+    "break": "a message of a person starts a run without a verdict",
+    "file": "internal/bot/unasked.go",
+    "old": "return m.alert(), \"decider_unavailable\", nil",
+    "new": "return true, \"decider_unavailable\", nil"
+  },
+  "REP-24": {
+    "break": "an alert is lost when there is no verdict",
+    "file": "internal/bot/unasked.go",
+    "old": "return m.alert(), \"decider_unavailable\", nil",
+    "new": "return false, \"decider_unavailable\", nil"
+  },
+  "REP-25": {
+    "break": "a second line can pose as a message of somebody else",
+    "file": "internal/decide/text.go",
+    "old": "continuance = \"\\n  \"",
+    "new": "continuance = \"\\n\""
+  },
+  "REP-26": {
+    "break": "the whole thread is read for each decision",
+    "file": "internal/bot/unasked.go",
+    "old": "requestsToRead    = 4",
+    "new": "requestsToRead    = 400"
+  },
+  "REP-27": {
+    "break": "any number of messages is judged",
+    "file": "internal/bot/unasked.go",
+    "old": "if judged >= mostJudged {",
+    "new": "if judged >= mostJudged && false {"
+  },
+  "REP-28": {
+    "break": "two bots answer each other for ever",
+    "file": "internal/bot/unasked.go",
+    "old": "inARow >= mostBotRunsInARow:",
+    "new": "inARow >= mostBotRunsInARow && false:"
+  },
+  "REP-29": {
+    "break": "an old message starts a run",
+    "file": "internal/bot/unasked.go",
+    "old": "> oldest:",
+    "new": "> oldest && false:"
+  },
+  "REP-30": {
+    "break": "the log does not say why a message was skipped",
+    "file": "internal/bot/unasked.go",
+    "old": "\"automatic reply skipped\", \"reason\", reason, ",
+    "new": "\"automatic reply skipped\", "
+  },
+  "REP-31": {
+    "break": "the default model decides although another one is named",
+    "file": "internal/app/replies.go",
+    "old": "Model: key}",
+    "new": "Model: \"\"}"
+  },
+  "REP-32": {
+    "break": "an earlier correction that comes late looks like the newest one",
+    "file": "internal/run/store.go",
+    "old": "if c.Overtaken {",
+    "new": "if c.Overtaken && false {"
+  },
+  "REP-33": {
+    "break": "an app can plan follow-ups",
+    "file": "internal/run/kinds.go",
+    "old": "r.Borrowed() || r.Subject().IsBot())",
+    "new": "r.Borrowed())"
+  },
+  "REP-34": {
+    "break": "the thread is read from its first request on",
+    "file": "internal/bot/unasked.go",
+    "old": "case when count(*) < $4 then $3 else min(source_ts) end",
+    "new": "coalesce(min(source_ts), case when $4 > 0 then $3 end)"
+  }
+}

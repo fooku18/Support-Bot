@@ -1,0 +1,112 @@
+ada says in the channel #1:
+    <@lumi> STUB_REPLY ready
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: ready
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+  signs: :hourglass_flowing_sand: on #2, status
+ada says #3:
+    I mean June. STUB_REPLY June it is
+  signs: :eyes: on #3, :hourglass_flowing_sand: on #2, status
+ada says #4:
+    Never mind the weather. (for nobody)
+  signs: :eyes: on #3, :hourglass_flowing_sand: on #2, status
+ben says #5:
+    Was it the database, lumi? STUB_REPLY perhaps
+  signs: :eyes: on #3, :hourglass_flowing_sand: on #2, status
+the model goes on with:
+    reply-corrects-1
+  lumi posts #5.1 in the thread of #1:
+    text and markdown: June it is
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  lumi posts #5.2 in the thread of #1:
+    text and markdown: perhaps
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: :eyes: on #3; came and went: :hourglass_flowing_sand: on #2, :hourglass_flowing_sand: on #5
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  user:
+    Slack channel: #reply-corrects. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    <@lumi> STUB_REPLY ready
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  the conversation before, then
+  assistant:
+    ready
+  user:
+    Slack channel: #reply-corrects. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+
+    I mean June. STUB_REPLY June it is
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  the conversation before, then
+  assistant:
+    June it is
+  user:
+    Slack channel: #reply-corrects. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Was it the database, lumi? STUB_REPLY perhaps
+
+    (below: the messages posted since the previous request)
+    {"messages":[{"ts":"#4","date":"TIME","userId":"ada","botName":null,"text":"Never mind the weather. (for nobody)"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 2 messages before the newest):
+  [Writer] @Assistant STUB_REPLY ready
+  [Assistant] ready
+
+  Newest message, from Writer:
+  Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 3 messages before the newest):
+  [Writer] @Assistant STUB_REPLY ready
+  [Assistant] ready
+  [Writer] Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+
+  Newest message, from Writer:
+  I mean June. STUB_REPLY June it is
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 4 messages before the newest):
+  [Writer] @Assistant STUB_REPLY ready
+  [Assistant] ready
+  [Writer] Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+  [Writer] I mean June. STUB_REPLY June it is
+
+  Newest message, from Writer:
+  Never mind the weather. (for nobody)
+decision by claude-sonnet-5-5 with the effort low:
+  Thread, oldest first (the last 5 messages before the newest):
+  [Colleague A] @Assistant STUB_REPLY ready
+  [Assistant] ready
+  [Colleague A] Find the outage of May.
+    STUB_WAIT reply-corrects-1
+    STUB_REPLY found
+  [Colleague A] I mean June. STUB_REPLY June it is
+  [Colleague A] Never mind the weather. (for nobody)
+
+  Newest message, from Writer:
+  Was it the database, lumi? STUB_REPLY perhaps

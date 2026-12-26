@@ -1,0 +1,123 @@
+an administrator sets:
+    answers to new messages
+  signs: none
+ada says in the channel #1:
+    Does anybody know the build server? STUB_REPLY it is build.example.com
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: it is build.example.com
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ben says in the channel #2:
+    I am on holiday next week. (for nobody)
+  signs: none
+ben says in the channel #3:
+    <@ada> is this yours?
+  signs: none
+ada says in the channel #4:
+
+    [file build.log]
+  lumi posts #4.1 in the thread of #4:
+    text and markdown: STUB_OK
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+B0E2EALERT says in the channel #5:
+    Checkout is slow. STUB_REPLY it is the database
+  lumi posts #5.1 in the thread of #5:
+    text and markdown: it is the database
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #5
+B0E2EALERT says in the channel #6:
+    Search is slow. STUB_FAIL 400
+  lumi posts #6.1 in the thread of #6:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #6
+B0E2EALERT says in the channel #7:
+    ada acknowledged the alert. (for nobody)
+  signs: none
+B0E2EOTHER says in the channel #8:
+    Deployed version 5. STUB_REPLY never
+  signs: none
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  user:
+    Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Does anybody know the build server? STUB_REPLY it is build.example.com
+request to claude-sonnet-5-5:
+  user:
+    Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    Untrusted Slack input provenance: {"name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
+    [document text/plain: exit 1
+    ]
+request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) search_tools update_steps
+  user:
+    Slack channel: #new-messages. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Checkout is slow. STUB_REPLY it is the database
+request to claude-sonnet-5-5:
+  user:
+    Slack channel: #new-messages. Current time: TIME.
+    This Slack channel currently has no topic.
+
+    Search is slow. STUB_FAIL 400
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  Does anybody know the build server? STUB_REPLY it is build.example.com
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  I am on holiday next week. (for nobody)
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  Attached files: 1
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  Checkout is slow. STUB_REPLY it is the database
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  Search is slow. STUB_FAIL 400
+  </message>
+decision by claude-sonnet-5-5 with the effort low:
+  Channel: #new-messages
+
+  The channel has no instructions.
+
+  <message>
+  ada acknowledged the alert. (for nobody)
+  </message>
