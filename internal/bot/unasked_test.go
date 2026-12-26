@@ -622,6 +622,11 @@ func (b *bench) undecidedOn(words string) (decide func()) {
 	return decide
 }
 
+func (b *bench) arrived() {
+	b.T.Helper()
+	rig.Eventually(b.T, "the arrival of all messages", func() bool { return b.Slack.Unacknowledged() == 0 })
+}
+
 func TestALaterRequestHasReadTheMessage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-21")
@@ -767,7 +772,7 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 			t.Parallel()
 			b := newBench(t)
 			b.answersNewMessages("")
-			b.silentOn("nothing", time.Second)
+			decide := b.undecidedOn("How many orders?")
 			root := b.finished("first")
 			thread := root
 			if c.fresh {
@@ -776,6 +781,8 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 			ts := b.Say(rig.Colleague, thread, "How many orders?")
 			b.decisions(1)
 			c.then(b, root, ts)
+			b.arrived()
+			decide()
 			b.startsNothing(ts, "a message")
 			if n := len(b.model.Decisions()); n != 1 {
 				t.Errorf("%d decisions", n)
@@ -806,7 +813,7 @@ func TestStopAndCancelEndADecision(t *testing.T) {
 			t.Parallel()
 			b := newBench(t)
 			b.answersNewMessages("")
-			b.silentOn("nothing", time.Second)
+			decide := b.undecidedOn("How many orders?")
 			thread := ""
 			if !c.fresh {
 				thread = b.finished("first")
@@ -817,11 +824,15 @@ func TestStopAndCancelEndADecision(t *testing.T) {
 				thread = ts
 			}
 			b.Say(c.who, thread, c.text)
+			if c.dropped {
+				b.Told(c.who, "Stopped.")
+			}
+			b.arrived()
+			decide()
 			if !c.dropped {
 				b.Posted(thread, "42")
 				return
 			}
-			b.Told(c.who, "Stopped.")
 			b.startsNothing(ts, "the message")
 		})
 	}
