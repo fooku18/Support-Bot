@@ -251,7 +251,7 @@ func (one *session) publishable(ctx context.Context, r tool.Request, p plan.Plan
 		if err != nil {
 			return err
 		}
-		reason, err := one.Unfit(ctx, caller(r), c.ProjectID)
+		reason, err := one.Publisher.Unfit(ctx, caller(r), c.ProjectID)
 		if err != nil {
 			one.Log.Warn("whether a plan can be published is not known", "run", r.Run, "project", c.Project, "error", err)
 		}

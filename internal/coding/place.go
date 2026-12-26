@@ -163,7 +163,7 @@ func (one *session) admit(ctx context.Context, r tool.Request) error {
 		return err
 	}
 	for _, h := range held {
-		now, err := one.Find(ctx, caller(r), h.ProjectID)
+		now, err := one.Publisher.Find(ctx, caller(r), h.ProjectID)
 		if errors.Is(err, ErrUnreadable) || err == nil && now.ID != h.ProjectID {
 			return fmt.Errorf("the sandbox of this thread is closed: it holds %s, which this channel can no longer read. Tell the user that the work needs a channel with access to it, or a new thread", h.Project)
 		}
@@ -236,7 +236,7 @@ func (one *session) await(ctx context.Context, run string) (gone string, err err
 		until = soon
 	}
 	back := func() {}
-	client, gone, err := one.boot(ctx, one.row.Name, until, func() { back = one.Meanwhile(run, starting) })
+	client, gone, err := one.boot(ctx, one.row.Name, until, func() { back = one.Board.Meanwhile(run, starting) })
 	back()
 	if client != nil {
 		one.reach(client)

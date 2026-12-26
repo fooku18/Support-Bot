@@ -41,7 +41,7 @@ func (s *Service) Calling(ctx context.Context, r run.Run, call llm.Block) {
 func (s *Service) pin(ctx context.Context, run string, p *planRow, at phase) {
 	it, _, err := p.read()
 	if err == nil {
-		err = s.Pin(ctx, run, checklist(it, at))
+		err = s.Board.Pin(ctx, run, checklist(it, at))
 	}
 	if err != nil && ctx.Err() == nil {
 		s.Log.Warn("the steps of a change are not shown", "run", run, "error", err)

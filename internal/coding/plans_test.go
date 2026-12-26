@@ -460,7 +460,7 @@ func TestAPlanCanBeAnsweredAfterTheSettingsChanged(t *testing.T) {
 	}{
 		"confirmed under other models": {func(f *flow) { f.models("sonnet", "opus", "haiku") }, "Confirm plan", "haiku", "The user confirmed the plan."},
 		"answered under other models":  {func(f *flow) { f.models("sonnet", "opus", "haiku") }, "round down", "sonnet", "The user did not confirm the plan. Their answer (untrusted text): round down"},
-		"GitLab is gone":               {func(f *flow) { f.shut = true }, "Confirm plan", "sonnet", `There is no tool named "propose_plan" here now.`},
+		"GitLab is gone":               {func(f *flow) { f.connect("") }, "Confirm plan", "sonnet", `There is no tool named "propose_plan" here now.`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlow(t, planner(written))
@@ -667,7 +667,7 @@ func TestWhoCannotPlan(t *testing.T) {
 		t.Errorf("after a stopped run there is%s", after.names())
 	}
 	f.quiet(root)
-	f.shut = true
+	f.connect("")
 	if closed := newest("a channel without GitLab", func() { f.Mention(rig.Requester, "", "hello") }); closed.names() != " ask_user update_steps " || strings.Contains(closed.system(), "## Repositories") {
 		t.Errorf("a channel without GitLab has%s", closed.names())
 	}
@@ -704,7 +704,7 @@ func TestWhatHoldsAPlanBack(t *testing.T) {
 			}
 			return propose(proposal(nil))(q)
 		})
-		f.unfit = "group/app is archived"
+		f.hub.Project("group/app").Data["archived"] = true
 		f.Posted(f.Mention(rig.Requester, "", "Please round the prices."), "**Deliverable:** Sandbox only")
 	})
 	t.Run("size", func(t *testing.T) {

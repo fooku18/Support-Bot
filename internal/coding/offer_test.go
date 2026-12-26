@@ -4,7 +4,6 @@ package coding_test
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"testing"
 
 	"lumi/e2e/fakegit"
-	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
@@ -115,9 +113,9 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 			t.Fatalf("%s, and a run started", words)
 		}
 	}
-	f.shut = true
+	f.connect("")
 	refuses("I can’t create merge requests in this channel at the moment.")
-	f.shut = false
+	f.connect(f.gitlab)
 	f.says(func(asked) move { <-held; return move{tool: "ask_user", in: object{"question": "Which currency?"}} })
 	f.Mention(rig.Requester, root, "one more thing")
 	rig.Eventually(t, "the run", func() bool { return f.count("runs where state = 'working'") == 1 })
@@ -141,7 +139,6 @@ func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-22")
 	f := newFlow(t, suggests)
-	f.onGitLab()
 	f.hub.SetToken(fakegit.Password, "read_api", "read_repository")
 	root := f.Mention(rig.Requester, "", "Why is the price wrong?")
 	if offers(f.Posted(root, "Price rounds down")) {
@@ -151,9 +148,7 @@ func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
 		t.Errorf("the model reads %q", q.last)
 	}
 	f.quiet(root)
-	f.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
-		return &fakegitlab.Fault{Status: http.StatusBadGateway}
-	})
+	f.hub.SetFault(silent)
 	root = f.Mention(rig.Requester, "", "And why this one?")
 	answer := f.Posted(root, "Price rounds down")
 	if !offers(answer) {

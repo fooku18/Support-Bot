@@ -39,7 +39,7 @@ func (s *Service) offerTool() staged {
 		Public:      true,
 		Input:       schema.Object(),
 	}, func(ctx context.Context, r tool.Request, _ struct{}) (tool.Result, error) {
-		if s.ReadsOnly(ctx, caller(r)) {
+		if s.Publisher.ReadsOnly(ctx, caller(r)) {
 			return tool.Result{Text: noOffer}, nil
 		}
 		tag, err := s.DB.Exec(ctx, "insert into offers (run_id) select $1 where not exists (select 1 from work_begun where conversation_id = $2) on conflict (run_id) do update set run_id = excluded.run_id", r.Run, r.Conversation)
@@ -101,7 +101,7 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, who access.Subject, ans
 	if notice := o.refused(t); notice != "" {
 		return "", notice, nil
 	}
-	may, err := s.Reach(ctx, Caller{Team: who.Team, Channel: who.Channel})
+	may, err := s.Publisher.Reach(ctx, Caller{Team: who.Team, Channel: who.Channel})
 	if err != nil || !may {
 		return "", offerClosed, err
 	}
