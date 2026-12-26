@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Protocol    = 1
+	Protocol    = 2
 	Port        = 17080
 	Root        = "/workspace"
 	Cache       = "/cache"
@@ -98,11 +98,9 @@ type Path struct {
 }
 
 type File struct {
-	Content  []byte    `json:"content,omitempty"`
-	Sum      string    `json:"sum,omitempty"`
-	Size     int64     `json:"size"`
-	Dir      bool      `json:"dir,omitempty"`
-	Modified time.Time `json:"modified"`
+	Content []byte `json:"content,omitempty"`
+	Sum     string `json:"sum,omitempty"`
+	Size    int64  `json:"size"`
 }
 
 type Write struct {
@@ -112,12 +110,6 @@ type Write struct {
 	New     bool   `json:"new"`
 	Sum     string `json:"sum,omitempty"`
 	Answer  string `json:"answer"`
-}
-
-type MakeDir struct {
-	Call    string `json:"call"`
-	Path    string `json:"path"`
-	Parents bool   `json:"parents"`
 }
 
 type Delete struct {

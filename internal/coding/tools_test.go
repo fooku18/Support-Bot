@@ -37,7 +37,7 @@ func TestTheToolsOfAStage(t *testing.T) {
 		return names
 	}
 	b.exec("update plans set confirmed_at = null")
-	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files offer_change propose_plan read_file" {
+	if got := strings.Join(offered(), " "); got != "clone_repository find_references grep list_files offer_change propose_plan read_file" {
 		t.Errorf("reading has %s", got)
 	}
 	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at ")
@@ -145,7 +145,6 @@ func TestReadingAndEditingFiles(t *testing.T) {
 		{"grep", object{"pattern": "RETURN", "caseSensitive": false, "contextLines": 1}, "1 matches across 1 files\n---\napp/src/a.go:3- func One() int {\napp/src/a.go:4:2: \treturn 1\napp/src/a.go:5- }\n"},
 		{"edit_file", object{"path": "app/src/a.go", "old_string": "\treturn 1\n", "new_string": "\t// two\n\treturn 2\n"}, "Replaced 1 occurrence in app/src/a.go (lines 4-6)"},
 		{"edit_file", object{"path": "app/crlf.txt", "old_string": "one\ntwo", "new_string": "1\n2"}, "Replaced 1 occurrence in app/crlf.txt (lines 1-2)"},
-		{"mkdir", object{"path": "app/new/deep"}, "Created directory app/new/deep"},
 		{"write_file", object{"path": "app/new/deep/c.txt", "content": "c c\n"}, "Wrote 4 bytes to app/new/deep/c.txt"},
 		{"edit_file", object{"path": "app/new/deep/c.txt", "old_string": "c", "new_string": "d", "replace_all": true}, "Replaced 2 occurrences in app/new/deep/c.txt (lines 1, 1)"},
 		{"delete", object{"path": "app/src/b.go"}, "Deleted app/src/b.go"},
@@ -155,7 +154,6 @@ func TestReadingAndEditingFiles(t *testing.T) {
 		}
 	}
 	b.contains(b.sh("cat src/a.go crlf.txt new/deep/c.txt; ls src"), "// two\n\treturn 2\n}\n1\r\n2\r\nd d\na.go\n")
-	b.contains(b.use("file_stat", object{"path": "app/new"}), "Type: directory")
 	b.contains(b.use("read_file", object{"path": "app/long.txt"}), "app/long.txt (lines 1-", "of 9000, 135000 bytes)", "[cut: read on with offset ")
 	if logo := b.result("read_file", object{"path": "app/logo.png"}); len(logo.Images) != 1 || logo.Images[0].MIME != "image/png" || logo.Text != "app/logo.png (10 bytes, image/png)" {
 		t.Errorf("a picture is read as %+v", logo)

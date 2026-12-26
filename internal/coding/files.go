@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"lumi/internal/llm"
@@ -25,10 +24,6 @@ const (
 	longestLine = 500
 	mostPicture = 3_500_000
 )
-
-type pathInput struct {
-	Path string `json:"path"`
-}
 
 type readInput struct {
 	Path    string `json:"path"`
@@ -265,22 +260,6 @@ func span(from, to int) string {
 	return fmt.Sprintf("%d-%d", from, to)
 }
 
-type mkdirInput struct {
-	Path      string `json:"path"`
-	Recursive *bool  `json:"recursive"`
-}
-
-func (s *Service) mkdir(ctx context.Context, r tool.Request, one *session, in mkdirInput) (string, error) {
-	if err := one.planned(ctx, in.Path); err != nil {
-		return "", err
-	}
-	_, err := sandbox.Call[struct{}](ctx, one.client, "mkdir", sandbox.MakeDir{Call: commandID(r), Path: in.Path, Parents: in.Recursive == nil || *in.Recursive})
-	if err != nil {
-		return "", one.lost(err)
-	}
-	return "Created directory " + in.Path, nil
-}
-
 type deleteInput struct {
 	Path      string `json:"path"`
 	Recursive bool   `json:"recursive"`
@@ -295,17 +274,6 @@ func (s *Service) delete(ctx context.Context, r tool.Request, one *session, in d
 		return "", one.lost(err)
 	}
 	return "Deleted " + in.Path, nil
-}
-
-func (s *Service) fileStat(ctx context.Context, _ tool.Request, one *session, in pathInput) (string, error) {
-	f, err := sandbox.Call[sandbox.File](ctx, one.client, "stat", sandbox.Path{Path: in.Path})
-	if err != nil {
-		return "", one.lost(err)
-	}
-	if f.Dir {
-		return fmt.Sprintf("%s Type: directory Modified: %s", in.Path, f.Modified.Format(time.RFC3339)), nil
-	}
-	return fmt.Sprintf("%s Type: file Size: %d bytes Modified: %s", in.Path, f.Size, f.Modified.Format(time.RFC3339)), nil
 }
 
 type listInput struct {

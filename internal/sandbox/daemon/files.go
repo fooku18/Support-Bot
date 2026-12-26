@@ -102,21 +102,6 @@ func said(err error, given string) error {
 	return fail(sandbox.Refused, "%s: %v", given, err)
 }
 
-func (d *Daemon) stat(_ context.Context, in sandbox.Path) (sandbox.File, error) {
-	if p, err := clean(in.Path); err != nil || p == "." {
-		return sandbox.File{Dir: true}, err
-	}
-	c, rel, err := d.locate(in.Path)
-	if err != nil {
-		return sandbox.File{}, err
-	}
-	info, err := c.files.Stat(rel)
-	if err != nil {
-		return sandbox.File{}, said(err, in.Path)
-	}
-	return sandbox.File{Size: info.Size(), Dir: info.IsDir(), Modified: info.ModTime().UTC()}, nil
-}
-
 func (d *Daemon) read(_ context.Context, in sandbox.Path) (sandbox.File, error) {
 	c, rel, err := d.locate(in.Path)
 	if err != nil {
@@ -132,7 +117,7 @@ func (d *Daemon) read(_ context.Context, in sandbox.Path) (sandbox.File, error) 
 	if info.Size() > sandbox.MostRead {
 		return sandbox.File{}, fail(sandbox.TooLarge, "%s has %d bytes, above the %d byte read limit; search it with grep or read it with a command", in.Path, info.Size(), sandbox.MostRead)
 	}
-	return sandbox.File{Content: content, Sum: sum(content), Size: info.Size(), Modified: info.ModTime().UTC()}, nil
+	return sandbox.File{Content: content, Sum: sum(content), Size: info.Size()}, nil
 }
 
 func (c *checkout) content(rel string, most int64) ([]byte, fs.FileInfo, error) {
@@ -235,19 +220,6 @@ func (c *checkout) mkdirs(rel string, owner int) error {
 		return err
 	}
 	return c.files.Lchown(rel, owner, owner)
-}
-
-func (d *Daemon) mkdir(_ context.Context, in sandbox.MakeDir) (struct{}, error) {
-	c, rel, err := d.locate(in.Path)
-	if err != nil {
-		return struct{}{}, err
-	}
-	if parent := path.Dir(rel); !in.Parents {
-		if _, err := c.files.Stat(parent); err != nil {
-			return struct{}{}, said(err, path.Dir(in.Path))
-		}
-	}
-	return struct{}{}, said(c.mkdirs(rel, d.worker), in.Path)
 }
 
 func (d *Daemon) delete(_ context.Context, in sandbox.Delete) (struct{}, error) {

@@ -159,11 +159,6 @@ func (s *Service) allTools() []tool.Tool {
 			),
 		}, result(s.grep)),
 		inside(s, tool.Spec{
-			Name:        "file_stat",
-			Description: "Get file or directory metadata from a checkout in the sandbox. Returns type, size, and modification time.",
-			Input:       schema.Object(schema.Need("path", schema.String("The path to check"))),
-		}, result(s.fileStat)),
-		inside(s, tool.Spec{
 			Name:        "write_file",
 			Description: "Write content to a file in a checkout in the sandbox. Creates parent directories if needed.",
 			Changes:     true,
@@ -184,15 +179,6 @@ func (s *Service) allTools() []tool.Tool {
 				schema.May("replace_all", schema.Bool("If true, replace all occurrences. If false (default), old_string must be unique.")),
 			),
 		}, result(s.editFile)),
-		inside(s, tool.Spec{
-			Name:        "mkdir",
-			Description: "Create a directory in a checkout in the sandbox",
-			Changes:     true,
-			Input: schema.Object(
-				schema.Need("path", schema.String("The path of the directory to create")),
-				schema.May("recursive", schema.Bool("Whether to create parent directories if they do not exist (default: true)")),
-			),
-		}, result(s.mkdir)),
 		inside(s, tool.Spec{
 			Name:        "delete",
 			Description: "Delete a file or directory from a checkout in the sandbox",

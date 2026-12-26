@@ -424,7 +424,7 @@ func TestASandboxOfAnotherVersionIsRefusedAtOnce(t *testing.T) {
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"protocol":7}`) }))
 	defer old.Close()
 	hosts.instead.Store(&box.Found{State: box.Running, Address: old.URL})
-	const both = "its image speaks version 7 and this server version 1; deploy both from the same tag"
+	const both = "its image speaks version 7 and this server version 2; deploy both from the same tag"
 	b.refused("clone_repository", object{"project": "group/app"}, "the sandbox did not start: "+both)
 	b.contains(b.Logged(), both)
 	if got := b.names(); len(got) > 0 || len(b.boxes.Made) != 1 {

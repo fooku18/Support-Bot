@@ -9,7 +9,7 @@ thrown away at any time.
 - **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet or nobody mentioned the bot, gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
 - **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused, and so is a `ref` that is no branch, such as a tag or a commit. A clone that fails leaves the thread as it was.
 - **SBX-36** A clone that GitLab refuses because the access token lacks a scope says so: `read_repository`, or `api`, beside `read_api`. The model reads that an administrator has to enter such a token, and not Git's own words.
-- **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
+- **SBX-3** The file tools read with line numbers, list, search by regular expression, write with the directories a new file needs, replace an exact text that occurs once, and delete. `.gitignore` counts for listing and searching.
 - **SBX-43** A search does not read files over 4 MiB. It says how many it left out and names one, so that "no match" is not taken for "not there".
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
@@ -64,6 +64,7 @@ thrown away at any time.
 - Refusing the first write in a directory until its rules were shown. They come with the result of that write (SBX-13), and the model corrects it if they ask for something else.
 - "Starting the sandbox…" in the status line from the first second. With Docker a sandbox is ready after 2 to 6 seconds; in a cluster it was measured at 21 to 38, and SBX-39 covers those.
 - Running the jobs of `.gitlab-ci.yml` in the sandbox. Real pipelines include shared files and need their runners. The pipeline itself checks the change.
+- The tools `mkdir` and `file_stat`. `write_file` creates the directories it needs, and Git keeps no empty one, so `mkdir` never changed a merge request. `read_file` names the size of a file, `list_files` shows what is a directory, and in a fresh clone the time of the last change is that of the clone.
 - The bytes of a binary file from `read_file`. The model never needed them, and a command shows them.
 - The logins of a private registry inside the sandbox. The egress proxy signs in instead, so no command can read them.
 - Trying with `sandbox-check` whether an admission policy of the cluster refuses a forbidden pod. That policy is the operator's own and optional, the server itself refuses a template that is not shut in (SBX-32), and one `kubectl create --dry-run=server` shows what the policy does.

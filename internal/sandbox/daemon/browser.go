@@ -275,7 +275,7 @@ func (p *page) notice(m message) {
 		}
 		var words []string
 		for _, a := range e.Args {
-			words = append(words, cmp.Or(a.Description,fmt.Sprint(a.Value)))
+			words = append(words, cmp.Or(a.Description, fmt.Sprint(a.Value)))
 		}
 		p.wrong(strings.Join(words, " "))
 	case "Runtime.exceptionThrown":
