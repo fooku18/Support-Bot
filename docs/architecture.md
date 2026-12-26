@@ -390,8 +390,9 @@ version before still works and may come back later. So a migration adds: a table
 that may be null or has a default. The gate refuses one that drops or renames a table or a
 column, alters a column or truncates, and says how to remove what no version uses any
 more. No statement that refuses a transaction, such as `create index concurrently`, and
-nothing that holds a busy table for long. There is no way back but a later migration. A table with content of conversations belongs into `run.Forget`; a test
-asks about every new one.
+nothing that holds a busy table for long. There is no way back but a later migration. A
+table with content of conversations belongs into `run.Forget`; a test asks about every new
+one.
 
 **`lumi ask`** is a run like others: `internal/app/ask.go` stores one of the kind `Ask`,
 works on it with an engine of its own (`Engine.Try`) and deletes its conversation. The
