@@ -76,6 +76,7 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	f.says(suggests)
 	f.Mention(rig.Requester, root, "and now?")
 	rig.Eventually(t, "the second answer", func() bool { return f.count("runs where outcome = 'answer'") == 3 })
+	f.quiet(root)
 	if own := f.Own(root); offers(own[len(own)-1]) {
 		t.Error("a thread with a confirmed plan offers another change")
 	}
