@@ -358,8 +358,4 @@ await browser.close()
 	}
 	b.refused("screenshot", object{"url": "http://localhost:3999/"}, "ERR_CONNECTION_REFUSED")
 	b.refused("screenshot", object{"url": "file:///etc/passwd"}, "http or https")
-	video := b.use("record_video", object{"url": "http://localhost:3000/", "seconds": 2, "width": 641, "height": 480})
-	name := strings.Fields(video)[1]
-	b.contains(b.sh("ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of csv=p=0 /workspace/.media/"+name), "h264,640,480,50")
-	b.contains(b.sh("ffmpeg -v error -i /workspace/.media/"+name+" -vf mpdecimate -f framemd5 - | grep -vc '^#' | awk '{print ($1 > 5) ? \"moves\" : \"stands\"}'"), "moves")
 }

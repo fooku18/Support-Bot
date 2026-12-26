@@ -3,7 +3,6 @@
 package daemon
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -26,11 +25,10 @@ import (
 )
 
 const (
-	longestLoad   = 60 * time.Second
-	settling      = 5 * time.Second
-	framesPerTime = 25
-	mostErrors    = 50
-	longestError  = 500
+	longestLoad  = 60 * time.Second
+	settling     = 5 * time.Second
+	mostErrors   = 50
+	longestError = 500
 )
 
 var mediaName = regexp.MustCompile(`^(screenshot|video)-[0-9A-Za-z-]+\.(png|mp4)$`)
@@ -42,48 +40,14 @@ func (d *Daemon) screenshot(ctx context.Context, in sandbox.Page) (sandbox.Media
 		if err := p.call("Page.captureScreenshot", object{"format": "png"}, &shot); err != nil {
 			return err
 		}
-		out = sandbox.Media{Name: mediaFile("screenshot", "png"), Size: len(shot.Data), Errors: p.errors}
+		name := fmt.Sprintf("screenshot-%s-%s.png", time.Now().UTC().Format("20060102T150405Z"), strings.ToLower(rand.Text()[:8]))
+		out = sandbox.Media{Name: name, Errors: p.errors}
 		return os.WriteFile(filepath.Join(d.root, ".media", out.Name), shot.Data, 0o644)
 	})
 	return out, err
 }
 
-func (d *Daemon) video(ctx context.Context, in sandbox.Page) (sandbox.Media, error) {
-	var out sandbox.Media
-	err := d.browse(ctx, in, func(p *page) error {
-		length := time.Duration(min(max(in.Seconds, 1), 30)) * time.Second
-		if err := p.film(length); err != nil {
-			return err
-		}
-		out = sandbox.Media{Name: mediaFile("video", "mp4"), Length: length, Errors: p.errors}
-		at := filepath.Join(d.root, ".media", out.Name)
-		if err := encode(ctx, p.frames, length, at); err != nil {
-			os.Remove(at)
-			return err
-		}
-		info, err := os.Stat(at)
-		if err != nil {
-			return err
-		}
-		if out.Size = int(info.Size()); out.Size > sandbox.MostMedia {
-			os.Remove(at)
-			return fail(sandbox.TooLarge, "the video has %d MiB, more than %d; record fewer seconds or a smaller window", out.Size>>20, sandbox.MostMedia>>20)
-		}
-		return nil
-	})
-	return out, err
-}
-
-func mediaFile(kind, extension string) string {
-	return fmt.Sprintf("%s-%s-%s.%s", kind, time.Now().UTC().Format("20060102T150405Z"), strings.ToLower(rand.Text()[:8]), extension)
-}
-
 type object map[string]any
-
-type frame struct {
-	at   time.Duration
-	jpeg []byte
-}
 
 type page struct {
 	to      io.Writer
@@ -93,8 +57,6 @@ type page struct {
 	errors  []string
 	loaded  bool
 	idle    bool
-	began   time.Time
-	frames  []frame
 	until   time.Time
 }
 
@@ -264,8 +226,6 @@ func (p *page) notice(m message) {
 			Exception struct{ Description string }
 		}
 		Entry struct{ Level, Text, URL string }
-		Data  []byte
-		ID    int `json:"sessionId"`
 	}
 	json.Unmarshal(m.Params, &e)
 	switch m.Method {
@@ -288,14 +248,6 @@ func (p *page) notice(m message) {
 		p.loaded = true
 	case "Page.lifecycleEvent":
 		p.idle = p.idle || p.loaded && e.Name == "networkIdle"
-	case "Page.screencastFrame":
-		now := frame{time.Since(p.began), e.Data}
-		if last := len(p.frames) - 1; last > 0 && now.at-p.frames[last].at < time.Second/framesPerTime {
-			p.frames[last].jpeg = now.jpeg
-		} else {
-			p.frames = append(p.frames, now)
-		}
-		p.send("Page.screencastFrameAck", object{"sessionId": e.ID})
 	}
 }
 
@@ -343,51 +295,6 @@ func (p *page) open(in sandbox.Page) error {
 		if err := p.wait(time.Now().Add(settling), func(message) bool { return p.idle }); err != nil && !errors.Is(err, errLate) {
 			return err
 		}
-	}
-	return nil
-}
-
-func (p *page) film(length time.Duration) error {
-	var first struct{ Data []byte }
-	if err := p.call("Page.captureScreenshot", object{"format": "jpeg", "quality": 85}, &first); err != nil {
-		return err
-	}
-	p.began, p.frames = time.Now(), []frame{{0, first.Data}}
-	if err := p.call("Page.startScreencast", object{"format": "jpeg", "quality": 85}, nil); err != nil {
-		return err
-	}
-	if err := p.wait(p.began.Add(length), func(message) bool { return false }); !errors.Is(err, errLate) {
-		return err
-	}
-	return nil
-}
-
-func encode(ctx context.Context, frames []frame, length time.Duration, to string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	args := append([]string{"-v", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", strconv.Itoa(framesPerTime), "-i", "-"}, asMP4...)
-	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, to)...)
-	var said bytes.Buffer
-	cmd.Stderr = &said
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	at := 0
-	for i := range int(length.Seconds()) * framesPerTime {
-		for at+1 < len(frames) && frames[at+1].at <= time.Duration(i)*time.Second/framesPerTime {
-			at++
-		}
-		if _, err := in.Write(frames[at].jpeg); err != nil {
-			break
-		}
-	}
-	in.Close()
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("the video was not written: %w: %s", err, strings.TrimSpace(said.String()))
 	}
 	return nil
 }

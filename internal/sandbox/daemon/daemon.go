@@ -203,7 +203,6 @@ func (d *Daemon) handler() http.Handler {
 	plain(mux, "tree", d.tree)
 	plain(mux, "references", d.references)
 	once(mux, d, "screenshot", func(in sandbox.Page) string { return in.Call }, d.screenshot)
-	once(mux, d, "video", func(in sandbox.Page) string { return in.Call }, d.video)
 	plain(mux, "attach", d.attach)
 	mux.HandleFunc("PUT /v1/import", d.upload(d.importProject))
 	mux.HandleFunc("PUT /v1/restore", d.upload(d.restore))

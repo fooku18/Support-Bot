@@ -252,12 +252,6 @@ func (s *Service) allTools() []tool.Tool {
 			Input:       schema.Object(schema.Need("url", schema.String("").Between(1, 2000)), size("width"), size("height")),
 		}, s.screenshot),
 		inside(s, tool.Spec{
-			Name:        "record_video",
-			Description: fmt.Sprintf("Record a page in headless Chromium as an MP4 video of up to %d s (after it loaded). The video stays in the sandbox's media directory; the result names it and the console errors.", longestVideo),
-			Changes:     true,
-			Input:       schema.Object(schema.Need("url", schema.String("").Between(1, 2000)), schema.Need("seconds", schema.Int("").Between(1, longestVideo)), size("width"), size("height")),
-		}, result(s.recordVideo)),
-		inside(s, tool.Spec{
 			Name:        "provide_git_dependency",
 			Description: "Provide another GitLab repository the task's tooling clones by itself (e.g. an API repository a build task clones over SSH): it is cloned with the channel's GitLab access and placed in the sandbox, where its git@…, ssh:// and https:// URLs ending in .git resolve to that copy. Other repositories are not affected.",
 			Changes:     true,

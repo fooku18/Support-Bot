@@ -240,16 +240,13 @@ type Provided struct {
 }
 
 type Page struct {
-	Call    string `json:"call"`
-	URL     string `json:"url"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Seconds int    `json:"seconds"`
+	Call   string `json:"call"`
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 type Media struct {
-	Name   string        `json:"name"`
-	Size   int           `json:"size"`
-	Length time.Duration `json:"length,omitempty"`
-	Errors []string      `json:"errors,omitempty"`
+	Name   string   `json:"name"`
+	Errors []string `json:"errors,omitempty"`
 }

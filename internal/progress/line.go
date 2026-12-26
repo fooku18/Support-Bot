@@ -22,7 +22,6 @@ var known = map[string]string{
 	"compose_up":               "Starting a Compose stack in the sandbox…",
 	"compose_down":             "Stopping a Compose stack in the sandbox…",
 	"screenshot":               "Taking a screenshot…",
-	"record_video":             "Recording a video…",
 	"provide_git_dependency":   "Providing a repository to the sandbox…",
 	"publish":                  "Publishing the merge request…",
 	"write_file":               "Editing files…",
