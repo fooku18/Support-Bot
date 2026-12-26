@@ -346,14 +346,16 @@ func TestAnOwnRequestVouchesForNobody(t *testing.T) {
 	rig.Eventually(t, "another try of the alert", func() bool { return len(b.startedBy(root)) == 2 })
 }
 
-func TestAnAlertDoesNotHoldUpACancel(t *testing.T) {
+func TestAnAlertDoesNotHoldUpTheOwnRequest(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-2")
+	spec.Covers(t, "CTL-2", "CTL-4")
 	b := newBench(t)
 	root, _ := b.stoppedAlert()
 	own := b.Mention(rig.Colleague, root, held)
 	b.until(own, "working")
 	b.unconfirmed()
+	b.Say(rig.Colleague, root, "status")
+	b.Told(rig.Colleague, "I’m still working in this thread")
 	b.Say(rig.Colleague, root, "cancel")
 	rig.Eventually(t, "the end of the own request", func() bool { return b.state(own) != "working" })
 }

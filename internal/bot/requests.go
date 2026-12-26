@@ -297,7 +297,7 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool, u
 		mine = asked.UserID == m.User
 	}
 	concerned := t.Concerns(m.User)
-	ofBot := m.control != "" && asked == nil && t.StoppedOfBot(m.User) && (m.control != controlCancel || !concerned)
+	ofBot := m.control != "" && asked == nil && t.StoppedOfBot(m.User) && (m.triesAgain() || !concerned)
 	switch {
 	case ofBot && access.IsDenied(unsure):
 		return Then{}, nil

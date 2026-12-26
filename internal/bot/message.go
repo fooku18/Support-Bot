@@ -139,6 +139,10 @@ func read(d delivery, event, botUser string) message {
 	return m
 }
 
+func (m message) triesAgain() bool {
+	return m.control == controlContinue || m.control == controlRetry || m.control == controlTryAgain
+}
+
 func (m message) isNew() bool { return strings.HasPrefix(m.event, kindNew+":") }
 
 func (m message) ignored() bool {
