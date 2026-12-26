@@ -83,10 +83,22 @@ func (p *Pages) into(c *ui.Config) {
 	}
 }
 
+const longestDeaf = 3 * time.Minute
+
 type health struct {
-	db                 *db.DB
-	working, connected atomic.Bool
-	slack              bool
+	db      *db.DB
+	now     func() time.Time
+	working atomic.Bool
+	deaf    atomic.Pointer[time.Time]
+}
+
+func (h *health) hears(slack bool) {
+	if slack {
+		h.deaf.Store(nil)
+		return
+	}
+	now := h.now()
+	h.deaf.CompareAndSwap(nil, &now)
 }
 
 func (h *health) reachable(r *http.Request) bool {
@@ -111,8 +123,9 @@ func (h *health) routes(pages, hooks http.Handler) http.Handler {
 		h.answer(w, usable, map[string]bool{"database": usable})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		usable := h.reachable(r) && h.db.Stores()
-		h.answer(w, usable, map[string]bool{"database": usable, "working": h.working.Load(), "slack": h.connected.Load() || !h.slack})
+		usable, deaf := h.reachable(r) && h.db.Stores(), h.deaf.Load()
+		ready := usable && (deaf == nil || h.now().Sub(*deaf) <= longestDeaf)
+		h.answer(w, ready, map[string]bool{"database": usable, "working": h.working.Load(), "slack": deaf == nil})
 	})
 	if pages != nil {
 		mux.Handle("/", pages)

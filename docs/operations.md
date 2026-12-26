@@ -165,8 +165,10 @@ where you keep your manifests and adapt them.
 ## Watching it
 
 `GET /livez`, `/healthz` and `/readyz` are for probes and monitors
-([what each says](#settings-pages)). Alert when `/readyz` answers something other than
-200, or `"working":false` or `"slack":false` for more than a few minutes.
+([what each says](#settings-pages)). Alert when `/readyz` does not answer 200, and on the
+line `run failed` in the log, which is how a dead key of a model shows. Never make
+`/readyz` the readiness probe: an outage of Slack would take the settings pages and the
+webhooks away.
 
 The log is JSON on standard error, one object a line. It has IDs, names, numbers and
 errors, never what people, models or tools wrote, and no credentials. For each request
@@ -320,7 +322,7 @@ sender: requests without it are refused. Only the health checks work without HTT
 | --- | --- | --- |
 | `/livez` | always | restarting a process that hangs |
 | `/healthz` | while the process can use its database | the proxy |
-| `/readyz` | the same, unless a request waits because the database does not store, and says whether this process works and is connected to Slack | people and monitors |
+| `/readyz` | the same, unless a request waits because the database does not store, or the process has had no connection to Slack for three minutes. The body says whether this process works and is connected to Slack | people and monitors |
 
 Create the first administrator with `lumi admin <name>` where the server runs, with
 its environment. It prints a password once; sign in and change it under your name.

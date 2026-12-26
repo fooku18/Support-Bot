@@ -32,8 +32,14 @@
   "OPS-6": {
     "break": "the server calls itself ready without its database",
     "file": "internal/app/web.go",
-    "old": "h.answer(w, usable, map[string]bool{\"database\": usable, \"working\"",
-    "new": "h.answer(w, true, map[string]bool{\"database\": usable, \"working\""
+    "old": "ready := usable && (",
+    "new": "ready := ("
+  },
+  "OPS-32": {
+    "break": "every new try to reach Slack starts the three minutes again",
+    "file": "internal/app/web.go",
+    "old": "h.deaf.CompareAndSwap(nil, &now)",
+    "new": "h.deaf.Store(&now)"
   },
   "OPS-7": {
     "break": "only answered requests are in the log",
