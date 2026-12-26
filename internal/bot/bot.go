@@ -13,9 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/coding/follow"
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/decide"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/keyed"
 	"lumi/internal/llm"
 	"lumi/internal/run"
@@ -35,15 +37,9 @@ type Config struct {
 	People    *slackapi.People
 	Kinds     []settings.Kind
 	PublicURL string
-	Searches  Searches
-	OnCode    func(ctx context.Context, q db.Querier, conversation string) (bool, error)
+	Searches  *slacktool.Actions
 	Log       *slog.Logger
 	Now       func() time.Time
-}
-
-type Searches interface {
-	Keep(by access.Subject, token string)
-	GoOn(in, from access.Subject)
 }
 
 type Bot struct {
@@ -54,7 +50,7 @@ type Bot struct {
 	clicks   map[string]Action
 	forms    map[string]Form
 	commands []Command
-	follower Follower
+	follower *follow.Follower
 }
 
 func New(ctx context.Context, c Config) *Bot {

@@ -6,14 +6,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/coding/follow"
 	"lumi/internal/render"
 )
 
-type Follower interface {
-	Halt(ctx context.Context, tx pgx.Tx, in access.Subject) (halted bool, err error)
-}
-
-func (b *Bot) Follow(f Follower) { b.follower = f }
+func (b *Bot) Follow(f *follow.Follower) { b.follower = f }
 
 func (b *Bot) News(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error) {
 	shown := render.Show(text)[0]
