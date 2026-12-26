@@ -476,12 +476,12 @@ kubectl -n lumi exec deploy/lumi -c lumi -- lumi sandbox-check \
 
 It makes a sandbox with the settings of the server, prints a line for each check, removes
 the sandbox and ends with a status other than 0 when one failed. `-allowed` is a host from
-`EGRESS_HOSTS`; it must answer through the proxy, while a host on no list is refused.
-`-image`, which can be left out, must be possible to pull. None of these may answer
-directly: the allowed host, the metadata service, the database, the API of the cluster and
-each `host:port` after the options, such as an internal service. Run one check at a time;
-it removes what one that was interrupted left. With Docker it is
-`docker compose exec lumi lumi sandbox-check …`.
+`EGRESS_HOSTS`; it must answer through the proxy, while a host on no list is refused, and
+a sandbox must not find its address by itself. `-image`, which can be left out, must be
+possible to pull. None of these may answer directly: the allowed host, the metadata
+service, the database, the API of the cluster and each `host:port` after the options, such
+as an internal service. Run one check at a time; it removes what one that was interrupted
+left. With Docker it is `docker compose exec lumi lumi sandbox-check …`.
 
 ### When a sandbox fails
 
@@ -547,9 +547,12 @@ it alone.
 NetworkPolicies make the proxy the only way out, if the network plugin of the cluster
 enforces them. Without them it is an offer, which
 [`lumi sandbox-check`](#prove-that-they-are-shut-in) finds. If a listed host has another port than 443 or
-80, add it to the last rule of the policy `lumi-egress`. DNS is only there to find the
-proxy, but a query can carry data out. To close that, leave the rule for DNS out and put
-the cluster IP of the Service into `SANDBOX_PROXY`.
+80, add it to the last rule of the policy `lumi-egress`.
+
+A sandbox gets no name server, because a query for a name can carry data out. So it needs
+the address of the proxy instead of its name. In `lumi.yaml` Kubernetes puts that of the
+Service `lumi-egress` into `SANDBOX_PROXY`. The Service must be in the namespace of the
+server and there before the server starts. Restart the server after you made it anew.
 
 ### Images of a private registry
 

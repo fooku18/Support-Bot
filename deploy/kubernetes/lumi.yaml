@@ -55,6 +55,7 @@ spec:
           envFrom: *settings
           env:
             - { name: GOMEMLIMIT, value: 900MiB }
+            - { name: SANDBOX_PROXY, value: 'http://$(LUMI_EGRESS_SERVICE_HOST):3128' }
           securityContext: *locked
           ports: [{ name: http, containerPort: 8080 }]
           livenessProbe:

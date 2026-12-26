@@ -19,7 +19,7 @@ import (
 
 type manifest struct {
 	Kind     string
-	Metadata struct{ Name string }
+	Metadata struct{ Name, Namespace string }
 	Data     map[string]string
 	Secrets  map[string]string `yaml:"stringData"`
 	Services map[string]struct {
@@ -27,7 +27,10 @@ type manifest struct {
 		Environment map[string]string
 	}
 	Spec struct {
-		Template struct {
+		Egress    []struct{ Ports []struct{ Port int } }
+		DNSPolicy string                         `yaml:"dnsPolicy"`
+		DNSConfig struct{ Nameservers []string } `yaml:"dnsConfig"`
+		Template  struct {
 			Spec struct {
 				Containers []struct {
 					Name string
@@ -96,6 +99,31 @@ func proxy(env func(string) string) error {
 	return err
 }
 
+func TestASandboxInKubernetesHasNoNameServer(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-42")
+	for _, one := range manifests(t, "kubernetes/sandboxes.yaml") {
+		if one.Kind == "NetworkPolicy" && one.Metadata.Namespace == "sandboxes" {
+			for _, way := range one.Spec.Egress {
+				for _, to := range way.Ports {
+					if to.Port == 53 {
+						t.Errorf("the policy %s lets a sandbox ask a name server", one.Metadata.Name)
+					}
+				}
+			}
+		}
+		if text := one.Data["SANDBOX_POD_TEMPLATE"]; text != "" {
+			var pod manifest
+			if err := yaml.Unmarshal([]byte(text), &pod); err != nil {
+				t.Fatal(err)
+			}
+			if pod.Spec.DNSPolicy != "None" || !slices.Equal(pod.Spec.DNSConfig.Nameservers, []string{"127.0.0.1"}) {
+				t.Errorf("a pod asks the name servers %q with the policy %q", pod.Spec.DNSConfig.Nameservers, pod.Spec.DNSPolicy)
+			}
+		}
+	}
+}
+
 func TestTheFilesOfTheOperatorFitTheProgram(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-23")
@@ -124,23 +152,32 @@ func TestTheFilesOfTheOperatorFitTheProgram(t *testing.T) {
 	allowed["EGRESS_HOSTS"], allowed["EGRESS_INTERNAL_HOSTS"] = "registry.npmjs.org", ""
 	starts(t, "the proxy of compose.sandbox.yaml", allowed, nil, proxy)
 
-	inside := map[string]string{}
+	inside, own, services := map[string]string{}, map[string]map[string]string{}, []string{}
 	for _, one := range slices.Concat(manifests(t, "kubernetes/lumi.yaml"), manifests(t, "kubernetes/secret.example.yaml"), manifests(t, "kubernetes/sandboxes.yaml")) {
-		if one.Metadata.Name == "lumi-egress" && one.Kind == "Deployment" {
-			hosts := map[string]string{}
+		switch name := one.Metadata.Name; one.Kind {
+		case "Deployment":
+			own[name] = map[string]string{}
 			for _, v := range one.Spec.Template.Spec.Containers[0].Env {
-				hosts[v.Name] = v.Value
+				own[name][v.Name] = v.Value
 			}
-			starts(t, "the proxy of sandboxes.yaml", hosts, nil, proxy)
-			continue
+		case "Service":
+			services = append(services, "$("+strings.ReplaceAll(strings.ToUpper(name), "-", "_")+"_SERVICE_HOST)", "10.0.0.10")
+		default:
+			maps.Copy(inside, one.Data)
+			maps.Copy(inside, one.Secrets)
 		}
-		maps.Copy(inside, one.Data)
-		maps.Copy(inside, one.Secrets)
+	}
+	starts(t, "the proxy of sandboxes.yaml", own["lumi-egress"], nil, proxy)
+	for name, value := range own["lumi"] {
+		inside[name] = strings.NewReplacer(services...).Replace(value)
 	}
 	if inside["SANDBOX_POD_TEMPLATE"] == "" {
 		t.Error("sandboxes.yaml has no template")
 	}
-	starts(t, "the server in Kubernetes", inside, nil, server)
+	if at := inside["SANDBOX_PROXY"]; at != "http://10.0.0.10:3128" {
+		t.Errorf("in Kubernetes the sandboxes get %q instead of the address of the proxy", at)
+	}
+	starts(t, "the server in Kubernetes", inside, []string{"GOMEMLIMIT"}, server)
 
 	document, err := os.ReadFile("../../docs/operations.md")
 	if err != nil {

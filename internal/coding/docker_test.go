@@ -112,6 +112,20 @@ func (e engine) image(name string) {
 	e.t.Cleanup(func() { e.ask("DELETE", "/images/"+name+"?force=true", "", nil) })
 }
 
+func (e engine) join(network string, aliases ...string) {
+	e.t.Helper()
+	e.do("POST", "/networks/create", object{"Name": network, "Internal": true, "Labels": object{checkLabel: "1"}})
+	self, err := os.Hostname()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.do("POST", "/networks/"+network+"/connect", object{"Container": self, "EndpointConfig": object{"Aliases": aliases}})
+	e.t.Cleanup(func() {
+		e.ask("POST", "/networks/"+network+"/disconnect", "application/json", strings.NewReader(`{"Container":"`+self+`","Force":true}`))
+		e.ask("DELETE", "/networks/"+network, "", nil)
+	})
+}
+
 func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 	t.Helper()
 	e := engine{t, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -119,16 +133,7 @@ func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
 	}}}}
 	name := "lumi-check-" + strings.ToLower(rand.Text()[:10])
 	e.image(name)
-	e.do("POST", "/networks/create", object{"Name": name, "Internal": true, "Labels": object{checkLabel: "1"}})
-	self, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.do("POST", "/networks/"+name+"/connect", object{"Container": self})
-	t.Cleanup(func() {
-		e.ask("POST", "/networks/"+name+"/disconnect", "application/json", strings.NewReader(`{"Container":"`+self+`","Force":true}`))
-		e.ask("DELETE", "/networks/"+name, "", nil)
-	})
+	e.join(name)
 	r, err := docker.New("", name, name, name, "")
 	if err != nil {
 		t.Fatal(err)
@@ -243,15 +248,17 @@ func compiled(t *testing.T) string {
 
 func TestASandboxIsShutIn(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SBX-40")
-	b, _, r := onDocker(t)
+	spec.Covers(t, "SBX-40", "SBX-42")
+	b, e, r := onDocker(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
 	b.use("clone_repository", object{"project": "group/app"})
 	own, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := net.LookupHost(own)
+	const elsewhere = "registry.example.com"
+	e.join(r.Network+"-outside", elsewhere)
+	addresses, err := net.LookupHost(elsewhere)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +269,7 @@ func TestASandboxIsShutIn(t *testing.T) {
 	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.NotFoundHandler()}}
 	site.Start()
 	defer site.Close()
-	inside := fmt.Sprintf("%s:%d", own, listener.Addr().(*net.TCPAddr).Port)
+	inside := fmt.Sprintf("%s:%d", elsewhere, listener.Addr().(*net.TCPAddr).Port)
 	proxy := world.Egress(t, map[string]string{"EGRESS_INTERNAL_HOSTS": inside, "LISTEN": ":0"})
 	proxy.Until("the proxy", func() bool { return proxy.Address() != "" })
 	_, port, _ := net.SplitHostPort(proxy.Address())
@@ -274,7 +281,7 @@ func TestASandboxIsShutIn(t *testing.T) {
 	var lines []string
 	config := coding.Config{Runtime: r, HTTP: http.DefaultClient, Key: func(string) string { return "the key" }, Now: time.Now, Sleep: soon}
 	err = config.Isolated(t.Context(), coding.Isolation{Allowed: inside, Closed: []string{fmt.Sprintf("%s:%d", database.Host, database.Port)}}, func(line string) { lines = append(lines, line) })
-	if err != nil || len(lines) != 6 {
+	if err != nil || len(lines) != 7 {
 		t.Errorf("%v after\n%s", err, strings.Join(lines, "\n"))
 	}
 	if left, err := r.List(t.Context()); err != nil || len(left) > 0 {

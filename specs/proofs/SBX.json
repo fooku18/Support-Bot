@@ -238,5 +238,11 @@
     "file": "internal/coding/projects.go",
     "old": "mostCheckout = 10",
     "new": "mostCheckout = 1000"
+  },
+  "SBX-42": {
+    "break": "a sandbox that finds the host passes the check",
+    "file": "internal/coding/isolation.go",
+    "old": "return ended.Exit == unknownExit }",
+    "new": "return ended.Exit <= unknownExit }"
   }
 }
