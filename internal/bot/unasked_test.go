@@ -622,9 +622,11 @@ func (b *bench) undecidedOn(words string) (decide func()) {
 	return decide
 }
 
-func (b *bench) arrived() {
+func (b *bench) othersHandled() {
 	b.T.Helper()
-	rig.Eventually(b.T, "the arrival of all messages", func() bool { return b.Slack.Unacknowledged() == 0 })
+	rig.Eventually(b.T, "the handling of all messages that need no decision", func() bool {
+		return b.Slack.Unacknowledged() == 0 && b.Count("select count(*) from slack_events where handled_at is null and lane not like 'new:%' and lane not like 'reply:%'") == 0
+	})
 }
 
 func TestALaterRequestHasReadTheMessage(t *testing.T) {
@@ -781,7 +783,7 @@ func TestWhatHoldsAfterTheDecisionCounts(t *testing.T) {
 			ts := b.Say(rig.Colleague, thread, "How many orders?")
 			b.decisions(1)
 			c.then(b, root, ts)
-			b.arrived()
+			b.othersHandled()
 			decide()
 			b.startsNothing(ts, "a message")
 			if n := len(b.model.Decisions()); n != 1 {
@@ -827,7 +829,7 @@ func TestStopAndCancelEndADecision(t *testing.T) {
 			if c.dropped {
 				b.Told(c.who, "Stopped.")
 			}
-			b.arrived()
+			b.othersHandled()
 			decide()
 			if !c.dropped {
 				b.Posted(thread, "42")
