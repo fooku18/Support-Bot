@@ -418,7 +418,7 @@ func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
 
 func TestWhatThePlannerIsTold(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-33", "PLN-34", "PLN-35")
+	spec.Covers(t, "PLN-33", "PLN-34", "PLN-35", "PLN-37")
 	f := newFlow(t, func(q asked) move {
 		if q.has("write_file") {
 			return says("not run: the tests of the app")
@@ -435,7 +435,8 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 	f.waits(root)
 	first := f.requests()[0]
 	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
-		`If the message asks for no change, pass plan "unchanged" and announce no change; don't improve the plan unasked.`, "marked ciOnly when only CI can run them")
+		`If the message asks for no change, pass plan "unchanged" and announce no change; don't improve the plan unasked.`, "marked ciOnly when only CI can run them",
+		"The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.")
 	at := slices.IndexFunc(first.Tools, func(d llm.ToolDef) bool { return d.Name == "propose_plan" })
 	shape, err := json.Marshal(first.Tools[at].Input)
 	f.Must(err)
