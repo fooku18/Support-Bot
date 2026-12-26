@@ -213,9 +213,6 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
-	if _, err := e.Guard.DuringRun(ctx, j.Subject()); err != nil {
-		return tool.Result{}, err
-	}
 	offered, err := e.offer(ctx, j)
 	if err != nil {
 		return tool.Result{}, err
