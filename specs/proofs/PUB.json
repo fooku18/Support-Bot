@@ -157,9 +157,9 @@
   },
   "PUB-27": {
     "break": "a new clone takes back what was published before",
-    "file": "internal/coding/publish/publish.go",
-    "old": "if err == nil && found.Base != j.Work.Base {",
-    "new": "if err == nil && found.Base == \"\" {"
+    "file": "internal/coding/life.go",
+    "old": "update publications p set base = '' from old",
+    "new": "update publications p set base = p.base from old"
   },
   "PUB-28": {
     "break": "a file that is not in the commit is not named",

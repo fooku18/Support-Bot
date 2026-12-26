@@ -86,9 +86,6 @@ func (f *Follower) over(ctx context.Context, d *publish.Desk, r *request, m *pub
 		return verdict{}
 	}
 	v := verdict{key: state, ended: state, report: fmt.Sprintf("The merge request %s was %s.", r.name(), state)}
-	if len(r.Comments) > 0 {
-		v.report += " Its new comments no longer come here."
-	}
 	if state == closed && m.ClosedBy != nil {
 		if self, err := d.Self(ctx); err == nil && m.ClosedBy.ID == self.ID {
 			v.report = ""

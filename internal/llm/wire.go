@@ -122,7 +122,7 @@ func refused(res *http.Response) *Failure {
 	} else {
 		json.Unmarshal(raw, &p)
 	}
-	f := &Failure{Status: res.StatusCode, Reason: p.detail()}
+	f := &Failure{Status: res.StatusCode, Reason: p.detail(), Retry: res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500}
 	if after := res.Header.Get("Retry-After"); after != "" {
 		if seconds, err := strconv.Atoi(after); err == nil {
 			f.RetryAfter = time.Duration(seconds) * time.Second
@@ -131,8 +131,6 @@ func refused(res *http.Response) *Failure {
 		}
 	}
 	switch res.StatusCode {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, 529:
-		f.Retry = true
 	case http.StatusNotFound:
 		f.Retry = !json.Valid(raw)
 	case http.StatusUnauthorized, http.StatusForbidden:
