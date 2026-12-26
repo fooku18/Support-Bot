@@ -272,12 +272,14 @@ func TestACorrectionDuringTheLastReply(t *testing.T) {
 	for name, c := range map[string]struct {
 		steps int
 		took  []time.Duration
+		first llm.Stop
 		read  bool
 	}{
-		"while there is time":             {25, []time.Duration{0, 100 * time.Second}, true},
-		"at the last step":                {2, []time.Duration{0, 0}, false},
-		"with less time than it took":     {25, []time.Duration{0, 200 * time.Second}, false},
-		"with less than a reply may take": {25, []time.Duration{250 * time.Second, 10 * time.Second}, false},
+		"while there is time":             {25, []time.Duration{0, 100 * time.Second}, llm.StopCalls, true},
+		"at the last step":                {2, []time.Duration{0, 0}, llm.StopCalls, false},
+		"with less time than it took":     {25, []time.Duration{0, 200 * time.Second}, llm.StopCalls, false},
+		"with less than a reply may take": {25, []time.Duration{250 * time.Second, 10 * time.Second}, llm.StopCalls, false},
+		"after a pause of the provider":   {25, []time.Duration{0, 0}, llm.StopPause, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b *bench
@@ -286,6 +288,9 @@ func TestACorrectionDuringTheLastReply(t *testing.T) {
 					return text("only May")
 				}
 				b.Clock.Advance(c.took[n-1])
+				if n < len(c.took) && c.first == llm.StopPause {
+					return llm.Reply{Stop: c.first, Blocks: []llm.Block{{Kind: llm.Text, Text: "Looking"}}}, nil
+				}
 				if n < len(c.took) {
 					return call("c1", "lookup", "{}")
 				}
