@@ -22,7 +22,7 @@ type ServerEdit struct {
 func (c Connection) Revision(s Server) int64 {
 	tools := make([]any, 0, len(s.Tools))
 	for _, t := range s.Tools {
-		tools = append(tools, []any{t.Name, t.Shown(), t.Allowed, t.Denied})
+		tools = append(tools, []string{t.Name, t.Shown()})
 	}
 	n, _ := strconv.ParseInt(fingerprint([]any{c.ID, c.Version, c.Label, c.Note, c.Enabled, s.Auto, tools})[:12], 16, 64)
 	return n
