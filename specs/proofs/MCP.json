@@ -98,8 +98,8 @@
   "MCP-17": {
     "break": "a save counts although a tool on the page changed meanwhile",
     "file": "internal/settings/servers.go",
-    "old": "!ok || t.Shown() != hash {",
-    "new": "!ok || t.Shown() != hash && false {"
+    "old": "!ok || was.Shown(t) != hash {",
+    "new": "!ok || was.Shown(t) != hash && false {"
   },
   "MCP-18": {
     "break": "a tool can be called after its permission is gone",

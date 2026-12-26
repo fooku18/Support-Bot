@@ -57,7 +57,7 @@ func (b bench) permit(c settings.Connection, auto bool, picked ...string) error 
 	s, _ := b.look(c)
 	p := settings.Permissions{Auto: auto, Picked: picked, Seen: map[string]string{}}
 	for _, t := range s.Tools {
-		p.Seen[t.Name] = t.Shown()
+		p.Seen[t.Name] = s.Shown(t)
 	}
 	return b.SavePermissions(b.Context(), admin, team, c.ID, p)
 }
@@ -178,7 +178,7 @@ func TestNewsOfAServer(t *testing.T) {
 	page, _ := b.look(c)
 	seen := settings.Permissions{Seen: map[string]string{}, Picked: []string{"a", "z"}}
 	for _, tool := range page.Tools {
-		seen.Seen[tool.Name] = tool.Shown()
+		seen.Seen[tool.Name] = page.Shown(tool)
 	}
 	b.listed(c, a, z, found("m", settings.ReadOnly, "3"))
 	news("m is new")
@@ -207,7 +207,7 @@ func TestAnOlderPageDoesNotUndoWhatAColleagueChose(t *testing.T) {
 		p := settings.Permissions{Auto: auto, Picked: picked, Seen: map[string]string{}}
 		s, _ := b.look(c)
 		for _, tool := range s.Tools {
-			p.Seen[tool.Name] = tool.Shown()
+			p.Seen[tool.Name] = s.Shown(tool)
 		}
 		return p
 	}
@@ -232,6 +232,11 @@ func TestAnOlderPageDoesNotUndoWhatAColleagueChose(t *testing.T) {
 	page = older(true, "read", "later")
 	b.must(b.permit(c, true, "read"))
 	overtaken(page, "read")
+
+	b.must(b.permit(c, true, "read", "later"))
+	page = older(true, "read")
+	b.must(b.permit(c, false))
+	overtaken(page, "")
 }
 
 func TestTextsForTheAssistant(t *testing.T) {

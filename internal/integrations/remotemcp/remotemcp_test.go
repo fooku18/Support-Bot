@@ -50,7 +50,7 @@ func permit(r *rig.Rig, c settings.Connection, auto bool, picked ...string) {
 	r.Must(err)
 	p := settings.Permissions{Auto: auto, Picked: picked, Seen: map[string]string{}}
 	for _, t := range s.Tools {
-		p.Seen[t.Name] = t.Shown()
+		p.Seen[t.Name] = s.Shown(t)
 		if auto && t.Class == settings.ReadOnly {
 			p.Picked = append(p.Picked, t.Name)
 		}
@@ -332,7 +332,7 @@ func TestTheListForTheModel(t *testing.T) {
 	seen := map[string]string{}
 	var picked []string
 	for _, one := range s.Tools {
-		seen[one.Name] = one.Shown()
+		seen[one.Name] = s.Shown(one)
 		if one.Name != "read_02" {
 			picked = append(picked, one.Name)
 		}
