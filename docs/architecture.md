@@ -412,7 +412,8 @@ everything. With the name of an image it takes that one.
 process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose
 answers. Then it checks that every request has one answer or one notice, that no write
 happened twice and that nothing is left open. The gate runs one short storm. Run
-another, or a longer one, after a change to recovery, delivery, locks or `effect`:
+another, or a longer one, after a change to recovery, delivery, locks or `effect`. Only
+such a storm has comments on its merge requests, because each takes a minute or two:
 
     LUMI_CHAOS="seed=7 lives=20 storm=40s" go run ./cmd/check test ./e2e/chaos -run TestManyThreads
 

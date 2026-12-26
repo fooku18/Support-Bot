@@ -59,8 +59,12 @@ func (s *Storm) open(ctx context.Context) string {
 	if err != nil {
 		return err.Error()
 	}
-	if left := s.w.Slack.Unheard(); runs+events+shown+due+left > 0 {
-		return fmt.Sprintf("%d runs, %d events, %d status messages and %d follow-ups are open, %d events are not acknowledged", runs, events, shown, due, left)
+	comments := 0
+	if s.shop != nil {
+		comments = s.shop.unanswered(ctx)
+	}
+	if left := s.w.Slack.Unheard(); runs+events+shown+due+comments+left > 0 {
+		return fmt.Sprintf("%d runs, %d events, %d status messages, %d follow-ups and %d comments are open, %d events are not acknowledged", runs, events, shown, due, comments, left)
 	}
 	return ""
 }
@@ -159,7 +163,7 @@ func (v *verdict) ofRuns() {
 			if quiet && r.Outcome != "answer" {
 				continue
 			}
-			if answers == 0 {
+			if answers == 0 && r.Kind != "comment" {
 				say("has no answer in the thread")
 			}
 			if r.Outcome == "answer" && !r.Corrected && r.Origin == "" {
