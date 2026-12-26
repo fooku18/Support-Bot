@@ -90,7 +90,8 @@ func (one *session) show(in readInput, f sandbox.File, room int) string {
 	}
 	size := fmt.Sprintf("%d bytes", f.Size)
 	if from > 1 || count > 0 || more {
-		size = fmt.Sprintf("lines %d-%d of %d, %s", from, last, total(m, lines), size)
+		total := bytes.Count(bytes.TrimSuffix(f.Content, []byte("\n")), []byte("\n")) + 1
+		size = fmt.Sprintf("lines %d-%d of %d, %s", from, last, total, size)
 	}
 	text := fmt.Sprintf("%s (%s)\n%s", in.Path, size, shown.String())
 	if more && last >= from {
@@ -102,16 +103,6 @@ func (one *session) show(in readInput, f sandbox.File, room int) string {
 		text += "\n[[secret-…] stands for a secret in the file. Leave the markers as they are: an edit or a write puts the real values back.]"
 	}
 	return text
-}
-
-func total(m masked, lines []string) int {
-	count := len(lines)
-	for _, line := range lines {
-		for _, mark := range marker.FindAllString(line, -1) {
-			count += strings.Count(m.shown[mark], "\n")
-		}
-	}
-	return count
 }
 
 func (one *session) reader(ctx context.Context, r tool.Request) (who string, err error) {

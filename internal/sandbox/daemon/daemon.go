@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -58,7 +59,7 @@ func Serve(ctx context.Context) error {
 		return err
 	}
 	d := &Daemon{
-		root: or(os.Getenv("SANDBOX_ROOT"), sandbox.Root), cache: or(os.Getenv("SANDBOX_CACHE"), sandbox.Cache),
+		root: cmp.Or(os.Getenv("SANDBOX_ROOT"), sandbox.Root), cache: cmp.Or(os.Getenv("SANDBOX_CACHE"), sandbox.Cache),
 		self: self, worker: worker, keyHash: keyHash, checkouts: map[string]*checkout{},
 		log: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 	}
@@ -72,7 +73,7 @@ func Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", or(os.Getenv("SANDBOX_LISTEN"), fmt.Sprintf(":%d", sandbox.Port)))
+	listener, err := net.Listen("tcp", cmp.Or(os.Getenv("SANDBOX_LISTEN"), fmt.Sprintf(":%d", sandbox.Port)))
 	if err != nil {
 		return err
 	}
@@ -88,13 +89,6 @@ func Serve(ctx context.Context) error {
 		return err
 	}
 	return nil
-}
-
-func or(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
 }
 
 func (d *Daemon) hidden(parts ...string) string {
@@ -161,13 +155,13 @@ func (d *Daemon) environment() []string {
 		}
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
-		value := or(env[name], env[strings.ToLower(name)])
+		value := cmp.Or(env[name], env[strings.ToLower(name)])
 		if value != "" {
 			env[name], env[strings.ToLower(name)] = value, value
 		}
 	}
 	for name, value := range map[string]string{
-		"PATH": d.hidden("bin") + ":" + or(env["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+		"PATH": d.hidden("bin") + ":" + cmp.Or(env["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
 		"HOME": d.home(), "USER": "sandbox", "LOGNAME": "sandbox", "SHELL": "/bin/bash", "LANG": "C.UTF-8",
 		"TMPDIR":            filepath.Join(d.root, ".tmp"),
 		"GIT_CONFIG_GLOBAL": filepath.Join(d.root, ".git-deps", "gitconfig"), "GIT_TERMINAL_PROMPT": "0",

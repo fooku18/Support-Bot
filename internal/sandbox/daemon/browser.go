@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -162,7 +163,7 @@ func (d *Daemon) browse(ctx context.Context, in sandbox.Page, use func(p *page) 
 		err = use(p)
 	}
 	if errors.Is(err, errClosed) {
-		return fmt.Errorf("the browser ended: %s", or(said.String(), "it gave no reason"))
+		return fmt.Errorf("the browser ended: %s", cmp.Or(said.String(), "it gave no reason"))
 	}
 	return err
 }
@@ -274,11 +275,11 @@ func (p *page) notice(m message) {
 		}
 		var words []string
 		for _, a := range e.Args {
-			words = append(words, or(a.Description, fmt.Sprint(a.Value)))
+			words = append(words, cmp.Or(a.Description,fmt.Sprint(a.Value)))
 		}
 		p.wrong(strings.Join(words, " "))
 	case "Runtime.exceptionThrown":
-		p.wrong(or(e.ExceptionDetails.Exception.Description, e.ExceptionDetails.Text))
+		p.wrong(cmp.Or(e.ExceptionDetails.Exception.Description, e.ExceptionDetails.Text))
 	case "Log.entryAdded":
 		if e.Entry.Level == "error" {
 			p.wrong(strings.TrimSpace(e.Entry.Text + " " + e.Entry.URL))

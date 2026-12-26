@@ -214,6 +214,7 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 	}
 	pem := b.use("read_file", object{"path": "app/tls.pem"})
 	b.contains(pem, "     1→first\n     2→[secret-", "\n     6→last\n")
+	b.contains(b.use("read_file", object{"path": "app/tls.pem", "offset": 6}), "app/tls.pem (lines 6-6 of 6, ")
 	b.use("edit_file", object{"path": "app/tls.pem", "old_string": "last", "new_string": "end"})
 	if got := b.file("app/tls.pem"); got != "first\n"+key+"\nend\n" {
 		t.Errorf("the key became %q", got)
