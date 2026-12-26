@@ -161,16 +161,11 @@ func TestWhenAProofIsReplayed(t *testing.T) {
 		{"internal/sum/other.go", false}, {"internal/sum/other_test.go", false}, {"internal/spec/spec.go", false},
 	} {
 		before := print()
-		if err := os.MkdirAll(filepath.Dir(c.file), 0o755); err != nil {
-			t.Fatal(err)
-		}
 		text, err := os.ReadFile(c.file)
 		if err != nil {
 			text = []byte("package sum\n")
 		}
-		if err := os.WriteFile(c.file, append(text, "\nvar _ = 1\n"...), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		write(t, c.file, string(text)+"\nvar _ = 1\n")
 		if changed := print() != before; changed != c.replays {
 			t.Errorf("a change of %s replays the proof: %v", c.file, changed)
 		}
