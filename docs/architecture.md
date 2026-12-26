@@ -690,7 +690,7 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
-| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, its comments in Slack, requests from a comment |
+| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, requests from a comment |
 | `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
@@ -783,6 +783,9 @@ flowchart LR
   gives that run its whole prompt and checks everything again that let the comment in;
   `Service.Adopt` takes on what somebody pushed meanwhile. The reply is stored
   before it is sent, and a note on GitLab is looked for before it is sent twice.
+  GitLab marks all To-Dos of a merge request as done when the bot replies there, so
+  `overlooked` then finds later comments by their text. That is why `asksIn` has to know
+  code blocks, although GitLab makes no To-Do for a name in one.
 - **Comments of a review** are effects of their own, one for each text and place, under
   a key with the project, the merge request and the commit. `reviewed_commits` lets one
   run comment on a commit. The tools need no sandbox.

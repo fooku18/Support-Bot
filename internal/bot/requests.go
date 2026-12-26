@@ -66,9 +66,6 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 		}
 		return b.command(ctx, m)
 	}
-	if do := b.phrase(m); do != nil && m.mentioned {
-		return do, unsure
-	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		var err error
 		if m.dropped, err = drop(ctx, tx, m); err != nil {

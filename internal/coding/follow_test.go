@@ -468,12 +468,12 @@ func TestReviewersAreAskedWhenItIsReady(t *testing.T) {
 
 func TestARefusedEndOfTheDraftIsToldOnce(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "WCH-13")
+	spec.Covers(t, "WCH-13", "WCH-30")
 	w := newFollowed(t)
 	w.has("success")
 	w.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
 		if c.Method == "PUT" {
-			return &fakegitlab.Fault{Status: 403, Body: `{"message":"403 Forbidden"}`}
+			return &fakegitlab.Fault{Status: 403, Body: `{"message":"403 <!here> <@U0E2EP0001> *no* [look](https://example.com)"}`}
 		}
 		return nil
 	})
@@ -483,6 +483,13 @@ func TestARefusedEndOfTheDraftIsToldOnce(t *testing.T) {
 	w.look(5 * time.Minute)
 	w.once("group/app!1 is still a draft: GitLab refused it (HTTP 403)", "A person must act: mark it as ready in GitLab.")
 	w.shows("draft, pipeline passed")
+	for _, m := range w.Own(w.root) {
+		for _, active := range []string{"<!here>", "<@U", " *no*", " [look]("} {
+			if strings.Contains(m.Text, active) {
+				t.Errorf("text of GitLab does more than say something: %s", m.Text)
+			}
+		}
+	}
 }
 
 func TestTheEndOfTheDraftWaitsForTheRateLimit(t *testing.T) {

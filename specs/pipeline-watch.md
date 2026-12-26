@@ -2,12 +2,11 @@
 
 After a thread has [published](publish.md) a change, the bot follows its merge request:
 it reads the pipeline, repairs what a change can repair, and shows in the thread where
-the merge request stands. On request it brings new comments into the thread. "The
-requester" is the person whose request published last.
+the merge request stands. "The requester" is the person whose request published last.
 
 ## The status message
 - **WCH-1** The thread gets one message for each merge request. It has the number and address, whether it is a draft or ready for review, what its pipeline does, how many comments it has, and a line on what happened last. The bot edits this message in place, also after a restart, and never posts a second one beside it. If somebody deleted it, a new one takes its place. When Slack refuses its form, it comes in a simpler one, like an answer (SLK-22).
-- **WCH-2** A pipeline that runs is looked at every minute, and so is a merge request whose comments are watched. Every other one is looked at every 5 minutes, and once an hour when a week has passed since the last publication. After 90 days without a publication the bot stops.
+- **WCH-2** A merge request whose pipeline runs is looked at every minute, every other one every 5 minutes, and once an hour when a week has passed since the last publication. After 90 days without a publication the bot stops.
 - **WCH-3** When the merge request is merged or closed, the thread gets one message that says so, and the bot stops following it. It posts none when it closed the merge request itself for the thread. One that is reopened from the thread is followed again, and one that a person reopened from the next publication on.
 - **WCH-4** While a request works in the thread or waits for its turn, the bot neither looks nor posts, so an answer never competes with it.
 
@@ -37,17 +36,9 @@ requester" is the person whose request published last.
 - **WCH-37** `cancel` ends only the request that works, also when that is a repair. The merge request is followed as before, and the next pipeline that fails gets its repair, unless the plan ended with the request (PLN-10).
 - **WCH-38** After `!restart` the merge requests of the thread are followed and repaired as before, in the same status message.
 - **WCH-41** A repair that is the first to work after `!restart` reads the thread again (CMD-31), also the request that published last.
-- **WCH-39** A thread that `!fork` started follows none of the merge requests of the old thread. They stay there.
+- **WCH-39** A thread that `!fork` started follows none of the merge requests of the old thread. They stay there, and `stop` in the new thread does not end their repairs.
 - **WCH-22** After `publish` the model knows that the pipeline is followed and repaired, so the answer can say so.
 - **WCH-35** A job that was run again in GitLab and failed again is a new failure: the thread is told, or it is repaired, like the first time. The pipeline still gets only one repair.
-
-## New comments in the thread
-- **WCH-23** `@bot watch !7`, as the whole message, brings the new GitLab comments of this merge request into the thread. `@bot stop watching !7` ends that, and `@bot stop watching` for all of them. Everybody who may use the bot can switch it. The bot answers with a fixed text, also when the thread has no such merge request, and starts no request. A question that waits stays open.
-- **WCH-24** New comments come together in one message, grouped by discussion, with the file and line and a link: 3 minutes after the last one, at the latest 15 minutes after the first. It shows up to 20 comments of up to 280 characters each and counts the rest.
-- **WCH-25** A comment whose text was changed and a discussion that was opened again count as new. Left out are comments from before the watch, internal ones, those of GitLab itself and of the bot, those in a discussion that was resolved before the bot saw them, and those that ask the bot for something ([MEN](gitlab-mentions.md)). A comment that waits for its message is shown as it reads then, and not at all when it was deleted.
-- **WCH-26** A merge request gets at most 10 such messages a day. What comes after that waits for the next day.
-- **WCH-27** The watch ends when the merge request is merged or closed, and after 7 days without a new comment. Then the thread is told once. It does not come back when the merge request is reopened.
-- **WCH-28** No comment is lost or shown twice when the bot restarts at any moment.
 
 ## Access and text
 - **WCH-29** Before every look, message, write and repair the bot checks that the requester may still use it in the channel, and that the channel still has a GitLab connection that reaches the project. If not, nothing is read, posted or repaired. It goes on when the access is back.
@@ -67,9 +58,9 @@ requester" is the person whose request published last.
 - `accept`, and items a person has to accept before a merge request becomes ready. If a job fails that fails on the target branch too, the thread is told, and **Mark as ready** in GitLab is one click.
 - Proving line by line that a failure is the same as on the target branch, from the messages of the known test runners. "Inconclusive" was the usual result. The model reads both logs.
 - Not repairing at all when every failed job also fails on the target branch. A second failure in the same job would go unnoticed. The repair says what it found.
-- Settings for the number of repairs, drafts, the status message and digests. Three repairs were the usual setting. Drafts and the status message are always there, and comments come only when somebody asks for them.
+- New comments of a merge request in the thread, in batches, after `watch !7`. Nothing told people that this existed. The status message counts the comments and links to the merge request (WCH-1), and a comment that names the bot is worked on in any case ([MEN-1](gitlab-mentions.md)). Whoever wants to read the others in Slack asks for a repeated [follow-up](follow-ups.md) that reads them.
+- Settings for the number of repairs, drafts and the status message. Three repairs were the usual setting. Drafts and the status message are always there.
 - Repairs with a conversation of their own, and none in a thread with several repositories. The conversation of the thread knows what was asked, and the tools of a repair reach nothing beyond the confirmed plan.
 - "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
 - Telling people that there is a watch, or that it ends. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
-- Restricting `watch !7` to the person who asked for the merge request. The thread belongs to everybody in it.
 - Following a merge request the database does not know, such as one from before the [cutover](../docs/cutover.md#before-the-day), which is finished or closed there. For one that stays open, people look at the pipeline in GitLab, or have a new thread open a new one.
