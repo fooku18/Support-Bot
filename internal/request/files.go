@@ -72,6 +72,7 @@ const (
 	unreadable = reason("could not be read")
 	noRoom     = reason("attachment limit for one request reached")
 	full       = reason("attachment limit reached; start a new thread to include it")
+	tooLong    = reason("too long for any request; share only the part that matters")
 )
 
 type leftOut struct {
@@ -96,10 +97,11 @@ func (l leftOuts) text() string {
 	return "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:\n" + compact(l) + more
 }
 
-type room struct{ tokens, files, bytes, downloads int }
+type room struct{ share, tokens, files, bytes, downloads int }
 
 func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, model string, files []attached, kept map[string]int) ([]llm.Block, leftOuts) {
-	left := room{tokens: c.Models.Model(model).ContextTokens / 3, files: llm.MostFiles - len(kept), bytes: llm.MostFileBytes, downloads: llm.MostFiles}
+	share := c.Models.Model(model).ContextTokens / 3
+	left := room{share: share, tokens: share, files: llm.MostFiles - len(kept), bytes: llm.MostFileBytes, downloads: llm.MostFiles}
 	for _, size := range kept {
 		left.bytes -= size
 	}
@@ -151,6 +153,8 @@ func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f *attac
 	switch {
 	case ctx.Err() != nil:
 		return nil, reason("loading the attachments took too long")
+	case left.share < leastTokens(kind, f.Size):
+		return nil, tooLong
 	case left.tokens < leastTokens(kind, f.Size) || left.downloads < 1:
 		return nil, noRoom
 	case left.files < 1 || left.bytes < weight:

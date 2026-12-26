@@ -142,31 +142,31 @@ func TestFileStaysWhenSlackDoesNotKnow(t *testing.T) {
 
 func TestUnusableFilesAreNamed(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FIL-7", "FIL-8", "FIL-10", "FIL-15")
+	spec.Covers(t, "FIL-7", "FIL-8", "FIL-10", "FIL-15", "FIL-25")
 	encrypted, err := os.ReadFile("../pdf/testdata/encrypted.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	broken := picture(8, 8)[:20]
 	for want, f := range map[string]fakeslack.File{
-		"unsupported type":                         file("a", "audio/mpeg", []byte("x")),
-		"not a file stored in Slack":               {Name: "a", MIME: "text/plain", Data: []byte("x"), External: true},
-		"empty file":                               text("a", ""),
-		"file too large":                           {Name: "a", MIME: "image/png", Data: []byte("x"), Size: 3_500_001},
-		"file too large ":                          {Name: "a", MIME: "video/webm", Data: []byte("x"), Size: 15_000_001},
-		"could not be read":                        file("a", "text/csv", []byte("caf\xe9")),
-		"could not be read ":                       text("a", "a\x00b"),
-		"could not be read  ":                      file("a", "image/jpeg", picture(8, 8)),
-		"could not be read   ":                     file("a", "image/webp", picture(8, 8)),
-		"could not be read    ":                    file("a", "image/png", broken),
-		"image over 8000 pixels wide or high":      file("a", "image/png", picture(1, 8_001)),
-		"image over 8000 pixels wide or high ":     file("a", "image/webp", webp(8_001)),
-		"encrypted PDF":                            file("a", "application/pdf", encrypted),
-		"not a readable PDF":                       file("a", "application/pdf", []byte("%PDF-1.4\nnothing")),
-		"more than 100 pages":                      file("a", "application/pdf", pages(101)),
-		"video could not be described":             file("a", "video/mp4", []byte("clip")),
-		"attachment limit for one request reached": text("a", strings.Repeat("x", contextTokens+1)),
-		"too many pages for one request":           file("a", "application/pdf", pages(7)),
+		"unsupported type":                     file("a", "audio/mpeg", []byte("x")),
+		"not a file stored in Slack":           {Name: "a", MIME: "text/plain", Data: []byte("x"), External: true},
+		"empty file":                           text("a", ""),
+		"file too large":                       {Name: "a", MIME: "image/png", Data: []byte("x"), Size: 3_500_001},
+		"file too large ":                      {Name: "a", MIME: "video/webm", Data: []byte("x"), Size: 15_000_001},
+		"could not be read":                    file("a", "text/csv", []byte("caf\xe9")),
+		"could not be read ":                   text("a", "a\x00b"),
+		"could not be read  ":                  file("a", "image/jpeg", picture(8, 8)),
+		"could not be read   ":                 file("a", "image/webp", picture(8, 8)),
+		"could not be read    ":                file("a", "image/png", broken),
+		"image over 8000 pixels wide or high":  file("a", "image/png", picture(1, 8_001)),
+		"image over 8000 pixels wide or high ": file("a", "image/webp", webp(8_001)),
+		"encrypted PDF":                        file("a", "application/pdf", encrypted),
+		"not a readable PDF":                   file("a", "application/pdf", []byte("%PDF-1.4\nnothing")),
+		"more than 100 pages":                  file("a", "application/pdf", pages(101)),
+		"video could not be described":         file("a", "video/mp4", []byte("clip")),
+		"too long for any request; share only the part that matters": text("a", strings.Repeat("x", contextTokens+1)),
+		"too many pages for one request":                             file("a", "application/pdf", pages(7)),
 	} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()

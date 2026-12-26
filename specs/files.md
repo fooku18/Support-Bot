@@ -25,6 +25,7 @@ request or to an earlier message of the thread, and asks about it.
 
 ## Limits
 - **FIL-13** The files of one request take at most a third of the context of the channel's model, so that the conversation still fits: a token for 3 bytes of text or description, 3,000 for a page of a PDF, and for an image one per 28 × 28 pixels, at most 4,784. A video needs 4,000 free tokens before it is watched.
+- **FIL-25** A file that would not fit into a request of its own is named as too long for any request, so that people share a part of it instead of sending it again.
 - **FIL-14** A conversation holds at most 20 files and 20 MB. Above 20 images and documents Claude takes only smaller pictures, and 20 MB become 27 MB in a request, of which Vertex AI takes 30. Files past that need a new thread. A video counts as a file but with no bytes, because only its description is kept.
 - **FIL-15** One image has at most 8,000 pixels a side and one PDF at most 100 pages; Claude refuses more. One image has at most 3.5 MB, which every platform of Claude takes. One video has at most 15 MB, which the reader gets in one request.
 - **FIL-16** Reading a PDF unpacks at most 64 MB, whatever the file claims and also when what it unpacks is damaged, and never its pictures or metadata.
