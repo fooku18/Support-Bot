@@ -173,10 +173,7 @@ func (w *workshop) push(text string) bool {
 	return false
 }
 
-func (w *workshop) unanswered(ctx context.Context) (n int) {
-	w.w.DB.QueryRow(ctx, "select count(*) from gitlab_comments where ended_at is null").Scan(&n)
-	return n + w.gitlab.PendingTodos()
-}
+func (w *workshop) unread() int { return w.gitlab.PendingTodos() }
 
 func (w *workshop) replied(v *verdict, one change, commits []string) []string {
 	replies := w.gitlab.Discussion(one.project, 1, one.comment)[1:]

@@ -39,7 +39,7 @@ func (s *strike) String() string { return fmt.Sprintf("%s %s after=%v", s.site, 
 type coder interface {
 	live(ctx, storm context.Context, l *life)
 	model(r fakemodel.Request) *fakemodel.Reply
-	unanswered(ctx context.Context) int
+	unread() int
 	judge(v *verdict)
 }
 
