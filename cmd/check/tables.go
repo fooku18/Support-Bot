@@ -14,7 +14,7 @@ import (
 var (
 	created = regexp.MustCompile(`(?m)^create table (?:if not exists )?([a-z_]+)`)
 	written = regexp.MustCompile(`\b(?:insert into|update|delete from) ([a-z_]+)`)
-	changes = regexp.MustCompile(`(?i)\b(?:(?:drop|alter)\s+[a-z_"]+|rename|truncate)`)
+	changes = regexp.MustCompile(`(?i)\b(?:(?:drop|alter)\s+[a-z_"]+|(?:rename|truncate)\b)`)
 )
 
 const firstThatOnlyAdds = "0001"

@@ -197,7 +197,8 @@ the tokens and the size of each.
 | `run given up: it broke off again and again…` | three times in a row. With `run interrupted…` before it, that line has the reason: a bug, report it with `error`. Without it the process ended each time, most likely because it ran out of memory; look at its limit and at the files of the thread |
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
-| `merge requests not followed` | `error` has the reason: GitLab or the database. It is tried again every half a minute; until then nobody reads how a pipeline ends |
+| `merge requests not followed` | the database, `error` has the reason. It is tried again every half a minute; until then nobody reads how a pipeline ends |
+| `merge request not read…`, `a GitLab comment waits…`, `the to-dos of the GitLab user are not read…` | GitLab did not answer or refused; `error` has the reason. The next look follows by itself |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
 | `the database answers but does not store; the run waits` | `error` has the reason, most likely a full disk. Make space; the requests wait and go on by themselves. Until then `/readyz` answers 503 |
 | `run waits: slack does not say who may use the bot` | Slack limits the calls or is out of order. The request goes on by itself; after six hours it ends |
@@ -278,7 +279,8 @@ database than the one it ran on, and continues nothing that was open in it: it m
 have been finished after the backup, and nobody wants an answer or a change twice.
 Schedules and follow-ups that are due already are skipped. The log names each thread
 (`request of the backup not continued`), so you can tell the people to ask again. Merge
-requests from before the backup are no longer followed; look after them in GitLab.
+requests from before the backup are no longer followed until the bot publishes to them
+again; look after them in GitLab.
 Everything newer than the backup is gone; Slack still has the threads, and the bot
 reads them again.
 

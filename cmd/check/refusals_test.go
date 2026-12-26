@@ -90,6 +90,7 @@ func TestWhatAMigrationMayNotDo(t *testing.T) {
 		"alter table runs drop later;\n":                  "drop later",
 		"alter table runs drop if exists later;\n":        "drop if",
 		"drop index runs_later;\n":                        "",
+		"alter table runs add column renamed_at timestamptz, add column truncated boolean;\n": "",
 	} {
 		for name, want := range map[string]string{"0000_before.sql": "", firstThatOnlyAdds + "_after.sql": want} {
 			write(t, "internal/db/migrations/"+name, text)
