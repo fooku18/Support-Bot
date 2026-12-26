@@ -45,7 +45,7 @@ func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string)
 	} else {
 		thanks = fmt.Sprintf("Thanks for adding me, <@%s>. ", inviter)
 	}
-	place := settings.Place{TeamID: d.TeamID, ChannelID: d.Event.Channel, Name: info.Name, Private: info.IsPrivate}
+	place := settings.Place{TeamID: d.TeamID, ChannelID: d.Event.Channel, Name: info.Name, Private: info.Private()}
 	if err := b.Settings.TurnOn(ctx, "slack:"+d.TeamID+"/"+inviter, place); err != nil {
 		return err
 	}

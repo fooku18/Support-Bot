@@ -196,7 +196,7 @@ func (u *UI) apiChannels(c *call) (any, error) {
 	}
 	live := make([]map[string]any, 0, len(list.Channels))
 	for _, one := range list.Channels {
-		live = append(live, map[string]any{"id": one.ID, "name": one.Name, "isPrivate": one.IsPrivate})
+		live = append(live, map[string]any{"id": one.ID, "name": one.Name, "isPrivate": one.Private()})
 	}
 	out["slack"], out["slackFetchedAt"] = live, list.At.UnixMilli()
 	if list.Problem != "" {

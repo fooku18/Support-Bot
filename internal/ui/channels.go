@@ -61,13 +61,13 @@ func (u *UI) channelRows(ctx context.Context, team string) ([]channelRow, listin
 	for _, c := range stored {
 		found, inside := list.find(c.ChannelID)
 		if inside {
-			c.Name, c.Private = found.Name, found.IsPrivate
+			c.Name, c.Private = found.Name, found.Private()
 		}
 		rows = append(rows, channelRow{c, true, inside || !list.Known()})
 	}
 	for _, c := range list.Channels {
 		if !slices.ContainsFunc(stored, func(s settings.Overview) bool { return s.ChannelID == c.ID }) {
-			rows = append(rows, channelRow{settings.Overview{Channel: settings.Channel{TeamID: team, ChannelID: c.ID, Name: c.Name, Private: c.IsPrivate, Shared: c.Shared()}}, false, true})
+			rows = append(rows, channelRow{settings.Overview{Channel: settings.Channel{TeamID: team, ChannelID: c.ID, Name: c.Name, Private: c.Private(), Shared: c.Shared()}}, false, true})
 		}
 	}
 	rank := func(r channelRow) int {
@@ -150,5 +150,5 @@ func (u *UI) turn(ctx context.Context, actor string, admin bool, team, channel s
 	if info.Shared() && !admin {
 		return &refusal{http.StatusForbidden, "This channel is shared beyond the workspace. Only an administrator can turn it on."}
 	}
-	return u.Settings.TurnOn(ctx, actor, settings.Place{TeamID: team, ChannelID: channel, Name: info.Name, Private: info.IsPrivate, Shared: info.Shared()})
+	return u.Settings.TurnOn(ctx, actor, settings.Place{TeamID: team, ChannelID: channel, Name: info.Name, Private: info.Private(), Shared: info.Shared()})
 }
