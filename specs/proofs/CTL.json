@@ -256,5 +256,11 @@
     "file": "internal/run/kinds.go",
     "old": "r.Subject().IsBot() && !access.IsBot(user)",
     "new": "false"
+  },
+  "CTL-47": {
+    "break": "a mention that waits behind another request shows nothing",
+    "file": "internal/bot/requests.go",
+    "old": "then.Seen = t.Asked() == nil && t.Busy()",
+    "new": "then.Seen = false"
   }
 }

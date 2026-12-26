@@ -38,6 +38,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-17** A correction that arrives after the last step is not lost silently: the answer ends with a line that says so.
 - **CTL-18** A correction nobody has read yet survives a restart and a question.
 - **CTL-19** A message with files corrects nothing. It is a request of its own and runs afterwards, like the mention of a colleague.
+- **CTL-47** A mention that has to wait for another request of its thread gets 👀 at once. The sign only means that the message was taken, for a correction (CTL-16) as for a request that gets an answer of its own.
 
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.

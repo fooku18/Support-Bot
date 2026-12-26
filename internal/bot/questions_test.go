@@ -218,8 +218,11 @@ func TestNewRequestEndsTheQuestion(t *testing.T) {
 			question := b.Posted(root, "Which environment?")
 			b.until(root, "waiting")
 			request.Channel, request.Thread = rig.Channel, root
-			b.Slack.Send(request)
+			sent := b.Slack.Send(request)
 			b.Posted(root, "RESULT", "Nobody answered this question. A new request in the thread took its place.")
+			if m, _ := b.Slack.Message(rig.Channel, sent); len(m.Reactions["eyes"]) != 0 {
+				t.Error("👀 on a mention that does not wait")
+			}
 			b.Press(rig.Requester, question, "staging")
 			b.Told(rig.Requester, "These buttons no longer work.")
 			last := b.model.Requests()[1]

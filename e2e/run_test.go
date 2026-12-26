@@ -42,7 +42,7 @@ func TestMentionIsAnsweredInItsThread(t *testing.T) {
 	}
 	w.Slack.Redeliver()
 	w.Slack.RepeatMention(channel, root)
-	second := w.Say(channel, user, root, `STUB_RECALL violet-\d`)
+	w.Say(channel, user, root, `STUB_RECALL violet-\d`)
 	if text := w.Await(channel, root, 2)[1].Plain(); !strings.Contains(text, "STUB_RECALL violet-1") {
 		t.Fatalf("the thread was forgotten: %s", text)
 	}
@@ -53,10 +53,9 @@ func TestMentionIsAnsweredInItsThread(t *testing.T) {
 	if n := len(w.Model.Requests()); n != 3 {
 		t.Fatalf("%d model requests for 3 questions; a repeated event started a run", n)
 	}
-	for _, ts := range []string{root, second} {
-		if m, _ := w.Slack.Message(channel, ts); len(m.Reactions["eyes"]) != 0 {
-			t.Fatal("a repeated event corrected a run")
-		}
+	var corrections int
+	if err := w.DB.QueryRow(t.Context(), "select count(*) from corrections").Scan(&corrections); err != nil || corrections != 0 {
+		t.Fatalf("a repeated event corrected a run: %d, %v", corrections, err)
 	}
 }
 

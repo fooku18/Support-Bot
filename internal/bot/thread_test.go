@@ -182,15 +182,21 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 
 func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-19")
+	spec.Covers(t, "CTL-19", "CTL-47")
 	b := newBench(t)
 	resume := b.model.Pause()
 	root := b.Mention(rig.Requester, "", "STUB_REPLY first")
 	b.requests(1)
-	b.Mention(rig.Colleague, root, "STUB_REPLY second")
-	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY third", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
+	second := b.Mention(rig.Colleague, root, "STUB_REPLY second")
+	third := b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY third", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY fourth", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.handled()
+	for _, ts := range []string{second, third} {
+		rig.Eventually(t, "👀 on a mention that waits", func() bool {
+			m, _ := b.Slack.Message(rig.Channel, ts)
+			return len(m.Reactions["eyes"]) == 1
+		})
+	}
 	resume()
 	b.Posted(root, "fourth")
 	var order []string

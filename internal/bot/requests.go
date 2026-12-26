@@ -172,7 +172,9 @@ func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, k
 	if t.Asked() != nil {
 		then.Interrupt = append(then.Interrupt, *t.Asked())
 	}
-	return overtake(ctx, t, m, then)
+	then, err = overtake(ctx, t, m, then)
+	then.Seen = t.Asked() == nil && t.Busy()
+	return then, err
 }
 
 func overtake(ctx context.Context, t *run.Thread, m message, then Then) (Then, error) {

@@ -417,7 +417,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 	}
 	if then.Seen {
 		if err := b.Guard.Mark(ctx, s, "eyes", true); err != nil {
-			b.Log.Warn("correction not marked", "event", id, "error", err)
+			b.Log.Warn("message not marked", "event", id, "error", err)
 		}
 	}
 	if then.Do != nil {
