@@ -192,8 +192,8 @@ leaves Slack (D64).
 
 **GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
 It only reads: every request it makes is a `GET`, whatever the caller passes.
-The tools of an answer are in `integrations/gitlabtool`, whose `Client` opens a
-connection for other packages too. What changes something in GitLab is in
+The tools of an answer are in `integrations/gitlabtool`, whose `Host` and `Reviewers`
+read a connection for other packages too. What changes something in GitLab is in
 a package of its own, `gitlabapi/write`, that `boundaries.json` opens only to
 `coding/publish`, as with Slack. It sends each write once. A `write.Refused` proves
 that nothing happened; every other error means that nobody knows.
@@ -244,9 +244,11 @@ stateDiagram-v2
     waiting --> working: answered
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
+    queued --> answered: "Stopped.", or given up
+    waiting --> answered: "Stopped."
     waiting --> done: a new request took its place
     working --> done: withdrawn, no access, nothing to say, or a mention took its place
-    queued --> done: stopped while another run was ahead
+    queued --> done: withdrawn, no access, a mention took its place, or stopped behind another run
 ```
 
 - `run.Engine` moves a run forward, one per conversation at a time. Every
@@ -378,8 +380,9 @@ things with the row `installation`:
   and the loss of the lock. It waits two minutes for a database that is away.
 - Is this the same database? `home` holds the ID that PostgreSQL gave its cluster and
   the OID of the database, and neither goes into a dump. On another one the open rows of
-  `run`, `bot` and `trigger` are closed, each by the function `Abandon` of its package. A
-  package with open work of its own adds one: whatever could write, post or start by itself.
+  `run`, `bot`, `coding/follow` and `trigger` are closed, each by the function `Abandon` of
+  its package. A package with open work of its own adds one: whatever could write, post or
+  start by itself.
 
 **What is old** goes once an hour through `forget`: handled events, rows of the ledger
 and, with `run.Forget`, the messages, files, results and links of a conversation 90 days
@@ -477,9 +480,10 @@ zones along, and an unknown name is an error.
 through a thread in order. The key of a stored event is
 `kind:team:channel:timestamp`, so the same message counts once in however many
 events it comes. A handler decides inside one transaction and returns `Then`:
-conversations to wake, runs to interrupt, a private note, a stored reply, work for
-afterwards. A handler that fails is tried five times, then `giveUp` closes the
-event.
+conversations to wake, runs to interrupt, the 👀 on the message, a private note, a stored
+reply, work for afterwards. A handler that fails is tried five times, then `giveUp`
+closes the event. When only Slack is in the way there are more tries: 15 for a handler
+that could not post and for a private reply, and six hours for a reply to the thread.
 
 **A decision** takes seconds and holds up nothing, so it has a lane of its own,
 named like its event. A new message of a channel starts there. A reply without a
@@ -708,8 +712,8 @@ flowchart LR
   nothing by itself. Every call that changes something carries the ID of the tool
   call, and the daemon keeps the outcome, so a server that lost the answer or was
   restarted asks again and gets it. Raise `Protocol` in `sandbox/wire.go` with every
-  release that adds or changes a call: only that number tells a server that a sandbox is
-  of another version (SBX-38).
+  release that adds, changes or removes a call: only that number tells a server that a
+  sandbox is of another version (SBX-38).
 - **Commands** are started and then followed with long polls. The name of the last
   one is stored before it starts. After a restart the same call finds it running or
   finished; if the sandbox is gone, the model reads that nobody knows what the
