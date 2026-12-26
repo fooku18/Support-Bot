@@ -31,7 +31,7 @@ type banned struct {
 	Use    string   `json:"use"`
 }
 
-var writesToSlack = regexp.MustCompile(`\b(?:chat\.(?:post|update|delete|schedule)|reactions\.(?:add|remove)|views\.(?:open|push|publish|update)|files\.(?:upload|getUpload|completeUpload))`)
+var writesToSlack = regexp.MustCompile(`\b(?:chat\.(?:post|update|delete|schedule|meMessage|unfurl|\w+Stream)|(?:reactions|pins|bookmarks)\.(?:add|edit|remove)|views\.(?:open|push|publish|update)|files\.(?:upload|getUpload|completeUpload|delete)|assistant\.threads\.set|conversations\.(?:join|leave|invite|kick|create|open|archive|rename|set))\w*`)
 
 func checkBoundaries() error {
 	data, err := os.ReadFile("boundaries.json")
@@ -78,7 +78,7 @@ func checkBoundaries() error {
 				}
 			case *ast.BasicLit:
 				if method := writesToSlack.FindString(n.Value); method != "" {
-					only([]string{"internal/slackapi/write"}, n, method)
+					only([]string{"internal/slackapi/write"}, n, method+", which access.Guard calls for the others")
 				}
 			}
 			return true

@@ -60,8 +60,10 @@ func TestWhatOnlySomePackagesMayUse(t *testing.T) {
 		{"internal/access/a.go", token, ""},
 		{"internal/integrations/a/a.go", program, "a/a.go:2: os/exec is not allowed here; "},
 		{"internal/sandbox/daemon/a.go", program, ""},
-		{"internal/progress/a.go", post, "progress/a.go:2: only internal/slackapi/write may use chat.post"},
+		{"internal/progress/a.go", post, "progress/a.go:2: only internal/slackapi/write may use chat.postMessage, which access.Guard calls for the others"},
 		{"internal/progress/a.go", `const x = "https://slack.com/api/reactions.add"`, "may use reactions.add"},
+		{"internal/progress/a.go", `const x = "assistant.threads.setStatus"`, "may use assistant.threads.setStatus"},
+		{"internal/progress/a.go", `const x = "conversations.join"`, "may use conversations.join"},
 		{"internal/slackapi/write/a.go", post, ""},
 		{"internal/slackapi/a.go", `var x = []string{"chat.getPermalink", "files.info", "reviews.open"}`, ""},
 	} {
@@ -84,8 +86,12 @@ func TestWhatAMigrationMayNotDo(t *testing.T) {
 		"alter table runs rename to old;\n":               "rename",
 		"truncate runs;\n":                                "truncate",
 		"alter table runs alter column later type int;\n": "alter column",
+		"alter table runs alter later type int;\n":        "alter later",
+		"alter table runs drop later;\n":                  "drop later",
+		"alter table runs drop if exists later;\n":        "drop if",
+		"drop index runs_later;\n":                        "",
 	} {
-		for name, want := range map[string]string{"0001_before.sql": "", firstThatOnlyAdds + "_after.sql": want} {
+		for name, want := range map[string]string{"0000_before.sql": "", firstThatOnlyAdds + "_after.sql": want} {
 			write(t, "internal/db/migrations/"+name, text)
 			bad, err := writers{}.check(nil)
 			if err != nil {
