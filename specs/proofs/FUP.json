@@ -106,5 +106,11 @@
     "file": "internal/cron/cron.go",
     "old": "return Schedule{}, WrongField{fieldNames[wrong], fields[wrong]}",
     "new": "return Schedule{}, ErrFields"
+  },
+  "FUP-19": {
+    "break": "a follow-up that has waited for more than an hour counts as missed",
+    "file": "internal/trigger/followup.go",
+    "old": "_, err := tx.Exec(ctx, \"update followups set due_at = $2 where id = $1\", f.ID, s.Now())\n\t\t\treturn err",
+    "new": "return nil"
   }
 }

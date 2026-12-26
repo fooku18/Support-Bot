@@ -223,7 +223,7 @@ func (f followup) request() string {
 	if strings.HasPrefix(f.User, "U") || strings.HasPrefix(f.User, "W") {
 		who = " <@" + f.User + ">"
 	}
-	when := "at " + utc(f.Due)
+	when := "at " + utc(f.Ends)
 	if f.Cron != "" {
 		when = fmt.Sprintf("on the schedule `%s` (%s) until %s; this run was due at %s", f.Cron, f.Zone, utc(f.Ends), utc(f.Due))
 	}
@@ -279,7 +279,8 @@ func (s *Scheduler) followup(ctx context.Context, f followup) (waits bool, err e
 			return s.moveOn(ctx, tx, f)
 		case t.Busy():
 			waits = true
-			return nil
+			_, err := tx.Exec(ctx, "update followups set due_at = $2 where id = $1", f.ID, s.Now())
+			return err
 		}
 		if affords, err := affordable(ctx, tx, f.subject().Team, f.subject().Channel); err != nil {
 			return err
