@@ -29,9 +29,10 @@ var (
 	site = map[string]any{"site": "example.atlassian.net", "cloudId": cloud, "email": "bot@example.com"}
 	both = settings.Credential{"jira": "jira-synthetic-token", "confluence": "wiki-synthetic-token"}
 	well = fakehost.Answers{
-		jira + "serverInfo":    `{"baseUrl":"https://example.atlassian.net"}`,
-		jira + "myself":        `{"accountId":"1","displayName":"Bot"}`,
-		wiki + "api/v2/spaces": `{"results":[],"_links":{"base":"https://example.atlassian.net/wiki"}}`,
+		jira + "serverInfo":      `{"baseUrl":"https://example.atlassian.net"}`,
+		jira + "myself":          `{"accountId":"1","displayName":"Bot"}`,
+		wiki + "api/v2/pages":    `{"results":[],"_links":{"base":"https://example.atlassian.net/wiki"}}`,
+		wiki + "rest/api/search": `{"results":[],"_links":{"base":"https://example.atlassian.net/wiki"}}`,
 	}
 )
 
@@ -113,13 +114,14 @@ func TestTheCheckSaysWhichProductFails(t *testing.T) {
 		problem, warning string
 	}{
 		"both work":            {nil, "", ""},
-		"one lacks a scope":    {fakehost.Answers{wiki + "api/v2/spaces": scope}, "", "The Confluence token lacks a scope. It needs read:space:confluence, search:confluence and read:page:confluence."},
+		"it cannot search":     {fakehost.Answers{wiki + "rest/api/search": scope}, "", "The Confluence token lacks a scope. It needs search:confluence and read:page:confluence."},
+		"it cannot read pages": {fakehost.Answers{wiki + "api/v2/pages": scope}, "", "The Confluence token lacks a scope. It needs search:confluence and read:page:confluence."},
 		"one is refused":       {fakehost.Answers{jira + "myself": refused}, "", "Jira does not accept the credential of this connection (401). It says: Unauthorized"},
-		"both lack a scope":    {fakehost.Answers{jira + "serverInfo": scope, wiki + "api/v2/spaces": refused}, "The Jira token lacks a scope. It needs read:jira-work and read:jira-user. Confluence does not accept the credential of this connection (401). It says: Unauthorized", ""},
+		"both lack a scope":    {fakehost.Answers{jira + "serverInfo": scope, wiki + "api/v2/pages": refused}, "The Jira token lacks a scope. It needs read:jira-work and read:jira-user. Confluence does not accept the credential of this connection (401). It says: Unauthorized", ""},
 		"another site":         {fakehost.Answers{jira + "serverInfo": `{"baseUrl":"https://other.atlassian.net"}`}, "", "Jira: the cloud ID belongs to another site. https://example.atlassian.net/_edge/tenant_info shows the right one."},
-		"the wiki of another":  {fakehost.Answers{wiki + "api/v2/spaces": `{"_links":{"base":"https://other.atlassian.net/wiki"}}`}, "", "Confluence: the cloud ID belongs to another site. https://example.atlassian.net/_edge/tenant_info shows the right one."},
+		"the wiki of another":  {fakehost.Answers{wiki + "api/v2/pages": `{"_links":{"base":"https://other.atlassian.net/wiki"}}`}, "", "Confluence: the cloud ID belongs to another site. https://example.atlassian.net/_edge/tenant_info shows the right one."},
 		"an unknown cloud":     {fakehost.Answers{jira + "serverInfo": nil}, "", "Jira does not know this cloud ID (404)."},
-		"no answer keeps both": {fakehost.Answers{jira + "serverInfo": refused, wiki + "api/v2/spaces": failing(503, "")}, "", ""},
+		"no answer keeps both": {fakehost.Answers{jira + "serverInfo": refused, wiki + "rest/api/search": failing(503, "")}, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			desk, _ := connect(t, c.answers, both)
@@ -165,7 +167,7 @@ func TestEachTokenGoesOnlyToItsProduct(t *testing.T) {
 		desk.Call(name, input)
 	}
 	seen := log.Take()
-	if len(seen) != 10 {
+	if len(seen) != 11 {
 		t.Fatalf("%d requests", len(seen))
 	}
 	for _, r := range seen {

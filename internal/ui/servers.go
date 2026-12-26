@@ -109,7 +109,7 @@ func (u *UI) serverPage(v *visit, c settings.Connection) (*serverPage, error) {
 	out := &serverPage{Server: s, News: s.News(), Modes: modesOf(s)}
 	seen := map[string]string{}
 	for _, t := range s.Tools {
-		seen[t.Name] = t.Shown()
+		seen[t.Name] = s.Shown(t)
 		if offered := s.Offers(t); offered || t.Hint != "" {
 			out.Hints = append(out.Hints, hint{t.Name, v.Typed("hint_"+t.Name, t.Hint), t.Hint, offered})
 		}
@@ -145,6 +145,9 @@ func (u *UI) limits(v *visit, c settings.Connection, s settings.Server, channel,
 			if l.Reached() {
 				one.Badge = map[bool]string{true: "Blocked", false: "Used up"}[*l.Most == 0]
 			}
+		}
+		if v.URL.Path == path && v.PostFormValue("tool") == l.Tool {
+			one.Most = v.Typed("calls", one.Most)
 		}
 		out = append(out, one)
 	}

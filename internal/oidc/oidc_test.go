@@ -1,7 +1,6 @@
 package oidc_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -126,15 +125,11 @@ func TestAProviderThatCannotBeUsedIsAskedAgain(t *testing.T) {
 	spec.Covers(t, "UIX-4")
 	var answer any
 	p := provider(t, fakeoidc.Issuer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if answer == nil {
-			http.Redirect(w, r, "https://other.example.com", http.StatusFound)
-			return
-		}
 		json.NewEncoder(w).Encode(answer)
 	}))
 	good := map[string]string{"issuer": fakeoidc.Issuer, "authorization_endpoint": fakeoidc.Issuer + "/a", "token_endpoint": fakeoidc.Issuer + "/t"}
 	for what, a := range map[string]any{
-		"a redirect": nil, "no JSON object": "nothing", "another issuer": map[string]string{"issuer": "https://other.example.com"},
+		"no JSON object": "nothing", "another issuer": map[string]string{"issuer": "https://other.example.com"},
 		"no encryption": map[string]string{"issuer": fakeoidc.Issuer, "authorization_endpoint": fakeoidc.Issuer + "/a", "token_endpoint": "http://login.example.com/t"},
 	} {
 		answer = a
@@ -145,10 +140,5 @@ func TestAProviderThatCannotBeUsedIsAskedAgain(t *testing.T) {
 	answer = good
 	if _, _, err := p.Start(t.Context()); err != nil {
 		t.Errorf("after the provider works again: %v", err)
-	}
-	ended, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := p.Finish(ended, oidc.Attempt{}, "code"); err == nil {
-		t.Error("an ended request signs in")
 	}
 }

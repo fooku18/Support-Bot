@@ -113,7 +113,7 @@ func logic(tree any, leaf func(any) string, depth int) string {
 }
 
 var (
-	personal = regexp.MustCompile(`(?i)(?:user|customer|visitor|client|device)[-_ ]?id$|e-?mail|phone|ip[-_ ]?address`)
+	personal = regexp.MustCompile(`(?i)(?:user|customer|visitor|client|device)[-_ ]?id$|e-?mail|phone|ip[-_ ]?address|(?:\b|_)ip$|(?-i:[a-z]I[Pp]$)`)
 	numeric  = regexp.MustCompile(`^[0-9]{1,20}$`)
 )
 

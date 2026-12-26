@@ -245,7 +245,12 @@ func (s *Store) SavePermissions(ctx context.Context, actor, team, id string, p P
 func permit(p Permissions) serverChange {
 	return func(ctx context.Context, tx pgx.Tx, id, team string, was Server) (map[string]any, error) {
 		for name, hash := range p.Seen {
-			if t, ok := was.Tool(name); !ok || t.Shown() != hash {
+			if t, ok := was.Tool(name); !ok || was.Shown(t) != hash {
+				return nil, conflict(toolsMoved)
+			}
+		}
+		for _, t := range was.Tools {
+			if _, seen := p.Seen[t.Name]; !seen && (t.Allowed != "" || t.Denied) {
 				return nil, conflict(toolsMoved)
 			}
 		}
@@ -311,12 +316,12 @@ func permit(p Permissions) serverChange {
 	}
 }
 
-func (t ServerTool) Shown() string {
-	state := t.Hash[:min(12, len(t.Hash))]
+func (s Server) Shown(t ServerTool) string {
+	state := t.Hash
 	if !t.Listed {
 		state = "gone"
 	}
-	return string(t.Class[:1]) + state
+	return fmt.Sprintf("%.1s %.12s %.12s %t %t", t.Class, state, t.Allowed, t.Denied, s.Auto)
 }
 
 func (s *Store) SaveHints(ctx context.Context, actor, team, id string, hints map[string]string) error {

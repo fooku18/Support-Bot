@@ -16,7 +16,7 @@ Experimentation with a personal access token. It never writes.
 - **OPT-7** When nothing matches, the answer says to look among the archived flags, which is why an SDK reports a flag as missing.
 - **OPT-8** `optimizely_flag` returns one flag: its variables, its variations, and for one environment, production unless another is named, the rules in the order they apply, with audiences in words and traffic in percent, and of an experiment the metrics, the hypothesis, when it was made and changed, and the link to its results in Optimizely. The other environments take one line each. An unknown flag or environment is said to be that.
 - **OPT-9** `optimizely_results` returns the results of an experiment rule as Optimizely last calculated them, and says whether they are stale: how many visitors it reached and with which variation, and for each metric, the primary one first, the value of every variation and its lift with confidence interval and significance. The link to the page with the results is there too. The rule can be left out when the flag has one; otherwise the answer names them.
-- **OPT-10** `optimizely_changes` returns the latest changes of a flag and its rules, newest first, with who made them and what they changed.
+- **OPT-10** `optimizely_changes` returns the latest changes of a flag and of its rules in every environment, newest first, with who made them and what they changed.
 - **OPT-11** Without a flag it returns the changes of the whole project since a time, and until one if that is given, each with its flag, which answers what changed before an alert.
 
 ## Privacy

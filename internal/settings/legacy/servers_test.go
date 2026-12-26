@@ -129,7 +129,7 @@ func TestASaveBeforeTheFirstList(t *testing.T) {
 		b.must(err)
 		p := settings.Permissions{Seen: map[string]string{}, Picked: []string{"search_docs"}}
 		for _, t := range s.Tools {
-			p.Seen[t.Name] = t.Shown()
+			p.Seen[t.Name] = s.Shown(t)
 		}
 		b.must(b.store().SavePermissions(b.Context(), "casey", team, docs.ID, p))
 		tool := fakemcp.Tool{Name: "search_docs", InputSchema: json.RawMessage(searchInput), OutputSchema: json.RawMessage(searchOutput)}

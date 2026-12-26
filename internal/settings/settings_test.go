@@ -362,7 +362,8 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 	twice(func() error { return b.choose(channel, func(c *settings.Choices) { c.Instructions = "Mine." }) })
 	c := b.connect(forge, "Forge")
 	twice(func() error {
-		_, err := b.SaveConnection(t.Context(), "user:other", team, c.ID, forge, settings.Edit{Settings: map[string]any{"projects": "group/b, group/a"}, Credential: settings.Credential{"token": "synthetic-renewed"}})
+		note := "Ask first."
+		_, err := b.SaveConnection(t.Context(), "user:other", team, c.ID, forge, settings.Edit{Note: &note, Settings: map[string]any{"projects": "group/b, group/a"}, Credential: settings.Credential{"token": "synthetic-renewed"}})
 		return err
 	})
 	twice(func() error {
@@ -395,8 +396,8 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 		Settings json.RawMessage
 	}
 	b.must(json.Unmarshal(all[8].Detail, &update))
-	b.equal("changed fields", update.Changed, []string{"projects", "token"})
-	b.equal("changed settings", string(update.Settings), `{"projects": {"to": ["group/a", "group/b"], "from": null}}`)
+	b.equal("changed fields", update.Changed, []string{"note", "projects", "token"})
+	b.equal("changed settings", string(update.Settings), `{"note": {"to": "Ask first.", "from": ""}, "projects": {"to": ["group/a", "group/b"], "from": null}}`)
 	raw, _ := json.Marshal(all)
 	if strings.Contains(string(raw), "synthetic-") || strings.Contains(string(raw), "first-token") || strings.Contains(string(raw), "typed") {
 		t.Errorf("a credential is in the records: %s", raw)

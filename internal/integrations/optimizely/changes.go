@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	mostChanges         = 25
-	environmentsWatched = 3
-	longestChange       = 200
+	mostChanges   = 25
+	longestChange = 200
 )
 
 var (
@@ -72,7 +71,6 @@ type history struct {
 	Since        string       `json:"since,omitempty"`
 	Until        string       `json:"until,omitempty"`
 	Environments []string     `json:"environments,omitempty"`
-	NotRead      []string     `json:"rulesetChangesNotRead,omitempty"`
 	Note         string       `json:"note"`
 	Truncated    string       `json:"truncated,omitempty"`
 	Changes      []readChange `json:"changes"`
@@ -162,10 +160,6 @@ func (d desk) entities(ctx context.Context, p project, out *history) ([]string, 
 	entities := []string{"flag:" + f.ID.text()}
 	for _, name := range productionFirst(f.Environments) {
 		if !slices.Contains(p.Environments, name) {
-			continue
-		}
-		if len(out.Environments) == environmentsWatched {
-			out.NotRead = append(out.NotRead, name)
 			continue
 		}
 		rules, err := d.ruleset(ctx, p, out.Flag, name)

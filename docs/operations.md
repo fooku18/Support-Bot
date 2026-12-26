@@ -714,7 +714,7 @@ needs only that product.
 | Product | App | Scopes |
 | --- | --- | --- |
 | Jira | Jira | `read:jira-work`, `read:jira-user` |
-| Confluence | Confluence | `read:space:confluence`, `search:confluence`, `read:page:confluence` |
+| Confluence | Confluence | `search:confluence`, `read:page:confluence` |
 
 - Select no scope that writes, deletes or manages. A token without scopes, or
   one for the app "Atlassian MCP", does not work.

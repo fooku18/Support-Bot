@@ -173,11 +173,10 @@ func (s *Store) Report(ctx context.Context, f Filter) (r Report, err error) {
 		if r.Runs, err = db.All[RunsOfDay](ctx, tx, "select first::date as day, count(*) as runs from parts where run_id is not null group by day order by day"); err != nil {
 			return err
 		}
-		if r.Channels, err = db.All[Channel](ctx, tx, `select x.*, coalesce(d.days, 0) as days, d.last, exists (select 1 from channels c where c.team_id = x.team_id and c.channel_id = x.channel_id and c.test) as test
-			from (select team_id, channel_id, count(run_id) as runs, count(distinct thread_ts) filter (where run_id is not null and thread_ts <> '') as threads, count(distinct user_id) filter (where run_id is not null and user_id <> '') as requesters,
+		if r.Channels, err = db.All[Channel](ctx, tx, `select x.*, exists (select 1 from channels c where c.team_id = x.team_id and c.channel_id = x.channel_id and c.test) as test
+			from (select team_id, channel_id, count(run_id) as runs, count(distinct first::date) filter (where run_id is not null) as days, max(first::date) filter (where run_id is not null) as last, count(distinct thread_ts) filter (where run_id is not null and thread_ts <> '') as threads, count(distinct user_id) filter (where run_id is not null and user_id <> '') as requesters,
 				percentile_cont(0.5) within group (order by usd) filter (where `+whole+") as per_run, "+added+` from parts group by team_id, channel_id) x
-			left join (select team_id, channel_id, count(*) as days, max(day) as last from (select distinct team_id, channel_id, at::date as day`+from+` and run_id is not null) ran group by team_id, channel_id) d using (team_id, channel_id)
-			order by x.runs desc, x.channel_id = '', x.team_id, x.channel_id`, args...); err != nil {
+			order by x.runs desc, x.channel_id = '', x.team_id, x.channel_id`); err != nil {
 			return err
 		}
 		if r.Costs, err = db.All[CostOfDay](ctx, tx, "select at::date as day, model, sum(usd) as usd"+from+" group by day, model having sum(usd) > 0 order by day, model", args...); err != nil {

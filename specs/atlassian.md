@@ -7,7 +7,7 @@ sees. It never writes.
 ## Connection
 - **ATL-1** A connection names an Atlassian Cloud site, its cloud ID, the e-mail address of the account, and an API token with scopes for Jira, for Confluence or for both. Without any token it is refused.
 - **ATL-2** A connection offers the tools of each product it has a token for. An administrator can allow only some of them.
-- **ATL-3** The check says which product does not work and why: the token is refused, it lacks a scope, and which ones are needed, or the cloud ID belongs to another site.
+- **ATL-3** The check says which product does not work and why: the token is refused, it lacks a scope that a tool needs, and which ones are needed, or the cloud ID belongs to another site.
 - **ATL-4** When one product is refused, the tools of the other one stay in use, and the connection shows a warning.
 - **ATL-5** Every request is a read from `api.atlassian.com`, and each token goes only to its own product on its own site.
 

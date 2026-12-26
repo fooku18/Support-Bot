@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -145,14 +146,17 @@ func (j *jira) probe(ctx context.Context) (string, error) {
 }
 
 func (w *confluence) probe(ctx context.Context) (string, error) {
-	var spaces struct {
+	var pages struct {
 		Links struct{ Base string } `json:"_links"`
 	}
-	err := w.Get(ctx, "/wiki/api/v2/spaces", map[string][]string{"limit": {"1"}}, &spaces)
-	if err == nil && strings.TrimSuffix(spaces.Links.Base, "/") != w.site+"/wiki" {
+	err := w.Get(ctx, "/wiki/api/v2/pages", url.Values{"limit": {"1"}}, &pages)
+	if err == nil && strings.TrimSuffix(pages.Links.Base, "/") != w.site+"/wiki" {
 		return otherSite("Confluence", w.site), nil
 	}
-	return refusal(err, "read:space:confluence, search:confluence and read:page:confluence")
+	if err == nil {
+		err = w.Get(ctx, "/wiki/rest/api/search", url.Values{"cql": {"type=page"}, "limit": {"1"}}, &struct{}{})
+	}
+	return refusal(err, "search:confluence and read:page:confluence")
 }
 
 func otherSite(service, site string) string {

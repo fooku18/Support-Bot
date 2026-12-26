@@ -12,10 +12,10 @@
     "new": "return len(a.Operations) > 99 && !slices"
   },
   "ATL-3": {
-    "break": "a cloud ID of another site passes the check",
+    "break": "a token that may not search Confluence passes the check",
     "file": "internal/integrations/atlassian/integration.go",
-    "old": "if err == nil && strings.TrimSuffix(server.BaseURL, \"/\") != j.site {",
-    "new": "if err == nil && server.BaseURL == \"\" {"
+    "old": "err = w.Get(ctx, \"/wiki/rest/api/search\"",
+    "new": "err = w.Get(ctx, \"/wiki/api/v2/pages\""
   },
   "ATL-4": {
     "break": "one refused token takes the tools of both products away",

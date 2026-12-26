@@ -57,7 +57,7 @@ func (b bench) permit(c settings.Connection, auto bool, picked ...string) error 
 	s, _ := b.look(c)
 	p := settings.Permissions{Auto: auto, Picked: picked, Seen: map[string]string{}}
 	for _, t := range s.Tools {
-		p.Seen[t.Name] = t.Shown()
+		p.Seen[t.Name] = s.Shown(t)
 	}
 	return b.SavePermissions(b.Context(), admin, team, c.ID, p)
 }
@@ -178,7 +178,7 @@ func TestNewsOfAServer(t *testing.T) {
 	page, _ := b.look(c)
 	seen := settings.Permissions{Seen: map[string]string{}, Picked: []string{"a", "z"}}
 	for _, tool := range page.Tools {
-		seen.Seen[tool.Name] = tool.Shown()
+		seen.Seen[tool.Name] = page.Shown(tool)
 	}
 	b.listed(c, a, z, found("m", settings.ReadOnly, "3"))
 	news("m is new")
@@ -195,6 +195,48 @@ func TestNewsOfAServer(t *testing.T) {
 	b.listed(c, a)
 	s, _ := b.look(c)
 	b.equal("tools kept", len(s.Tools), 1)
+}
+
+func TestAnOlderPageDoesNotUndoWhatAColleagueChose(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-17")
+	b := newBench(t)
+	c := b.server("handbook")
+	read, remove := found("read", settings.ReadOnly, "1"), found("delete", settings.NameBlocked, "2")
+	older := func(auto bool, picked ...string) settings.Permissions {
+		p := settings.Permissions{Auto: auto, Picked: picked, Seen: map[string]string{}}
+		s, _ := b.look(c)
+		for _, tool := range s.Tools {
+			p.Seen[tool.Name] = s.Shown(tool)
+		}
+		return p
+	}
+	overtaken := func(p settings.Permissions, offered string) {
+		t.Helper()
+		b.refused(b.SavePermissions(t.Context(), admin, team, c.ID, p), "changed in the meantime")
+		_, got := b.look(c)
+		b.equal("offered", got, offered)
+	}
+	b.listed(c, read, remove)
+	b.must(b.permit(c, false, "read", "delete"))
+	page := older(false, "read", "delete")
+	b.must(b.permit(c, false, "read"))
+	overtaken(page, "read")
+
+	page = older(false, "read")
+	b.listed(c, read, remove, found("later", settings.ReadOnly, "3"))
+	b.must(b.permit(c, false, "read", "later"))
+	overtaken(page, "later read")
+
+	b.must(b.permit(c, true, "read", "later"))
+	page = older(true, "read", "later")
+	b.must(b.permit(c, true, "read"))
+	overtaken(page, "read")
+
+	b.must(b.permit(c, true, "read", "later"))
+	page = older(true, "read")
+	b.must(b.permit(c, false))
+	overtaken(page, "")
 }
 
 func TestTextsForTheAssistant(t *testing.T) {

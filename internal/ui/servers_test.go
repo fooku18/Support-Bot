@@ -108,7 +108,7 @@ func TestAddingAServerAndItsPermissions(t *testing.T) {
 
 func TestTheLimitsOnThePages(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MCP-30", "MCP-33", "MCP-34", "MCP-35")
+	spec.Covers(t, "MCP-30", "MCP-33", "MCP-34", "MCP-35", "UIX-34")
 	s := open(t)
 	c := s.remote("docs", offering("read_page", map[string]any{"readOnlyHint": true}, object))
 	b := s.signedIn(boss)
@@ -120,12 +120,18 @@ func TestTheLimitsOnThePages(t *testing.T) {
 	has(t, "the page", p.text(), "read_page 0 calls today, no limit")
 	p = limiting(p, base+"/tools/"+c.ID+"/limit", "2")
 	has(t, "the page", p.text(), "Daily limit of read_page set to 2.", "read_page 0 of 2 calls today")
-	for _, wrong := range []string{"-1", "many", "1000001"} {
-		if p := limiting(p, base+"/tools/"+c.ID+"/limit", wrong); p.Status != http.StatusBadRequest || !strings.Contains(p.text(), "A daily limit is a whole number from 0 to 1000000") {
-			t.Errorf("%s: %d %s", wrong, p.Status, p.text())
+	refused := func(path, calls string) {
+		t.Helper()
+		p := limiting(p, path, calls)
+		if p.Status != http.StatusBadRequest || !strings.Contains(p.text(), "A daily limit is a whole number from 0 to 1000000") || p.fieldsOf(path).Get("calls") != calls {
+			t.Errorf("%s: %d with %q in the field, %s", calls, p.Status, p.fieldsOf(path).Get("calls"), p.text())
 		}
 	}
+	for _, wrong := range []string{"-1", "1,500", "1000001"} {
+		refused(base+"/tools/"+c.ID+"/limit", wrong)
+	}
 	p = b.submit(b.open(alerts+"/tools"), "Save MCP servers", "server", c.ID)
+	refused(alerts+"/servers/"+c.ID+"/limit", "1,500")
 	has(t, "the channel", p.text(), "Saved.", "DOCS read_page 0 calls today, no limit")
 	s.Settings.CountCall(t.Context(), c.ID, rig.Channel, "read_page")
 	p = limiting(p, alerts+"/servers/"+c.ID+"/limit", "1")

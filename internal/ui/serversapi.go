@@ -253,7 +253,7 @@ func permissionsOf(s settings.Server, mode *string, allowed []allowedTool, denie
 		return nil, bad("allowed belongs to the mode custom, denied to the mode auto.")
 	}
 	for _, t := range s.Tools {
-		p.Seen[t.Name] = t.Shown()
+		p.Seen[t.Name] = s.Shown(t)
 		if p.Auto && t.Class == settings.ReadOnly && !slices.Contains(denied, t.Name) {
 			p.Picked = append(p.Picked, t.Name)
 		}
