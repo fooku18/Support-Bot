@@ -268,7 +268,7 @@ func TestTimeLimitForcesAnAnswer(t *testing.T) {
 
 func TestACorrectionDuringTheLastReply(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTL-17", "CTL-47")
+	spec.Covers(t, "CTL-17", "CTL-48")
 	for name, c := range map[string]struct {
 		steps int
 		took  []time.Duration
