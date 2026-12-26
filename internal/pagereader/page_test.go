@@ -124,7 +124,7 @@ func TestABusyReaderIsAskedAgain(t *testing.T) {
 	}{
 		"busy, then fine": {func(_ *http.Request, n int) (*http.Response, error) {
 			if n < 3 {
-				return status(503), nil
+				return status([]int{500, 504}[n-1]), nil
 			}
 			return found("fine", "STOP", page), nil
 		}, "", 3, 4 * time.Second},

@@ -188,7 +188,7 @@ var steering = map[string]func(p *Play){
 	"busy-provider": func(p *Play) {
 		p.Mention("ada", "STUB_FAIL 529 1\nSTUB_REPLY after a pause")
 		p.Mention("ada", "STUB_FAIL 429 1\nSTUB_REPLY after another pause")
-		p.Mention("ada", "STUB_FAIL 500")
+		p.Mention("ada", "STUB_FAIL 500 1\nSTUB_REPLY after a failure")
 	},
 	"refusal": func(p *Play) {
 		p.Mention("ada", "STUB_REFUSE")

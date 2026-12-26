@@ -146,7 +146,7 @@
   "MDL-21": {
     "break": "a busy provider is asked only twice",
     "file": "internal/llm/send.go",
-    "old": "if f.Retry && attempt < len(networkWaits) {",
+    "old": "if f.Retry && attempt < len(waits) {",
     "new": "if f.Retry && attempt < 1 {"
   },
   "MDL-22": {
