@@ -34,7 +34,7 @@ valid, affordable and counted whichever model reads it.
 - **MDL-16** Shortening frees a third of the budget at a time, so the following steps begin with the same content and are read from the cache.
 
 ## Short answers
-- **MDL-17** Other parts of the bot can ask a model for one short answer in a given JSON shape. It takes at most 5 seconds and one more try, and anything but a complete object is an error.
+- **MDL-17** Other parts of the bot can ask a model for one short answer in a given JSON shape. It takes at most 5 seconds and, 2 seconds later, one more try, and anything but a complete object is an error.
 
 ## Usage
 - **MDL-18** Every request to a provider leaves one row: when, for what, run, channel, person, model, route, effort, tokens read, written and cached, searches, duration and outcome. Failed and interrupted requests, repeated ones and those outside a run are rows too.
@@ -42,7 +42,7 @@ valid, affordable and counted whichever model reads it.
 - **MDL-20** A row that cannot be stored is logged and never stops an answer.
 
 ## Failures
-- **MDL-21** A request that found no connection or a busy provider (HTTP 429, 502, 503, 529, or a 404 that is no JSON), or whose answer broke off, is sent again up to three times: after 0.25, 1 and 3 seconds without an answer, after 2, 5 and 15 seconds when the provider was busy, or after the time it asks for. It gives up when a busy provider asks for more than 30 seconds, or is still busy two minutes after the first try.
+- **MDL-21** A request is sent again up to three times, after 2, 5 and 15 seconds, when it found no connection, when its answer broke off, or when the provider is busy or failed: HTTP 429, every status from 500 on, or a 404 that is no JSON. A provider that asks for more time gets it, up to 30 seconds; when it asks for more, or still refuses two minutes after the first try, the bot gives up.
 - **MDL-22** Any other refusal by a provider ends the run at once (RUN-13). The log has the status and a short reason without secrets, also when there was no connection.
 - **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
 - **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable.

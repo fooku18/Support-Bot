@@ -294,7 +294,7 @@ func TestShortAnswers(t *testing.T) {
 			ask(`{"reply":true}`, 2, &fakemodel.Reply{Status: 500}, good)
 			ask(`{"reply":true}`, 2, fakemodel.Text(`{"reply":`), good)
 			start := time.Now()
-			if err := ask("", 2, slow); err == nil || time.Since(start) > 11*time.Second {
+			if err := ask("", 2, slow); err == nil || time.Since(start) != 12*time.Second {
 				t.Fatalf("%s: a slow model: %v after %s", key, err, time.Since(start))
 			}
 			if err := ask("", 2, fakemodel.Text("yes")); err == nil {
@@ -312,7 +312,7 @@ func TestBusyAndBrokenProvidersAreAskedAgain(t *testing.T) {
 	good := fakemodel.Text("fine")
 	cut := fakemodel.Text("half of the ans")
 	cut.Cut = true
-	busy := &fakemodel.Reply{Status: 529}
+	busy, late := &fakemodel.Reply{Status: 529}, &fakemodel.Reply{Status: 504, Hold: time.Minute}
 	for _, key := range fourKeys {
 		for _, c := range []struct {
 			name   string
@@ -324,8 +324,10 @@ func TestBusyAndBrokenProvidersAreAskedAgain(t *testing.T) {
 			{"always busy", []*fakemodel.Reply{busy, busy, busy, busy, good}, 22 * time.Second, false},
 			{"asks for time", []*fakemodel.Reply{{Status: 429, RetryAfter: 20}, good}, 20 * time.Second, true},
 			{"asks for too much time", []*fakemodel.Reply{{Status: 429, RetryAfter: 31}, good}, 0, false},
-			{"broken off", []*fakemodel.Reply{cut, cut, cut, good}, 4250 * time.Millisecond, true},
-			{"always broken off", []*fakemodel.Reply{cut, cut, cut, cut, good}, 4250 * time.Millisecond, false},
+			{"fails", []*fakemodel.Reply{{Status: 500}, {Status: 504}, {Status: 500}, good}, 22 * time.Second, true},
+			{"fails after a minute", []*fakemodel.Reply{late, late, good}, 122 * time.Second, false},
+			{"broken off", []*fakemodel.Reply{cut, cut, cut, good}, 22 * time.Second, true},
+			{"always broken off", []*fakemodel.Reply{cut, cut, cut, cut, good}, 22 * time.Second, false},
 		} {
 			synctest.Test(t, func(t *testing.T) {
 				b := newBench(t, fourRoutes)
@@ -401,7 +403,7 @@ func TestOtherRefusalsAreFinal(t *testing.T) {
 		{401, `{"error":{"message":"Incorrect API key provided: abc***xyz","type":"invalid_request_error","code":"invalid_api_key"}}`, "invalid_request_error invalid_api_key"},
 		{403, `[{"error":{"code":403,"message":"account x lacks a permission","status":"PERMISSION_DENIED"}}]`, "PERMISSION_DENIED"},
 		{404, `{"type":"error","error":{"type":"not_found_error","message":"model: claude-none"}}`, "not_found_error: model: claude-none"},
-		{500, `oops`, "internal server error"},
+		{413, `oops`, "request entity too large"},
 	} {
 		b := newBench(t, fourRoutes)
 		tries := 0

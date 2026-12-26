@@ -52,6 +52,8 @@ func TestEveryRequestLeavesARow(t *testing.T) {
 	spec.Covers(t, "MDL-18", "MDL-19")
 	d := dbtest.New(t)
 	step := 0
+	stopped, stop := context.WithCancel(t.Context())
+	defer stop()
 	models, err := llm.NewCatalog(catalog, "opus", map[string]llm.Provider{"fake": provider(func(ctx context.Context) (llm.Reply, error) {
 		switch step++; step {
 		case 1:
@@ -61,6 +63,8 @@ func TestEveryRequestLeavesARow(t *testing.T) {
 		case 3:
 			return llm.Reply{}, &llm.Failure{Status: 400, Reason: "no"}
 		case 4:
+			time.Sleep(20 * time.Millisecond)
+			stop()
 			<-ctx.Done()
 			return llm.Reply{}, &llm.Failure{Reason: "no connection", Retry: true}
 		}
@@ -79,8 +83,6 @@ func TestEveryRequestLeavesARow(t *testing.T) {
 	if _, err := models.Send(t.Context(), models.Model(""), r); err == nil {
 		t.Fatal("a refused request passed")
 	}
-	stopped, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
-	defer cancel()
 	if _, err := models.Send(stopped, models.Model(""), r); err == nil {
 		t.Fatal("an interrupted request passed")
 	}

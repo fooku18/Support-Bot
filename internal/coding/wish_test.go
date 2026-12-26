@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
@@ -30,6 +31,18 @@ const (
 	unavailable = "I can't take this change on now. Ask in the Slack thread of the request that opened this merge request."
 	noBudget    = "I can't take this change on: the monthly budget for this work is used up. An admin can raise it in the settings."
 )
+
+func newRead(t *testing.T) *followed {
+	t.Helper()
+	w := newFollowed(t)
+	w.has("success")
+	w.look(0)
+	return w
+}
+
+func (w *followed) comment(discussion, body string, edit object) (string, int) {
+	return w.hub.Say(w.app, 1, 2, discussion, body, fakegitlab.Object(edit))
+}
 
 func newAsked(t *testing.T) *followed {
 	t.Helper()
@@ -180,11 +193,44 @@ func TestARequestReadsWhatIsOnGitLabOnly(t *testing.T) {
 	}
 }
 
+func TestALongCommentIsCutAroundTheNameOfTheBot(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MEN-23")
+	w := newAsked(t)
+	w.says(func(asked) move { return says("nothing to do") })
+	reads := func(thread, body string) string {
+		t.Helper()
+		w.comment(thread, body, nil)
+		w.look(time.Minute)
+		text := w.newest().all()
+		w.look(time.Minute)
+		w.answered(thread, "nothing to do")
+		return text
+	}
+	filler := func(word string) string { return strings.Repeat(word+" ", 2600) }
+	thread, _ := w.comment("", "Is this right?", nil)
+	text := reads(thread, "It begins here. "+filler("früher")+"just before @lumi-bot please round up just after "+filler("später")+"It ends here.")
+	w.contains(text, ":\nIt begins here. früher ", " characters cut]\n", " früher just before @lumi-bot please round up just after später ", "\n[… cut]\n", "[1 earlier note left out]")
+	if n := strings.Count(text, "früher") + strings.Count(text, "später"); n < 1400 || n > 1500 || strings.Contains(text, "It ends here.") || !utf8.ValidString(text) {
+		t.Errorf("the model reads %d of 5200 words: %s", n, text)
+	}
+	thread, _ = w.comment("", "The first "+filler("früher"), nil)
+	for _, name := range []string{"second", "third"} {
+		w.comment(thread, "The "+name+" "+filler("früher"), nil)
+	}
+	text = reads(thread, "@lumi-bot please round up")
+	w.contains(text, "[1 earlier note left out]\n\nNote ", "\nThe second früher ", "\n[… cut]\n\nNote ", "\nThe third früher ")
+	if strings.Contains(text, "The first") {
+		t.Error("the oldest note is not left out")
+	}
+}
+
 func TestOnlyTheNameOfTheBotAsks(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MEN-2")
 	w := newAsked(t)
-	for _, body := range []string{"see `@lumi-bot`", "```\n@lumi-bot do it\n```", "write to help@lumi-bot.example.com", "@lumi-bot-two please", "@team please look"} {
+	for _, body := range []string{"see `@lumi-bot`", "```\n@lumi-bot do it\n```", "- ```\n  @lumi-bot do it\n  ```", "> ```\n> @lumi-bot do it\n> ```", "```\n> ```\n@lumi-bot do it\n```",
+		"write to help@lumi-bot.example.com", "@lumi-bot-two please", "@team please look"} {
 		w.comment("", body, nil)
 	}
 	_, taken := w.comment("", "@lumi-bot never mind", nil)
@@ -194,10 +240,12 @@ func TestOnlyTheNameOfTheBotAsks(t *testing.T) {
 	if n := w.runs("comment"); n != 0 || len(w.replies("")) != 0 || w.hub.PendingTodos() != 0 {
 		t.Errorf("%d requests, replies %q, %d to-dos", n, w.replies(""), w.hub.PendingTodos())
 	}
-	thread, _ := w.comment("", "Thanks, @LUMI-bot. Please round up", nil)
-	w.look(time.Minute)
-	w.look(time.Minute)
-	w.answered(thread, "published it")
+	for _, body := range []string{"Thanks, @LUMI-bot. Please round up", "> ```\n> total := 1\n\n@lumi-bot please round up"} {
+		thread, _ := w.comment("", body, nil)
+		w.look(time.Minute)
+		w.look(time.Minute)
+		w.answered(thread, "published it")
+	}
 }
 
 func TestWhoMayAsk(t *testing.T) {
@@ -539,7 +587,32 @@ func TestAReplySaysWhatWasPushedBeforeTheEnd(t *testing.T) {
 	w.quiet(w.root)
 	w.stored()
 	w.Must(w.pass())
-	w.answered(thread, unavailable+"\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
+	w.answered(thread, noAuthority+"\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
+}
+
+func TestAReplySaysThatAPushIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MEN-5")
+	w := newAsked(t)
+	w.forge.git.SetLost(func(done bool) bool {
+		w.forge.git.Refuse(done)
+		return done
+	})
+	work := w.publisher("Round prices")
+	w.says(func(q asked) move {
+		if strings.Contains(q.last, "it is not known whether the commit reached") {
+			return says("it may be there")
+		}
+		return work(q)
+	})
+	thread, _ := w.comment("", "@lumi-bot please round up", nil)
+	w.look(time.Minute)
+	w.forge.git.SetLost(nil)
+	w.forge.git.Refuse(false)
+	w.look(time.Minute)
+	if got := w.answered(thread); got != "it may be there\n\nWhether this change was pushed is unconfirmed: check the merge request before you ask again." {
+		t.Errorf("the reply is %q", got)
+	}
 }
 
 func TestTheBotGoesOnFromTheCommitOfAPerson(t *testing.T) {

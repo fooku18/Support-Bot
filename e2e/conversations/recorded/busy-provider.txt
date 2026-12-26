@@ -15,13 +15,11 @@ ada says #2:
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #2
 ada says #3:
-    <@lumi> STUB_FAIL 500
+    <@lumi> STUB_FAIL 500 1
+    STUB_REPLY after a failure
   lumi posts #3.1 in the thread of #1:
-    text and markdown: Something went wrong and I couldn’t finish this.
-
-    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
-    small print (mrkdwn): ⚠️ Stopped · *sonnet*
-    buttons: [Try again]
+    text and markdown: after a failure
+    small print (mrkdwn): ✅ Done · *sonnet*
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #3
 request to claude-sonnet-5-5:
@@ -54,4 +52,7 @@ request to claude-sonnet-5-5:
     Slack channel: #busy-provider. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
-    <@lumi> STUB_FAIL 500
+    <@lumi> STUB_FAIL 500 1
+    STUB_REPLY after a failure
+request to claude-sonnet-5-5:
+  the conversation before, then
