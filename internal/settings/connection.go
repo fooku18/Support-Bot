@@ -257,7 +257,8 @@ func (s *Store) saveConnection(ctx context.Context, tx pgx.Tx, actor, team, id s
 	if now.Settings, err = json.Marshal(settings); err != nil {
 		return id, err
 	}
-	changed := changedNames(was, now, stored, settings, held, credential)
+	changes := difference(was.about(stored), now.about(settings))
+	changed := changedNames(changes, held, credential)
 	if !fresh && len(changed) == 0 {
 		return id, errUnchanged
 	}
@@ -281,7 +282,11 @@ func (s *Store) saveConnection(ctx context.Context, tx pgx.Tx, actor, team, id s
 	if err != nil {
 		return id, err
 	}
-	return id, Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "enabled": now.Enabled, "changed": changed, "settings": difference(stored, settings)})
+	return id, Record(ctx, tx, actor, action, id, map[string]any{"workspace": team, "kind": kind.Name, "label": now.Label, "changed": changed, "settings": changes})
+}
+
+func (c Connection) about(settings map[string]any) map[string]any {
+	return union(settings, map[string]any{"label": c.Label, "note": c.Note, "enabled": c.Enabled})
 }
 
 func fieldsOf(settings map[string]any) []byte {
@@ -289,20 +294,8 @@ func fieldsOf(settings map[string]any) []byte {
 	return raw
 }
 
-func changedNames(was, now Connection, stored, settings map[string]any, held, credential Credential) []string {
-	out := []string{}
-	for name, differs := range map[string]bool{"label": was.Label != now.Label, "note": was.Note != now.Note, "enabled": was.Enabled != now.Enabled} {
-		if differs {
-			out = append(out, name)
-		}
-	}
-	for name := range union(stored, settings) {
-		a, _ := json.Marshal(stored[name])
-		b, _ := json.Marshal(settings[name])
-		if !bytes.Equal(a, b) {
-			out = append(out, name)
-		}
-	}
+func changedNames(changes map[string]any, held, credential Credential) []string {
+	out := slices.AppendSeq([]string{}, maps.Keys(changes))
 	for name := range union(held, credential) {
 		if held[name] != credential[name] {
 			out = append(out, name)
