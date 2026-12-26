@@ -56,7 +56,8 @@ be written down before the [new workflows](#the-workflows-of-this-repository) pu
 | The daemon in a sandbox, 17080 | The same port |
 
 - **Probes.** `/livez` and `/healthz` need no token. The bearer token of the agent's
-  `/healthz` and `/readyz` is gone.
+  `/healthz` and `/readyz` is gone. A readiness probe of `/readyz` moves to `/healthz`:
+  [the other is for a monitor](operations.md#watching-it).
 - **Rollout.** `Recreate` and the ten minutes to end become `RollingUpdate` with one
   pod more and 150 seconds. The fence before a deploy (`/native/fence`, `/native/status`)
   is gone, so take it out of the pipeline.
