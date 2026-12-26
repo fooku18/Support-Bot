@@ -1,0 +1,110 @@
+{
+  "OPC-1": {
+    "break": "the model has the tools and is not told what the notes are",
+    "file": "internal/opcache/opcache.go",
+    "old": "return tool.Offered{Tools: tools, System: []string{guidance}}, nil",
+    "new": "return tool.Offered{Tools: tools}, nil"
+  },
+  "OPC-2": {
+    "break": "a run reads only the notes its own channel recorded",
+    "file": "internal/opcache/note.go",
+    "old": "or $3 and channel_id is null)",
+    "new": "or $3 and channel_id is null and source_channel_id = $2)"
+  },
+  "OPC-3": {
+    "break": "the same note again counts as an update and lives longer",
+    "file": "internal/opcache/record.go",
+    "old": "old.Summary == n.Summary &&",
+    "new": "old.Summary != n.Summary &&"
+  },
+  "OPC-4": {
+    "break": "what an app claims counts as the word of a person",
+    "file": "internal/opcache/entry.go",
+    "old": "if in.ByPerson && may.person {",
+    "new": "if in.ByPerson {"
+  },
+  "OPC-5": {
+    "break": "a run overrules a person in the other scope",
+    "file": "internal/opcache/record.go",
+    "old": "\tif stated != nil {",
+    "new": "\tif stated != nil && stated.Channel == n.Channel {"
+  },
+  "OPC-6": {
+    "break": "a run keeps a note for ever by changing its status",
+    "file": "internal/opcache/record.go",
+    "old": "n.Kind == botTriage && n.Expires.After(latest)",
+    "new": "n.Kind == botTriage && old.Status == n.Status && n.Expires.After(latest)"
+  },
+  "OPC-7": {
+    "break": "a note is read after it has expired",
+    "file": "internal/opcache/note.go",
+    "old": "and expires_at > $4",
+    "new": "and (expires_at > $4 or status <> '')"
+  },
+  "OPC-8": {
+    "break": "the note of a run takes the place of what a person stated",
+    "file": "internal/opcache/record.go",
+    "old": "return o.Kind == humanStated })\n\t}\n\tif len(beside) == 0",
+    "new": "return o.Kind == \"\" })\n\t}\n\tif len(beside) == 0"
+  },
+  "OPC-9": {
+    "break": "a call that is made again after a restart is recorded again",
+    "file": "internal/opcache/record.go",
+    "old": "\tif repeated {",
+    "new": "\tif repeated && writes > mostWrites {"
+  },
+  "OPC-10": {
+    "break": "a secret in a summary is stored",
+    "file": "internal/opcache/entry.go",
+    "old": "n.Summary = clean(redact.Secrets(clean(redact.Secrets(in.Summary))))",
+    "new": "n.Summary = cleaned"
+  },
+  "OPC-11": {
+    "break": "a note from a private channel can be read everywhere",
+    "file": "internal/opcache/entry.go",
+    "old": "if may.private || in.Here {",
+    "new": "if in.Here {"
+  },
+  "OPC-12": {
+    "break": "a test channel has the notes",
+    "file": "internal/opcache/opcache.go",
+    "old": "seen.Shared || channel.Test {",
+    "new": "seen.Shared {"
+  },
+  "OPC-13": {
+    "break": "a guest reads the notes of the whole workspace",
+    "file": "internal/opcache/opcache.go",
+    "old": "everywhere: trusted,",
+    "new": "everywhere: true,"
+  },
+  "OPC-14": {
+    "break": "a schedule records notes",
+    "file": "internal/opcache/opcache.go",
+    "old": "trusted && !r.Unattended() && !r.Borrowed()",
+    "new": "trusted && !r.Borrowed()"
+  },
+  "OPC-15": {
+    "break": "the model can still search the web after it read the notes",
+    "file": "internal/opcache/read.go",
+    "old": "\t\tAlways:      true,",
+    "new": "\t\tAlways:      true,\n\t\tPublic:      true,"
+  },
+  "OPC-16": {
+    "break": "the type in front of a key hides that two notes are about the same thing",
+    "file": "internal/opcache/note.go",
+    "old": "strings.Cut(key, \":\"); typed {",
+    "new": "strings.Cut(key, \":\"); typed && rest == \"\" {"
+  },
+  "OPC-17": {
+    "break": "the notes of a channel stay after its reset",
+    "file": "internal/db/migrations/0004_operational_notes.sql",
+    "old": "  unique nulls not distinct (team_id, channel_id, entity_key),\n  foreign key (team_id, channel_id) references channels on delete cascade\n",
+    "new": "  unique nulls not distinct (team_id, channel_id, entity_key)\n"
+  },
+  "OPC-18": {
+    "break": "a call records a note although its requester has become a guest",
+    "file": "internal/opcache/record.go",
+    "old": "if !may.write {",
+    "new": "if !may.read {"
+  }
+}

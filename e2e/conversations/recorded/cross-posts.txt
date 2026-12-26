@@ -213,7 +213,7 @@ In the other channel:
      & U0E2EAPP01
     small print (mrkdwn): Shared at the request of <@ada> from <https://e2e.slack.com/archives/CHANNEL/p#1|a thread> in <#CHANNEL>
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:
     Slack channel: #cross-posts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
@@ -341,6 +341,7 @@ request to claude-sonnet-5-5:
   user:
     [gets The summary is empty.]
 request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   the conversation before, then
   assistant:
     STUB_TOOL_RESULT The summary is empty.
@@ -356,6 +357,7 @@ request to claude-sonnet-5-5:
   user:
     [gets Only full members of this workspace who are in this channel can cross-post from it.]
 request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   the conversation before, then
   assistant:
     STUB_TOOL_RESULT Only full members of this workspace who are in this channel can cross-post from it.
@@ -380,7 +382,7 @@ request to claude-sonnet-5-5:
   user:
     [gets I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.]
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user search_tools update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user operational_notes_read operational_notes_record search_tools update_steps
   the conversation before, then
   assistant:
     STUB_TOOL_RESULT I cannot post in that channel. I post only in public channels of this workspace that are not archived or restricted.
@@ -390,7 +392,7 @@ request to claude-sonnet-5-5:
 
     <@lumi> STUB_TOOL slack_cross_post {"channels":["OTHER"],"text":"From an app."}
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user search_tools slack_get_user slack_lookup_user_by_email slack_search_messages update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user operational_notes_read operational_notes_record search_tools slack_get_user slack_lookup_user_by_email slack_search_messages update_steps
   the conversation before, then
   assistant:
     [calls search_tools {"query":"slack_cross_post"}]

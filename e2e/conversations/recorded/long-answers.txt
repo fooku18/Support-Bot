@@ -53,7 +53,7 @@ ada says #5:
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #5
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:
     Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
@@ -90,7 +90,7 @@ request to claude-sonnet-5-5:
 request to claude-sonnet-5-5:
   special instructions:
     The previous request stopped without a final answer. Its notice in the thread: “My answer hit the model’s output limit before I could finish.” This turn is read-only.
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user schedule_followup search_tools update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user operational_notes_read schedule_followup search_tools update_steps
   the start of the conversation before, then
   user:
     Slack channel: #long-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
@@ -98,7 +98,7 @@ request to claude-sonnet-5-5:
 
     <@lumi> STUB_LONG 45000
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   the conversation before, then
   assistant:
     Line 00001 of the long stub answer. (and so on)

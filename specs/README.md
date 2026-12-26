@@ -67,6 +67,7 @@ Most used first.
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` |
 | FRK | [fork](fork.md) | `!fork` |
 | FBK | [feedback](feedback.md) | votes and answering again |
+| OPC | [operational-cache](operational-cache.md) | short notes about incidents that threads share for hours |
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot |
 | SCH | [schedules](schedules.md) | posts at fixed times |

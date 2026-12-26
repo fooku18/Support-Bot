@@ -20,6 +20,7 @@ import (
 	"lumi/internal/integrations/crosspost"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/llm"
+	"lumi/internal/opcache"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/secretbox"
@@ -138,7 +139,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Limits: c.Sandboxes.limits(), Board: board, Watch: c.watch(), Sleep: pause,
 		Parts: []run.Part{
 			{Offer: offer(tools, board, searches, timer, poster.Tools()), Aside: func(ctx context.Context, r run.Run) string { return poster.Aside(ctx, r.ID) }},
-			board.Part(), reviews.Part(),
+			opcache.Cache{DB: d, Guard: guard, Now: time.Now}.Part(), board.Part(), reviews.Part(),
 		},
 	}
 	if c.Sandboxes.Image != "" {

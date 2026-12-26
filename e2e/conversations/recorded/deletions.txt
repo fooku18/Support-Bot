@@ -63,7 +63,7 @@ ada says #10:
     Still there? STUB_REPLY never six
   signs: :eyes: on #2, :eyes: on #3, :eyes: on #8, :hourglass_flowing_sand: on #1
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:
     Slack channel: #deletions. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
@@ -86,7 +86,7 @@ request to claude-sonnet-5-5:
 
     <@lumi> STUB_ASK Which month?
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools update_steps
   the conversation before, then
   assistant:
     [calls ask_user {"question":"Which month?"}]
@@ -97,7 +97,7 @@ request to claude-sonnet-5-5:
 
     May
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   the conversation before, then
   assistant:
     STUB_OK
