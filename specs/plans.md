@@ -26,6 +26,7 @@ the run.
 - **PLN-11** A new plan takes the place of the confirmed one as soon as it is posted. Until it is confirmed nothing can be changed.
 - **PLN-34** The plan marks a check that only CI can run, because the sandbox lacks what it needs. The message lists these apart from the checks in the sandbox. The model that carries the plan out is told not to run them and to say in its answer that it did not. The merge request lists them as not run (PUB-10).
 - **PLN-35** When a repository solves the same problem in several established ways, the model is told to ask which one to follow before it proposes a plan.
+- **PLN-37** While it plans, the model already knows that a merge request opens as a draft and that the bot ends the draft and asks the reviewers (WCH-11, WCH-12). So it can say so to somebody who asks before the plan is confirmed.
 
 ## A message on an open plan
 - **PLN-31** Once somebody has answered a plan of a run, the next one of that run opens with the model's reply to that message, in at most 800 characters. A plan without it is not posted, and the model reads why. So a question gets its answer, and the plan can still be confirmed below it.

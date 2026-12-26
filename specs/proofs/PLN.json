@@ -208,5 +208,11 @@
     "file": "internal/coding/plans.go",
     "old": "p.call_id = $2 and `+questionSeen+`",
     "new": "p.call_id = $2"
+  },
+  "PLN-37": {
+    "break": "the planning model does not know that the bot ends the draft",
+    "file": "internal/coding/prompts/plan.md",
+    "old": " The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.",
+    "new": ""
   }
 }
