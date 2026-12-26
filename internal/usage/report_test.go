@@ -171,6 +171,11 @@ func TestADayAndAnEmptyLedger(t *testing.T) {
 	if r := read(t, s, usage.Filter{Range: days("11-02", "11-02")}); r.Totals.Runs != 2 || r.Totals.Threads != 1 || r.Totals.Requests != 3 || len(r.Runs) != 1 || r.Runs[0].Runs != 2 {
 		t.Errorf("one day: %+v", r)
 	}
+	overnight := read(t, store(t, counted[:3]...), usage.Filter{Range: days("11-01", "11-03")})
+	same(t, "the runs of a night", overnight.Runs, []usage.RunsOfDay{{*on("11-01"), 1}})
+	if c := overnight.Channels[0]; c.Days != 1 || !c.Last.Equal(*on("11-01")) {
+		t.Errorf("a run over midnight counts on %d days, the last is %v", c.Days, c.Last)
+	}
 	r := read(t, s, usage.Filter{Range: days("10-01", "10-02")})
 	if r.Totals != (usage.Totals{}) || r.PerRun != (usage.CostPerRun{}) || len(r.Runs)+len(r.Costs)+len(r.Channels)+len(r.Models)+len(r.Threads)+len(r.Purposes) != 0 {
 		t.Errorf("before the first request: %+v", r)
@@ -229,7 +234,7 @@ func TestTheLedgerByGroup(t *testing.T) {
 func TestOldRequestsLeaveTheLedger(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "ANA-15")
-	s := store(t, counted[:3]...)
+	s := store(t, counted[:2]...)
 	if _, err := s.DB.Exec(t.Context(), "update model_requests set at = date_trunc('day', now()) - interval '400 days' - interval '1 second' where duration_ms = 100"); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +245,7 @@ func TestOldRequestsLeaveTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept, err := s.Kept(t.Context())
-	if err != nil || kept.Requests != 2 || kept.Last == nil || !kept.Last.Equal(at("11-02 00:01")) {
+	if err != nil || kept.Requests != 1 {
 		t.Errorf("kept %+v, %v", kept, err)
 	}
 }

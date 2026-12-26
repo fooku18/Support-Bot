@@ -38,7 +38,7 @@ valid, affordable and counted whichever model reads it.
 
 ## Usage
 - **MDL-18** Every request to a provider leaves one row: when, for what, run, channel, person, model, route, effort, tokens read, written and cached, searches, duration and outcome. Failed and interrupted requests, repeated ones and those outside a run are rows too.
-- **MDL-19** A row holds the price in US dollars. It comes from the price list of the gateway the request went to, else from the provider's list prices, including the higher price of long requests and of Vertex AI outside its global location. An unknown price stays empty; it is never zero.
+- **MDL-19** A row holds the price in US dollars. It comes from the price list that the gateway of the request shows to the key of the request, else from the provider's list prices, including the higher price of long requests and of Vertex AI outside its global location. An unknown price stays empty; it is never zero.
 - **MDL-20** A row that cannot be stored is logged and never stops an answer.
 
 ## Failures

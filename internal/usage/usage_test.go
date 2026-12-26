@@ -212,3 +212,17 @@ func TestPrices(t *testing.T) {
 		check("anthropic", "vertex_ai/claude-opus-5-6", million, 4)
 	})
 }
+
+func TestAGatewayHasAPriceListForEachKey(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-19")
+	prices := &usage.Prices{HTTP: &http.Client{Transport: transport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		io.WriteString(w, `{"data":[{"model_name":"house-`+key+`","model_info":{"input_cost_per_token":3e-6,"output_cost_per_token":6e-6}}]}`)
+	})}}, Gateway: func(route string) (string, string) { return "https://gateway.example.com", "of-" + route }}
+	for _, route := range []string{"anthropic", "openai"} {
+		if usd := prices.USD(t.Context(), llm.Model{Route: route, ID: "house-of-" + route}, llm.Usage{Input: 1_000_000}); usd == nil || math.Abs(*usd-3) > 1e-9 {
+			t.Errorf("a model that only the key of %s may use costs %v", route, usd)
+		}
+	}
+}

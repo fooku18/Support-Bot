@@ -18,7 +18,7 @@ type Prices struct {
 	Gateway  func(route string) (origin, key string)
 	Regional bool
 	mu       sync.Mutex
-	lists    map[string]*priceList
+	lists    map[[2]string]*priceList
 }
 
 type priceList struct {
@@ -52,13 +52,14 @@ func (p *Prices) USD(ctx context.Context, m llm.Model, u llm.Usage) *float64 {
 func (p *Prices) list(ctx context.Context, origin, key string) map[string]rates {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	l := p.lists[origin]
+	at := [2]string{origin, key}
+	l := p.lists[at]
 	if l == nil {
 		l = &priceList{}
 		if p.lists == nil {
-			p.lists = map[string]*priceList{}
+			p.lists = map[[2]string]*priceList{}
 		}
-		p.lists[origin] = l
+		p.lists[at] = l
 	}
 	if time.Since(l.loaded) > refresh {
 		l.loaded = time.Now()
