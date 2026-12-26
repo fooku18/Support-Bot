@@ -24,6 +24,18 @@ func (w *followed) during(begin func(), then func()) {
 	w.quiet(w.root)
 }
 
+func (w *followed) command(user, text, answer string) {
+	w.T.Helper()
+	before, posts := len(w.requests()), len(w.Own(w.root))
+	w.Mention(user, w.root, text)
+	rig.Eventually(w.T, "an answer to "+text, func() bool { return len(w.Own(w.root)) > posts })
+	w.quiet(w.root)
+	w.contains(bare(w.Own(w.root)[posts]), answer)
+	if len(w.requests()) != before {
+		w.T.Errorf("%s started a request", text)
+	}
+}
+
 func (w *followed) ends(word string) {
 	w.T.Helper()
 	before := w.count("runs where outcome = 'canceled'")
@@ -198,13 +210,18 @@ func TestAForkFollowsNothing(t *testing.T) {
 	})
 	w.Posted(fork, "in the new thread")
 	w.quiet(fork)
-	w.Mention(rig.Requester, fork, "watch !1")
-	w.contains(w.Posted(fork, "!1").Plain(), "This thread has no open merge request !1.")
+	w.Mention(rig.Requester, fork, "stop")
+	w.Told(rig.Requester, "There’s nothing here to stop.")
 	w.has("manual")
 	w.look(5 * time.Minute)
 	w.once("waits for a manual job")
-	if n := len(w.Own(fork)); n != 3 {
-		t.Errorf("the new thread has %d posts, want its first message and two answers", n)
+	w.has("failed", failing(21, "test"))
+	w.look(5 * time.Minute)
+	if n := w.runs("repair"); n != 1 {
+		t.Errorf("%d repairs after `stop` in the new thread, want one", n)
+	}
+	if n := len(w.Own(fork)); n != 2 {
+		t.Errorf("the new thread has %d posts, want its first message and an answer", n)
 	}
 }
 

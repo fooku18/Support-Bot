@@ -117,7 +117,8 @@ Gone, with nothing to do for it:
 | `EGRESS_PROXY_URL`, `MCP_EGRESS_PROXY_URL`, `MCP_EGRESS_MODE`, `EGRESS_MODE`, `EGRESS_ALLOWED_HOSTS`, `EGRESS_CONNECT_PASSTHROUGH`, `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` | One proxy, for the sandboxes. `HTTPS_PROXY` counts for the server |
 | `EGRESS_MAX_TUNNELS`, `EGRESS_MAX_TUNNELS_PER_CLIENT`, `EGRESS_STATUS_PORT`, `EGRESS_IDLE_TIMEOUT_MS` | Fixed limits |
 | `WEB_LOOKUP_TAINT_MODE` | Always as with `enforce`. Where it was `log` or `off`, people notice that a thread cannot search the web any more once the bot has read private data there |
-| `FOLLOWUPS`, `WEBHOOKS`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CODING_MR_DIGESTS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
+| `FOLLOWUPS`, `WEBHOOKS`, `GITLAB_REVIEW_COMMENTS`, `CODING_REVIEW`, `CODING_MR_DRAFT`, `CODING_MR_STATUS`, `CODING_MR_MENTIONS`, `CI_FIX_MAX_ATTEMPTS` | No switches of a rollout. The [specs](../specs/README.md) say how each works |
+| `CODING_MR_DIGESTS` | `watch !7` is gone. Where it was on, new comments of a merge request no longer come into its thread; the status message counts them |
 | The switch for remote MCP servers in **Application settings** | A server is used in the channels that were given it. **Turn off** on its page stops it. When the switch was off, the servers come over turned off |
 | `THREAD_REPLY_DECIDER_URL`, `THREAD_REPLY_DECIDER_MODEL`, `THREAD_REPLY_DECIDER_CLIENT_ID` | A model of the catalog decides, `THREAD_REPLY_MODEL` |
 | `NATIVE_OUTPUT_TOKENS_…` | `maxOutputTokens` of a model in the catalog |

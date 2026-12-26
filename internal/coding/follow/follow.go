@@ -2,7 +2,6 @@ package follow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -87,16 +86,15 @@ type request struct {
 	Source       string    `db:"source_ts"`
 	Muted        bool      `db:"muted"`
 
-	Seen     string          `db:"seen"`
-	Message  string          `db:"message_ts"`
-	Messages int             `db:"messages"`
-	Shown    string          `db:"shown"`
-	Judged   string          `db:"judged"`
-	Line     string          `db:"line"`
-	Repairs  int             `db:"repairs"`
-	Repair   string          `db:"repair"`
-	Halted   bool            `db:"halted"`
-	Comments json.RawMessage `db:"comments"`
+	Seen     string `db:"seen"`
+	Message  string `db:"message_ts"`
+	Messages int    `db:"messages"`
+	Shown    string `db:"shown"`
+	Judged   string `db:"judged"`
+	Line     string `db:"line"`
+	Repairs  int    `db:"repairs"`
+	Repair   string `db:"repair"`
+	Halted   bool   `db:"halted"`
 
 	Asking   string `db:"asking"`
 	Answered bool   `db:"answered"`
@@ -105,7 +103,7 @@ type request struct {
 const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
 	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
-	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.comments
+	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
 	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
 		and (g.ended_at is null or g.ended_at > p.pushed_at or r.kind = 'comment') order by g.ended_at is not null, g.note_id desc limit 1) g on true
@@ -214,13 +212,10 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	if err == nil {
 		err = f.show(ctx, r, r.status(m, v))
 	}
-	switch {
-	case err != nil:
-		return v.waits, err
-	case v.ended != stillOpen:
-		return false, f.keep(ctx, f.DB, r, "ended = $3, comments = null", v.ended)
+	if err == nil && v.ended != stillOpen {
+		err = f.keep(ctx, f.DB, r, "ended = $3", v.ended)
 	}
-	return v.waits, f.comments(ctx, desk, r, m)
+	return v.waits, err
 }
 
 func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publish.MergeRequest, error) {
@@ -243,7 +238,7 @@ func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publ
 
 func (r *request) next(now time.Time, waits bool) time.Duration {
 	switch {
-	case waits || len(r.Comments) > 0:
+	case waits:
 		return soon
 	case now.Sub(r.PushedAt) > quietAfter:
 		return seldom

@@ -12,6 +12,6 @@ func Abandon(ctx context.Context, tx pgx.Tx) (int64, error) {
 	}
 	tag, err := tx.Exec(ctx, `insert into followed as f (conversation_id, project_id, commit, look_at, ended)
 		select conversation_id, project_id, commit, now(), $1 from publications where iid <> 0 and commit <> ''
-		on conflict (conversation_id, project_id) do update set ended = excluded.ended, comments = null where f.ended = ''`, restored)
+		on conflict (conversation_id, project_id) do update set ended = excluded.ended where f.ended = ''`, restored)
 	return tag.RowsAffected(), err
 }

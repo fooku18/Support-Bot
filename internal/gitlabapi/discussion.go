@@ -27,11 +27,7 @@ func (p *Position) Place() (path string, line int) {
 
 type Comment struct {
 	Note
-	Internal     bool      `json:"internal"`
-	Confidential bool      `json:"confidential"`
-	Resolvable   bool      `json:"resolvable"`
-	Resolved     bool      `json:"resolved"`
-	Position     *Position `json:"position"`
+	Position *Position `json:"position"`
 }
 
 func (c Comment) By() Person {
@@ -44,17 +40,6 @@ func (c Comment) By() Person {
 type Discussion struct {
 	ID    string    `json:"id"`
 	Notes []Comment `json:"notes"`
-}
-
-func (d Discussion) Resolved() bool {
-	can := false
-	for _, n := range d.Notes {
-		if n.Resolvable && !n.Resolved {
-			return false
-		}
-		can = can || n.Resolvable
-	}
-	return can
 }
 
 type Todo struct {
