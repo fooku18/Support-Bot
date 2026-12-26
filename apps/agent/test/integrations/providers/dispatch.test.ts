@@ -1,9 +1,12 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JWT } from 'google-auth-library';
-import { describe, expect, it, vi } from 'vitest';
+import { ProxyAgent } from 'undici';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONTEXT_TOKENS, parseModelCatalog } from '../../../src/contracts/model-catalog.js';
 import {
   loadModelProviders,
@@ -567,7 +570,8 @@ describe('failures before an answer', () => {
       model: selection.model,
       tools: [{ type: 'web_search_20250305', max_uses: 1 }],
     });
-    const send = () => dispatch(endpoint, { method: 'POST', body });
+    const send = (signal?: AbortSignal) =>
+      dispatch(endpoint, { method: 'POST', body, ...(signal ? { signal } : {}) });
     const rows = () => recordRequest.mock.calls.map(([, observation]) => observation);
     return { fetchImpl, beforeDispatch, authorizeSearch, warn, send, rows };
   }
@@ -905,6 +909,196 @@ describe('failures before an answer', () => {
       await expect(revoked.send()).rejects.toThrow('revoked');
       expect(revoked.fetchImpl).toHaveBeenCalledOnce();
     }
+  });
+
+  describe('through an egress proxy', () => {
+    const cleanup: (() => unknown)[] = [];
+    afterEach(async () => {
+      for (const step of cleanup.splice(0).reverse()) await step();
+    });
+    const listen = async (server: Server) => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      cleanup.push(() => new Promise((resolve) => server.close(resolve)));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    };
+    const refuse = (status: number) => (socket: Socket) =>
+      void socket.end(`HTTP/1.1 ${status} Synthetic\r\nContent-Length: 0\r\n\r\n`);
+
+    /**
+     * The dispatches of `setup()` through a real `ProxyAgent` and local proxy
+     * to a local model server. `onConnect` gets each CONNECT's socket and
+     * number, and returns 'tunnel' to open the tunnel instead of answering.
+     */
+    async function proxied(
+      onConnect: (socket: Socket, count: number) => unknown,
+      timeoutMs = options.timeoutMs,
+    ) {
+      const upstream = vi.fn();
+      const model = await listen(
+        createServer((_request, response) => {
+          upstream();
+          response.setHeader('content-type', 'application/json');
+          response.end(JSON.stringify({ usage: { input_tokens: 7, output_tokens: 3 } }));
+        }),
+      );
+      const targets: string[] = [];
+      const proxyServer = createServer();
+      proxyServer.on('connect', (request, socket: Socket) => {
+        targets.push(request.url!);
+        cleanup.push(() => socket.destroy());
+        socket.on('error', () => {});
+        if (onConnect(socket, targets.length) !== 'tunnel') return;
+        const target = connect(Number(new URL(model).port), '127.0.0.1', () => {
+          socket.write('HTTP/1.1 200 OK\r\n\r\n');
+          target.pipe(socket).pipe(target);
+        });
+        cleanup.push(() => target.destroy());
+        target.on('error', () => {});
+      });
+      // An `http:` target gets a CONNECT only with `proxyTunnel`.
+      const dispatcher = new ProxyAgent({ uri: await listen(proxyServer), proxyTunnel: true });
+      cleanup.push(() => dispatcher.destroy());
+      const run = setup(timeoutMs);
+      run.fetchImpl.mockImplementation((_url, init) =>
+        fetch(model, { ...init, dispatcher } as RequestInit),
+      );
+      sleep.mockClear();
+      return { ...run, targets, upstream, model };
+    }
+    const waits = () => sleep.mock.calls.map(([ms]) => ms);
+
+    it.each([502, 503, 504])(
+      'retries a CONNECT refused with %i three times and fails it as transient',
+      async (status) => {
+        const run = await proxied(refuse(status));
+        await expect(run.send()).rejects.toThrow('transient:');
+        expect(run.targets).toEqual(Array(4).fill(new URL(run.model).host));
+        expect(run.upstream).not.toHaveBeenCalled();
+        expect(waits()).toEqual([2000, 5000, 15_000]);
+        expect(run.beforeDispatch).toHaveBeenCalledTimes(4);
+        expect(run.authorizeSearch).toHaveBeenCalledTimes(4);
+        expect(run.rows()).toMatchObject(Array(4).fill({ status: 0, outcome: 'failed' }));
+        const lines = run.warn.mock.calls.map(([line]) => line as string);
+        expect(lines).toHaveLength(4);
+        lines.forEach((line, index) =>
+          expect(line).toMatch(
+            new RegExp(
+              `^model dispatch failed run_id=fixture-run attempt=${index + 1} status=0 error=TypeError code=UND_ERR_ABORTED connect_status=${status} elapsed_ms=\\d+ reconnect=${index < 3}$`,
+            ),
+          ),
+        );
+      },
+    );
+
+    it('answers after one refused CONNECT and accounts both attempts', async () => {
+      const run = await proxied((socket, count) => (count === 1 ? refuse(502)(socket) : 'tunnel'));
+      await (await run.send()).json();
+      expect(run.targets).toHaveLength(2);
+      expect(run.upstream).toHaveBeenCalledOnce();
+      expect(waits()).toEqual([2000]);
+      expect(run.beforeDispatch).toHaveBeenCalledTimes(2);
+      expect(run.authorizeSearch).toHaveBeenCalledTimes(2);
+      expect(run.rows()).toMatchObject([
+        { status: 0, outcome: 'failed' },
+        { status: 200, outcome: 'completed', inputTokens: 7, outputTokens: 3 },
+      ]);
+    });
+
+    it.each([403, 407])('fails a CONNECT refused with %i at once', async (status) => {
+      const run = await proxied(refuse(status));
+      await expect(run.send()).rejects.toThrow('transient:');
+      expect(run.targets).toHaveLength(1);
+      expect(waits()).toEqual([]);
+      expect(run.warn).toHaveBeenCalledOnce();
+      expect(run.warn.mock.calls[0]![0]).toMatch(
+        new RegExp(
+          `^model dispatch failed run_id=fixture-run attempt=1 status=0 error=TypeError code=UND_ERR_ABORTED connect_status=${status} elapsed_ms=\\d+ reconnect=false$`,
+        ),
+      );
+    });
+
+    it('retries a proxy that closes the connection without an answer', async () => {
+      const run = await proxied((socket) => void socket.end());
+      await expect(run.send()).rejects.toThrow('transient:');
+      expect(run.targets).toHaveLength(4);
+      expect(waits()).toEqual([250, 1000, 3000]);
+      expect(run.beforeDispatch).toHaveBeenCalledTimes(4);
+      expect(run.authorizeSearch).toHaveBeenCalledTimes(4);
+      const line = run.warn.mock.calls[0]![0] as string;
+      expect(line).toContain('code=UND_ERR_PRX_CONN elapsed_ms=');
+      expect(line).toContain('reconnect=true');
+    });
+
+    it('checks authority and the search grant again before each retry', async () => {
+      for (const revoke of ['beforeDispatch', 'authorizeSearch'] as const) {
+        const run = await proxied(refuse(502));
+        run[revoke].mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('revoked'));
+        await expect(run.send()).rejects.toThrow('revoked');
+        expect(run.targets).toHaveLength(1);
+      }
+    });
+
+    it('starts no retry of a refused CONNECT later than two minutes after the first', async () => {
+      const clock = vi.spyOn(performance, 'now');
+      try {
+        let now = 0;
+        clock.mockImplementation(() => now);
+        const slowly = (ms: number) => (socket: Socket) => {
+          now += ms;
+          refuse(502)(socket);
+        };
+        // 118 s + 2 s is inside the window, one millisecond more is not.
+        const inside = await proxied((socket, count) =>
+          count === 1 ? slowly(118_000)(socket) : 'tunnel',
+        );
+        await (await inside.send()).json();
+        expect(inside.targets).toHaveLength(2);
+
+        now = 0;
+        const late = await proxied(slowly(118_001));
+        await expect(late.send()).rejects.toThrow('transient:');
+        expect(late.targets).toHaveLength(1);
+        expect(waits()).toEqual([]);
+        expect(late.beforeDispatch).toHaveBeenCalledOnce();
+        expect(late.authorizeSearch).toHaveBeenCalledOnce();
+        expect(late.warn).toHaveBeenCalledOnce();
+        expect(late.warn.mock.calls[0]![0]).toMatch(/connect_status=502 .*reconnect=false$/);
+
+        // A slow authority check after the wait can't carry the retry past it.
+        now = 0;
+        const slowCheck = await proxied(refuse(502));
+        slowCheck.beforeDispatch.mockResolvedValueOnce(undefined).mockImplementationOnce(() => {
+          now += 121_000;
+        });
+        await expect(slowCheck.send()).rejects.toThrow('transient:');
+        expect(slowCheck.targets).toHaveLength(1);
+        expect(slowCheck.warn.mock.calls.at(-1)![0]).toContain('model retry window passed');
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('does not retry a canceled or timed-out request', async () => {
+      const during = new AbortController();
+      const canceled = await proxied((socket) => {
+        during.abort();
+        refuse(502)(socket);
+      });
+      await expect(canceled.send(during.signal)).rejects.toThrow('timeout:');
+      expect(canceled.targets).toHaveLength(1);
+      expect(waits()).toEqual([]);
+
+      const waiting = await proxied(refuse(502));
+      sleep.mockRejectedValueOnce(new Error('aborted'));
+      await expect(waiting.send()).rejects.toThrow('timeout:');
+      expect(waiting.targets).toHaveLength(1);
+
+      // The proxy never answers, so the request's own deadline ends it.
+      const expired = await proxied(() => undefined, 100);
+      await expect(expired.send()).rejects.toThrow('timeout:');
+      expect(expired.targets).toHaveLength(1);
+      expect(waits()).toEqual([]);
+    });
   });
 });
 

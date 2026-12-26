@@ -18,6 +18,10 @@ const defaultLog = createStageLogger('model-transport');
  * re-authorized dispatches with growing delays, because the gateway resets
  * fresh connections in short bursts too. An expired request deadline never
  * does.
+ *
+ * `UND_ERR_PRX_CONN` is an egress proxy that closed the connection without
+ * answering the CONNECT, so no request has left the agent. A CONNECT that the
+ * proxy refuses with a status is not in this set (see `connectRetryDelay`).
  */
 const RECONNECTABLE = new Set([
   'ECONNRESET',
@@ -27,6 +31,7 @@ const RECONNECTABLE = new Set([
   'UND_ERR_SOCKET',
   'UND_ERR_CLOSED',
   'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_PRX_CONN',
 ]);
 const RECONNECT_DELAYS_MS = [250, 1000, 3000];
 
@@ -36,6 +41,10 @@ const RECONNECT_DELAYS_MS = [250, 1000, 3000];
  * twice. They share the re-authorized dispatches of the connection failures,
  * with delays that can outlast a short limit. Other statuses are final: the
  * provider may have done the work (500, 504), or would refuse it again.
+ *
+ * These are statuses of an answer to the request itself. A 5xx with which the
+ * egress proxy refuses the CONNECT is retried whatever its number, because no
+ * byte of the request was sent (see `connectRetryDelay`).
  *
  * Model dispatches also retry a 404 without a JSON content type (see
  * `proxyNotFound`). The web reader shares this set and keeps 404 final.
@@ -91,6 +100,15 @@ function statusRetryDelay(response: Response, attempt: number, sinceFirstMs: num
     : wait;
 }
 
+/** A failed fetch's error and its causes, outermost first. */
+function* causeChain(error: unknown) {
+  let current = error;
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
+    yield current as { code?: unknown; message?: unknown };
+    current = (current as { cause?: unknown }).cause;
+  }
+}
+
 /**
  * Error class name and system or undici code of a failed fetch, searched
  * through its cause chain. Only fixed identifiers are returned; messages can
@@ -99,13 +117,41 @@ function statusRetryDelay(response: Response, attempt: number, sinceFirstMs: num
 export function fetchFailure(error: unknown) {
   const name =
     error instanceof Error && /^[A-Za-z]{1,40}$/.test(error.name) ? error.name : 'unknown';
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
-    const code = (current as { code?: unknown }).code;
+  for (const { code } of causeChain(error))
     if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) return { name, code };
-    current = (current as { cause?: unknown }).cause;
-  }
   return { name, code: 'unknown' };
+}
+
+/**
+ * The status with which the egress proxy refused the CONNECT of a failed
+ * fetch; undefined for any other failure. undici's `ProxyAgent` gives every
+ * refusal the same code and keeps the status only in the message, so it is
+ * read there. Only the number is returned.
+ */
+function refusedConnectStatus(error: unknown) {
+  for (const { code, message } of causeChain(error)) {
+    if (code !== 'UND_ERR_ABORTED' || typeof message !== 'string') continue;
+    const status = /^Proxy response \((\d{3})\) !== 200/.exec(message)?.[1];
+    if (status) return Number(status);
+  }
+  return undefined;
+}
+
+/**
+ * The wait before the dispatch after a CONNECT refused with `status`;
+ * undefined when the refusal is final. A 5xx means that the proxy could not
+ * reach the upstream, like a 502 of the gateway, so it gets the same delays
+ * and window. Any other status, such as a host that is not allowed (403),
+ * would be refused again.
+ */
+function connectRetryDelay(status: number, attempt: number, sinceFirstMs: number) {
+  const delay = STATUS_DELAYS_MS[attempt - 1];
+  return status < 500 ||
+    status > 599 ||
+    delay === undefined ||
+    sinceFirstMs + delay > STATUS_RETRY_WINDOW_MS
+    ? undefined
+    : delay;
 }
 
 function hostedTools(body: Record<string, unknown>, route: ModelBinding['selection']['route']) {
@@ -368,12 +414,15 @@ export function guardedModelFetch(options: {
         if (error instanceof ExecutorError) throw error;
         if (signal.aborted) throw answerFailure('timeout');
         const failure = fetchFailure(error);
-        const reconnect = attempt <= RECONNECT_DELAYS_MS.length && RECONNECTABLE.has(failure.code);
+        const connectStatus = refusedConnectStatus(error);
+        if (connectStatus !== undefined)
+          delay = connectRetryDelay(connectStatus, attempt, performance.now() - firstStarted);
+        else if (RECONNECTABLE.has(failure.code)) delay = RECONNECT_DELAYS_MS[attempt - 1];
         log.warn(
-          `model dispatch failed run_id=${runId} attempt=${attempt} status=0 error=${failure.name} code=${failure.code} elapsed_ms=${elapsed()} reconnect=${reconnect}`,
+          `model dispatch failed run_id=${runId} attempt=${attempt} status=0 error=${failure.name} code=${failure.code}${connectStatus === undefined ? '' : ` connect_status=${connectStatus}`} elapsed_ms=${elapsed()} reconnect=${delay !== undefined}`,
         );
-        if (!reconnect) throw answerFailure('transient');
-        delay = RECONNECT_DELAYS_MS[attempt - 1];
+        if (delay === undefined) throw answerFailure('transient');
+        if (connectStatus !== undefined) refused = true;
       }
       try {
         await sleep(delay, undefined, { signal });
