@@ -99,12 +99,6 @@ func (s *Service) allTools() []tool.Tool {
 	size := func(name string) schema.Field { return schema.May(name, schema.Int("").Between(64, 4096)) }
 	gitlab := schema.String("GitLab project: full path from the top-level group (group/subgroup/name) or numeric project ID").Between(1, 255)
 	process := schema.Need("id", schema.String("").Between(1, 100))
-	compose := []schema.Field{
-		project,
-		schema.May("files", schema.List("Compose files relative to the checkout, in -f order; default: the directory's compose file and its override file.", schema.String("").Between(1, 500)).Between(0, 10)),
-		schema.May("directory", schema.String("Where to look for the default compose file.")),
-		schema.May("profiles", schema.List("", schema.String("").Between(1, 63)).Between(0, 16)),
-	}
 	return []tool.Tool{
 		with(s, tool.Spec{
 			Name:        "clone_repository",
@@ -231,20 +225,6 @@ func (s *Service) allTools() []tool.Tool {
 				schema.May("process", schema.String("").Between(1, 100)),
 			),
 		}, result(s.waitForPort)),
-		inside(s, tool.Spec{
-			Name:        "compose_up",
-			Description: "Start a repository's Docker Compose stack in the sandbox (docker compose up -d --build) and report each service's port and port conflicts. All services use the network of the sandbox and find each other by name; then wait_for_port.",
-			Changes:     true,
-			Longest:     longestTool,
-			Input:       schema.Object(compose...),
-		}, result(s.composeUp)),
-		inside(s, tool.Spec{
-			Name:        "compose_down",
-			Description: "Stop a repository's Compose stack (docker compose down --remove-orphans; named volumes are kept). Pass the same files, directory and profiles as compose_up.",
-			Changes:     true,
-			Longest:     longestTool,
-			Input:       schema.Object(compose...),
-		}, result(s.composeDown)),
 		inside(s, tool.Spec{
 			Name:        "screenshot",
 			Description: "Open a URL in headless Chromium in the sandbox and return a PNG of the page plus the browser console's errors. The PNG is also kept in the sandbox's media directory.",

@@ -105,6 +105,8 @@ func (c Config) Isolated(ctx context.Context, i Isolation, say func(line string)
 	return err
 }
 
+func quoted(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }
+
 func numeric(ctx context.Context, at string) (string, error) {
 	host, port, err := net.SplitHostPort(at)
 	if err != nil {

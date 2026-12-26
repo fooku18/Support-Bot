@@ -19,8 +19,6 @@ var known = map[string]string{
 	"process_logs":             "Checking a process in the sandbox…",
 	"stop_process":             "Stopping a process in the sandbox…",
 	"wait_for_port":            "Waiting for a server in the sandbox…",
-	"compose_up":               "Starting a Compose stack in the sandbox…",
-	"compose_down":             "Stopping a Compose stack in the sandbox…",
 	"screenshot":               "Taking a screenshot…",
 	"provide_git_dependency":   "Providing a repository to the sandbox…",
 	"publish":                  "Publishing the merge request…",

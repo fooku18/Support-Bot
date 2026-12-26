@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/boxes"
+	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box/docker"
@@ -297,16 +298,16 @@ func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 		"ask.sh": "docker compose run --rm web ask http://db:9000/\ndocker-compose ps --services | sort\n",
 	})
 	b.use("clone_repository", object{"project": "group/app"})
-	b.contains(b.use("compose_up", object{}), "- db, running: port 9000\n", "- web, running: port 8080 (published as 80)\n")
+	b.contains(b.sh("docker compose up -d --build"), "The command succeeded", "- db, running: port 9000\n", "- web, running: port 8080 (published as 80)\n")
 	b.use("wait_for_port", object{"port": 8080, "timeoutSeconds": 10})
 	b.contains(b.sh("curl -fsS http://127.0.0.1:8080/"), "8080 heard hello from 9000")
-	b.contains(b.sh("export COMPOSE_PROJECT_NAME=$(docker compose ls -q); bash ask.sh"), "hello from 9000", "db\nweb\n")
+	b.contains(b.sh("bash ask.sh"), "hello from 9000", "db\nweb\n")
 	b.contains(b.sh("docker build -q -t own . && docker run --rm own ask http://localhost:8080/"), "8080 heard hello from 9000")
-	b.contains(b.use("compose_up", object{"profiles": []string{"twin"}}), "PORT CONFLICT: db, twin all listen on 9000.")
-	b.use("compose_down", object{"profiles": []string{"twin"}})
-	if left := b.sh("docker ps -aq | wc -l"); !strings.Contains(left, "0\n") {
-		t.Errorf("after compose_down there are %s containers", left)
-	}
+	b.use("start_process", object{"command": "docker compose --profile twin up -d --build"})
+	rig.Eventually(t, "the conflict", func() bool {
+		return strings.Contains(b.use("process_logs", object{"id": "p1"}), "PORT CONFLICT: db, twin all listen on 9000.")
+	})
+	b.contains(b.sh("docker compose --profile twin down; echo $(docker ps -aq | wc -l) left"), "\n0 left\n")
 }
 
 func TestTheModelSeesAPage(t *testing.T) {
