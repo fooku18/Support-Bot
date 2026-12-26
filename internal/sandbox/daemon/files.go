@@ -115,7 +115,7 @@ func (d *Daemon) read(_ context.Context, in sandbox.Path) (sandbox.File, error) 
 		return sandbox.File{}, fail(sandbox.Invalid, "%s is a directory; list it with list_files", in.Path)
 	}
 	if info.Size() > sandbox.MostRead {
-		return sandbox.File{}, fail(sandbox.TooLarge, "%s has %d bytes, above the %d byte read limit; search it with grep or read it with a command", in.Path, info.Size(), sandbox.MostRead)
+		return sandbox.File{}, fail(sandbox.TooLarge, "%s has %d bytes, above the %d byte read limit; search it with grep (up to %d MiB) or read it with a command", in.Path, info.Size(), sandbox.MostRead, largestScanned>>20)
 	}
 	return sandbox.File{Content: content, Sum: sum(content), Size: info.Size()}, nil
 }

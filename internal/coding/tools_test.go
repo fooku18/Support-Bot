@@ -155,6 +155,8 @@ func TestReadingAndEditingFiles(t *testing.T) {
 	}
 	b.contains(b.sh("cat src/a.go crlf.txt new/deep/c.txt; ls src"), "// two\n\treturn 2\n}\n1\r\n2\r\nd d\na.go\n")
 	b.contains(b.use("read_file", object{"path": "app/long.txt"}), "app/long.txt (lines 1-", "of 9000, 135000 bytes)", "[cut: read on with offset ")
+	b.sh(": > empty")
+	b.contains(b.use("read_file", object{"path": "app/empty", "limit": 5}), "app/empty (lines 1-0 of 0, 0 bytes)")
 	if logo := b.result("read_file", object{"path": "app/logo.png"}); len(logo.Images) != 1 || logo.Images[0].MIME != "image/png" || logo.Text != "app/logo.png (10 bytes, image/png)" {
 		t.Errorf("a picture is read as %+v", logo)
 	}

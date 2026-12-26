@@ -85,7 +85,7 @@ func (one *session) show(in readInput, f sandbox.File, room int) string {
 	}
 	size := fmt.Sprintf("%d bytes", f.Size)
 	if from > 1 || count > 0 || more {
-		total := bytes.Count(bytes.TrimSuffix(f.Content, []byte("\n")), []byte("\n")) + 1
+		total := bytes.Count(bytes.TrimSuffix(f.Content, []byte("\n")), []byte("\n")) + min(len(f.Content), 1)
 		size = fmt.Sprintf("lines %d-%d of %d, %s", from, last, total, size)
 	}
 	text := fmt.Sprintf("%s (%s)\n%s", in.Path, size, shown.String())
