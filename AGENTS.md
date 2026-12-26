@@ -79,8 +79,10 @@ read in `git diff` whether only that has changed:
 
     E2E_TRANSCRIPTS=e2e/conversations/recorded go run ./cmd/check test ./e2e -run TestConversations
 
-This run still fails, because it compares with the records from before. A new
-conversation is a function, such as those in `talk`, and gets its record the same way.
+This run still fails, because it compares with the records from before. For one record
+alone run `TestConversations/./<name>`. When no record shows the new text,
+add it to a conversation, such as those in `talk`. A new conversation is a function there
+and gets its record the same way.
 
 **Prove a requirement.** Add the smallest edit that breaks it to
 `specs/proofs/<PREFIX>.json` and run `go run ./cmd/check prove <ID>`. The gate

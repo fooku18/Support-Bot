@@ -97,8 +97,9 @@ the CAs of the image count. In the password, write characters such as `@`, `/`, 
 not work in between: the server holds a lock for as long as its connection lives.
 
 `lumi migrate` needs the owner of the database. The server can have a role of its own
-that only reads and writes rows. Create it once, as the owner, and give `lumi migrate`
-and `lumi serve` different values of `DATABASE_URL`:
+that only reads and writes rows. Create it once, as the owner; the first line needs a role
+that may create roles. Then give `lumi migrate` and `lumi serve` different values of
+`DATABASE_URL`. With Compose that takes a file of your own that sets it for `lumi`:
 
 ```sql
 create role lumi_server login password '…';
@@ -196,6 +197,7 @@ the tokens and the size of each.
 | `run given up: it broke off again and again…` | three times in a row. With `run interrupted…` before it, that line has the reason: a bug, report it with `error`. Without it the process ended each time, most likely because it ran out of memory; look at its limit and at the files of the thread |
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
+| `merge requests not followed` | `error` has the reason: GitLab or the database. It is tried again every half a minute; until then nobody reads how a pipeline ends |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |
 | `the database answers but does not store; the run waits` | `error` has the reason, most likely a full disk. Make space; the requests wait and go on by themselves. Until then `/readyz` answers 503 |
 | `run waits: slack does not say who may use the bot` | Slack limits the calls or is out of order. The request goes on by itself; after six hours it ends |
@@ -226,10 +228,11 @@ up it is refused.
 ## Deploying and going back
 
 1. Make a [backup](#backup-and-restore).
-2. Change the tag of both images and start: `docker compose up -d --wait`, or your
+2. Take over what changed in `deploy/` since your version, all files together.
+3. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
-3. See `working` in the log.
-4. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
+4. See `working` in the log.
+5. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
 
 A stop loses nothing. What a tool has begun to change is finished; everything else
 continues with the new version from its last step, and people read their answers a
@@ -268,13 +271,14 @@ docker compose exec -T postgres pg_restore -U lumi --no-owner --exit-on-error -d
 If the server has [a role of its own](#postgresql), a new PostgreSQL needs both roles
 first, under the names they had: the owner of the database and the role of the server.
 The backup holds their rights, not the roles, and `pg_restore` stops without them. Run it
-as the owner.
+as the owner. After a restore that failed, start again with an empty database.
 
 Then start the same version or a newer one. The server sees that this is another
 database than the one it ran on, and continues nothing that was open in it: it may
 have been finished after the backup, and nobody wants an answer or a change twice.
 Schedules and follow-ups that are due already are skipped. The log names each thread
-(`request of the backup not continued`), so you can tell the people to ask again.
+(`request of the backup not continued`), so you can tell the people to ask again. Merge
+requests from before the backup are no longer followed; look after them in GitLab.
 Everything newer than the backup is gone; Slack still has the threads, and the bot
 reads them again.
 

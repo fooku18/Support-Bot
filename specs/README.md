@@ -23,8 +23,8 @@ One or two sentences: who uses it and for what.
 - What the bot does not do on purpose, and why nobody misses it.
 ```
 
-- A fact that can break on its own gets an ID of its own: the next free number of
-  the file, on a line beside its topic. More detail to a fact keeps the ID, if the
+- A fact that can break on its own gets an ID of its own: one above the highest
+  number the file ever had, on a line beside its topic. More detail to a fact keeps the ID, if the
   proof of that ID would notice its loss. An ID is never reused.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
