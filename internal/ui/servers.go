@@ -146,6 +146,9 @@ func (u *UI) limits(v *visit, c settings.Connection, s settings.Server, channel,
 				one.Badge = map[bool]string{true: "Blocked", false: "Used up"}[*l.Most == 0]
 			}
 		}
+		if v.URL.Path == path && v.PostFormValue("tool") == l.Tool {
+			one.Most = v.Typed("calls", one.Most)
+		}
 		out = append(out, one)
 	}
 	slices.SortFunc(out, func(a, b limit) int { return strings.Compare(a.Tool, b.Tool) })
