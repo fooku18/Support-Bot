@@ -225,7 +225,7 @@ up it is refused.
 
 ## Deploying and going back
 
-1. If the new version has migrations, make a [backup](#backup-and-restore).
+1. Make a [backup](#backup-and-restore).
 2. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
 3. See `working` in the log.
@@ -264,6 +264,11 @@ docker compose exec -T postgres dropdb -U lumi lumi
 docker compose exec -T postgres createdb -U lumi lumi
 docker compose exec -T postgres pg_restore -U lumi --no-owner --exit-on-error -d lumi < lumi.dump
 ```
+
+If the server has [a role of its own](#postgresql), a new PostgreSQL needs both roles
+first, under the names they had: the owner of the database and the role of the server.
+The backup holds their rights, not the roles, and `pg_restore` stops without them. Run it
+as the owner.
 
 Then start the same version or a newer one. The server sees that this is another
 database than the one it ran on, and continues nothing that was open in it: it may
@@ -688,6 +693,9 @@ every minute or less often; nothing has to be set up there.
 - Everybody with the role Developer in a project can ask for a change on the bot's merge
   requests there. It is made with the access of the person in Slack whose request
   published the merge request last.
+- The pipeline of a `support-agent/` branch runs before anybody has read the change, and
+  its jobs can read every CI/CD variable that is not protected. So protect the variables
+  and the runners that deploy.
 - A comment on a line of code opens a thread. If a project demands that all threads are
   resolved, a review of the bot holds the merge back until somebody resolves them.
 
