@@ -172,9 +172,10 @@ type Found struct {
 }
 
 type Matches struct {
-	Files  []Found `json:"files"`
-	Count  int     `json:"count"`
-	Partly string  `json:"partly,omitempty"`
+	Files  []Found  `json:"files"`
+	Count  int      `json:"count"`
+	Partly string   `json:"partly,omitempty"`
+	Large  []string `json:"large,omitempty"`
 }
 
 type RulesFor struct {

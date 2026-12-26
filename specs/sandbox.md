@@ -10,6 +10,7 @@ thrown away at any time.
 - **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused, and so is a `ref` that is no branch, such as a tag or a commit. A clone that fails leaves the thread as it was.
 - **SBX-36** A clone that GitLab refuses because the access token lacks a scope says so: `read_repository`, or `api`, beside `read_api`. The model reads that an administrator has to enter such a token, and not Git's own words.
 - **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
+- **SBX-43** A search does not read files over 4 MiB. It says how many it left out and names one, so that "no match" is not taken for "not there".
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
 - **SBX-6** When a command ends, is stopped or runs out of time, every process it started ends too, however it was detached.

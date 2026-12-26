@@ -418,6 +418,9 @@ func (s *Service) grep(ctx context.Context, _ tool.Request, one *session, in gre
 	if cut {
 		notes = append(notes, "not all are shown: use a narrower pattern or path")
 	}
+	if len(found.Large) > 0 {
+		notes = append(notes, fmt.Sprintf("%d files over 4 MiB were not searched, such as %s: only a command can search those", len(found.Large), found.Large[0]))
+	}
 	if len(notes) > 0 {
 		head += " (" + strings.Join(notes, "; ") + ")"
 	}

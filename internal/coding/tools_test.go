@@ -167,6 +167,28 @@ func TestReadingAndEditingFiles(t *testing.T) {
 	b.refused("read_file", object{"path": "app/none"}, "not found")
 }
 
+func TestASearchSaysWhatItDidNotRead(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-43")
+	b := newBench(t)
+	b.project("group/api", map[string]string{"b.txt": "a needle\n"})
+	b.project("group/app", map[string]string{"a.txt": "a needle\n"})
+	b.use("clone_repository", object{"project": "group/api"})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.sh2("api", "yes 'a line' | head -c 5000000 > dump.json; echo needle >> dump.json; cp dump.json more.json")
+	const left = " (2 files over 4 MiB were not searched, such as api/dump.json: only a command can search those)"
+	for path, want := range map[string]string{
+		"api/dump.json": "0 matches across 0 files (1 files over 4 MiB were not searched, such as api/dump.json: only a command can search those)",
+		"api/*.json":    "0 matches across 0 files" + left,
+		".":             "2 matches across 2 files" + left + "\n---\napi/b.txt:1:3: a needle\napp/a.txt:1:3: a needle\n",
+		"app":           "1 matches across 1 files\n---\napp/a.txt:1:3: a needle\n",
+	} {
+		if got := b.use("grep", object{"pattern": "needle", "path": path}); got != want {
+			t.Errorf("in %s the search says %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-15")
