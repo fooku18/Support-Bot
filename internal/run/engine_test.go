@@ -266,6 +266,55 @@ func TestTimeLimitForcesAnAnswer(t *testing.T) {
 	contains(t, b.answers(b.ask(e, "go"), 1)[0], "answer at step 3")
 }
 
+func TestACorrectionDuringTheLastReply(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-17", "CTL-47")
+	for name, c := range map[string]struct {
+		steps int
+		took  []time.Duration
+		read  bool
+	}{
+		"while there is time":             {25, []time.Duration{0, 100 * time.Second}, true},
+		"at the last step":                {2, []time.Duration{0, 0}, false},
+		"with less time than it took":     {25, []time.Duration{0, 200 * time.Second}, false},
+		"with less than a reply may take": {25, []time.Duration{250 * time.Second, 10 * time.Second}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b *bench
+			b = newBench(t, func(ctx context.Context, n int, r llm.Request) (llm.Reply, error) {
+				if n > len(c.took) {
+					return text("only May")
+				}
+				b.Clock.Advance(c.took[n-1])
+				if n < len(c.took) {
+					return call("c1", "lookup", "{}")
+				}
+				_, err := b.DB.Exec(ctx, "insert into corrections (run_id, source_ts, text) select id, '1700000000.000001', 'those of May' from runs")
+				b.Must(err)
+				return text("all orders")
+			}, lookup(more))
+			b.limits.Steps = c.steps
+			e, _ := b.engine()
+			s := b.ask(e, "count the orders")
+			b.ended(s)
+			got, seen := b.answers(s, 1), b.model.seen()
+			if !c.read {
+				if len(got) != 1 || len(seen) != 2 {
+					t.Errorf("%d posts and %d requests", len(got), len(seen))
+				}
+				contains(t, got[0], "all orders\n\nA message you sent while I was working arrived after I finished")
+				return
+			}
+			if len(got) != 1 || len(seen) != 3 || !strings.HasPrefix(got[0], "only May\n") || strings.Contains(got[0], "arrived after") {
+				t.Fatalf("%d requests, posts %q", len(seen), got)
+			}
+			if last := sent(seen[2]); !strings.HasSuffix(last, "those of May") || strings.Contains(last, "all orders") {
+				t.Errorf("the model reads:\n%s", last)
+			}
+		})
+	}
+}
+
 func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "RUN-14", "RUN-15")

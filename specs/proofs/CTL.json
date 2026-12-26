@@ -110,8 +110,8 @@
   "CTL-18": {
     "break": "a correction is read only after the first step",
     "file": "internal/run/step.go",
-    "old": "if j.last().Role == llm.User {\n\t\tif err",
-    "new": "if j.last().Role == llm.User && j.Steps > 0 {\n\t\tif err"
+    "old": "if j.last().Role == llm.User {\n\t\tif _, err",
+    "new": "if j.last().Role == llm.User && j.Steps > 0 {\n\t\tif _, err"
   },
   "CTL-19": {
     "break": "a message with files counts as a correction",
@@ -256,5 +256,11 @@
     "file": "internal/run/kinds.go",
     "old": "r.Subject().IsBot() && !access.IsBot(user)",
     "new": "false"
+  },
+  "CTL-47": {
+    "break": "a correction during the last reply is told to have come too late",
+    "file": "internal/run/step.go",
+    "old": "if t.stop == llm.StopEnd && j.last()",
+    "new": "if false && j.last()"
   }
 }

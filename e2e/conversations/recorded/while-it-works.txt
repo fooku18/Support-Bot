@@ -24,9 +24,7 @@ ada says #6:
 the model goes on with:
     while-it-works-1
   lumi posts #6.1 in the thread of #1:
-    text and markdown: none
-
-    A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.
+    text and markdown: STUB_OK
     small print (mrkdwn): ✅ Done · *sonnet*
     buttons: [Helpful] [Not helpful]
   lumi posts #6.2 in the thread of #1:
@@ -49,8 +47,14 @@ request to claude-sonnet-5-5:
     STUB_REPLY none
 request to claude-sonnet-5-5:
   the conversation before, then
+  user:
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+
+    Also those of the app.
+request to claude-sonnet-5-5:
+  the conversation before, then
   assistant:
-    none
+    STUB_OK
   user:
     Slack channel: #while-it-works. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
@@ -58,7 +62,7 @@ request to claude-sonnet-5-5:
     <@lumi> How long will it take? STUB_REPLY five minutes
 
     (below: the messages posted since the previous request)
-    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"Only those of the shop, please."},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"I saw some in the app too. (for nobody)"},{"ts":"#4","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> Also those of the app."}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben","lumi":"lumi"}}
+    {"messages":[{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"Only those of the shop, please."},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"I saw some in the app too. (for nobody)"}],"omitted":0,"truncated":false,"names":{"ada":"ada","ben":"ben"}}
 request to claude-sonnet-5-5:
   the conversation before, then
   assistant:
