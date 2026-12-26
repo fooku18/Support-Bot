@@ -31,6 +31,18 @@ const (
 	noBudget    = "I can't take this change on: the monthly budget for this work is used up. An admin can raise it in the settings."
 )
 
+func newRead(t *testing.T) *followed {
+	t.Helper()
+	w := newFollowed(t)
+	w.has("success")
+	w.look(0)
+	return w
+}
+
+func (w *followed) comment(discussion, body string, edit object) (string, int) {
+	return w.hub.Say(w.app, 1, 2, discussion, body, fakegitlab.Object(edit))
+}
+
 func newAsked(t *testing.T) *followed {
 	t.Helper()
 	w := newRead(t)

@@ -689,7 +689,7 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
-| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, its comments in Slack, requests from a comment |
+| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, requests from a comment |
 | `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |

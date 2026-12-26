@@ -77,7 +77,7 @@ Most used first.
 | PLN | [plans](plans.md) | proposing and confirming a code change |
 | SBX | [sandbox](sandbox.md) | where code is changed and run |
 | PUB | [publish](publish.md) | merge requests of a task |
-| WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs, its comments in Slack |
+| WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs |
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment |
 | REV | [review](review.md) | reviews as comments, and before publishing |
 | EGR | [egress](egress.md) | what a sandbox may reach, private images, addresses somebody else chose |
