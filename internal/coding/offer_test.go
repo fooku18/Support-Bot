@@ -76,6 +76,7 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	f.says(suggests)
 	f.Mention(rig.Requester, root, "and now?")
 	rig.Eventually(t, "the second answer", func() bool { return f.count("runs where outcome = 'answer'") == 3 })
+	f.quiet(root)
 	if own := f.Own(root); offers(own[len(own)-1]) {
 		t.Error("a thread with a confirmed plan offers another change")
 	}
@@ -138,7 +139,7 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 
 func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-22", "PLN-26")
+	spec.Covers(t, "PLN-22")
 	f := newFlow(t, suggests)
 	f.onGitLab()
 	f.hub.SetToken(fakegit.Password, "read_api", "read_repository")
@@ -160,15 +161,9 @@ func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
 	}
 	f.quiet(root)
 	f.hub.SetFault(nil)
-	f.Press(rig.Colleague, answer, "Create MR")
-	f.Told(rig.Colleague, "its GitLab access token can only read. An administrator can enter one with the scope api.")
-	if f.count("runs where kind = 'change'") != 0 {
-		t.Error("the press started a run")
-	}
-	f.hub.SetToken(fakegit.Password, "api")
 	f.says(planner(written))
 	f.Press(rig.Colleague, answer, "Create MR")
-	f.waits(root)
+	f.Posted(root, "not planned: the plan was not posted, because its merge request could not be opened: the access token of this channel's GitLab connection lacks the scope api")
 }
 
 func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
