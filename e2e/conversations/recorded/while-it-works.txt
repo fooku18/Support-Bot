@@ -16,11 +16,11 @@ ada says #4:
   signs: :eyes: on #4, :hourglass_flowing_sand: on #1, status
 ben says #5:
     <@lumi> How long will it take? STUB_REPLY five minutes
-  signs: :eyes: on #4, :hourglass_flowing_sand: on #1, status
+  signs: :eyes: on #4, :eyes: on #5, :hourglass_flowing_sand: on #1, status
 ada says #6:
     <@lumi> The log. STUB_REPLY read
     [file app.log]
-  signs: :eyes: on #4, :hourglass_flowing_sand: on #1, status
+  signs: :eyes: on #4, :eyes: on #5, :eyes: on #6, :hourglass_flowing_sand: on #1, status
 the model goes on with:
     while-it-works-1
   lumi posts #6.1 in the thread of #1:
@@ -37,7 +37,7 @@ the model goes on with:
     text and markdown: read
     small print (mrkdwn): ✅ Done · *sonnet*
     buttons: [Helpful] [Not helpful]
-  signs: :eyes: on #4; came and went: :hourglass_flowing_sand: on #1, :hourglass_flowing_sand: on #5, :hourglass_flowing_sand: on #6
+  signs: :eyes: on #4, :eyes: on #5, :eyes: on #6; came and went: :hourglass_flowing_sand: on #1, :hourglass_flowing_sand: on #5, :hourglass_flowing_sand: on #6
 request to claude-sonnet-5-5:
   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:

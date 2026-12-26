@@ -14,7 +14,7 @@ ada says in the channel #1:
     • Has anyone reported this error before?
     • What did we decide in this thread?
     • Can you chart these numbers?
-    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes, `!memory remember &lt;text&gt;` adds one · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
   signs: none
 ada says #2:
     <@lumi> help
@@ -32,7 +32,7 @@ ada says #2:
     • Has anyone reported this error before?
     • What did we decide in this thread?
     • Can you chart these numbers?
-    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes, `!memory remember &lt;text&gt;` adds one · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
   signs: none
 ada says #3:
     <@lumi> !HELP me please
@@ -76,7 +76,7 @@ cleo says #9:
     • Has anyone reported this error before?
     • What did we decide in this thread?
     • Can you chart these numbers?
-    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes, `!memory remember &lt;text&gt;` adds one · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
   signs: none
 an administrator sets:
     servers that the channel does not have
@@ -101,5 +101,5 @@ ada says #10:
     • Has anyone reported this error before?
     • What did we decide in this thread?
     • Can you chart these numbers?
-    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
+    small print (mrkdwn): `!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes, `!memory remember &lt;text&gt;` adds one · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`
   signs: none
