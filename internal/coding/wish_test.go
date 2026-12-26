@@ -196,7 +196,8 @@ func TestOnlyTheNameOfTheBotAsks(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MEN-2")
 	w := newAsked(t)
-	for _, body := range []string{"see `@lumi-bot`", "```\n@lumi-bot do it\n```", "write to help@lumi-bot.example.com", "@lumi-bot-two please", "@team please look"} {
+	for _, body := range []string{"see `@lumi-bot`", "```\n@lumi-bot do it\n```", "- ```\n  @lumi-bot do it\n  ```", "> ```\n> @lumi-bot do it\n> ```", "```\n> ```\n@lumi-bot do it\n```",
+		"write to help@lumi-bot.example.com", "@lumi-bot-two please", "@team please look"} {
 		w.comment("", body, nil)
 	}
 	_, taken := w.comment("", "@lumi-bot never mind", nil)
@@ -206,10 +207,12 @@ func TestOnlyTheNameOfTheBotAsks(t *testing.T) {
 	if n := w.runs("comment"); n != 0 || len(w.replies("")) != 0 || w.hub.PendingTodos() != 0 {
 		t.Errorf("%d requests, replies %q, %d to-dos", n, w.replies(""), w.hub.PendingTodos())
 	}
-	thread, _ := w.comment("", "Thanks, @LUMI-bot. Please round up", nil)
-	w.look(time.Minute)
-	w.look(time.Minute)
-	w.answered(thread, "published it")
+	for _, body := range []string{"Thanks, @LUMI-bot. Please round up", "> ```\n> total := 1\n\n@lumi-bot please round up"} {
+		thread, _ := w.comment("", body, nil)
+		w.look(time.Minute)
+		w.look(time.Minute)
+		w.answered(thread, "published it")
+	}
 }
 
 func TestWhoMayAsk(t *testing.T) {

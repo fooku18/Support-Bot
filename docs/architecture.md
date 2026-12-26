@@ -780,6 +780,9 @@ flowchart LR
   gives that run its whole prompt and checks everything again that let the comment in;
   `Service.Adopt` takes on what somebody pushed meanwhile. The reply is stored
   before it is sent, and a note on GitLab is looked for before it is sent twice.
+  GitLab marks all To-Dos of a merge request as done when the bot replies there, so
+  `overlooked` then finds later comments by their text. That is why `asksIn` has to know
+  code blocks, although GitLab makes no To-Do for a name in one.
 - **Comments of a review** are effects of their own, one for each text and place, under
   a key with the project, the merge request and the commit. `reviewed_commits` lets one
   run comment on a commit. The tools need no sandbox.
