@@ -130,5 +130,11 @@
     "file": "internal/run/kinds.go",
     "old": "Comment:    {Asked: true, ",
     "new": "Comment:    {"
+  },
+  "MEN-23": {
+    "break": "a long comment is cut at its end, wherever the bot is named",
+    "file": "internal/coding/follow/quote.go",
+    "old": "at < 0 || at+aroundName <= mostPrompt {",
+    "new": "at < 0 || at > 0 {"
   }
 }
