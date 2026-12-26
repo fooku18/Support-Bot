@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Storm) trigger(ctx context.Context, channel, user, kind, instructions string) settings.Trigger {
-	name, cron, zone := kind, "0 9 * * *", "UTC"
+	name, cron, zone := kind, "0 9 1 1 *", "UTC"
 	one, err := s.w.Settings.AddTrigger(ctx, settings.SlackMember(fakeslack.TeamID, user), fakeslack.TeamID, channel, kind, settings.TriggerEdit{Name: &name, Instructions: &instructions, Cron: &cron, Zone: &zone})
 	if err != nil {
 		s.w.T.Fatal(err)

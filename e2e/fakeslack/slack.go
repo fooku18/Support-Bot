@@ -122,7 +122,7 @@ type Slack struct {
 	views      []View
 	journal    []Happening
 	pressedIn  map[string]string
-	triggers   map[string]time.Time
+	triggers   map[string]bool
 	calls      []Call
 	refused    []string
 	fault      func(method string, params url.Values) *Fault
@@ -144,7 +144,7 @@ func New() *Slack {
 		channels:  map[string]*Channel{},
 		files:     map[string]*File{},
 		uploads:   map[string]*File{},
-		triggers:  map[string]time.Time{},
+		triggers:  map[string]bool{},
 		pressedIn: map[string]string{},
 		actions:   map[string]string{},
 		changed:   make(chan struct{}),

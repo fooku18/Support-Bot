@@ -188,7 +188,8 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 	case "conversations.info":
 		return reply{"ok": true, "channel": channelView(c)}
 	case "conversations.members":
-		return reply{"ok": true, "members": slices.Clone(c.Members), "response_metadata": reply{"next_cursor": ""}}
+		members, next := onPage(slices.Clone(c.Members), p)
+		return reply{"ok": true, "members": members, "response_metadata": reply{"next_cursor": next}}
 	case "conversations.history":
 		return s.history(c, p)
 	case "conversations.replies":
@@ -483,7 +484,7 @@ func page(views []reply, p url.Values) reply {
 	return reply{"ok": true, "messages": rows, "has_more": next != "", "response_metadata": reply{"next_cursor": next}}
 }
 
-func onPage(views []reply, p url.Values) (rows []reply, next string) {
+func onPage[T any](views []T, p url.Values) (rows []T, next string) {
 	limit, _ := strconv.Atoi(p.Get("limit"))
 	if limit <= 0 {
 		limit = 100

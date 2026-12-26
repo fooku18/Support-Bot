@@ -87,7 +87,6 @@ type Model struct {
 	Thinks     bool
 	mu         sync.Mutex
 	paused     chan struct{}
-	holdScale  float64
 	script     Script
 	judge      Script
 	requests   []Request
@@ -99,8 +98,8 @@ type Model struct {
 	account    account
 }
 
-func New(holdScale float64) *Model {
-	return &Model{holdScale: holdScale, failed: map[string]int{}, gates: map[string]*gate{}}
+func New() *Model {
+	return &Model{failed: map[string]int{}, gates: map[string]*gate{}}
 }
 
 func (m *Model) SetScript(s Script) {

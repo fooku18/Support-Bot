@@ -14,7 +14,10 @@ import (
 var (
 	created = regexp.MustCompile(`(?m)^create table (?:if not exists )?([a-z_]+)`)
 	written = regexp.MustCompile(`\b(?:insert into|update|delete from) ([a-z_]+)`)
+	takes   = regexp.MustCompile(`(?i)\b(?:drop\s+(?:table|column)|rename|truncate|alter\s+column)\b`)
 )
+
+const firstThatOnlyAdds = "0005"
 
 type writers map[string][]string
 
@@ -44,6 +47,9 @@ func (w writers) check(shared map[string][]string) (bad []string, err error) {
 		}
 		for _, m := range created.FindAllStringSubmatch(string(text), -1) {
 			tables[m[1]] = true
+		}
+		if what := takes.Find(text); what != nil && filepath.Base(f) >= firstThatOnlyAdds {
+			bad = append(bad, fmt.Sprintf("%s: %s; the version before must still work on the database, so a migration only adds. To remove what no version uses any more, raise firstThatOnlyAdds in cmd/check/tables.go past it, in a commit of its own", filepath.ToSlash(f), what))
 		}
 	}
 	for _, table := range slices.Sorted(maps.Keys(tables)) {

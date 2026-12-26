@@ -193,7 +193,7 @@ the tokens and the size of each.
 | `run failed` | `status` and `reason` are of the provider: a wrong key, no credit, a model that is gone |
 | `run failed; the database refuses to store it` | a bug, unless PostgreSQL is at one of its limits: report it with `error` |
 | `run crashed`, `tool crashed`, `a request to the server crashed`, `work in the background crashed…` | a bug: report it with `error` and `stack` |
-| `run given up: the process died again and again…` | the process ended three times while it worked on this request. Most likely it ran out of memory; look at its limit and at the files of the thread |
+| `run given up: it broke off again and again…` | three times in a row. With `run interrupted…` before it, that line has the reason: a bug, report it with `error`. Without it the process ended each time, most likely because it ran out of memory; look at its limit and at the files of the thread |
 | `connection refused by its service`, `connection left out` | renew the credential of the connection in the settings |
 | `slack event given up`, `answer given up` | Slack refused for a long time; the line has its reason |
 | `the database does not answer; the process ends…`, `the search for open work failed…` | the database or the network to it is down. Once it is back, the bot goes on by itself |

@@ -38,7 +38,7 @@ func anyOrderInAChannel(t *testing.T, seed uint64) {
 		defer mu.Unlock()
 		return dice.IntN(n)
 	}
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: []tool.Tool{lookup(), change(func() {})}, add: func(*bot.Bot) {}}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(), tools: []tool.Tool{lookup(), change(func() {})}, add: func(*bot.Bot) {}}
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		reply := fakemodel.Text("final")
 		switch roll(8) {

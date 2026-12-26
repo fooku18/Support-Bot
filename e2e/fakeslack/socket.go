@@ -390,7 +390,7 @@ func (s *Slack) interactive(user string, payload reply) (string, *envelope) {
 	s.sequence++
 	trigger := fmt.Sprintf("trigger-%d", s.sequence)
 	payload["trigger_id"] = trigger
-	s.triggers[trigger] = time.Now()
+	s.triggers[trigger] = false
 	payload["team"] = reply{"id": TeamID, "domain": "e2e"}
 	payload["user"] = reply{"id": user, "username": user, "team_id": TeamID}
 	payload["api_app_id"] = AppID

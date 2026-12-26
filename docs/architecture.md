@@ -34,8 +34,11 @@ more; `cmd/check` enforces both.
 
 ## The four gates
 
-The properties that must hold everywhere have one implementation each, and the
-types and package boundaries leave no way around it.
+The properties that must hold everywhere have one implementation each. Types and package
+boundaries keep other code from going around it, and `cmd/check` refuses by name what
+they cannot: `BotToken` outside `settings` and `access`, a method that writes to Slack
+outside `slackapi/write`, and `os/exec` in a package that `boundaries.json` does not
+list. No check sees a tool that changes something and does not say `Writes: true`.
 
 1. **Guard.** `access.Guard` checks the current workspace, channel, member and
    request message. Its `Post` and `Update` do that before they write, and only
@@ -369,7 +372,8 @@ things with the row `installation`:
 
 - Was there a request at work? `runs.at_work` is set while the engine works on a run, not
   while the run waits for its turn or for Slack. `run.CountCrash` counts one for each run
-  that has it. `Engine.attempt` gives up a request with three. A stored step sets the
+  that has it, and `Engine.serve` one for a run that ends with an error `settle` does not
+  know. `Engine.attempt` gives up a request with three. A stored step sets the
   count to zero, and so does `leave`, which runs at every end the process chose: a stop,
   and the loss of the lock. It waits two minutes for a database that is away.
 - Is this the same database? `home` holds the ID that PostgreSQL gave its cluster and
@@ -384,11 +388,12 @@ after its last request. The rows that say who asked what stay.
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
 plus one. All new ones run in one transaction before the new version starts, while the
 version before still works and may come back later. So a migration adds: a table, a column
-that may be null or has a default. It drops or renames only what the version before no
-longer uses. No statement that refuses a transaction, such as `create index
-concurrently`, and nothing that holds a busy table for long. There is no way back but a
-later migration. A table with content of conversations belongs into `run.Forget`; a test
-asks about every new one.
+that may be null or has a default. The gate refuses one that drops or renames a table or a
+column, alters a column or truncates, and says how to remove what no version uses any
+more. No statement that refuses a transaction, such as `create index concurrently`, and
+nothing that holds a busy table for long. There is no way back but a later migration. A
+table with content of conversations belongs into `run.Forget`; a test asks about every new
+one.
 
 **`lumi ask`** is a run like others: `internal/app/ask.go` stores one of the kind `Ask`,
 works on it with an engine of its own (`Engine.Try`) and deletes its conversation. The
@@ -409,7 +414,8 @@ everything. With the name of an image it takes that one.
 process is killed, PostgreSQL goes away, and Slack, the model and GitLab fail or lose
 answers. Then it checks that every request has one answer or one notice, that no write
 happened twice and that nothing is left open. The gate runs one short storm. Run
-another, or a longer one, after a change to recovery, delivery, locks or `effect`:
+another, or a longer one, after a change to recovery, delivery, locks or `effect`. Only
+such a storm has comments on its merge requests, because each takes a minute or two:
 
     LUMI_CHAOS="seed=7 lives=20 storm=40s" go run ./cmd/check test ./e2e/chaos -run TestManyThreads
 
@@ -689,7 +695,7 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
-| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, its comments in Slack, requests from a comment |
+| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, requests from a comment |
 | `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
@@ -782,6 +788,9 @@ flowchart LR
   gives that run its whole prompt and checks everything again that let the comment in;
   `Service.Adopt` takes on what somebody pushed meanwhile. The reply is stored
   before it is sent, and a note on GitLab is looked for before it is sent twice.
+  GitLab marks all To-Dos of a merge request as done when the bot replies there, so
+  `overlooked` then finds later comments by their text. That is why `asksIn` has to know
+  code blocks, although GitLab makes no To-Do for a name in one.
 - **Comments of a review** are effects of their own, one for each text and place, under
   a key with the project, the merge request and the commit. `reviewed_commits` lets one
   run comment on a commit. The tools need no sandbox.

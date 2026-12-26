@@ -22,7 +22,6 @@ const (
 	hourglass = "hourglass_flowing_sand"
 	status    = "support_agent_run_status"
 
-	neverAcknowledged  = 20 * time.Second
 	checkedBeforeAPost = 6 * time.Second
 	betweenStatuses    = 4 * time.Second
 )
@@ -277,9 +276,8 @@ func (p *Play) Found(pattern string) string {
 
 func (p *Play) settle() {
 	p.Helper()
-	start := time.Now()
 	settled := func() bool {
-		if p.Slack.Unhandled(p.Channel) > 0 && time.Since(start) < neverAcknowledged || !p.Handled(p.Channel) {
+		if p.Slack.Unhandled(p.Channel) > 0 || !p.Handled(p.Channel) {
 			return false
 		}
 		if slices.ContainsFunc(p.waiting, p.Model.Waits) {

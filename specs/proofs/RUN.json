@@ -114,7 +114,7 @@
     "new": "const lookEvery = 15 * time.Hour"
   },
   "RUN-20": {
-    "break": "a refusal of the database is tried again for ever",
+    "break": "what the database refuses to store is tried again",
     "file": "internal/run/engine.go",
     "old": "unstorable := db.Refuses(err)",
     "new": "unstorable := false && db.Refuses(err)"

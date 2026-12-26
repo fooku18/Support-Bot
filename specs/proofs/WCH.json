@@ -8,14 +8,14 @@
   "WCH-2": {
     "break": "a pipeline that runs is looked at every 5 minutes only",
     "file": "internal/coding/follow/follow.go",
-    "old": "case waits || len(r.Comments) > 0:",
-    "new": "case len(r.Comments) > 0:"
+    "old": "case waits:",
+    "new": "case waits && r.Muted:"
   },
   "WCH-3": {
     "break": "a merge request is followed on after it was merged",
     "file": "internal/coding/follow/follow.go",
-    "old": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", v.ended)",
-    "new": "f.keep(ctx, f.DB, r, \"ended = $3, comments = null\", stillOpen)"
+    "old": "f.keep(ctx, f.DB, r, \"ended = $3\", v.ended)",
+    "new": "f.keep(ctx, f.DB, r, \"ended = $3\", stillOpen)"
   },
   "WCH-4": {
     "break": "the bot looks while a request works in the thread",
@@ -131,42 +131,6 @@
     "old": "parts = append(parts, followed)",
     "new": "_ = followed"
   },
-  "WCH-23": {
-    "break": "the words that switch the comments start a request",
-    "file": "internal/bot/follow.go",
-    "old": "answer := b.follower.Phrase(m.text)",
-    "new": "answer := b.follower.Phrase(m.raw + \"?\")"
-  },
-  "WCH-24": {
-    "break": "comments come one by one",
-    "file": "internal/coding/follow/comments.go",
-    "old": "quiet       = 3 * time.Minute",
-    "new": "quiet       = 3 * time.Second"
-  },
-  "WCH-25": {
-    "break": "a comment whose text was changed goes unnoticed",
-    "file": "internal/coding/follow/comments.go",
-    "old": "case before != body:",
-    "new": "case before == \"\":"
-  },
-  "WCH-26": {
-    "break": "a day has no limit",
-    "file": "internal/coding/follow/comments.go",
-    "old": "mostADay    = 10",
-    "new": "mostADay    = 100"
-  },
-  "WCH-27": {
-    "break": "the watch does not end by itself",
-    "file": "internal/coding/follow/comments.go",
-    "old": "watchFor    = 7 * 24 * time.Hour",
-    "new": "watchFor    = 700 * 24 * time.Hour"
-  },
-  "WCH-28": {
-    "break": "what was shown is not remembered",
-    "file": "internal/coding/follow/comments.go",
-    "old": "w.Waiting, w.Since, w.Today = nil, now, w.Today+1",
-    "new": "w.Since, w.Today = now, w.Today+1"
-  },
   "WCH-29": {
     "break": "nobody checks whether the requester still has access",
     "file": "internal/coding/follow/follow.go",
@@ -228,10 +192,10 @@
     "new": "\"with gone as (delete from publications where conversation_id = $1) update conversations set epoch = epoch + 1,"
   },
   "WCH-39": {
-    "break": "a fork finds the merge requests of the old thread",
-    "file": "internal/coding/follow/watch.go",
-    "old": "c.thread_ts = $3 and $4 in",
-    "new": "$3::text <> '' and $4 in"
+    "break": "stop in a fork ends the repairs of the old thread",
+    "file": "internal/coding/follow/halt.go",
+    "old": "c.thread_ts = $3 and coalesce",
+    "new": "$3::text <> '' and coalesce"
   },
   "WCH-40": {
     "break": "a draft is marked as ready although somebody said stop",
