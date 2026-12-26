@@ -182,15 +182,7 @@ func TestNobodyElsesWordCountsWithoutConfirmation(t *testing.T) {
 	b := newBench(t)
 	root := b.Mention(rig.Requester, "", held)
 	b.requests(1)
-	b.Clock.Advance(2 * time.Minute)
-	var asked atomic.Int32
-	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
-		if method == "conversations.members" {
-			asked.Add(1)
-			return &fakeslack.Fault{Status: 503}
-		}
-		return nil
-	})
+	asked := b.unconfirmed()
 	b.Mention(rig.Colleague, root, "cancel")
 	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
 	if b.state(root) != "working" {
@@ -256,6 +248,19 @@ func TestOnlyTheRequesterTriesAgainOrDrops(t *testing.T) {
 	b.requests(tries + 1)
 }
 
+func (b *bench) unconfirmed() *atomic.Int32 {
+	b.Clock.Advance(2 * time.Minute)
+	var asked atomic.Int32
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "conversations.members" {
+			asked.Add(1)
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	return &asked
+}
+
 func (b *bench) stoppedAlert() (root string, notice fakeslack.Message) {
 	b.T.Helper()
 	b.answersNewMessages("")
@@ -315,15 +320,7 @@ func TestATypedWordCountsOnceSlackKnowsItsSender(t *testing.T) {
 	b.Say("U0E2EP0009", root, "continue")
 	b.handled()
 	b.never("somebody outside of the channel tried it again", func() bool { return len(b.model.Requests()) != tries })
-	b.Clock.Advance(2 * time.Minute)
-	var asked atomic.Int32
-	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
-		if method == "conversations.members" {
-			asked.Add(1)
-			return &fakeslack.Fault{Status: 503}
-		}
-		return nil
-	})
+	asked := b.unconfirmed()
 	b.Say(rig.Colleague, root, "continue")
 	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
 	if n := len(b.model.Requests()); n != tries {
@@ -333,6 +330,22 @@ func TestATypedWordCountsOnceSlackKnowsItsSender(t *testing.T) {
 	b.requests(tries + 1)
 }
 
+func TestAnOwnRequestVouchesForNobody(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-46")
+	b := newBench(t)
+	root, _ := b.stoppedAlert()
+	b.until(b.Mention(rig.Colleague, root, held), "working")
+	asked := b.unconfirmed()
+	b.Say(rig.Colleague, root, "continue")
+	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
+	if len(b.startedBy(root)) > 1 {
+		t.Fatal("the alert ran again before Slack confirmed who may use the bot")
+	}
+	b.Slack.SetFault(nil)
+	rig.Eventually(t, "another try of the alert", func() bool { return len(b.startedBy(root)) == 2 })
+}
+
 func TestAnAlertDoesNotHoldUpACancel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-2")
@@ -340,13 +353,7 @@ func TestAnAlertDoesNotHoldUpACancel(t *testing.T) {
 	root, _ := b.stoppedAlert()
 	own := b.Mention(rig.Colleague, root, held)
 	b.until(own, "working")
-	b.Clock.Advance(2 * time.Minute)
-	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
-		if method == "conversations.members" {
-			return &fakeslack.Fault{Status: 503}
-		}
-		return nil
-	})
+	b.unconfirmed()
 	b.Say(rig.Colleague, root, "cancel")
 	rig.Eventually(t, "the end of the own request", func() bool { return b.state(own) != "working" })
 }
@@ -565,15 +572,7 @@ func TestNobodyElsesQuestionEndsWithoutConfirmation(t *testing.T) {
 	b.model.SetScript(ask())
 	root := b.Mention(rig.Requester, "", "deploy?")
 	b.until(root, "waiting")
-	b.Clock.Advance(2 * time.Minute)
-	var asked atomic.Int32
-	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
-		if method == "conversations.members" {
-			asked.Add(1)
-			return &fakeslack.Fault{Status: 503}
-		}
-		return nil
-	})
+	asked := b.unconfirmed()
 	b.Mention(rig.Colleague, root, "something else")
 	rig.Eventually(t, "another try", func() bool { return asked.Load() > 4 })
 	if state := b.state(root); state != "waiting" {
