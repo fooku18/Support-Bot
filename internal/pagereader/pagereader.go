@@ -95,7 +95,7 @@ func (r *Reader) ask(ctx context.Context, what string, limit time.Duration, q re
 		case status == http.StatusOK:
 			return read(what, body)
 		}
-		busy := status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable
+		busy := status == http.StatusTooManyRequests || status >= 500
 		refused := Refusal(fmt.Sprintf("the %s refused the request (HTTP %d)", what, status))
 		if !busy || attempt == len(retries) {
 			return candidate{}, refused

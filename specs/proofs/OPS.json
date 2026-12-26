@@ -178,5 +178,11 @@
     "file": "internal/app/life.go",
     "old": "err != nil && stopWanted.Err() == nil &&",
     "new": "false && err != nil && stopWanted.Err() == nil &&"
+  },
+  "OPS-31": {
+    "break": "nobody asks whether a silent connection still lives",
+    "file": "internal/app/app.go",
+    "old": "t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second}",
+    "new": "t.HTTP2 = &http.HTTP2Config{}"
   }
 }

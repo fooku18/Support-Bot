@@ -54,10 +54,7 @@ func NewCatalog(raw, fallback string, providers map[string]Provider, report func
 	return &Catalog{models: models, fallback: fallback, providers: providers, report: report}, nil
 }
 
-var (
-	networkWaits = []time.Duration{250 * time.Millisecond, time.Second, 3 * time.Second}
-	busyWaits    = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
-)
+var waits = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 const (
 	longestWait = 30 * time.Second
@@ -80,12 +77,9 @@ func (c *Catalog) Send(ctx context.Context, m Model, r Request) (Reply, error) {
 			return Reply{}, err
 		}
 		wait := time.Duration(-1)
-		if f.Retry && attempt < len(networkWaits) {
-			wait = networkWaits[attempt]
-			if f.Status > 0 {
-				wait = max(busyWaits[attempt], f.RetryAfter)
-			}
-			if f.Status > 0 && (wait > longestWait || time.Since(start)+wait > retryWindow) {
+		if f.Retry && attempt < len(waits) {
+			wait = max(waits[attempt], f.RetryAfter)
+			if wait > longestWait || f.Status > 0 && time.Since(start)+wait > retryWindow {
 				wait = -1
 			}
 		}
@@ -153,7 +147,7 @@ func (c *Catalog) Ask(ctx context.Context, m Model, r Request) (json.RawMessage,
 		if err == nil || !again || attempt > 0 || ctx.Err() != nil {
 			return answer, err
 		}
-		if err := sleep(ctx, networkWaits[0]); err != nil {
+		if err := sleep(ctx, waits[0]); err != nil {
 			return nil, err
 		}
 	}
@@ -168,7 +162,7 @@ func (c *Catalog) ask(ctx context.Context, m Model, r Request) (json.RawMessage,
 			return nil, true, fmt.Errorf("the model gave no short answer within %s", askTime)
 		}
 		f, ok := errors.AsType[*Failure](err)
-		return nil, ok && (f.Retry || f.Status >= 500), err
+		return nil, ok && f.Retry, err
 	}
 	answer := json.RawMessage(reply.Text())
 	var object map[string]json.RawMessage

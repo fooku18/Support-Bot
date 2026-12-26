@@ -196,6 +196,7 @@ func httpClient() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConnsPerHost = 32
 	t.ResponseHeaderTimeout = 5 * time.Minute
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second}
 	return &http.Client{Transport: t}
 }
 
