@@ -16,8 +16,6 @@ type Tried struct {
 	Question *tool.Question
 }
 
-func (t Tried) Answered() bool { return t.Outcome == outcomeAnswer }
-
 func (e *Engine) Try(ctx context.Context, conversation string) (Tried, error) {
 	r, found, err := e.store.next(ctx, conversation)
 	if err != nil || !found {

@@ -89,18 +89,18 @@ func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
 	resume = b.model.Pause()
 	second := b.Say(rig.Requester, root, "STUB_REPLY second")
 	b.requests(2)
-	correction := b.Say(rig.Requester, root, "and in euros")
+	correction := b.Say(rig.Requester, root, "STUB_REPLY in euros")
 	b.handled()
 	resume()
-	b.Posted(root, "second", "arrived after I finished")
+	b.Posted(root, "in euros")
 	b.until(second, "done")
 	for ts, want := range map[string]int{remark: 0, correction: 1} {
 		if m, _ := b.Slack.Message(rig.Channel, ts); len(m.Reactions["eyes"]) != want {
 			t.Fatalf("%q has %d 👀, want %d", m.Text, len(m.Reactions["eyes"]), want)
 		}
 	}
-	if n := len(b.model.Requests()); n != 2 {
-		t.Fatalf("%d model requests", n)
+	if n, posts := len(b.model.Requests()), len(b.Own(root)); n != 3 || posts != 2 {
+		t.Fatalf("%d model requests, %d posts", n, posts)
 	}
 }
 
@@ -132,6 +132,10 @@ func TestLateCorrectionIsNamed(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-17")
 	b := newBench(t)
+	b.stop()
+	oneStep := run.Standard
+	oneStep.Steps = 1
+	b.start(oneStep)
 	resume := b.model.Pause()
 	root := b.Mention(rig.Requester, "", "STUB_REPLY as asked")
 	b.requests(1)
@@ -158,6 +162,9 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 		resume()
 		b.start(run.Standard)
 		b.Posted(root, "corrected")
+		if n := len(b.model.Requests()); n != 2 {
+			t.Fatalf("%d model requests: the first after the restart was without the correction", n)
+		}
 	})
 	t.Run("a question", func(t *testing.T) {
 		b := newBench(t)
