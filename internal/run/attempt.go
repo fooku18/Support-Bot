@@ -12,7 +12,7 @@ const mostCrashes = 3
 
 func (e *Engine) attempt(ctx context.Context, r Run) error {
 	if r.Crashes >= mostCrashes && (r.State == stateQueued || r.State == stateWorking) {
-		e.Log.Error("run given up: the process died again and again while it worked on it", "run", r.ID, "times", r.Crashes)
+		e.Log.Error("run given up: it broke off again and again before a step was stored", "run", r.ID, "times", r.Crashes)
 		return e.crashed(ctx, r)
 	}
 	err := crash.Guard(func() error { return e.advance(ctx, r) })
