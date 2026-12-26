@@ -38,7 +38,7 @@ data from outside.
 - **MCP-23** A script can call the tools too, except those that can run a query: one selected in spite of its name and one with an argument `confirmed`.
 
 ## Expensive calls
-- **MCP-24** The argument `confirmed` is a person's word. The model does not see it, and a call of the model that has it, in capitals or not, is refused, whatever the tool's inputs say. A tool that needs it, or whose schema can name it in another way or spelling, is never offered.
+- **MCP-24** The argument `confirmed` is a person's word. A call of the model that has it, in capitals or not, is refused, whatever the tool's inputs say. The model does not see it among them, and a tool that requires it, or lists it in another spelling, is never offered.
 - **MCP-25** When a tool selected in **Custom** with a boolean `confirmed` answers `{"error": "confirmation_required"}`, the requester gets a card with server, tool, the server's figures as an estimate and every argument, and the buttons **Run** and **Cancel**. The texts stand there exactly as they would be sent; characters nobody sees are written out.
 - **MCP-26** Only the requester's click on **Run** runs the call, once and exactly as shown. A typed answer, also `Run`, declines it like **Cancel**. A reply to somebody else is no answer (REP-6).
 - **MCP-27** Before the call is sent, access, the assignment, the connection, the permissions and the tool are checked again. When something changed since the card, nothing is sent and the requester learns why.

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"lumi/internal/mcp"
@@ -86,7 +88,7 @@ func classify(t mcp.Tool, twice bool) settings.FoundTool {
 	properties := fields(input["properties"])
 	shape, declared := properties[reserved]
 	delete(properties, reserved)
-	if mayNameReserved(input) {
+	if namesReserved(input) {
 		found.Reason = needsConfirmed
 		return found
 	}
@@ -103,9 +105,26 @@ func classify(t mcp.Tool, twice bool) settings.FoundTool {
 	return found
 }
 
+func isReserved(name string) bool { return strings.EqualFold(name, reserved) }
+
+func namesReserved(input map[string]any) bool {
+	names := slices.Collect(maps.Keys(fields(input["properties"])))
+	required, _ := input["required"].([]any)
+	for _, one := range required {
+		name, _ := one.(string)
+		names = append(names, name)
+	}
+	return slices.ContainsFunc(names, isReserved)
+}
+
 func object(raw json.RawMessage) map[string]any {
 	var out map[string]any
 	json.Unmarshal(raw, &out)
+	return out
+}
+
+func fields(v any) map[string]any {
+	out, _ := v.(map[string]any)
 	return out
 }
 
