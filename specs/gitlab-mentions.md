@@ -29,7 +29,7 @@ comment.
 
 ## Failures
 - **MEN-16** If GitLab does not confirm the reply, the bot looks whether it is in the discussion before it sends it again.
-- **MEN-17** A request that is stopped, withdrawn, or loses its access before it answers still replies once, with what it had published.
+- **MEN-17** A request that is stopped, withdrawn, or loses its access before it answers still replies once, with what it had published. When the requester has no access any more or deleted the request, the reason is the one of MEN-12, however the request ended; otherwise it is the one of MEN-14.
 - **MEN-20** A To-Do that GitLab does not mark as done holds up no other comment.
 - **MEN-21** When the channel through which a comment was found gives GitLab up, the comment is answered with the access of the channel that published the merge request.
 

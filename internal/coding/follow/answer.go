@@ -93,12 +93,12 @@ func (f *Follower) conclude(ctx context.Context, w *wish) error {
 	if err != nil {
 		return err
 	}
-	if said = strings.TrimSpace(said); said == "" || outcome == "canceled" {
-		said = unavailable
-	} else if _, err := f.Guard.DuringRun(ctx, r.subject()); access.IsDenied(err) {
+	if _, err := f.Guard.DuringRun(ctx, r.subject()); access.IsDenied(err) {
 		said = noAuthority
 	} else if err != nil {
 		return err
+	} else if said = strings.TrimSpace(said); said == "" || outcome == "canceled" {
+		said = unavailable
 	}
 	pushed, err := f.pushed(ctx, &r, w.Run)
 	if err != nil {

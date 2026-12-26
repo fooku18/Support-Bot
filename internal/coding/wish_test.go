@@ -539,7 +539,7 @@ func TestAReplySaysWhatWasPushedBeforeTheEnd(t *testing.T) {
 	w.quiet(w.root)
 	w.stored()
 	w.Must(w.pass())
-	w.answered(thread, unavailable+"\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
+	w.answered(thread, noAuthority+"\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
 }
 
 func TestTheBotGoesOnFromTheCommitOfAPerson(t *testing.T) {
