@@ -38,44 +38,21 @@ import (
 )
 
 type forge struct {
-	git  *fakegit.Server
-	mu   sync.Mutex
-	ids  map[string]string
-	shut map[string]error
-}
-
-func (f *forge) find(_ context.Context, _ coding.Caller, project string) (coding.Repository, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for path, id := range f.ids {
-		if project == path || project == id {
-			return coding.Repository{ID: id, Project: path, URL: f.git.Address(path), Branch: "main", Login: func(context.Context) (string, string, error) {
-				return fakegit.User, fakegit.Password, nil
-			}, Lacks: func(context.Context) string { return "" }}, f.shut[path]
-		}
-	}
-	return coding.Repository{}, coding.ErrUnreadable
-}
-
-func (f *forge) close(path string, err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.shut[path] = err
+	git *fakegit.Server
+	ids map[string]string
 }
 
 type bench struct {
 	*rig.Rig
-	forge  *forge
+	forge  forge
 	hub    *fakegitlab.GitLab
 	web    *http.Client
+	gitlab string
 	boxes  *boxes.Processes
 	hosts  box.Runtime
 	depot  *depot.Depot
-	shut   bool
 	free   bool
-	unfit  string
 	board  *progress.Board
-	lines  *rig.Journal
 	most   int
 	svc    *coding.Service
 	stop   context.CancelFunc
@@ -96,44 +73,43 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, lines: &rig.Journal{}, most: 5, left: time.Hour, second: &reader{}}
-	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
-	b.start()
-	t.Cleanup(func() { b.stop(); b.svc.Wait() })
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour, second: &reader{}}
+	b.forge = forge{git: fakegit.New(t), ids: map[string]string{}}
+	b.hub = fakegitlab.New()
+	b.hub.Host(b.forge.git)
+	server := httptest.NewTLSServer(b.hub.Handler())
+	t.Cleanup(server.Close)
+	b.web = server.Client()
+	made, err := rig.Connect(t.Context(), b.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password})
+	b.Must(err)
+	b.gitlab = made.ID
+	b.connect(b.gitlab)
+	b.startIn(context.Background())
+	t.Cleanup(b.down)
 	b.request()
 	return b
 }
 
+func (b *bench) down() {
+	b.stop()
+	b.svc.Wait()
+	b.board.Wait()
+}
+
 func (b *bench) start() {
-	if b.stop != nil {
-		b.stop()
-		b.svc.Wait()
-	}
-	ctx, stop := context.WithCancel(context.Background())
+	b.down()
+	b.startIn(context.Background())
+}
+
+func (b *bench) startIn(parent context.Context) {
+	ctx, stop := context.WithCancel(parent)
 	b.stop = stop
-	config := coding.Config{
+	b.board = progress.New(ctx, b.DB, b.Guard, b.Log)
+	b.svc = coding.New(ctx, coding.Config{
 		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: b.Guard.Effects, Log: b.Log, Sleep: soon},
-		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
-		Reach:     func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
-		ReadsOnly: func(context.Context, coding.Caller) bool { return false },
-		Unfit:     func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
-		Models:    models(b, b.second),
-		Pin: func(ctx context.Context, run string, steps []progress.Step) error {
-			if b.board == nil {
-				return nil
-			}
-			return b.board.Pin(ctx, run, steps)
-		},
-		Meanwhile: func(run, line string) func() {
-			fmt.Fprintf(b.lines, "%s: %s", run, line)
-			return func() { fmt.Fprint(b.lines, " over") }
-		},
-		Sleep: soon,
-	}
-	if b.hub != nil {
-		config.Find, config.Reach, config.ReadsOnly, config.Unfit = config.Publisher.Find, config.Publisher.Reach, config.Publisher.ReadsOnly, config.Publisher.Unfit
-	}
-	b.svc = coding.New(ctx, config)
+		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
+		Models: models(b, b.second), Board: b.board, Sleep: soon,
+	})
 }
 
 func models(b *bench, provider llm.Provider) *llm.Catalog {
@@ -200,19 +176,6 @@ func soon(ctx context.Context, d time.Duration) {
 	}
 }
 
-func (b *bench) join() {
-	b.T.Helper()
-	b.hub = fakegitlab.New()
-	b.hub.Host(b.forge.git)
-	server := httptest.NewTLSServer(b.hub.Handler())
-	b.T.Cleanup(server.Close)
-	b.web = server.Client()
-	made, err := rig.Connect(context.Background(), b.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password})
-	b.Must(err)
-	b.connect(made.ID)
-	b.start()
-}
-
 func (b *bench) connect(id string) {
 	b.T.Helper()
 	_, err := b.Settings.Assign(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{gitlabtool.Kind.Name: id})
@@ -221,11 +184,8 @@ func (b *bench) connect(id string) {
 
 func (b *bench) project(path string, files map[string]string) (commit string) {
 	number := 100 + len(b.forge.ids)
-	b.forge.ids[path] = strconv.Itoa(number)
-	if b.hub != nil {
-		b.forge.ids[path] = fmt.Sprintf("%s:%d", fakegitlab.Host, number)
-		b.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": number, "path_with_namespace": path}})
-	}
+	b.forge.ids[path] = fmt.Sprintf("%s:%d", fakegitlab.Host, number)
+	b.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": number, "path_with_namespace": path}})
 	b.planAll()
 	return b.forge.git.Project(path, files)
 }
@@ -353,3 +313,7 @@ func (b *bench) file(p string) string {
 var channel settings.Channel
 
 func spare(name string) box.Spec { return box.Spec{Name: name, Key: "another key"} }
+
+func silent(fakegitlab.Call) *fakegitlab.Fault {
+	return &fakegitlab.Fault{Status: http.StatusBadGateway}
+}

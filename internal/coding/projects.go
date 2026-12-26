@@ -32,7 +32,7 @@ const (
 var unfit = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 func (s *Service) find(ctx context.Context, r tool.Request, project string) (Repository, error) {
-	found, err := s.Find(ctx, caller(r), strings.TrimSpace(project))
+	found, err := s.Publisher.Find(ctx, caller(r), strings.TrimSpace(project))
 	if errors.Is(err, ErrUnreadable) {
 		return found, fmt.Errorf("the project %s is not readable with this channel's GitLab access", project)
 	}

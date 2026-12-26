@@ -34,7 +34,6 @@ func newFollowed(t *testing.T) *followed {
 	b := newBench(t)
 	b.free = false
 	b.exec("delete from conversations")
-	b.join()
 	b.hub.AddUser(2, "reviewer", nil)
 	w := &followed{flow: flowOn(b, nil), app: b.hub.Project("group/app"), pipeline: 700}
 	w.says(planner(w.publisher("Round prices")))

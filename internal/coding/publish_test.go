@@ -28,7 +28,6 @@ type shop struct {
 func newShop(t *testing.T) *shop {
 	t.Helper()
 	s := &shop{bench: newBench(t)}
-	s.join()
 	s.project("group/app", map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
 	s.app = s.hub.Project("group/app")
 	s.use("clone_repository", object{"project": "group/app"})
@@ -178,7 +177,7 @@ func TestEachWriteAsksAgain(t *testing.T) {
 			s.Must(s.Settings.TurnOff(context.Background(), rig.Actor, fakeslack.TeamID, rig.Channel))
 		},
 		"the connection is gone":    func(s *shop) { s.connect("") },
-		"the project is not shared": func(s *shop) { s.hub.Hide(s.app) },
+		"the project is not shared": func(s *shop) { s.hub.Hide(s.app, true) },
 	} {
 		for moment, at := range map[string]func(s *shop, do func()){
 			"before the push": func(s *shop, do func()) {
@@ -1085,21 +1084,10 @@ func TestMissingRightsAreNamed(t *testing.T) {
 	s.stopped(nil, "group/app is archived, so nothing in it can be changed")
 }
 
-func (f *flow) onGitLab() *fakegitlab.Project {
-	f.T.Helper()
-	f.halt()
-	f.join()
-	f.forge.ids = map[string]string{"group/app": fakegitlab.Host + ":100"}
-	app := f.hub.Add(&fakegitlab.Project{Data: fakegitlab.Object{"id": 100, "path_with_namespace": "group/app"}})
-	f.halt = nil
-	f.serve()
-	return app
-}
-
 func TestANoticeNamesWhatWasPublished(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PUB-15", "PLN-21")
-	begin := func(t *testing.T) (*flow, *fakegitlab.Project) {
+	begin := func(t *testing.T) *flow {
 		var f *flow
 		f = newFlow(t, planner(func(q asked) move {
 			switch {
@@ -1113,17 +1101,17 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			}
 			return written(q)
 		}))
-		return f, f.onGitLab()
+		return f
 	}
 	t.Run("published", func(t *testing.T) {
-		f, _ := begin(t)
+		f := begin(t)
 		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		f.waits(root)
 		f.Say(rig.Requester, root, "Confirm plan")
 		f.Posted(root, "I stopped before writing an answer.", "The change of", "https://gitlab.example.com/group/app/-/merge_requests/1")
 	})
 	t.Run("unknown", func(t *testing.T) {
-		f, _ := begin(t)
+		f := begin(t)
 		f.forge.git.SetLost(func(done bool) bool { return !done })
 		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		f.waits(root)
@@ -1131,7 +1119,7 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 		f.Posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
 	})
 	t.Run("stopped", func(t *testing.T) {
-		f, app := begin(t)
+		f := begin(t)
 		root := f.Mention(rig.Requester, "", "Please round the prices.")
 		stop := sync.OnceFunc(func() {
 			f.Say(rig.Colleague, root, "stop")
@@ -1147,7 +1135,7 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 		f.Say(rig.Requester, root, "Confirm plan")
 		f.Posted(root, "Stopped by", "support-agent/")
 		f.quiet(root)
-		if n := len(f.hub.Requests(app)); n != 0 {
+		if n := len(f.hub.Requests(f.hub.Project("group/app"))); n != 0 {
 			t.Errorf("a stopped run opened %d merge requests", n)
 		}
 	})

@@ -22,7 +22,6 @@ import (
 	"lumi/internal/coding/follow"
 	"lumi/internal/decide"
 	"lumi/internal/llm"
-	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
@@ -156,10 +155,10 @@ func (f *flow) serve() {
 	if f.halt != nil {
 		f.halt()
 	}
+	f.down()
 	models := models(f.bench, f)
 	f.halt = house.Open(f.Rig, func(ctx context.Context) assembly.Config {
-		f.board = progress.New(ctx, f.DB, f.Guard, f.Log)
-		f.start()
+		f.startIn(ctx)
 		f.works = &works{svc: f.svc, runs: map[string]bool{}}
 		work, board := f.svc.Part(), f.board.Part()
 		work.Working, work.Ended = f.works.working, f.works.ended

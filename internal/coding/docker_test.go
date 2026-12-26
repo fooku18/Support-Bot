@@ -321,7 +321,6 @@ func TestTheModelSeesAPage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-12", "SBX-37")
 	b, _, _ := onDocker(t)
-	b.join()
 	b.project("group/site", map[string]string{"index.html": `<body style="margin:0;background:#00ff00"><button onclick="document.title = 'bought'">Buy</button><script>
 console.error("the cart is", "empty"); fetch("/missing");
 setInterval(() => document.body.style.background = document.body.style.background == "red" ? "blue" : "red", 200);

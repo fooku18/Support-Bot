@@ -43,7 +43,7 @@ func New(ctx context.Context, c Config) *Assembly {
 		Parts: append(c.Parts, run.Part{Buttons: bot.VoteButtons}),
 	}
 	if c.Work != nil {
-		b.OnCode, engine.Stage = coding.OnCode, c.Work.Stage(c.Limits)
+		engine.Stage = c.Work.Stage(c.Limits)
 		engine.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 			if r.Apart() {
 				return a.Follower.Compose(ctx, r)

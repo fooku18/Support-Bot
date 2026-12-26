@@ -143,7 +143,7 @@ func (one *session) cacheFor(ctx context.Context, r tool.Request, project string
 next:
 	for _, c := range free {
 		for _, other := range c.Projects {
-			if found, err := one.Find(ctx, caller(r), other); err != nil || found.ID != other {
+			if found, err := one.Publisher.Find(ctx, caller(r), other); err != nil || found.ID != other {
 				continue next
 			}
 		}
@@ -166,13 +166,13 @@ func (one *session) leaveCache(ctx context.Context) error {
 
 func (one *session) remote(c Caller, id, url string) depot.Remote {
 	return depot.Remote{URL: url, Login: func(ctx context.Context) (string, string, error) {
-		found, err := one.Find(ctx, c, id)
+		found, err := one.Publisher.Find(ctx, c, id)
 		if err != nil {
 			return "", "", err
 		}
 		return found.Login(ctx)
 	}, Lacks: func(ctx context.Context) string {
-		found, err := one.Find(ctx, c, id)
+		found, err := one.Publisher.Find(ctx, c, id)
 		if err != nil {
 			return ""
 		}

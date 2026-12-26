@@ -30,14 +30,9 @@ type Config struct {
 	DB        *db.DB
 	Runtime   box.Runtime
 	Depot     *depot.Depot
-	Find      func(ctx context.Context, for_ Caller, project string) (Repository, error)
-	Reach     func(ctx context.Context, for_ Caller) (bool, error)
-	ReadsOnly func(ctx context.Context, for_ Caller) bool
-	Unfit     func(ctx context.Context, for_ Caller, project string) (reason string, err error)
 	Models    *llm.Catalog
 	Publisher *publish.Publisher
-	Pin       func(ctx context.Context, run string, steps []progress.Step) error
-	Meanwhile func(run, line string) (back func())
+	Board     *progress.Board
 	Key       func(name string) string
 	Most      int
 	HTTP      *http.Client

@@ -13,7 +13,6 @@ import (
 	"lumi/e2e/fakegit"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
-	"lumi/internal/coding"
 	"lumi/internal/spec"
 )
 
@@ -40,17 +39,17 @@ func TestTheToolsOfAStage(t *testing.T) {
 	if got := strings.Join(offered(), " "); got != "clone_repository find_references grep list_files offer_change propose_plan read_file" {
 		t.Errorf("reading has %s", got)
 	}
-	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at ")
+	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project gitlab.example.com:100) into app/ from main at ")
 	b.refused("write_file", object{"path": "app/a.txt", "content": "two"}, "no tool named")
 	b.refused("exec", object{"command": "true"}, "no tool named")
 	b.contains(b.use("read_file", object{"path": "app/a.txt"}), "     1→one")
 	b.exec("update plans set confirmed_at = now()")
-	b.shut = true
+	b.connect("")
 	if got := offered(); len(got) > 0 {
 		t.Errorf("a channel without GitLab has %s", got)
 	}
 	b.refused("read_file", object{"path": "app/a.txt"}, "no tool named")
-	b.shut = false
+	b.connect(b.gitlab)
 	b.contains(b.use("write_file", object{"path": "app/a.txt", "content": "two"}), "Wrote 3 bytes to app/a.txt")
 }
 
@@ -61,7 +60,7 @@ func TestCloningAProject(t *testing.T) {
 	first := b.project("group/app", map[string]string{"a.txt": "one\n"})
 	b.project("other/app", map[string]string{"b.txt": "b\n"})
 	b.forge.git.Commit("group/app", "release/1", map[string]string{"r.txt": "r\n"})
-	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at "+first[:12]+" (default branch main)")
+	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project gitlab.example.com:100) into app/ from main at "+first[:12]+" (default branch main)")
 	b.contains(b.sh("git log --format=%H; git rev-parse --abbrev-ref HEAD origin/HEAD; git status --short; git remote -v; env; cat .git/config"), first+"\nmain\norigin/main\norigin\thttp://")
 	if out := b.sh("env; cat .git/config; cat ~/.gitconfig 2>/dev/null; true"); strings.Contains(out, fakegit.Password) {
 		t.Errorf("the login reached the sandbox: %s", out)
@@ -123,7 +122,7 @@ func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
 	b.sh("cat /dev/zero > junk; true")
 	b.refused("clone_repository", object{"project": "group/api"}, "")
 	b.contains(b.sh("rm junk; cat a.txt"), "\none\n")
-	b.contains(b.use("clone_repository", object{"project": "group/api"}), "cloned group/api (project 101) into api/")
+	b.contains(b.use("clone_repository", object{"project": "group/api"}), "cloned group/api (project gitlab.example.com:101) into api/")
 }
 
 func TestReadingAndEditingFiles(t *testing.T) {
@@ -378,7 +377,7 @@ func TestAnotherRepositoryIsProvided(t *testing.T) {
 	b.contains(b.sh(fetch), "This is a new sandbox", "\nopenapi\nopenapi\npushed\n")
 	b.refused("provide_git_dependency", object{"project": "group/none"}, "not readable with this channel's GitLab access")
 	b.end()
-	b.forge.close("group/api", coding.ErrUnreadable)
+	b.hub.Hide(b.hub.Project("group/api"), true)
 	b.again()
 	b.refused("exec", object{"command": "true"}, "it holds group/api, which this channel can no longer read")
 }

@@ -20,7 +20,6 @@ import (
 	"lumi/e2e/boxes"
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
-	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
@@ -276,17 +275,18 @@ func TestAProjectTheChannelLosesClosesTheSandbox(t *testing.T) {
 	b.use("clone_repository", object{"project": "group/app"})
 	b.use("clone_repository", object{"project": "group/api"})
 	b.end()
-	b.forge.close("group/api", coding.ErrUnreadable)
+	b.hub.Hide(b.hub.Project("group/api"), true)
 	b.again()
 	b.refused("read_file", object{"path": "app/a.txt"}, "is closed: it holds group/api, which this channel can no longer read")
 	b.refused("clone_repository", object{"project": "group/app"}, "is closed")
-	b.forge.close("group/api", errors.New("GitLab does not answer"))
-	b.refused("read_file", object{"path": "app/a.txt"}, "is not known: GitLab does not answer")
-	b.forge.close("group/api", nil)
+	b.hub.SetFault(silent)
+	b.refused("read_file", object{"path": "app/a.txt"}, "is not known: GitLab has a problem of its own (HTTP 502)")
+	b.hub.SetFault(nil)
+	b.hub.Hide(b.hub.Project("group/api"), false)
 	b.contains(b.use("read_file", object{"path": "app/a.txt"}), "one")
 	b.svc.Ended(t.Context(), b.run)
 	b.svc.Wait()
-	b.forge.close("group/app", coding.ErrUnreadable)
+	b.hub.Hide(b.hub.Project("group/app"), true)
 	b.refused("read_file", object{"path": "app/a.txt"}, "is closed: it holds group/app, which this channel can no longer read")
 }
 
@@ -304,7 +304,7 @@ func TestChangesThatCannotBeStoredNowKeepTheirSandbox(t *testing.T) {
 	b.sh("echo two > a.txt")
 	kept := b.name()
 	b.Must(os.RemoveAll(b.depot.Dir))
-	b.forge.close("group/app", errors.New("GitLab does not answer"))
+	b.hub.SetFault(silent)
 	b.end()
 	for range 11 {
 		b.Clock.Advance(2 * time.Hour)
@@ -318,7 +318,7 @@ func TestChangesThatCannotBeStoredNowKeepTheirSandbox(t *testing.T) {
 	if got := b.names(); len(got) > 0 {
 		t.Errorf("after more than a day the sandboxes are %q", got)
 	}
-	b.forge.close("group/app", nil)
+	b.hub.SetFault(nil)
 	b.again()
 	b.contains(b.sh("cat a.txt"), "its changes could not be stored for a day", "\none\n")
 }
@@ -447,19 +447,14 @@ func TestASlowStartIsShown(t *testing.T) {
 	})
 	b.Clock.Advance(8 * time.Second)
 	time.Sleep(200 * time.Millisecond)
-	if got := b.lines.String(); got != "" {
-		t.Errorf("after 8 seconds the status says %q", got)
-	}
+	b.board.Working(t.Context(), b.run)
 	b.Clock.Advance(3 * time.Second)
-	line := b.run.ID + ": Starting the sandbox…"
-	rig.Eventually(t, "the status line", func() bool { return b.lines.String() == line })
+	b.Posted(b.run.ThreadTS, "Starting the sandbox…")
 	hosts.instead.Store(nil)
 	if a := <-call; a.err != nil || !strings.Contains(a.Text, "one\n") {
 		t.Errorf("the command gives %+v", a)
 	}
-	if got := b.lines.String(); got != line+" over" {
-		t.Errorf("the status says %q", got)
-	}
+	b.Posted(b.run.ThreadTS, "Thinking…")
 }
 
 var smallDisk sync.Mutex
@@ -532,7 +527,7 @@ func TestPackagesAreKeptForTheProject(t *testing.T) {
 	}
 	b.contains(b.use("exec", object{"project": "app", "command": "cat $npm_config_cache/p"}), "\npackage\n")
 	close()
-	b.forge.close("group/api", coding.ErrUnreadable)
+	b.hub.Hide(b.hub.Project("group/api"), true)
 	if other := clone("app"); other == first {
 		t.Error("a channel that cannot read a project gets the packages it brought")
 	}

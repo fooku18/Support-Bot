@@ -99,10 +99,10 @@ func (g *GitLab) Project(path string) *Project {
 	return g.projects[i]
 }
 
-func (g *GitLab) Hide(p *Project) {
+func (g *GitLab) Hide(p *Project, hidden bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	p.Hidden = true
+	p.Hidden = hidden
 }
 
 func (g *GitLab) Forget(p *Project) {

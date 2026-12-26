@@ -101,7 +101,7 @@ func checkBoundaries() error {
 				only(who, imp, target)
 			}
 			if to := b.layer(target); to >= from && !sibling(pkg, target) {
-				bad = append(bad, fmt.Sprintf("%s: %s (%s) must not import %s (%s); pass what it needs as a function or an interface", at, pkg, b.Layers[from].Owns, target, b.Layers[to].Owns))
+				bad = append(bad, fmt.Sprintf("%s: %s (%s) must not import %s (%s); put the code into the lowest package that has what it needs, or else pass that as a function", at, pkg, b.Layers[from].Owns, target, b.Layers[to].Owns))
 			}
 		}
 	}

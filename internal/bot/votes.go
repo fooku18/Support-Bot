@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/access"
+	"lumi/internal/coding"
 	"lumi/internal/db"
 	"lumi/internal/render"
 	"lumi/internal/run"
@@ -166,10 +167,10 @@ func (b *Bot) improvements(ctx context.Context, tx pgx.Tx, r *run.Run, reason, n
 }
 
 func (b *Bot) improvable(ctx context.Context, tx pgx.Tx, t *run.Thread, r *run.Run) (bool, error) {
-	if !t.Improvable(r.ID) || b.OnCode == nil {
+	if !t.Improvable(r.ID) || b.follower == nil {
 		return t.Improvable(r.ID), nil
 	}
-	code, err := b.OnCode(ctx, tx, r.ConversationID)
+	code, err := coding.OnCode(ctx, tx, r.ConversationID)
 	return !code, err
 }
 
