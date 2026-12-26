@@ -124,4 +124,8 @@ func TestFilesStayWhenTheProviderFailsInBetween(t *testing.T) {
 	if n := len(b.model.seen()); n != 3 {
 		t.Fatalf("%d requests: files were taken out although nobody knows that they are the reason", n)
 	}
+	b.ended(b.follow(e, s, "three"))
+	if seen := b.model.seen(); !holds(seen[len(seen)-1], "file two") {
+		t.Fatal("the file is gone although the provider only failed in between")
+	}
 }
