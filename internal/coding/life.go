@@ -460,7 +460,8 @@ func (s *Service) removeOrphans(ctx context.Context) error {
 }
 
 func (s *Service) forgetOld(ctx context.Context) error {
-	if _, err := s.DB.Exec(ctx, "delete from sandboxes where name = '' and used_at < $1", s.Now().Add(-keepWork)); err != nil {
+	if _, err := s.DB.Exec(ctx, `with old as (delete from sandboxes where name = '' and used_at < $1 returning conversation_id)
+		update publications p set base = '' from old where p.conversation_id = old.conversation_id`, s.Now().Add(-keepWork)); err != nil {
 		return err
 	}
 	old, err := db.Strings(ctx, s.DB, `select name from sandbox_caches c where used_at < $1
