@@ -329,8 +329,8 @@ func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 func (b *Board) remove(ctx context.Context, r run.Run, m *message) error {
 	var problems []error
 	try := func(err error) bool {
-		if slacktransport.Refused(err) {
-			b.log.Warn("slack does not let the progress of a run be removed", "run", r.ID, "error", err)
+		if slacktransport.Refused(err) || errors.Is(err, db.ErrNotFound) {
+			b.log.Warn("the progress of a run cannot be removed", "run", r.ID, "error", err)
 			return true
 		}
 		if err != nil {

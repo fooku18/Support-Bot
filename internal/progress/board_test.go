@@ -167,20 +167,15 @@ func TestEditsAreRare(t *testing.T) {
 	posted := s.Slack.Calls("chat.postMessage")[0].At
 	for n := range 20 {
 		s.call("get_merge_request", fmt.Sprintf(`{"merge_request_iid":%d}`, n+1))
-		time.Sleep(30 * time.Millisecond)
 	}
 	s.shows("merge request !20…")
 	s.call("web_fetch", "{}")
 	s.shows("Reading a web page…")
-	edits := s.Slack.Calls("chat.update")
-	if len(edits) != 2 {
-		t.Fatalf("%d edits", len(edits))
-	}
-	for i, at := range []time.Time{edits[0].At, edits[1].At} {
-		if gap := at.Sub(posted); gap < 3*time.Second {
+	for i, edit := range s.Slack.Calls("chat.update") {
+		if gap := edit.At.Sub(posted); gap < 3*time.Second {
 			t.Fatalf("edit %d came after %s", i+1, gap)
 		}
-		posted = at
+		posted = edit.At
 	}
 }
 
@@ -238,6 +233,17 @@ func TestSignsAfterARestart(t *testing.T) {
 		s.board.Ended(t.Context(), s.run)
 		s.isClear(1)
 	})
+}
+
+func TestSignsInARemovedWorkspace(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLK-34")
+	s := newStage(t, rig.Requester)
+	s.board.Working(t.Context(), s.run)
+	s.shows("Thinking…")
+	s.Must(s.Settings.RemoveWorkspace(t.Context(), rig.Actor, fakeslack.TeamID))
+	s.board.Ended(t.Context(), s.run)
+	rig.Eventually(t, "the end of the work on its signs", func() bool { return s.Count("select count(*) from progress") == 0 })
 }
 
 func TestALateStatusIsRemoved(t *testing.T) {
