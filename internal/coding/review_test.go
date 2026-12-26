@@ -131,18 +131,17 @@ func TestTheFindingsAreAdvice(t *testing.T) {
 	if len(s.hub.Commands()) > 0 || len(s.hub.Notified()) > 0 {
 		t.Errorf("GitLab got the commands %v and tells %v", s.hub.Commands(), s.hub.Notified())
 	}
+	long := strings.TrimSpace(strings.Repeat("long ", 119))
 	var many []object
+	var want []string
 	for i := range 12 {
-		many = append(many, finding("follow-up", "app/a.txt", i+1, strings.Repeat("long ", 119)))
+		many = append(many, finding("follow-up", "app/a.txt", i+1, long))
+		want = append(want, fmt.Sprintf("- **follow-up** `app/a.txt:%d`: %s", i+1, long))
 	}
 	s.second.finds(many...)
 	s.write("a.txt", "changed again\n")
 	s.publish(nil)
-	_, section, _ := strings.Cut(s.described(), "## Independent review")
-	section, _, _ = strings.Cut(section, "\n\nTask: ")
-	if n := len([]rune(section)); n > 3000 || !strings.Contains(section, " more findings\n\n</details>") {
-		t.Errorf("the section has %d characters: %s", n, section)
-	}
+	s.contains(s.described(), "0 blocking, 12 follow-up</summary>\n\nSummary: Prices are rounded.\n\n"+strings.Join(want, "\n")+"\n\n</details>")
 }
 
 func TestAPublicationGoesOnWithoutAReview(t *testing.T) {

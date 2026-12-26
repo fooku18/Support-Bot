@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"lumi/internal/access"
 	"lumi/internal/coding/publish"
@@ -25,7 +24,6 @@ const (
 	mostSteps    = 15
 	mostFindings = 12
 	mostReason   = 600
-	mostSection  = 3000
 	lastStep     = "This is your last step. Call report_review now with what you have found."
 )
 
@@ -169,26 +167,17 @@ func (r Report) Section() string {
 	if r.Unavailable != "" {
 		return "## Independent review\n\nReview: unavailable (" + inline(r.Unavailable) + ")."
 	}
-	head := fmt.Sprintf("## Independent review\n\n<details><summary>Advisory, does not block: %d blocking, %d follow-up</summary>\n\n", r.Count(Blocking), len(r.Findings)-r.Count(Blocking))
-	const tail = "\n\n</details>"
-	more := func(left int) string { return fmt.Sprintf("\n- … and %d more findings", left) }
 	body := ""
 	if strings.TrimSpace(r.Summary) != "" {
 		body = "Summary: " + inline(r.Summary) + "\n"
 	}
-	room := mostSection - utf8.RuneCountInString(head+tail+more(mostFindings))
-	for i, f := range r.Findings {
-		line := fmt.Sprintf("\n- **%s** `%s`: %s", f.Severity, strings.ReplaceAll(inline(f.place()), "`", "'"), inline(f.Reason))
-		if utf8.RuneCountInString(body+line) > room {
-			body += more(len(r.Findings) - i)
-			break
-		}
-		body += line
+	for _, f := range r.Findings {
+		body += fmt.Sprintf("\n- **%s** `%s`: %s", f.Severity, strings.ReplaceAll(inline(f.place()), "`", "'"), inline(f.Reason))
 	}
 	if body == "" {
 		body = "No findings."
 	}
-	return head + strings.TrimSpace(body) + tail
+	return fmt.Sprintf("## Independent review\n\n<details><summary>Advisory, does not block: %d blocking, %d follow-up</summary>\n\n%s\n\n</details>", r.Count(Blocking), len(r.Findings)-r.Count(Blocking), strings.TrimSpace(body))
 }
 
 func (r Report) Told() string {

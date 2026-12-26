@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
@@ -758,6 +759,17 @@ func TestAProjectThatMovedIsPublished(t *testing.T) {
 	if n := len(s.commits()); n != 2 {
 		t.Errorf("%d commits at the new place, want 2", n)
 	}
+	s.end()
+	s.Clock.Advance(2 * time.Hour)
+	s.svc.Sweep(t.Context())
+	s.Must(os.RemoveAll(s.depot.Dir))
+	s.hub.Move(s.app, "team/store")
+	s.again()
+	s.write("b.txt", "changed\n")
+	s.contains(s.publish(nil), "Published team/store: ", "merge request !1 ")
+	if got := s.git("git show " + s.branch() + ":a.txt"); got != "changed again" || len(s.commits()) != 3 {
+		t.Errorf("after the second move there are %d commits, and a.txt holds %q", len(s.commits()), got)
+	}
 }
 
 func TestANewCloneTakesNothingBack(t *testing.T) {
@@ -766,9 +778,10 @@ func TestANewCloneTakesNothingBack(t *testing.T) {
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
 	s.publish(nil)
-	s.forge.git.Commit("group/app", "main", map[string]string{"c.txt": "later\n"})
-	s.exec("delete from sandboxes")
-	s.start()
+	s.end()
+	s.Clock.Advance(31 * 24 * time.Hour)
+	s.svc.Sweep(t.Context())
+	s.again()
 	s.use("clone_repository", object{"project": "group/app"})
 	s.write("b.txt", "changed\n")
 	s.stopped(nil, "the sandbox has a new clone of group/app, which lacks the changes this thread published before")
