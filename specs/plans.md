@@ -51,7 +51,7 @@ the run.
 - **PLN-23** Everybody who may use the bot in the channel can press it. That person becomes the requester of a new run, which plans the change the answer describes and knows what was written in the thread since. The press confirms no plan.
 - **PLN-24** After a colleague's press, the plan begins with a line that names the person who can confirm it. The one who asked the question cannot.
 - **PLN-25** An answer starts one run, however often and by however many people the button is pressed. Later presses get a private note.
-- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, when the channel cannot change code at the moment, when its access token can only read by now, and when a [budget](budgets.md) is used up.
+- **PLN-26** A press starts nothing, says why privately and can be repeated later: while the bot works in the thread, while a question waits, while an earlier request that stopped can be tried again, when the channel cannot change code at the moment, and when a [budget](budgets.md) is used up.
 - **PLN-27** There is no button in a thread that has a confirmed plan or a merge request, on an answer of a run that plans or codes, on that of a follow-up, a schedule, a webhook, a repair (WCH-16) or a comment on GitLab (MEN-3), and on a long answer whose file is missing.
 
 ## Limits
@@ -61,4 +61,5 @@ the run.
 - A second run for each change of the model (D24). The run goes on with the other model, so nothing can get lost between the two, and the thread has one answer instead of three.
 - A message that another model takes over. The answer names its model (RUN-8).
 - An acceptance step of its own before the merge request. In 29 recorded runs it never found a defect, and half of them repeated a check. The plan says how the result shows, and a check that ran before and after the change stands in the merge request with both results (PUB-10). What a script records in the browser goes into the merge request, too (SBX-37).
+- A private note after a press of **Create MR** when the access token has lost the scope `api` since the answer. No answer offers the button without that scope (PLN-22), so this is rare. The plan is refused then (PLN-15), and the answer in the thread gives the reason.
 - Refusing a plan with a merge request when only CI can run the checks of one of its projects. Such a change gets its merge request, which says that nobody ran the checks (PUB-10). Whether its pipeline contains them is not known.
