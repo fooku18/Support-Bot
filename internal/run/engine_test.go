@@ -64,6 +64,7 @@ type bench struct {
 	tools   []tool.Tool
 	limits  run.Limits
 	compose run.Compose
+	stage   run.Staging
 	box     *tool.Toolbox
 	part    run.Part
 }
@@ -84,7 +85,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 			return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
 		}
 	}
-	e := run.New(ctx, run.Config{DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Parts: []run.Part{offer, b.part}})
+	e := run.New(ctx, run.Config{DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Stage: b.stage, Parts: []run.Part{offer, b.part}})
 	stop := func() {
 		cancel()
 		e.Wait()
@@ -657,5 +658,31 @@ func TestDeletedRequestIsWithdrawn(t *testing.T) {
 				t.Fatalf("%d posts, want %d", n, c.posts)
 			}
 		})
+	}
+}
+
+func TestAStopAtTheMomentOfTheAnswerHolds(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-2")
+	b := newBench(t, answering("the answer"))
+	b.stage = func(ctx context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
+		if r.Steps == 1 {
+			b.Must(b.DB.Tx(ctx, func(tx pgx.Tx) error {
+				thread, err := run.Lock(ctx, tx, r.Subject())
+				if err == nil {
+					_, _, err = thread.Stop(ctx, "Stopped.")
+				}
+				return err
+			}))
+		}
+		return run.Stage{Limits: run.Standard}, nil
+	}
+	e, _ := b.engine()
+	s := b.ask(e, "go")
+	if got := b.ended(s); got != "canceled" {
+		t.Errorf("outcome %q", got)
+	}
+	if got := b.Own(s.Thread); len(got) != 1 || got[0].Text != "Stopped." {
+		t.Errorf("posts %+v", got)
 	}
 }
