@@ -35,7 +35,8 @@ started the run. "The thread" is one the bot has worked in.
 ## Corrections
 - **CTL-16** While a run works or waits for its turn, a message of its requester corrects it: a mention when a mention started the run, and when a reply started it, a reply that is meant for the bot (REP-1). It gets 👀 and no answer of its own, and the model reads it before its next step.
 - **CTL-35** While a run that a mention started works or waits for its turn, a reply without a mention corrects nothing, because such a run may change something and a remark to a colleague must not steer that. When the reply was meant for the bot, its requester is told privately to mention the bot or to reply `stop`.
-- **CTL-17** A correction that arrives after the last step is not lost silently: the answer ends with a line that says so.
+- **CTL-48** A correction that arrives while the model writes its last reply is read too. That reply is dropped and the model answers again, so the thread gets one answer that includes what was added. This needs a step that is left, and as much time as the dropped reply took, but at least 45 seconds. A reply that goes on after a pause of the provider (MDL-10) is not dropped.
+- **CTL-17** A correction that arrives later still, or when the reply is not dropped (CTL-48), is not lost silently: the answer ends with a line that says so.
 - **CTL-18** A correction nobody has read yet survives a restart and a question.
 - **CTL-19** A message with files corrects nothing. It is a request of its own and runs afterwards, like the mention of a colleague.
 

@@ -347,6 +347,11 @@ func (s store) atWork(ctx context.Context, run string, yes bool) error {
 	return err
 }
 
+func (s store) interrupted(ctx context.Context, run string) error {
+	_, err := s.db.Exec(ctx, "update runs set crashes = crashes + 1 where id = $1 and state in ('queued', 'working')", run)
+	return err
+}
+
 func (s store) done(ctx context.Context, r Run) error {
 	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 not in ('withheld', 'replaced'), ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
 }

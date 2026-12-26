@@ -369,7 +369,8 @@ things with the row `installation`:
 
 - Was there a request at work? `runs.at_work` is set while the engine works on a run, not
   while the run waits for its turn or for Slack. `run.CountCrash` counts one for each run
-  that has it. `Engine.attempt` gives up a request with three. A stored step sets the
+  that has it, and `Engine.serve` one for a run that ends with an error `settle` does not
+  know. `Engine.attempt` gives up a request with three. A stored step sets the
   count to zero, and so does `leave`, which runs at every end the process chose: a stop,
   and the loss of the lock. It waits two minutes for a database that is away.
 - Is this the same database? `home` holds the ID that PostgreSQL gave its cluster and

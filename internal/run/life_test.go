@@ -230,6 +230,26 @@ func TestARequestThatKillsTheProcessIsGivenUp(t *testing.T) {
 	}
 }
 
+func TestARequestThatCannotGoOnIsGivenUp(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-12")
+	b := newBench(t, answering("fine"))
+	log := b.journal()
+	e, _ := b.engine()
+	s := b.ask(e, "one")
+	b.ended(s)
+	_, err := b.DB.Exec(t.Context(), "update messages set blocks = '{}'")
+	b.Must(err)
+	next := b.follow(e, s, "two")
+	contains(t, b.answers(s, 2)[1], "Something went wrong and I couldn’t finish this.", "Press Try again")
+	if got := b.ended(next); got != "failed" {
+		t.Errorf("outcome %q", got)
+	}
+	if n := len(log.lines("run interrupted; it continues from its last step")); n != 3 {
+		t.Errorf("%d interruptions in the log, want 3", n)
+	}
+}
+
 func TestOneLineForEachRequest(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-7")
