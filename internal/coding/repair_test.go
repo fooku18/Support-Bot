@@ -88,7 +88,7 @@ func TestAFailedJobIsRepairedInTheThread(t *testing.T) {
 		}
 	}
 	w.contains(q.all(), "show cents", "Show prices with two decimals.", "The user confirmed the plan")
-	if got := q.names(); got != " ask_user compose_down compose_up delete edit_file exec file_stat find_references grep list_files mkdir process_logs publish read_file record_video screenshot start_process stop_process update_steps verify wait_for_port write_file " {
+	if got := q.names(); got != " ask_user delete edit_file exec find_references grep list_files process_logs publish read_file screenshot start_process stop_process update_steps verify wait_for_port write_file " {
 		t.Errorf("a repair has the tools%s", got)
 	}
 	w.has("success")

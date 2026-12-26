@@ -9,7 +9,8 @@ thrown away at any time.
 - **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is confirmed yet or nobody mentioned the bot, gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
 - **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused, and so is a `ref` that is no branch, such as a tag or a commit. A clone that fails leaves the thread as it was.
 - **SBX-36** A clone that GitLab refuses because the access token lacks a scope says so: `read_repository`, or `api`, beside `read_api`. The model reads that an administrator has to enter such a token, and not Git's own words.
-- **SBX-3** The file tools read with line numbers, list, search by regular expression, write, replace an exact text that occurs once, create directories and delete. `.gitignore` counts for listing and searching.
+- **SBX-3** The file tools read with line numbers, list, search by regular expression, write with the directories a new file needs, replace an exact text that occurs once, and delete. `.gitignore` counts for listing and searching.
+- **SBX-43** A search does not read files over 4 MiB. It says how many it left out and names one, so that "no match" is not taken for "not there".
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
 - **SBX-6** When a command ends, is stopped or runs out of time, every process it started ends too, however it was detached.
@@ -18,7 +19,7 @@ thrown away at any time.
 - **SBX-9** `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
 - **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address. One that fails, also when a new sandbox needs it again, does not stop the work: the model is told.
 - **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash. The addresses of the proxy, and `GOPRIVATE` when the operator set it for the sandbox, reach commands, services and builds.
-- **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of 1 to 30 seconds of a page for the merge request. A script of the model can click and sign in with the same browser and film that.
+- **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. A script of the model can click and sign in with the same browser and film that.
 - **SBX-37** What a command writes into `.acceptance/` of a checkout never belongs to the change. `publish` takes a recording (WebM or MP4) from there by its path and shows at most its first 120 seconds, as a video made anew from it. Every other file is refused, a picture too, because a file that only begins like one could carry a secret to GitLab; `screenshot` takes the pictures. So the merge request can show a flow with clicks before and after the change (PUB-9).
 - **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once, and once more to a model that has not read them: after `!restart` (CMD-31), when the coding model starts afresh (PLN-18), and in a request from a merge request comment (MEN-4). `CONTRIBUTING.md` counts only at the top, and a file in `.claude/rules` whose `paths:` name files only for those. The text is that of the cloned commit, whichever branch it belongs to, and not of the working copy, so that a change cannot write its own rules. One file is shown up to 8,000 characters and one result up to 24,000; the model is told where to read the rest.
 
@@ -28,10 +29,11 @@ thrown away at any time.
 - **SBX-34** A sandbox that hostile code took over harms nobody else: the server follows no address it names, reads at most 32 MiB of an answer and does not wait for one without end.
 
 ## Keeping the work
-- **SBX-16** After every run, and during a long one every five minutes, the changes of every checkout are stored in the database, with new files and deletions.
+- **SBX-16** After every run, and during a long one every five minutes, the changes of every checkout are stored in the database, with new files, deletions, and a file or link where a directory was.
 - **SBX-17** When a sandbox is gone, whatever the reason, the next tool that needs one gets a new one with the checkouts and their changes as last stored. The model is told that it is new and what it lacks.
 - **SBX-18** What a sandbox hands back is checked before it is stored or used. Anything but a change of files on the known base is refused: other refs, submodules, links out of the tree, names that are `.git` on any system, damaged data, and data that Git cannot read within 1 GiB of memory and 2 minutes.
 - **SBX-19** A file over 16 MiB, or a repository inside a checkout, is left out, and the model is told. A change over 32 MiB or 10,000 files is not stored, and the model is told that too.
+- **SBX-44** A file that grew over 16 MiB after it was stored is left out as well: the change holds no earlier state of it. If the project has the file, it stays as it is there.
 
 ## Restart and loss
 - **SBX-20** A command goes on while the server restarts. The run gets its result afterwards; it is not run a second time. The same holds for a write to a file.
@@ -63,6 +65,9 @@ thrown away at any time.
 - Refusing the first write in a directory until its rules were shown. They come with the result of that write (SBX-13), and the model corrects it if they ask for something else.
 - "Starting the sandbox…" in the status line from the first second. With Docker a sandbox is ready after 2 to 6 seconds; in a cluster it was measured at 21 to 38, and SBX-39 covers those.
 - Running the jobs of `.gitlab-ci.yml` in the sandbox. Real pipelines include shared files and need their runners. The pipeline itself checks the change.
+- The tools `mkdir` and `file_stat`. `write_file` creates the directories it needs, and Git keeps no empty one, so `mkdir` never changed a merge request. `read_file` names the size of a file, `list_files` shows what is a directory, and in a fresh clone the time of the last change is that of the clone.
+- The tool `record_video`, which filmed a page for up to 30 seconds while nobody touched it. A reviewer wants to see what a click does, and a script of the model films that (SBX-37). A page that stands still is in a `screenshot`. An animation that runs by itself now needs a script of a few lines as well.
+- The tools `compose_up` and `compose_down`. `docker compose` in the shell starts the same stack and reports the same ports and conflicts (SBX-11). The tools gave the stack a name of their own, so the scripts of the repository, which use the default name, did not find it. `exec` ends after 10 minutes, so the model starts a stack that builds for longer with `start_process`.
 - The bytes of a binary file from `read_file`. The model never needed them, and a command shows them.
 - The logins of a private registry inside the sandbox. The egress proxy signs in instead, so no command can read them.
 - Trying with `sandbox-check` whether an admission policy of the cluster refuses a forbidden pod. That policy is the operator's own and optional, the server itself refuses a template that is not shut in (SBX-32), and one `kubectl create --dry-run=server` shows what the policy does.

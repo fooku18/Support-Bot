@@ -234,7 +234,7 @@ func (d *Daemon) search(ctx context.Context, in sandbox.Search) (sandbox.Matches
 }
 
 func (c *checkout) scan(ctx context.Context, files []string, pattern *regexp.Regexp, in sandbox.Search, out *sandbox.Matches) {
-	found := make([]*sandbox.Found, len(files))
+	found, large := make([]*sandbox.Found, len(files)), make([]bool, len(files))
 	var next, count atomic.Int64
 	var wait sync.WaitGroup
 	for range runtime.GOMAXPROCS(0) {
@@ -244,15 +244,17 @@ func (c *checkout) scan(ctx context.Context, files []string, pattern *regexp.Reg
 				if i >= len(files) || ctx.Err() != nil || count.Load() >= sandbox.MostMatches {
 					return
 				}
-				if f := c.matches(files[i], pattern, in); f != nil {
-					found[i] = f
-					count.Add(int64(matched(f)))
+				if found[i], large[i] = c.matches(files[i], pattern, in); found[i] != nil {
+					count.Add(int64(matched(found[i])))
 				}
 			}
 		})
 	}
 	wait.Wait()
-	for _, f := range found {
+	for i, f := range found {
+		if large[i] {
+			out.Large = append(out.Large, c.name+"/"+files[i])
+		}
 		if f == nil {
 			continue
 		}
@@ -281,13 +283,16 @@ func matched(f *sandbox.Found) int {
 	return n
 }
 
-func (c *checkout) matches(file string, pattern *regexp.Regexp, in sandbox.Search) *sandbox.Found {
+func (c *checkout) matches(file string, pattern *regexp.Regexp, in sandbox.Search) (found *sandbox.Found, large bool) {
 	if info, err := c.files.Lstat(file); err != nil || !info.Mode().IsRegular() {
-		return nil
+		return nil, false
 	}
-	content, _, err := c.content(file, largestScanned)
+	content, info, err := c.content(file, largestScanned)
+	if err == nil && info.Size() > largestScanned {
+		return nil, true
+	}
 	if err != nil || bytes.IndexByte(content[:min(len(content), 8<<10)], 0) >= 0 || !pattern.Match(content) && !strings.ContainsAny(pattern.String(), "^$") {
-		return nil
+		return nil, false
 	}
 	lines := strings.Split(string(content), "\n")
 	columns := map[int]int{}
@@ -304,17 +309,17 @@ func (c *checkout) matches(file string, pattern *regexp.Regexp, in sandbox.Searc
 		}
 	}
 	if len(order) == 0 {
-		return nil
+		return nil, false
 	}
-	f := &sandbox.Found{Path: c.name + "/" + file}
+	found = &sandbox.Found{Path: c.name + "/" + file}
 	last := -1
 	for _, i := range order {
 		for j := max(last+1, i-in.Context); j <= min(len(lines)-1, i+in.Context); j++ {
-			f.Lines = append(f.Lines, sandbox.Line{Number: j + 1, Column: columns[j], Text: short(lines[j])})
+			found.Lines = append(found.Lines, sandbox.Line{Number: j + 1, Column: columns[j], Text: short(lines[j])})
 			last = j
 		}
 	}
-	return f
+	return found, false
 }
 
 func short(line string) string {

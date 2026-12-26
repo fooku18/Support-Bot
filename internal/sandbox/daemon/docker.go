@@ -5,6 +5,7 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,7 +90,7 @@ func (d *Daemon) clientConfig() error {
 	dir := filepath.Join(d.home(), ".docker")
 	proxies := map[string]string{}
 	for name, key := range map[string]string{"HTTP_PROXY": "httpProxy", "HTTPS_PROXY": "httpsProxy", "NO_PROXY": "noProxy"} {
-		if value := or(os.Getenv(name), os.Getenv(strings.ToLower(name))); value != "" {
+		if value := cmp.Or(os.Getenv(name), os.Getenv(strings.ToLower(name))); value != "" {
 			proxies[key] = value
 		}
 	}
@@ -198,7 +199,7 @@ func (e *engine) start(env []string, log func(string, ...any)) error {
 		}
 		select {
 		case <-ended:
-			return errors.New(or(said.String(), "dockerd ended without a word"))
+			return errors.New(cmp.Or(said.String(), "dockerd ended without a word"))
 		case <-e.ctx.Done():
 			return e.ctx.Err()
 		case <-time.After(100 * time.Millisecond):

@@ -244,5 +244,17 @@
     "file": "internal/coding/isolation.go",
     "old": "return ended.Exit == unknownExit }",
     "new": "return ended.Exit <= unknownExit }"
+  },
+  "SBX-43": {
+    "break": "a file that is too large for the search has no match",
+    "file": "internal/sandbox/daemon/search.go",
+    "old": "return nil, true",
+    "new": "return nil, false"
+  },
+  "SBX-44": {
+    "break": "the change keeps the last small state of a file that is too large now",
+    "file": "internal/sandbox/daemon/repository.go",
+    "old": "if len(large) > 0 {",
+    "new": "if len(large) < 0 {"
   }
 }

@@ -42,11 +42,11 @@ func TestChangesOutliveTheirSandbox(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-16", "SBX-17", "SBX-19", "SBX-25")
 	b := newBench(t)
-	b.project("group/app", map[string]string{"a.txt": "one\n", "old.txt": "x\n", ".gitignore": "ignored\n", "run.sh": "echo\n"})
+	b.project("group/app", map[string]string{"a.txt": "one\n", "old.txt": "x\n", "docs/d.txt": "d\n", "lib/x.txt": "x\n", "lib/y.txt": "y\n", ".gitignore": "ignored\n", "run.sh": "echo\n"})
 	b.project("group/api", map[string]string{"b.txt": "b\n"})
 	b.use("clone_repository", object{"project": "group/app"})
 	b.use("clone_repository", object{"project": "group/api"})
-	b.use("exec", object{"project": "app", "command": `rm old.txt; echo two > a.txt; mkdir -p new; echo n > "new/ü 1.txt"; ln -s ../a.txt new/link; chmod +x run.sh; echo i > ignored; head -c 17000000 /dev/zero > huge.bin; git config core.hooksPath /tmp; git add -A`})
+	b.use("exec", object{"project": "app", "command": `rm old.txt; rm -r docs lib; echo d > docs; ln -s new lib; echo two > a.txt; mkdir -p new; echo n | tee "new/ü 1.txt" > new/x.txt; ln -s ../a.txt new/link; chmod +x run.sh; echo i > ignored; head -c 17000000 /dev/zero > huge.bin; git config core.hooksPath /tmp; git add -A`})
 	first := b.name()
 	b.end()
 	b.Clock.Advance(50 * time.Minute)
@@ -64,7 +64,7 @@ func TestChangesOutliveTheirSandbox(t *testing.T) {
 	b.start()
 	out := b.use("exec", object{"project": "app", "command": `git status --short; cat a.txt new/link; stat -c %a run.sh; ls; git log --oneline | wc -l`})
 	b.contains(out, "This is a new sandbox: the previous one is gone (it was not used for an hour)", "Run the repositories' setup again.", "huge.bin (16 MiB)",
-		" M a.txt\n D old.txt\n M run.sh\n?? new/\ntwo\ntwo\n755\na.txt\nnew\nrun.sh\n1\n")
+		" M a.txt\n D docs/d.txt\n D lib/x.txt\n D lib/y.txt\n D old.txt\n M run.sh\n?? docs\n?? lib\n?? new/\ntwo\ntwo\n755\na.txt\ndocs\nlib\nnew\nrun.sh\n1\n")
 	if strings.Contains(out, "later changes are lost") {
 		t.Errorf("the model reads that stored changes are lost: %s", out)
 	}
@@ -424,7 +424,7 @@ func TestASandboxOfAnotherVersionIsRefusedAtOnce(t *testing.T) {
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"protocol":7}`) }))
 	defer old.Close()
 	hosts.instead.Store(&box.Found{State: box.Running, Address: old.URL})
-	const both = "its image speaks version 7 and this server version 1; deploy both from the same tag"
+	const both = "its image speaks version 7 and this server version 2; deploy both from the same tag"
 	b.refused("clone_repository", object{"project": "group/app"}, "the sandbox did not start: "+both)
 	b.contains(b.Logged(), both)
 	if got := b.names(); len(got) > 0 || len(b.boxes.Made) != 1 {

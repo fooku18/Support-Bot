@@ -12,17 +12,10 @@ import (
 	"lumi/internal/tool"
 )
 
-const longestVideo = 30
-
 type pageInput struct {
-	URL     string `json:"url"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Seconds int    `json:"seconds"`
-}
-
-func (in pageInput) page(r tool.Request) sandbox.Page {
-	return sandbox.Page{Call: commandID(r), URL: in.URL, Width: orDefault(in.Width, 1280), Height: orDefault(in.Height, 800), Seconds: in.Seconds}
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 func console(errors []string) string {
@@ -33,7 +26,8 @@ func console(errors []string) string {
 }
 
 func (s *Service) screenshot(ctx context.Context, r tool.Request, one *session, in pageInput) (tool.Result, error) {
-	shot, err := sandbox.CallFor[sandbox.Media](ctx, one.client, "screenshot", in.page(r), 2*time.Minute)
+	page := sandbox.Page{Call: commandID(r), URL: in.URL, Width: orDefault(in.Width, 1280), Height: orDefault(in.Height, 800)}
+	shot, err := sandbox.CallFor[sandbox.Media](ctx, one.client, "screenshot", page, 2*time.Minute)
 	if err != nil {
 		return tool.Result{}, one.lost(err)
 	}
@@ -53,13 +47,4 @@ func (s *Service) screenshot(ctx context.Context, r tool.Request, one *session, 
 	}
 	result.Text = one.mask(fmt.Sprintf("Screenshot of %s (%s in %s/.media)%s.\n%s", in.URL, shot.Name, sandbox.Root, note, console(shot.Errors))).text
 	return result, nil
-}
-
-func (s *Service) recordVideo(ctx context.Context, r tool.Request, one *session, in pageInput) (string, error) {
-	video, err := sandbox.CallFor[sandbox.Media](ctx, one.client, "video", in.page(r), 3*time.Minute)
-	if err != nil {
-		return "", one.lost(err)
-	}
-	return one.mask(fmt.Sprintf("Recorded %s (%d bytes, %s) of %s; it stays in %s/.media in the sandbox until a merge request can attach it.\n%s",
-		video.Name, video.Size, seconds(video.Length), in.URL, sandbox.Root, console(video.Errors))).text, nil
 }

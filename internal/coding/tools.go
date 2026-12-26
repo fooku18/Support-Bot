@@ -99,12 +99,6 @@ func (s *Service) allTools() []tool.Tool {
 	size := func(name string) schema.Field { return schema.May(name, schema.Int("").Between(64, 4096)) }
 	gitlab := schema.String("GitLab project: full path from the top-level group (group/subgroup/name) or numeric project ID").Between(1, 255)
 	process := schema.Need("id", schema.String("").Between(1, 100))
-	compose := []schema.Field{
-		project,
-		schema.May("files", schema.List("Compose files relative to the checkout, in -f order; default: the directory's compose file and its override file.", schema.String("").Between(1, 500)).Between(0, 10)),
-		schema.May("directory", schema.String("Where to look for the default compose file.")),
-		schema.May("profiles", schema.List("", schema.String("").Between(1, 63)).Between(0, 16)),
-	}
 	return []tool.Tool{
 		with(s, tool.Spec{
 			Name:        "clone_repository",
@@ -159,11 +153,6 @@ func (s *Service) allTools() []tool.Tool {
 			),
 		}, result(s.grep)),
 		inside(s, tool.Spec{
-			Name:        "file_stat",
-			Description: "Get file or directory metadata from a checkout in the sandbox. Returns type, size, and modification time.",
-			Input:       schema.Object(schema.Need("path", schema.String("The path to check"))),
-		}, result(s.fileStat)),
-		inside(s, tool.Spec{
 			Name:        "write_file",
 			Description: "Write content to a file in a checkout in the sandbox. Creates parent directories if needed.",
 			Changes:     true,
@@ -184,15 +173,6 @@ func (s *Service) allTools() []tool.Tool {
 				schema.May("replace_all", schema.Bool("If true, replace all occurrences. If false (default), old_string must be unique.")),
 			),
 		}, result(s.editFile)),
-		inside(s, tool.Spec{
-			Name:        "mkdir",
-			Description: "Create a directory in a checkout in the sandbox",
-			Changes:     true,
-			Input: schema.Object(
-				schema.Need("path", schema.String("The path of the directory to create")),
-				schema.May("recursive", schema.Bool("Whether to create parent directories if they do not exist (default: true)")),
-			),
-		}, result(s.mkdir)),
 		inside(s, tool.Spec{
 			Name:        "delete",
 			Description: "Delete a file or directory from a checkout in the sandbox",
@@ -246,31 +226,11 @@ func (s *Service) allTools() []tool.Tool {
 			),
 		}, result(s.waitForPort)),
 		inside(s, tool.Spec{
-			Name:        "compose_up",
-			Description: "Start a repository's Docker Compose stack in the sandbox (docker compose up -d --build) and report each service's port and port conflicts. All services use the network of the sandbox and find each other by name; then wait_for_port.",
-			Changes:     true,
-			Longest:     longestTool,
-			Input:       schema.Object(compose...),
-		}, result(s.composeUp)),
-		inside(s, tool.Spec{
-			Name:        "compose_down",
-			Description: "Stop a repository's Compose stack (docker compose down --remove-orphans; named volumes are kept). Pass the same files, directory and profiles as compose_up.",
-			Changes:     true,
-			Longest:     longestTool,
-			Input:       schema.Object(compose...),
-		}, result(s.composeDown)),
-		inside(s, tool.Spec{
 			Name:        "screenshot",
 			Description: "Open a URL in headless Chromium in the sandbox and return a PNG of the page plus the browser console's errors. The PNG is also kept in the sandbox's media directory.",
 			Changes:     true,
 			Input:       schema.Object(schema.Need("url", schema.String("").Between(1, 2000)), size("width"), size("height")),
 		}, s.screenshot),
-		inside(s, tool.Spec{
-			Name:        "record_video",
-			Description: fmt.Sprintf("Record a page in headless Chromium as an MP4 video of up to %d s (after it loaded). The video stays in the sandbox's media directory; the result names it and the console errors.", longestVideo),
-			Changes:     true,
-			Input:       schema.Object(schema.Need("url", schema.String("").Between(1, 2000)), schema.Need("seconds", schema.Int("").Between(1, longestVideo)), size("width"), size("height")),
-		}, result(s.recordVideo)),
 		inside(s, tool.Spec{
 			Name:        "provide_git_dependency",
 			Description: "Provide another GitLab repository the task's tooling clones by itself (e.g. an API repository a build task clones over SSH): it is cloned with the channel's GitLab access and placed in the sandbox, where its git@…, ssh:// and https:// URLs ending in .git resolve to that copy. Other repositories are not affected.",

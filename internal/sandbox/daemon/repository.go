@@ -237,14 +237,18 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 	candidates := split(raw)
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
-	var take []string
+	var take, large []string
 	for _, p := range candidates {
 		if strings.HasSuffix(p, "/") {
 			leftOut = append(leftOut, strings.TrimSuffix(p, "/")+" (a repository of its own)")
 			continue
 		}
+		if c.replaced(filepath.Dir(p)) {
+			continue
+		}
 		if info, err := c.files.Lstat(p); err == nil && info.Size() > largestFile {
 			leftOut = append(leftOut, fmt.Sprintf("%s (%d MiB)", p, info.Size()>>20))
+			large = append(large, p)
 			continue
 		}
 		take = append(take, p)
@@ -253,7 +257,12 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 		return "", nil, fail(sandbox.TooLarge, "%d files are new or changed, more than %d; put build output into .gitignore or delete it, for example %s", len(take), mostChanged, take[0])
 	}
 	if len(take) > 0 {
-		if _, err := d.git(ctx, c, []byte(strings.Join(take, "\x00")+"\x00"), "update-index", "-z", "--add", "--remove", "--stdin"); err != nil {
+		if _, err := d.git(ctx, c, []byte(strings.Join(take, "\x00")+"\x00"), "update-index", "-z", "--add", "--remove", "--replace", "--stdin"); err != nil {
+			return "", nil, err
+		}
+	}
+	if len(large) > 0 {
+		if _, err := d.git(ctx, c, []byte(strings.Join(large, "\x00")+"\x00"), "reset", "-q", c.base, "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return "", nil, err
 		}
 	}
@@ -265,6 +274,14 @@ func (d *Daemon) record(ctx context.Context, c *checkout) (tree string, leftOut 
 		leftOut = append(leftOut[:mostLeftOut], fmt.Sprintf("and %d more", len(leftOut)-mostLeftOut))
 	}
 	return strings.TrimSpace(string(out)), leftOut, err
+}
+
+func (c *checkout) replaced(dir string) bool {
+	if dir == "." {
+		return false
+	}
+	info, err := c.files.Lstat(dir)
+	return err == nil && !info.IsDir() || c.replaced(filepath.Dir(dir))
 }
 
 func (d *Daemon) forgetIgnored(ctx context.Context, c *checkout) error {

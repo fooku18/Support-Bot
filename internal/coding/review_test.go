@@ -78,7 +78,7 @@ func TestAnotherReaderSeesTheChangeFirst(t *testing.T) {
 			t.Errorf("the reader gets %q: %s", not, first.input())
 		}
 	}
-	if got := first.names(); !slices.Equal(got, []string{"file_stat", "find_references", "grep", "list_files", "read_file", "report_review"}) {
+	if got := first.names(); !slices.Equal(got, []string{"find_references", "grep", "list_files", "read_file", "report_review"}) {
 		t.Errorf("the reader has %v", got)
 	}
 	if first.For.Purpose != "review" || len(first.System) != 1 || !strings.Contains(first.System[0], "You are the independent reviewer") {
@@ -105,7 +105,7 @@ func TestTheReaderHasFifteenSteps(t *testing.T) {
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
 	s.second.does(func(_ context.Context, asked llm.Request, step int) (llm.Reply, error) {
-		return calls("file_stat", object{"path": "app/a.txt"}), nil
+		return calls("read_file", object{"path": "app/a.txt"}), nil
 	})
 	s.contains(s.publish(nil), "Published group/app", "without an independent review: no report.")
 	all := s.second.all()
