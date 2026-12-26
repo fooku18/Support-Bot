@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/net/idna"
 
 	"lumi/internal/db"
@@ -95,11 +94,7 @@ func hash(address string) []byte {
 	return sum[:]
 }
 
-type Writer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func Keep(ctx context.Context, w Writer, conversation string, texts ...string) error {
+func Keep(ctx context.Context, q db.Querier, conversation string, texts ...string) error {
 	var hashes [][]byte
 	for _, text := range texts {
 		for _, link := range In(text) {
@@ -111,7 +106,7 @@ func Keep(ctx context.Context, w Writer, conversation string, texts ...string) e
 	if len(hashes) == 0 {
 		return nil
 	}
-	_, err := w.Exec(ctx, "insert into conversation_links (conversation_id, link) select $1, unnest($2::bytea[]) on conflict do nothing", conversation, hashes)
+	_, err := q.Exec(ctx, "insert into conversation_links (conversation_id, link) select $1, unnest($2::bytea[]) on conflict do nothing", conversation, hashes)
 	return err
 }
 

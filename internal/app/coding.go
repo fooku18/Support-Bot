@@ -28,8 +28,6 @@ import (
 	"lumi/internal/settings"
 )
 
-const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount"
-
 type Sandboxes struct {
 	Image       string
 	PodTemplate string
@@ -78,7 +76,7 @@ func (s *Sandboxes) read() error {
 
 func (s *Sandboxes) runtime(installation string) (box.Runtime, error) {
 	if s.PodTemplate != "" {
-		return kubernetes.New(os.Getenv, serviceAccount, installation, s.Image, s.Proxy, s.template)
+		return kubernetes.New(os.Getenv, kubernetes.ServiceAccount, installation, s.Image, s.Proxy, s.template)
 	}
 	return docker.New(s.DockerHost, installation, s.Image, s.Network, s.Proxy)
 }

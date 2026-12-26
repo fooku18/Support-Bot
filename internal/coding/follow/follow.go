@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"lumi/internal/access"
 	"lumi/internal/coding/publish"
@@ -171,12 +170,8 @@ func (f *Follower) follow(ctx context.Context, atLimit map[string]bool) error {
 	return nil
 }
 
-type store interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func (f *Follower) keep(ctx context.Context, in store, r *request, set string, values ...any) error {
-	_, err := in.Exec(ctx, "update followed set "+set+" where conversation_id = $1 and project_id = $2", append([]any{r.Conversation, r.ProjectID}, values...)...)
+func (f *Follower) keep(ctx context.Context, q db.Querier, r *request, set string, values ...any) error {
+	_, err := q.Exec(ctx, "update followed set "+set+" where conversation_id = $1 and project_id = $2", append([]any{r.Conversation, r.ProjectID}, values...)...)
 	return err
 }
 

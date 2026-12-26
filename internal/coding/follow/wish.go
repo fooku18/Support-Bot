@@ -79,8 +79,8 @@ func (w *wish) desk(ctx context.Context, f *Follower) (*publish.Desk, error) {
 	return f.GitLab.Desk(ctx, by, w.ProjectID)
 }
 
-func (f *Follower) set(ctx context.Context, in store, w *wish, set string, values ...any) error {
-	_, err := in.Exec(ctx, "update gitlab_comments set "+set+" where host = $1 and note_id = $2", append([]any{w.Host, w.Note}, values...)...)
+func (f *Follower) set(ctx context.Context, q db.Querier, w *wish, set string, values ...any) error {
+	_, err := q.Exec(ctx, "update gitlab_comments set "+set+" where host = $1 and note_id = $2", append([]any{w.Host, w.Note}, values...)...)
 	return err
 }
 
@@ -203,8 +203,8 @@ func (f *Follower) end(ctx context.Context, w *wish) error {
 	})
 }
 
-func (f *Follower) lookAgain(ctx context.Context, in store, w *wish) error {
-	_, err := in.Exec(ctx, "update followed f set look_at = $3 from publications p where p.conversation_id = f.conversation_id and p.project_id = f.project_id and p.project_id = $1 and p.iid = $2", w.ProjectID, w.Number, f.Now())
+func (f *Follower) lookAgain(ctx context.Context, q db.Querier, w *wish) error {
+	_, err := q.Exec(ctx, "update followed f set look_at = $3 from publications p where p.conversation_id = f.conversation_id and p.project_id = f.project_id and p.project_id = $1 and p.iid = $2", w.ProjectID, w.Number, f.Now())
 	return err
 }
 
