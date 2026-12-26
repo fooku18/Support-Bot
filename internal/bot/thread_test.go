@@ -198,12 +198,8 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	third := b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> STUB_REPLY third", Files: []fakeslack.File{{Name: "b.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "STUB_REPLY fourth", Files: []fakeslack.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("x")}}})
 	b.handled()
-	for _, ts := range []string{second, third} {
-		rig.Eventually(t, "👀 on a mention that waits", func() bool {
-			m, _ := b.Slack.Message(rig.Channel, ts)
-			return len(m.Reactions["eyes"]) == 1
-		})
-	}
+	b.taken(second)
+	b.taken(third)
 	resume()
 	b.Posted(root, "fourth")
 	var order []string
@@ -214,6 +210,26 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 	if strings.Join(order, " ") != "first second third fourth" {
 		t.Fatalf("answers: %v", order)
 	}
+}
+
+func (b *bench) taken(mention string) {
+	b.T.Helper()
+	rig.Eventually(b.T, "👀 on a mention that waits", func() bool {
+		m, _ := b.Slack.Message(rig.Channel, mention)
+		return len(m.Reactions["eyes"]) == 1
+	})
+}
+
+func TestARetryThatWaitsIsTaken(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-47")
+	b := newBench(t)
+	root := b.Mention(rig.Requester, "", "STUB_LENGTH")
+	b.until(root, "done")
+	b.model.Pause()
+	b.Mention(rig.Colleague, root, "STUB_REPLY second")
+	b.requests(tries + 1)
+	b.taken(b.Mention(rig.Requester, root, "retry"))
 }
 
 func TestGoingOnWithoutAMention(t *testing.T) {
