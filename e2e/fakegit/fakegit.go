@@ -27,7 +27,6 @@ type Server struct {
 	refuses  bool
 	lost     func(pushed bool) bool
 	answer   func(raw []byte) (sent []byte, cut bool)
-	Fetches  int
 	Pushes   int
 	Received int
 }
@@ -55,9 +54,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	allowed := user == User && password == Password && !s.refuses
 	lost, change := s.lost, s.answer
-	if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
-		s.Fetches++
-	}
 	if pushes {
 		s.Pushes++
 		r.Body = &counted{r.Body, s}
@@ -126,12 +122,6 @@ func (s *Server) SetAnswer(f func(raw []byte) (sent []byte, cut bool)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.answer = f
-}
-
-func (s *Server) Count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Fetches
 }
 
 func (s *Server) Run(dir, text string) string {

@@ -205,9 +205,6 @@ func checkPublic() error {
 			continue
 		}
 		for i, line := range bytes.Split(src, []byte("\n")) {
-			if len(line) > 4000 {
-				continue
-			}
 			for _, id := range slackID.FindAll(line, -1) {
 				if !synthetic.Match(id) && bytes.ContainsAny(id[1:], "123456789") {
 					bad = append(bad, fmt.Sprintf("%s:%d: %s looks like a real Slack ID; use a placeholder such as C0123456789", f, i+1, id))

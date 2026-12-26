@@ -11,6 +11,7 @@ import (
 func TestManyThreadsInAStorm(t *testing.T) {
 	plan := Plan{Seed: 1, Lives: 6, Storm: 15 * time.Second, Calm: 5 * time.Minute, Kills: true, Coding: true}
 	if text := os.Getenv("LUMI_CHAOS"); text != "" {
+		plan.Comments = true
 		for part := range strings.FieldsSeq(text) {
 			name, value, _ := strings.Cut(part, "=")
 			number, _ := strconv.Atoi(value)

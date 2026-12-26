@@ -78,7 +78,7 @@ func New(t testing.TB) *World {
 		t.Fatal(err)
 	}
 	t.Cleanup(proxy.Close)
-	w := &World{T: t, Slack: fakeslack.New(), Model: fakemodel.New(1), Proxy: proxy, bin: bin}
+	w := &World{T: t, Slack: fakeslack.New(), Model: fakemodel.New(), Proxy: proxy, bin: bin}
 	proxy.Handle("slack.com", w.Slack.API())
 	proxy.Handle("files.slack.com", w.Slack.Files())
 	proxy.Handle("wss-primary.slack.com", w.Slack.Socket())

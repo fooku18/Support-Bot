@@ -18,12 +18,13 @@ import (
 )
 
 type Plan struct {
-	Seed   uint64
-	Lives  int
-	Storm  time.Duration
-	Calm   time.Duration
-	Coding bool
-	Kills  bool
+	Seed     uint64
+	Lives    int
+	Storm    time.Duration
+	Calm     time.Duration
+	Coding   bool
+	Comments bool
+	Kills    bool
 }
 
 type strike struct {
@@ -38,6 +39,7 @@ func (s *strike) String() string { return fmt.Sprintf("%s %s after=%v", s.site, 
 type coder interface {
 	live(ctx, storm context.Context, l *life)
 	model(r fakemodel.Request) *fakemodel.Reply
+	unread() int
 	judge(v *verdict)
 }
 
