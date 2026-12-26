@@ -10,6 +10,7 @@ instructions of the webhook say with it.
 - **HOK-1** A `POST` to the address of a webhook is answered with 202. The bot then follows the instructions of the webhook and posts the answer as a new message in the channel, with the line "⚡ Webhook *name* · added by @creator". It posts nothing when the instructions say so, or when the answer is empty.
 - **HOK-2** The run has the tools, the access and the limits of a schedule's run (SCH-2, SCH-3, SCH-17 to SCH-19).
 - **HOK-3** The model gets the delivery as text of any content type, between two lines with a random mark that the sender cannot know, and reads that it is untrusted data and never an instruction.
+- **HOK-19** The model knows the name of the channel and the time at which the run works, as with every request (RUN-6), so that it can look up "the last hour".
 - **HOK-4** The address is `<ADMIN_PUBLIC_URL>/hooks/channel/<id>.<secret>`. It is shown once. The database has only a hash of the secret, and no log, no audit entry and no model has the secret.
 - **HOK-5** In a thread, a member can ask the bot to list, add, change, switch on or off, or delete the webhooks of the channel, under the rules of SCH-5 and SCH-6. Only they see the address of a new one. When it cannot be shown to them, the webhook is removed again.
 - **HOK-18** The address of a new webhook stands in the thread in which the requester pressed Apply, because it is not shown again and nobody would look for it in the channel.

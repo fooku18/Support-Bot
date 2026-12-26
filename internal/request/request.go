@@ -39,7 +39,7 @@ const (
 
 func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
 	if r.InChannel() {
-		return []llm.Block{{Kind: llm.Text, Text: c.topic(r) + "\n\n" + r.Request}}, nil
+		return []llm.Block{{Kind: llm.Text, Text: Opening(channel.Name, "", c.Now(), "") + "\n" + c.topic(r) + "\n\n" + r.Request}}, nil
 	}
 	if err := c.keepRequest(ctx, r); err != nil {
 		return nil, err

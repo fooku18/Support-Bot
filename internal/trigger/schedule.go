@@ -58,7 +58,7 @@ func (s *Scheduler) schedule(ctx context.Context, id string, now time.Time) erro
 			conversation, _, err = run.Accept(ctx, tx, run.Start{
 				Subject:  access.Subject{Team: d.TeamID, Channel: d.ChannelID, User: d.Creator},
 				EventKey: fmt.Sprintf("schedule:%s:%d", d.ID, d.NextRun.Unix()), Kind: run.Schedule, Trigger: d.Trigger, InBudget: true,
-				Text: fmt.Sprintf("The schedule `%s` (%s) was due at %s; it is now %s. Do this run now.", d.Cron, d.Zone, utc(*d.NextRun), utc(now)),
+				Text: fmt.Sprintf("The schedule `%s` (%s) was due at %s. Do this run now.", d.Cron, d.Zone, utc(*d.NextRun)),
 			})
 			if err != nil {
 				return err
