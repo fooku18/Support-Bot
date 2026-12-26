@@ -80,7 +80,7 @@ func anyOrder(t *testing.T, seed uint64) {
 		written[r.Run+r.Call]++
 		return tool.Result{Text: "changed"}, nil
 	})
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: []tool.Tool{lookup(), change}, add: func(*bot.Bot) {}}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(), tools: []tool.Tool{lookup(), change}, add: func(*bot.Bot) {}}
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		reply := fakemodel.Text("final")
 		switch roll(8) {

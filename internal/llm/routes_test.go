@@ -183,7 +183,7 @@ func TestReasoningTheProviderRefusesIsSentNoMore(t *testing.T) {
 func TestGatewaysGetTheirAddressAndKey(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MDL-2", "MDL-29")
-	fake := fakemodel.New(1)
+	fake := fakemodel.New()
 	at := func(url, auth string) llm.Connection { return llm.Connection{URL: url, Auth: auth, Key: fakemodel.Key} }
 	bearer := "Bearer " + fakemodel.Key
 	for _, c := range []struct {
