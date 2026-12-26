@@ -138,6 +138,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	if inner.Err() == nil && !errors.Is(err, errMoved) {
 		e.Log.Error("run interrupted; it continues from its last step", "run", r.ID, "conversation", conversation, "error", err)
 		e.Sleep(ctx, 2*time.Second)
+		e.store.interrupted(ctx, r.ID)
 	}
 	if over, _ := e.store.over(ctx, r.ID); over {
 		e.Log.Info("run withdrawn", "run", r.ID)
