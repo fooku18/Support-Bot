@@ -209,19 +209,15 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-6")
 	d := dbtest.New(t)
-	state := &health{db: d, slack: true}
-	routes := state.routes(nil, nil)
+	state := &health{db: d, now: time.Now}
 	ask := func(path string, status int, body string) {
 		t.Helper()
-		got := httptest.NewRecorder()
-		routes.ServeHTTP(got, httptest.NewRequest("GET", path, nil))
-		if got.Code != status || strings.TrimSpace(got.Body.String()) != body {
-			t.Errorf("%s answers %d %s, want %d %s", path, got.Code, got.Body, status, body)
-		}
+		answers(t, state, path, status, body)
 	}
+	state.hears(false)
 	ask("/readyz", 200, `{"database":true,"slack":false,"working":false}`)
 	state.working.Store(true)
-	state.connected.Store(true)
+	state.hears(true)
 	ask("/readyz", 200, `{"database":true,"slack":true,"working":true}`)
 	space := false
 	if err := d.Insist(t.Context(), func() (err error) {
@@ -241,6 +237,40 @@ func TestAServerWithoutItsDatabaseIsNotReady(t *testing.T) {
 	ask("/readyz", 503, `{"database":false,"slack":true,"working":true}`)
 	ask("/healthz", 503, `{"database":false}`)
 	ask("/livez", 200, "")
+}
+
+func answers(t *testing.T, state *health, path string, status int, body string) {
+	t.Helper()
+	got := httptest.NewRecorder()
+	state.routes(nil, nil).ServeHTTP(got, httptest.NewRequest("GET", path, nil))
+	if got.Code != status || strings.TrimSpace(got.Body.String()) != body {
+		t.Errorf("%s answers %d %s, want %d %s", path, got.Code, got.Body, status, body)
+	}
+}
+
+func TestABotThatHearsNobodyIsNotReady(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-32")
+	const deaf, hearing = `{"database":true,"slack":false,"working":true}`, `{"database":true,"slack":true,"working":true}`
+	now := time.Now()
+	state := &health{db: dbtest.New(t), now: func() time.Time { return now }}
+	state.working.Store(true)
+	after := func(wait time.Duration, status int, body string) {
+		t.Helper()
+		now = now.Add(wait)
+		answers(t, state, "/readyz", status, body)
+	}
+	after(time.Hour, 200, hearing)
+	for range 2 {
+		state.hears(false)
+		after(2*time.Minute, 200, deaf)
+		state.hears(false)
+		after(time.Minute, 200, deaf)
+		after(time.Second, 503, deaf)
+		answers(t, state, "/healthz", 200, `{"database":true}`)
+		state.hears(true)
+		after(time.Hour, 200, hearing)
+	}
 }
 
 func TestACrashOfAPageIsAnError(t *testing.T) {

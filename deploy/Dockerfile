@@ -72,6 +72,7 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/lumi", "sandbox"]
 FROM base AS lumi
 RUN set -eux; \
     apt-get update; \
+    apt-get upgrade -y; \
     apt-get install -y --no-install-recommends ca-certificates git tini; \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build /lumi /usr/local/bin/lumi

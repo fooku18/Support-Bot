@@ -165,8 +165,10 @@ where you keep your manifests and adapt them.
 ## Watching it
 
 `GET /livez`, `/healthz` and `/readyz` are for probes and monitors
-([what each says](#settings-pages)). Alert when `/readyz` answers something other than
-200, or `"working":false` or `"slack":false` for more than a few minutes.
+([what each says](#settings-pages)). Alert when `/readyz` does not answer 200, and on the
+line `run failed` in the log, which is how a dead key of a model shows. Never make
+`/readyz` the readiness probe: an outage of Slack would take the settings pages and the
+webhooks away.
 
 The log is JSON on standard error, one object a line. It has IDs, names, numbers and
 errors, never what people, models or tools wrote, and no credentials. For each request
@@ -223,7 +225,7 @@ up it is refused.
 
 ## Deploying and going back
 
-1. If the new version has migrations, make a [backup](#backup-and-restore).
+1. Make a [backup](#backup-and-restore).
 2. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
 3. See `working` in the log.
@@ -262,6 +264,11 @@ docker compose exec -T postgres dropdb -U lumi lumi
 docker compose exec -T postgres createdb -U lumi lumi
 docker compose exec -T postgres pg_restore -U lumi --no-owner --exit-on-error -d lumi < lumi.dump
 ```
+
+If the server has [a role of its own](#postgresql), a new PostgreSQL needs both roles
+first, under the names they had: the owner of the database and the role of the server.
+The backup holds their rights, not the roles, and `pg_restore` stops without them. Run it
+as the owner.
 
 Then start the same version or a newer one. The server sees that this is another
 database than the one it ran on, and continues nothing that was open in it: it may
@@ -320,7 +327,7 @@ sender: requests without it are refused. Only the health checks work without HTT
 | --- | --- | --- |
 | `/livez` | always | restarting a process that hangs |
 | `/healthz` | while the process can use its database | the proxy |
-| `/readyz` | the same, unless a request waits because the database does not store, and says whether this process works and is connected to Slack | people and monitors |
+| `/readyz` | the same, unless a request waits because the database does not store, or the process has had no connection to Slack for three minutes. The body says whether this process works and is connected to Slack | people and monitors |
 
 Create the first administrator with `lumi admin <name>` where the server runs, with
 its environment. It prints a password once; sign in and change it under your name.
@@ -469,12 +476,12 @@ kubectl -n lumi exec deploy/lumi -c lumi -- lumi sandbox-check \
 
 It makes a sandbox with the settings of the server, prints a line for each check, removes
 the sandbox and ends with a status other than 0 when one failed. `-allowed` is a host from
-`EGRESS_HOSTS`; it must answer through the proxy, while a host on no list is refused.
-`-image`, which can be left out, must be possible to pull. None of these may answer
-directly: the allowed host, the metadata service, the database, the API of the cluster and
-each `host:port` after the options, such as an internal service. Run one check at a time;
-it removes what one that was interrupted left. With Docker it is
-`docker compose exec lumi lumi sandbox-check …`.
+`EGRESS_HOSTS`; it must answer through the proxy, while a host on no list is refused, and
+a sandbox must not find its address by itself. `-image`, which can be left out, must be
+possible to pull. None of these may answer directly: the allowed host, the metadata
+service, the database, the API of the cluster and each `host:port` after the options, such
+as an internal service. Run one check at a time; it removes what one that was interrupted
+left. With Docker it is `docker compose exec lumi lumi sandbox-check …`.
 
 ### When a sandbox fails
 
@@ -540,9 +547,12 @@ it alone.
 NetworkPolicies make the proxy the only way out, if the network plugin of the cluster
 enforces them. Without them it is an offer, which
 [`lumi sandbox-check`](#prove-that-they-are-shut-in) finds. If a listed host has another port than 443 or
-80, add it to the last rule of the policy `lumi-egress`. DNS is only there to find the
-proxy, but a query can carry data out. To close that, leave the rule for DNS out and put
-the cluster IP of the Service into `SANDBOX_PROXY`.
+80, add it to the last rule of the policy `lumi-egress`.
+
+A sandbox gets no name server, because a query for a name can carry data out. So it needs
+the address of the proxy instead of its name. In `lumi.yaml` Kubernetes puts that of the
+Service `lumi-egress` into `SANDBOX_PROXY`. The Service must be in the namespace of the
+server and there before the server starts. Restart the server after you made it anew.
 
 ### Images of a private registry
 
@@ -686,6 +696,9 @@ every minute or less often; nothing has to be set up there.
 - Everybody with the role Developer in a project can ask for a change on the bot's merge
   requests there. It is made with the access of the person in Slack whose request
   published the merge request last.
+- The pipeline of a `support-agent/` branch runs before anybody has read the change, and
+  its jobs can read every CI/CD variable that is not protected. So protect the variables
+  and the runners that deploy.
 - A comment on a line of code opens a thread. If a project demands that all threads are
   resolved, a review of the bot holds the merge back until somebody resolves them.
 
