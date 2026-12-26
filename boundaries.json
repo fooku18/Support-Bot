@@ -58,7 +58,8 @@
   "only": {
     "internal/slackapi/write": ["internal/access"],
     "internal/gitlabapi/write": ["internal/coding/publish"],
-    "internal/secretbox": ["internal/settings/...", "internal/app"]
+    "internal/secretbox": ["internal/settings/...", "internal/app"],
+    "BotToken": ["internal/settings", "internal/access"]
   },
   "tables": {
     "*": ["internal/settings/legacy"],
@@ -76,6 +77,10 @@
     "log": { "except": [], "use": "log with log/slog" },
     "math/rand": { "except": [], "use": "use crypto/rand" },
     "math/rand/v2": { "except": [], "use": "use crypto/rand" },
+    "os/exec": {
+      "except": ["internal/codemode", "internal/coding/depot", "internal/sandbox/..."],
+      "use": "run a program in the sandbox; the server itself starts only Git and its own reader of TypeScript"
+    },
     "database/sql": {
       "except": ["internal/settings/..."],
       "use": "use internal/db; only the import of the old settings reads SQLite"

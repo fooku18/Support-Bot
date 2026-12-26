@@ -87,7 +87,7 @@ func (s *stack) compose(ctx context.Context, in []byte, args ...string) ([]byte,
 }
 
 func try(ctx context.Context, image string) (err error) {
-	s := &stack{project: "lumi-stack-" + strings.ToLower(rand.Text()[:8]), slack: fakeslack.New(), model: fakemodel.New(1), password: strings.ToLower(rand.Text()), answers: map[string]int{}}
+	s := &stack{project: "lumi-stack-" + strings.ToLower(rand.Text()[:8]), slack: fakeslack.New(), model: fakemodel.New(), password: strings.ToLower(rand.Text()), answers: map[string]int{}}
 	proxy, err := s.fakes()
 	if err != nil {
 		return err

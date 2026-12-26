@@ -4,11 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"time"
 	"unicode/utf16"
 )
-
-const triggerLasts = 3 * time.Second
 
 type label struct {
 	Type string `json:"type"`
@@ -67,20 +64,18 @@ type modal struct {
 }
 
 func (s *Slack) open(trigger string, view json.RawMessage) reply {
-	at, known := s.triggers[trigger]
+	used, known := s.triggers[trigger]
 	switch {
 	case !known:
 		return failure("invalid_trigger_id")
-	case at.IsZero():
+	case used:
 		return failure("exchanged_trigger_id")
-	case time.Since(at) > triggerLasts:
-		return failure("expired_trigger_id")
 	}
 	var m modal
 	if json.Unmarshal(view, &m) != nil || !m.valid() {
 		return failure("invalid_arguments")
 	}
-	s.triggers[trigger] = time.Time{}
+	s.triggers[trigger] = true
 	s.views = append(s.views, View{TriggerID: trigger, View: view})
 	s.touched()
 	return reply{"ok": true, "view": reply{"id": s.nextID("V")}}

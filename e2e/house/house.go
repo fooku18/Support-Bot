@@ -37,7 +37,7 @@ type House struct {
 
 func New(t testing.TB) *House {
 	t.Helper()
-	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
+	h := &House{Rig: rig.New(t), Model: fakemodel.New(), Limits: run.Standard}
 	h.Model.Watch(t)
 	h.Tools = func(run.Run) []tool.Tool { return h.Timer.Tools() }
 	h.Start()
