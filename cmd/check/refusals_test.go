@@ -39,6 +39,79 @@ func TestWhatCountsAsAProof(t *testing.T) {
 	}
 }
 
+func write(t *testing.T, name, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhatOnlySomePackagesMayUse(t *testing.T) {
+	rules, err := os.ReadFile("../../boundaries.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token, program, post = `var _ = store.BotToken`, `import _ "os/exec"`, `const x = "chat.postMessage"`
+	for _, c := range []struct{ file, code, want string }{
+		{"internal/integrations/a/a.go", token, "a/a.go:2: only internal/settings, internal/access may use BotToken"},
+		{"internal/access/a.go", token, ""},
+		{"internal/integrations/a/a.go", program, "a/a.go:2: os/exec is not allowed here; "},
+		{"internal/sandbox/daemon/a.go", program, ""},
+		{"internal/progress/a.go", post, "progress/a.go:2: only internal/slackapi/write may use chat.post"},
+		{"internal/progress/a.go", `const x = "https://slack.com/api/reactions.add"`, "may use reactions.add"},
+		{"internal/slackapi/write/a.go", post, ""},
+		{"internal/slackapi/a.go", `var x = []string{"chat.getPermalink", "files.info", "reviews.open"}`, ""},
+	} {
+		t.Chdir(t.TempDir())
+		write(t, "boundaries.json", string(rules))
+		write(t, "cmd/a.go", "package main\n")
+		write(t, "e2e/a.go", "package e2e\n")
+		write(t, c.file, "package a\n"+c.code+"\n")
+		says(t, c.file+" with "+c.code, checkBoundaries(), c.want)
+	}
+}
+
+func TestWhatAMigrationMayNotDo(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for text, want := range map[string]string{
+		"alter table runs add column later text not null default '';\ncreate index on runs (later);\n": "",
+		"alter table runs drop constraint runs_state_check;\n":                                         "",
+		"alter table runs\n  drop column later;\n":                                                     "drop column",
+		"Drop Table runs;\n":                              "Drop Table",
+		"alter table runs rename to old;\n":               "rename",
+		"truncate runs;\n":                                "truncate",
+		"alter table runs alter column later type int;\n": "alter column",
+	} {
+		for name, want := range map[string]string{"0001_before.sql": "", firstThatOnlyAdds + "_after.sql": want} {
+			write(t, "internal/db/migrations/"+name, text)
+			bad, err := writers{}.check(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			says(t, name+" with "+text, problems(bad), want)
+			if err := os.Remove("internal/db/migrations/" + name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestWhatIsNotPublic(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if out, err := command("git", "init", "-q"); err != nil {
+		t.Fatal(out)
+	}
+	for _, line := range []string{"", strings.Repeat("x", 5000) + " "} {
+		write(t, "docs/answer.json", line+"C0"+"987654321\n")
+		says(t, "a channel", checkPublic(), "docs/answer.json:1: C0"+"987654321 looks like a real Slack ID")
+		write(t, "docs/answer.json", line+"glpat-"+strings.Repeat("a", 20)+"\n")
+		says(t, "a token", checkPublic(), "docs/answer.json:1: looks like a credential")
+	}
+}
+
 func TestWhatASpecNeeds(t *testing.T) {
 	t.Chdir("testdata/sample")
 	err := checkSpecs()
@@ -88,16 +161,11 @@ func TestWhenAProofIsReplayed(t *testing.T) {
 		{"internal/sum/other.go", false}, {"internal/sum/other_test.go", false}, {"internal/spec/spec.go", false},
 	} {
 		before := print()
-		if err := os.MkdirAll(filepath.Dir(c.file), 0o755); err != nil {
-			t.Fatal(err)
-		}
 		text, err := os.ReadFile(c.file)
 		if err != nil {
 			text = []byte("package sum\n")
 		}
-		if err := os.WriteFile(c.file, append(text, "\nvar _ = 1\n"...), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		write(t, c.file, string(text)+"\nvar _ = 1\n")
 		if changed := print() != before; changed != c.replays {
 			t.Errorf("a change of %s replays the proof: %v", c.file, changed)
 		}

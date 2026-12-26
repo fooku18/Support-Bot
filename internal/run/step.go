@@ -47,7 +47,7 @@ func (j *job) last() turn { return j.turns[len(j.turns)-1] }
 
 func (e *Engine) callModel(ctx context.Context, j *job) error {
 	if j.last().Role == llm.User {
-		if err := e.readCorrections(ctx, j); err != nil {
+		if _, err := e.readCorrections(ctx, j); err != nil {
 			return err
 		}
 	}
@@ -86,17 +86,17 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	}
 	j.Steps++
 	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds())
-	return e.take(ctx, j, turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks, Run: j.ID}, stop: reply.Stop})
+	return e.take(ctx, j, turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks, Run: j.ID}, stop: reply.Stop}, took)
 }
 
-func (e *Engine) readCorrections(ctx context.Context, j *job) error {
+func (e *Engine) readCorrections(ctx context.Context, j *job) (read bool, err error) {
 	t, err := e.store.corrections(ctx, j.Run, len(j.turns))
 	if err != nil || len(t.Blocks) == 0 {
-		return err
+		return false, err
 	}
 	e.Log.Info("corrections read", "run", j.ID, "count", len(t.Blocks))
 	j.turns = append(j.turns, t)
-	return nil
+	return true, nil
 }
 
 func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.Request, error) {
@@ -131,13 +131,19 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	return r, nil
 }
 
-func (e *Engine) take(ctx context.Context, j *job, t turn) error {
-	calls := len(calls(t))
+func (e *Engine) take(ctx context.Context, j *job, t turn, took time.Duration) error {
+	calls, limits := len(calls(t)), j.stage.Limits
 	if calls == 0 && t.stop == llm.StopCalls {
 		t.stop = llm.StopEnd
 	}
+	if t.stop == llm.StopEnd && j.last().Role == llm.User && j.Steps < limits.Steps && limits.Work-j.worked >= max(LastStepNeeds, took) {
+		if read, err := e.readCorrections(ctx, j); read || err != nil {
+			j.cut = 0
+			return err
+		}
+	}
 	switch {
-	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < j.stage.Limits.Steps:
+	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < limits.Steps:
 		j.cut++
 		return nil
 	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && t.stop != llm.StopCalls:
@@ -212,9 +218,6 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key string, left time.Duration) (tool.Result, error) {
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
-	}
-	if _, err := e.Guard.DuringRun(ctx, j.Subject()); err != nil {
-		return tool.Result{}, err
 	}
 	offered, err := e.offer(ctx, j)
 	if err != nil {

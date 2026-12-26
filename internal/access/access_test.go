@@ -2,6 +2,7 @@ package access_test
 
 import (
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ func TestWhoMayUseTheBot(t *testing.T) {
 		}},
 		"bot left": {user: rig.Requester, reason: "bot_not_in_channel", prepare: func(r *rig.Rig) {
 			r.Slack.SetMembers(rig.Channel, rig.Requester)
+		}},
+		"on the second page of the members": {user: rig.Requester, prepare: func(r *rig.Rig) {
+			r.Slack.SetMembers(rig.Channel, append(slices.Repeat([]string{fakeslack.BotUser}, 1000), rig.Requester)...)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -174,4 +178,9 @@ func TestHowLongAConfirmationHolds(t *testing.T) {
 	expect("run after 61 seconds", 1, 1, during)
 	other := r.Ask(rig.Colleague, s.Thread, "me too")
 	expect("another person", 1, 1, func() error { _, err := r.Guard.DuringRun(t.Context(), other); return err })
+	r.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague)
+	r.Clock.Advance(6 * time.Second)
+	if posted, next := post(), during(); !access.IsDenied(posted) || !access.IsDenied(next) {
+		t.Fatalf("after the requester left the post says %v, and the next call %v", posted, next)
+	}
 }

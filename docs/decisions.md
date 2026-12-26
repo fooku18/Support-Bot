@@ -406,6 +406,12 @@ with the third time in a row they are given up. Without the count one file that 
 much memory would keep the bot down for everybody. Three, because a machine can also fail
 twice for its own reasons.
 
+An error that nobody foresaw, such as a stored message this version cannot read, adds to
+the same count. Before that the request came back every two seconds for ever, and its
+thread was told nothing. Nobody sorts these errors into outages and others: while the
+database is away, the count cannot be stored either. The price: three connections that
+break in a row within one step, with a working database in between, end the request.
+
 Only a mark that the engine sets while it works says who was at work (`runs.at_work`).
 Every open request used to count, so three ends in a row gave up all of them. An end the
 process chose removes the marks, also when it lost its database: it waits two minutes for

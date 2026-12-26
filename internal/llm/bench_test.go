@@ -100,7 +100,7 @@ func network(fake *fakemodel.Model) hosts {
 
 func newBench(t *testing.T, catalog string) *bench {
 	t.Helper()
-	b := &bench{T: t, fake: fakemodel.New(1)}
+	b := &bench{T: t, fake: fakemodel.New()}
 	b.fake.Thinks = true
 	b.open(catalog, direct(b.fake), network(b.fake))
 	return b

@@ -330,4 +330,7 @@ func TestWhatTheDatabaseDoesNotStoreEndsTheRun(t *testing.T) {
 	if outcome := b.ended(s); outcome != "failed" {
 		t.Fatalf("the run ended as %q", outcome)
 	}
+	if n := len(b.model.seen()); n != 2 {
+		t.Fatalf("%d model requests: what the database refuses was tried again", n)
+	}
 }

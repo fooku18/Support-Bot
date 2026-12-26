@@ -171,6 +171,9 @@ func TestSecretsInResultsAreHidden(t *testing.T) {
 	} {
 		b.reads(b.call(saying(text), "{}"), false, want)
 	}
+	if long := b.call(saying(strings.Repeat(own+" ", 6000)), "{}").Text; !strings.Contains(long, "[cut: ") || strings.Contains(long, "plain") {
+		t.Errorf("the secret at the cut is not hidden: %q", long[max(0, len(long)-200):])
+	}
 	failing := reading(tool.Spec{Input: schema.Object()}, func(context.Context) (string, error) {
 		return "", fmt.Errorf("401 for https://user:%s@example.com", "synthetic")
 	})

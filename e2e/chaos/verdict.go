@@ -53,14 +53,18 @@ type verdict struct {
 }
 
 func (s *Storm) open(ctx context.Context) string {
-	var runs, events, shown, due int
+	var runs, events, shown, due, comments int
 	err := s.w.DB.QueryRow(ctx, `select (select count(*) from runs where state not in ('done', 'waiting')), (select count(*) from slack_events where handled_at is null), (select count(*) from progress),
-		(select count(*) from followups f join runs r on r.id = f.run_id where due_at <= now() and not exists (select 1 from runs o where o.conversation_id = r.conversation_id and o.state = 'waiting'))`).Scan(&runs, &events, &shown, &due)
+		(select count(*) from followups f join runs r on r.id = f.run_id where due_at <= now() and not exists (select 1 from runs o where o.conversation_id = r.conversation_id and o.state = 'waiting')),
+		(select count(*) from gitlab_comments where ended_at is null)`).Scan(&runs, &events, &shown, &due, &comments)
 	if err != nil {
 		return err.Error()
 	}
-	if left := s.w.Slack.Unheard(); runs+events+shown+due+left > 0 {
-		return fmt.Sprintf("%d runs, %d events, %d status messages and %d follow-ups are open, %d events are not acknowledged", runs, events, shown, due, left)
+	if s.shop != nil {
+		comments += s.shop.unread()
+	}
+	if left := s.w.Slack.Unheard(); runs+events+shown+due+comments+left > 0 {
+		return fmt.Sprintf("%d runs, %d events, %d status messages, %d follow-ups and %d comments are open, %d events are not acknowledged", runs, events, shown, due, comments, left)
 	}
 	return ""
 }
@@ -159,7 +163,7 @@ func (v *verdict) ofRuns() {
 			if quiet && r.Outcome != "answer" {
 				continue
 			}
-			if answers == 0 {
+			if answers == 0 && r.Kind != "comment" {
 				say("has no answer in the thread")
 			}
 			if r.Outcome == "answer" && !r.Corrected && r.Origin == "" {

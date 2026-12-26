@@ -140,7 +140,7 @@ func (m *Model) respond(req Request) *Reply {
 			if err != nil {
 				return Text("STUB_ERROR STUB_HOLD needs seconds")
 			}
-			hold += time.Duration(min(120, seconds) * m.holdScale * float64(time.Second))
+			hold += time.Duration(min(120, seconds) * float64(time.Second))
 			lines = append(lines, "STUB_HELD "+d.argument)
 		}
 	}

@@ -64,6 +64,7 @@ type bench struct {
 	tools   []tool.Tool
 	limits  run.Limits
 	compose run.Compose
+	stage   run.Staging
 	box     *tool.Toolbox
 	part    run.Part
 }
@@ -84,7 +85,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 			return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
 		}
 	}
-	e := run.New(ctx, run.Config{DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Parts: []run.Part{offer, b.part}})
+	e := run.New(ctx, run.Config{DB: b.DB, Guard: b.Guard, Models: models, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Stage: b.stage, Parts: []run.Part{offer, b.part}})
 	stop := func() {
 		cancel()
 		e.Wait()
@@ -263,6 +264,60 @@ func TestTimeLimitForcesAnAnswer(t *testing.T) {
 	}))
 	e, _ := b.engine()
 	contains(t, b.answers(b.ask(e, "go"), 1)[0], "answer at step 3")
+}
+
+func TestACorrectionDuringTheLastReply(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-17", "CTL-48")
+	for name, c := range map[string]struct {
+		steps int
+		took  []time.Duration
+		first llm.Stop
+		read  bool
+	}{
+		"while there is time":             {25, []time.Duration{0, 100 * time.Second}, llm.StopCalls, true},
+		"at the last step":                {2, []time.Duration{0, 0}, llm.StopCalls, false},
+		"with less time than it took":     {25, []time.Duration{0, 200 * time.Second}, llm.StopCalls, false},
+		"with less than a reply may take": {25, []time.Duration{250 * time.Second, 10 * time.Second}, llm.StopCalls, false},
+		"after a pause of the provider":   {25, []time.Duration{0, 0}, llm.StopPause, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b *bench
+			b = newBench(t, func(ctx context.Context, n int, r llm.Request) (llm.Reply, error) {
+				if n > len(c.took) {
+					return text("only May")
+				}
+				b.Clock.Advance(c.took[n-1])
+				if n < len(c.took) && c.first == llm.StopPause {
+					return llm.Reply{Stop: c.first, Blocks: []llm.Block{{Kind: llm.Text, Text: "Looking"}}}, nil
+				}
+				if n < len(c.took) {
+					return call("c1", "lookup", "{}")
+				}
+				_, err := b.DB.Exec(ctx, "insert into corrections (run_id, source_ts, text) select id, '1700000000.000001', 'those of May' from runs")
+				b.Must(err)
+				return text("all orders")
+			}, lookup(more))
+			b.limits.Steps = c.steps
+			e, _ := b.engine()
+			s := b.ask(e, "count the orders")
+			b.ended(s)
+			got, seen := b.answers(s, 1), b.model.seen()
+			if !c.read {
+				if len(got) != 1 || len(seen) != 2 {
+					t.Errorf("%d posts and %d requests", len(got), len(seen))
+				}
+				contains(t, got[0], "all orders\n\nA message you sent while I was working arrived after I finished")
+				return
+			}
+			if len(got) != 1 || len(seen) != 3 || !strings.HasPrefix(got[0], "only May\n") || strings.Contains(got[0], "arrived after") {
+				t.Fatalf("%d requests, posts %q", len(seen), got)
+			}
+			if last := sent(seen[2]); !strings.HasSuffix(last, "those of May") || strings.Contains(last, "all orders") {
+				t.Errorf("the model reads:\n%s", last)
+			}
+		})
+	}
 }
 
 func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
@@ -657,5 +712,31 @@ func TestDeletedRequestIsWithdrawn(t *testing.T) {
 				t.Fatalf("%d posts, want %d", n, c.posts)
 			}
 		})
+	}
+}
+
+func TestAStopAtTheMomentOfTheAnswerHolds(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-2")
+	b := newBench(t, answering("the answer"))
+	b.stage = func(ctx context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
+		if r.Steps == 1 {
+			b.Must(b.DB.Tx(ctx, func(tx pgx.Tx) error {
+				thread, err := run.Lock(ctx, tx, r.Subject())
+				if err == nil {
+					_, _, err = thread.Stop(ctx, "Stopped.")
+				}
+				return err
+			}))
+		}
+		return run.Stage{Limits: run.Standard}, nil
+	}
+	e, _ := b.engine()
+	s := b.ask(e, "go")
+	if got := b.ended(s); got != "canceled" {
+		t.Errorf("outcome %q", got)
+	}
+	if got := b.Own(s.Thread); len(got) != 1 || got[0].Text != "Stopped." {
+		t.Errorf("posts %+v", got)
 	}
 }
