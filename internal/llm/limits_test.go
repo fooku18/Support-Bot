@@ -336,7 +336,7 @@ func TestSignInTrouble(t *testing.T) {
 		time.Sleep(10 * time.Minute)
 		start := time.Now()
 		_, err := b.models.Send(t.Context(), b.models.Model("gemini"), r)
-		if took := time.Since(start); err == nil || took != 4*10*time.Second+4250*time.Millisecond {
+		if took := time.Since(start); err == nil || took != 4*10*time.Second+22*time.Second {
 			t.Fatalf("a sign-in that never answers: %v after %s", err, took)
 		}
 	})

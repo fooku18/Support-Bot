@@ -58,6 +58,7 @@ func (d *Dialer) Transport() *http.Transport {
 	return &http.Transport{
 		DialContext:           d.DialContext,
 		ForceAttemptHTTP2:     true,
+		HTTP2:                 &http.HTTP2Config{SendPingTimeout: 15 * time.Second},
 		TLSHandshakeTimeout:   Patience,
 		ResponseHeaderTimeout: time.Minute,
 		IdleConnTimeout:       90 * time.Second,

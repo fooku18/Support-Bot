@@ -31,7 +31,7 @@ So most of this spec is about what may leave.
 - **WEB-14** A question with a link in it is refused, because the reader could open that one too. An address without `https://` counts as well when it has a path or a query; a bare name such as `example.com` does not.
 
 ## Failures
-- **WEB-15** When the reader is busy (429, 502, 503), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
+- **WEB-15** When the reader is busy or failed (429, or a status from 500 on), the bot tries again after 1 and 3 seconds, or when the reader says. Then, and after any other failure, the model reads what went wrong and is told not to try again. The words are the bot's own; an answer of the API with an error can hold the address or its settings.
 - **WEB-18** When the model calls the web search although it has none, after private data (WEB-11) or in a channel without it, nothing is searched. The model reads that there is no web search in this conversation, that it shall not try again, and that it shall say so and answer the rest. The answer comes, and the thread goes on. A later request that can search does not see that call (MDL-32).
 - **WEB-21** Claude runs a search that it calls together with another tool only in the next request. When that tool brings private data, the next request has no search any more, so this one never runs. The model reads the same about it as in WEB-18, and so about any other search that was still waiting when the web search was gone.
 

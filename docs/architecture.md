@@ -753,7 +753,9 @@ flowchart LR
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
   at GitLab and does what is missing: push, uploads, merge request. `job.admit` asks
   before each write whether it is still allowed. `publications.commits` has each commit
-  before it is pushed, and `sending` is true while an outcome is open.
+  before it is pushed, and `sending` is true while an outcome is open. `base` is the commit
+  the published clone is based on. It is emptied together with that clone, so nothing is
+  published from a new one.
   `Publisher.Claim` looks at both before an error may say that nothing was published.
   `publish` is therefore no tool with `Writes`: the engine calls it again, and it finds
   its own work.

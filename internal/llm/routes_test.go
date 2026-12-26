@@ -352,7 +352,7 @@ func TestSilentConnectionCountsAsBroken(t *testing.T) {
 		})})
 		start := time.Now()
 		b.send("claude", llm.Request{Messages: []llm.Message{said("1", "go")}})
-		if waited := time.Since(start).Round(time.Second); waited != 9*time.Minute {
+		if waited := time.Since(start).Round(time.Second); waited != 9*time.Minute+2*time.Second {
 			t.Fatalf("answered after %s: %v", waited, b.reported)
 		}
 	})
