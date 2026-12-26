@@ -74,8 +74,8 @@
   "FIL-13": {
     "break": "files may fill the whole context",
     "file": "internal/request/files.go",
-    "old": "ContextTokens / 3, files:",
-    "new": "ContextTokens, files:"
+    "old": "share := c.Models.Model(model).ContextTokens / 3",
+    "new": "share := c.Models.Model(model).ContextTokens"
   },
   "FIL-14": {
     "break": "a conversation holds 200 files",
@@ -142,5 +142,11 @@
     "file": "internal/request/files.go",
     "old": "\"attachment left out\", \"run\", r.ID,",
     "new": "\"attachment left out\", \"run\", r.ID, \"name\", f.Name,"
+  },
+  "FIL-25": {
+    "break": "a file that never fits is left out as if the next request could take it",
+    "file": "internal/request/files.go",
+    "old": "return nil, tooLong",
+    "new": "return nil, noRoom"
   }
 }

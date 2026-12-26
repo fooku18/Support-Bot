@@ -39,6 +39,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-17** A correction that arrives later still, or when the reply is not dropped (CTL-48), is not lost silently: the answer ends with a line that says so.
 - **CTL-18** A correction nobody has read yet survives a restart and a question.
 - **CTL-19** A message with files corrects nothing. It is a request of its own and runs afterwards, like the mention of a colleague.
+- **CTL-47** When a person's mention has to wait for another request of its thread, it gets 👀 at once, also when it says `retry`. The sign only means that the message was taken, for a correction (CTL-16) as for a request that gets an answer of its own.
 
 ## Deleted messages
 - **CTL-22** When the message of a request is deleted, its run ends at once and nothing is posted, whether it works, waits for its turn or waits for an answer. The next request of the thread starts. A deleted correction that the model has not read is dropped.
@@ -56,7 +57,7 @@ started the run. "The thread" is one the bot has worked in.
 - **CTL-28** When the requester has lost access while a question waits, the answer continues nothing and nothing is posted in the thread.
 - **CTL-29** What a stopped run had done stays known. The next request of the thread reads the results of its calls; for a change nobody confirmed it reads that the outcome is unknown. Secrets are removed from these results as from all others.
 - **CTL-30** When Slack cannot say whether somebody may use the bot, nobody else's request is stopped, dropped or answered, and no question of somebody else ended, on that person's word. The message is tried again.
-- **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything.
+- **CTL-38** A message or click that fails five times is given up, so that it does not hold up the thread. Who mentioned the bot or pressed the button is told privately: "I can’t take this request right now." Between two tries it waits at least a second, also while the database refuses everything or, as with a full disk, only what is new.
 - **CTL-39** An answer that Slack does not take holds up the thread for six hours at most. `cancel` and `stop` drop it at once; when they end nothing else, only who sent them is told. An answer that is on its way at that moment may still appear.
 - **CTL-40** A private note that answers a message or a click arrives also when Slack fails or the bot restarts in between: the bot tries for two minutes. When Slack does not confirm it, it is not sent again, so that nobody reads it twice.
 

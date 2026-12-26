@@ -439,7 +439,8 @@ is moved on without a run.
 
 `followups` belong to the run that planned them; the thread, the person and the
 message whose access counts are those of that run. A follow-up that is due waits
-while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
+while `run.Thread.Busy`, and its `due_at` moves along, so that waiting never makes it
+late. `request` reads the thread up to `Run.ReadTo`, which is
 the source message for a request, and the start of the run for an unattended one, for
 one that answers again and for **Create MR**.
 

@@ -490,7 +490,7 @@ func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
 			t.Fatalf("part %d:\n%s\nwant:\n%s", i, blocks[i].Text.Text, want)
 		}
 	}
-	if line := blocks[4].Elements[0].Text; line != "`!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`" {
+	if line := blocks[4].Elements[0].Text; line != "`!config` channel settings · `!feedback` to the people who run me · `!memory` channel notes, `!memory remember &lt;text&gt;` adds one · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`" {
 		t.Fatal(line)
 	}
 }

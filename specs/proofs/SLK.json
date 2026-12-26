@@ -196,5 +196,11 @@
     "file": "internal/run/question.go",
     "old": "render.Escape(strings.Join(q.Question.Choices, \"\\n- \"))",
     "new": "strings.Join(q.Question.Choices, \"\\n- \")"
+  },
+  "SLK-34": {
+    "break": "the signs of a run in a removed workspace are tried for ever",
+    "file": "internal/progress/board.go",
+    "old": "slacktransport.Refused(err) || errors.Is(err, db.ErrNotFound)",
+    "new": "slacktransport.Refused(err) && !errors.Is(err, db.ErrNotFound)"
   }
 }

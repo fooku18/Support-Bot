@@ -416,21 +416,37 @@ func TestAFollowUpNeedsItsRequester(t *testing.T) {
 
 func TestAFollowUpWaitsForTheThread(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FUP-9")
+	spec.Covers(t, "FUP-9", "FUP-19")
 	h := house.New(t)
+	due := h.Clock.Now().Add(2 * time.Minute)
 	root := plan(h, "", in(h, 2*time.Minute, "STUB_REPLY its turn"))
+	plan(h, root, wish{"cron": "0 * * * *", "timezone": "UTC", "until": iso(h.Clock.Now().Add(2 * time.Hour)), "instruction": "STUB_REPLY one more look"})
 	h.Mention(rig.Requester, root, "STUB_ASK Which one?")
 	h.Posted(root, "Which one?")
 	h.Idle()
 	h.Clock.Advance(2*time.Minute + time.Second)
-	if later := h.Due(); !later || runs(h) != 0 {
-		t.Fatalf("looks again: %v, %d runs", later, runs(h))
+	for range 4 {
+		if later := h.Due(); !later || runs(h) != 0 || pending(h) != 2 {
+			t.Fatalf("looks again: %v, %d runs, %d planned", later, runs(h), pending(h))
+		}
+		h.Clock.Advance(50 * time.Minute)
 	}
 	h.Say(rig.Requester, root, "the first")
 	h.Posted(root, "STUB_ASK_RESULT")
-	h.Idle()
-	h.Due()
+	for range 3 {
+		h.Idle()
+		h.Due()
+	}
+	h.Posted(root, "one more look")
 	h.Posted(root, "its turn")
+	if runs(h) != 2 || pending(h) != 0 {
+		t.Errorf("%d runs, %d planned", runs(h), pending(h))
+	}
+	if !slices.ContainsFunc(h.Model.Requests(), func(r fakemodel.Request) bool {
+		return strings.Contains(r.AllText(), " for this at "+utc(due)+". Do it now")
+	}) {
+		t.Error("the run does not know for which time it was asked")
+	}
 }
 
 func TestOneTimeOneRun(t *testing.T) {

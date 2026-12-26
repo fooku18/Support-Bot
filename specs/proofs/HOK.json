@@ -106,5 +106,11 @@
     "file": "internal/trigger/manage.go",
     "old": "access.Message{InThread: true, Text: ",
     "new": "access.Message{Text: "
+  },
+  "HOK-19": {
+    "break": "the model of a webhook knows neither the channel nor the time",
+    "file": "internal/request/request.go",
+    "old": "Opening(channel.Name, \"\", c.Now(), \"\") + \"\\n\" + c.topic(r)",
+    "new": "c.topic(r)"
   }
 }

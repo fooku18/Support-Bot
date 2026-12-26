@@ -248,14 +248,14 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	}
 	if attempts >= most {
 		b.Log.Error("slack event given up", "event", id, "attempts", attempts)
-		if err := b.giveUp(ctx, id, payload, notice); err != nil {
-			b.Log.Error("slack event not closed", "event", id, "error", err)
+		if err = b.giveUp(ctx, id, payload, notice); err == nil {
+			return true
 		}
-		return true
+		b.Log.Error("slack event not closed", "event", id, "error", err)
 	}
 	select {
 	case <-ctx.Done():
-	case <-time.After(max(time.Duration(max(attempts, 1))*time.Second, slacktransport.RetryAfter(err))):
+	case <-time.After(max(time.Duration(max(min(attempts, most), 1))*time.Second, slacktransport.RetryAfter(err))):
 	}
 	return true
 }
@@ -417,7 +417,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 	}
 	if then.Seen {
 		if err := b.Guard.Mark(ctx, s, "eyes", true); err != nil {
-			b.Log.Warn("correction not marked", "event", id, "error", err)
+			b.Log.Warn("message not marked", "event", id, "error", err)
 		}
 	}
 	if then.Do != nil {

@@ -178,6 +178,7 @@ func overtake(ctx context.Context, t *run.Thread, m message, then Then) (Then, e
 	}
 	replaced, err := t.GiveWay(ctx)
 	then.Interrupt = append(then.Interrupt, replaced...)
+	then.Seen = t.Asked() == nil && t.Busy()
 	return then, err
 }
 

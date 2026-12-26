@@ -26,7 +26,7 @@ var (
 )
 
 func (b *Bot) addMemory() {
-	b.OnCommand(Command{Name: "memory", Args: "[list [page]]", Short: "channel notes", Do: b.listNotes})
+	b.OnCommand(Command{Name: "memory", Args: "[list [page]]", Short: "channel notes, `!memory remember &lt;text&gt;` adds one", Do: b.listNotes})
 	b.OnCommand(Command{Name: "memory remember", Args: "<text>", Members: true, Do: remember})
 	b.OnCommand(Command{Name: "memory replace", Args: "#<id> <text>", Members: true, Do: replaceNote})
 	b.OnCommand(Command{Name: "memory delete", Args: "#<id>", Members: true, Do: deleteNote})

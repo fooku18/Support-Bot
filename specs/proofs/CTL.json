@@ -257,6 +257,12 @@
     "old": "r.Subject().IsBot() && !access.IsBot(user)",
     "new": "false"
   },
+  "CTL-47": {
+    "break": "a mention that waits behind another request shows nothing",
+    "file": "internal/bot/requests.go",
+    "old": "then.Seen = t.Asked() == nil && t.Busy()",
+    "new": "then.Seen = false"
+  },
   "CTL-48": {
     "break": "a correction during the last reply is told to have come too late",
     "file": "internal/run/step.go",

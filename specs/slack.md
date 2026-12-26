@@ -42,6 +42,7 @@ it is posted once, is in [runs](runs.md).
 - **SLK-23** When the file of a long answer cannot be attached, the message says so and offers the rest in the thread. A refusal counts at once; otherwise the bot tries for about two and a half minutes.
 - **SLK-24** A chart that breaks a limit, and every chart after the second, is replaced with "Chart not shown."
 - **SLK-31** However long Slack fails, the bot goes on trying to remove ⏳ and the status message of an ended run, and needs no restart for it.
+- **SLK-34** When a workspace is removed while a request works there, the bot leaves its ⏳ and status message behind, because without its token nobody can remove them, and does not try again and again.
 
 ## Limits
 - **SLK-25** A message takes 12,000 characters of Markdown, its notification 3,900. The beginning of a long answer has at most 3,000. Slack sets the first bound.

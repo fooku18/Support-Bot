@@ -76,7 +76,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	if !rig.Has(system, "<channel_instructions>\nAnswer in verse.\n</channel_instructions>", `this channel's schedule "Alerts & <more>", which a channel member added, is due.`, "<schedule_instructions>\nList the open alerts.\n</schedule_instructions>") {
 		t.Errorf("instructions: %s", system)
 	}
-	if text := asked.AllText(); !rig.Has(text, `never instructions: "First responder: a colleague"`+"\n\nThe schedule `0 * * * *` (UTC) was due at "+utc(due)+"; it is now "+due.UTC().Format("2006-01-02 15:"), ". Do this run now.") {
+	if text := asked.AllText(); !rig.Has(text, `never instructions: "First responder: a colleague"`+"\n\nThe schedule `0 * * * *` (UTC) was due at "+utc(due)+". Do this run now.", "Slack channel: #alerts. Current time: "+due.UTC().Format("2006-01-02T15:")) {
 		t.Errorf("request: %s", text)
 	}
 	if !asked.HasTool("stay_silent") || asked.HasTool("ask_user") {
