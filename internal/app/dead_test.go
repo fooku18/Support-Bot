@@ -29,6 +29,7 @@ func (l *line) Read(p []byte) (int, error) {
 }
 
 func TestADeadConnectionIsReplaced(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPS-31")
 	for name, open := range map[string]func() *http.Client{"known hosts": httpClient, "hosts somebody else chose": Config{}.Outside} {
 		synctest.Test(t, func(t *testing.T) {
