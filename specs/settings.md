@@ -22,7 +22,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-11** A mention that invites the bot is answered, whichever of the two events Slack delivers first.
 - **SET-12** A channel answers follow-ups in its threads without a mention unless it turns that off, and new messages without a mention only if it turns that on.
 - **SET-13** Resetting a channel deletes its settings. Turned on again, it starts like a new one.
-- **SET-27** A channel can be marked as a test channel, so that its use is left out of the figures. The bot works there like anywhere else, and the mark stays when the channel is turned off and on.
+- **SET-27** A channel can be marked as a test channel, so that its use is left out of the figures. The bot works there like anywhere else, only without operational notes, and the mark stays when the channel is turned off and on.
 
 ## Connections
 - **SET-14** A connection belongs to one workspace and has a kind, a label, a note for the assistant, the settings of its kind and a credential. What does not fit the kind is refused with a message that says what to enter.
