@@ -34,7 +34,7 @@ var kinds = []settings.Kind{
 }
 
 func newBench(t *testing.T, tools ...tool.Tool) *bench {
-	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: tools, add: func(*bot.Bot) {}}
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(), tools: tools, add: func(*bot.Bot) {}}
 	b.start(run.Standard)
 	return b
 }

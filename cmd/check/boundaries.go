@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +30,8 @@ type banned struct {
 	Except []string `json:"except"`
 	Use    string   `json:"use"`
 }
+
+var writesToSlack = regexp.MustCompile(`\b(?:chat\.(?:post|update|delete|schedule)|reactions\.(?:add|remove)|views\.(?:open|push|publish|update)|files\.(?:upload|getUpload|completeUpload))`)
 
 func checkBoundaries() error {
 	data, err := os.ReadFile("boundaries.json")
@@ -60,9 +64,28 @@ func checkBoundaries() error {
 			return err
 		}
 		wrote.add(pkg, file)
+		line := func(n ast.Node) string { return fmt.Sprintf("%s:%d", f, set.Position(n.Pos()).Line) }
+		only := func(who []string, at ast.Node, what string) {
+			if !matches(who, pkg) {
+				bad = append(bad, fmt.Sprintf("%s: only %s may use %s", line(at), strings.Join(who, ", "), what))
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				if who, ok := b.Only[n.Sel.Name]; ok {
+					only(who, n, n.Sel.Name)
+				}
+			case *ast.BasicLit:
+				if method := writesToSlack.FindString(n.Value); method != "" {
+					only([]string{"internal/slackapi/write"}, n, method)
+				}
+			}
+			return true
+		})
 		for _, imp := range file.Imports {
 			name, _ := strconv.Unquote(imp.Path.Value)
-			at := fmt.Sprintf("%s:%d", f, set.Position(imp.Pos()).Line)
+			at := line(imp)
 			if rule, ok := b.Banned[name]; ok && !matches(rule.Except, pkg) {
 				bad = append(bad, fmt.Sprintf("%s: %s is not allowed here; %s", at, name, rule.Use))
 			}
@@ -74,8 +97,8 @@ func checkBoundaries() error {
 				bad = append(bad, fmt.Sprintf("%s: a package must not import %s", at, target))
 				continue
 			}
-			if who, ok := b.Only[target]; ok && !matches(who, pkg) {
-				bad = append(bad, fmt.Sprintf("%s: only %s may import %s", at, strings.Join(who, ", "), target))
+			if who, ok := b.Only[target]; ok {
+				only(who, imp, target)
 			}
 			if to := b.layer(target); to >= from && !sibling(pkg, target) {
 				bad = append(bad, fmt.Sprintf("%s: %s (%s) must not import %s (%s); pass what it needs as a function or an interface", at, pkg, b.Layers[from].Owns, target, b.Layers[to].Owns))

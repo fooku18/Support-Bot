@@ -158,7 +158,7 @@ func withoutThinking(r fakemodel.Request, i int) string {
 func TestConfigurationMistakesAreNamed(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MDL-1", "MDL-30", "OPS-1")
-	fake := fakemodel.New(1)
+	fake := fakemodel.New()
 	key := llm.Connection{Key: "k"}
 	good := llm.Connections{Anthropic: key, OpenAI: key, Credentials: fake.Account(), Project: "example-project", Location: "europe-west1"}
 	entry := func(fields string) string {
