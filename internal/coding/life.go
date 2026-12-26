@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -211,7 +212,7 @@ func (one *session) put(ctx context.Context, r tool.Request, c checkout) error {
 		if err := one.DB.QueryRow(ctx, "select bundle from checkouts where conversation_id = $1 and name = $2", one.row.Conversation, c.Name).Scan(&bundle); err != nil {
 			return err
 		}
-		if _, err := sandbox.Upload[struct{}](ctx, one.client, "restore", sandbox.Restore{Name: c.Name, Commit: c.Changes}, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(string(bundle))), nil }); err != nil {
+		if _, err := sandbox.Upload[struct{}](ctx, one.client, "restore", sandbox.Restore{Name: c.Name, Commit: c.Changes}, func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(bundle)), nil }); err != nil {
 			return one.lost(err)
 		}
 	}
