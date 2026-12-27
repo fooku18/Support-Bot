@@ -31,6 +31,20 @@
 </section>
 <div class="save"><button>Save changes</button></div>
 </form>
+{{- if .Data.IgnoredBots}}
+<section class="card">
+<h2>Ignored bots</h2>
+<p class="help">These bots posted here in the last 30 days, and the assistant ignored them because they are not trusted. A trusted bot counts as a person in this channel.{{if not .Admin}} Ask an administrator to trust a bot here.{{end}}</p>
+<div class="rows">
+{{- range .Data.IgnoredBots}}
+<div class="row"><div class="grow"><strong>{{or .Name .ID}}</strong><p class="help">{{if .Name}}{{.ID}} · {{end}}approx. {{count .Count "ignored message"}} · last seen {{time .Seen}}</p></div>
+{{- if $.Admin}}
+<form method="post" action="{{$base}}/trusted-bots"><input type="hidden" name="bot" value="{{.ID}}"><button class="quiet">Trust in this channel</button></form>
+{{- end}}</div>
+{{- end}}
+</div>
+</section>
+{{- end}}
 <section class="card rows">
 <div class="row"><div class="grow"><h2>Test channel</h2>
 <p class="help">{{if .Data.Test}}Analytics leave this channel out unless asked to include it.{{else}}Analytics include this channel.{{end}}</p></div>

@@ -34,6 +34,7 @@ type Stage struct {
 	Handled  func(channel string) bool
 	Idle     func(channel string) bool
 	Due      func(channel string) error
+	Ignored  func(channel, bot string) bool
 	Deliver  func(path, body string) (int, error)
 	Silence  time.Duration
 	Patience time.Duration
@@ -184,6 +185,11 @@ func (p *Play) Set(what string, change func() error) {
 	p.Helper()
 	p.remark("an administrator", "sets", what)
 	p.must(change())
+}
+
+func (p *Play) Ignores(bot string) {
+	p.Helper()
+	p.until("the record of an ignored bot", func() bool { return p.Ignored(p.Channel, bot) })
 }
 
 func (p *Play) Refuse(channel string, methods ...string) {

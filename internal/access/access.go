@@ -1,6 +1,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -289,12 +290,15 @@ func stands(ctx context.Context, slack *slackapi.Client, s Subject) error {
 }
 
 type Message struct {
-	Text     string
-	Blocks   []any
-	Unshared []any
-	Metadata *slackapi.Metadata
-	InThread bool
+	Text         string
+	Blocks       []any
+	Unshared     []any
+	UnsharedText string
+	Metadata     *slackapi.Metadata
+	InThread     bool
 }
+
+func (m Message) saysMoreToOurs() bool { return len(m.Unshared) > 0 || m.UnsharedText != "" }
 
 func (m Message) params(s Subject) slacktransport.Params {
 	p := slacktransport.Params{"channel": s.Channel, "text": m.Text}
@@ -324,23 +328,32 @@ func (g *Guard) forPost(ctx context.Context, s Subject) (*write.Writer, error) {
 	return write.New(g.transport, token), nil
 }
 
-func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) {
+func (g *Guard) applyUnshared(ctx context.Context, s Subject, m Message) (Message, *write.Writer, error) {
 	w, err := g.forPost(ctx, s)
-	if err != nil {
-		return "", err
+	if err != nil || !m.saysMoreToOurs() {
+		return m, w, err
 	}
-	if len(m.Unshared) > 0 {
-		asked := g.now()
-		info, err := g.Present(ctx, s.Team, s.Channel)
-		if err != nil {
-			return "", notPosted{err}
-		}
-		if w, err = g.forPost(ctx, s); err != nil {
-			return "", err
-		}
-		if !info.Shared() && g.now().Sub(asked) < beforePost {
+	asked := g.now()
+	info, err := g.Present(ctx, s.Team, s.Channel)
+	if err != nil {
+		return m, nil, notPosted{err}
+	}
+	if w, err = g.forPost(ctx, s); err != nil {
+		return m, nil, err
+	}
+	if !info.Shared() && g.now().Sub(asked) < beforePost {
+		if len(m.Unshared) > 0 {
 			m.Blocks = m.Unshared
 		}
+		m.Text = cmp.Or(m.UnsharedText, m.Text)
+	}
+	return m, w, nil
+}
+
+func (g *Guard) Post(ctx context.Context, s Subject, m Message) (string, error) {
+	m, w, err := g.applyUnshared(ctx, s, m)
+	if err != nil {
+		return "", err
 	}
 	p := m.params(s)
 	p["thread_ts"] = s.Thread
@@ -359,9 +372,12 @@ func (g *Guard) Whisper(ctx context.Context, s Subject, m Message) error {
 	if s.IsBot() {
 		return nil
 	}
-	w, err := g.forPost(ctx, s)
+	m, w, err := g.applyUnshared(ctx, s, m)
 	if err != nil {
 		return err
+	}
+	if m.saysMoreToOurs() {
+		return w.PrivateNow(ctx, m.whisper(s))
 	}
 	return w.Private(ctx, m.whisper(s))
 }

@@ -64,6 +64,8 @@ func (s *site) furnish() {
 	s.Must(err)
 	_, err = s.Settings.SaveTrustedBots(ctx, "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{rig.Channel, "C0E2EC0009"}}, {BotID: "B0123456780", Everywhere: true}})
 	s.Must(err)
+	s.nameless("B0123456781")
+	s.ignored("B0123456781", hostile, 1)
 	foreign := func(d *settings.SkillDraft) {
 		d.Description, d.Instructions = hostile, "</textarea>"+hostile
 	}

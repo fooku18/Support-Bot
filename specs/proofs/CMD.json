@@ -274,5 +274,11 @@
     "file": "internal/render/names.go",
     "old": "max(room-next, room/(len(lists)-i))",
     "new": "max(room-next, room)"
+  },
+  "CMD-48": {
+    "break": "the notification names ignored bots in a shared channel too",
+    "file": "internal/bot/config.go",
+    "old": "reply.UnsharedText = render.Escape(summary + \"\\n\" + line)",
+    "new": "reply.Text = render.Escape(summary + \"\\n\" + line)"
   }
 }

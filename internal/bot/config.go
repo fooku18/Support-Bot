@@ -82,6 +82,7 @@ func (b *Bot) config(ctx context.Context, c Call) (Work, error) {
 		summary += "\n" + warning
 		blocks = append(blocks, small(render.Head(warning, 2000)))
 	}
+	above := len(blocks)
 	buttons := []render.Button{{Action: editSettings, Text: "Edit settings", Value: c.Thread + ":" + c.Source, Primary: true}}
 	full := b.page(c.Team, c.Channel, "settings")
 	if full != "" {
@@ -91,7 +92,17 @@ func (b *Bot) config(ctx context.Context, c Call) (Work, error) {
 	if full != "" {
 		blocks = append(blocks, small("Tools, skills, schedules, webhooks and the budget are in the full settings."))
 	}
-	return answers(Reply{Subject: c.Subject, Text: render.Escape(summary), Blocks: blocks, Private: true}), nil
+	reply := Reply{Subject: c.Subject, Text: render.Escape(summary), Blocks: blocks, Private: true}
+	ignored, err := b.Settings.IgnoredBots(ctx, c.Team, c.Channel, b.Now().Add(-settings.KeptIgnoredBots))
+	if err != nil {
+		return nil, err
+	}
+	if len(ignored) > 0 {
+		line := b.ignoredLine(ignored)
+		reply.UnsharedText = render.Escape(summary + "\n" + line)
+		reply.Unshared = slices.Insert(slices.Clone(blocks), above, any(small(render.Head(line, 2000))))
+	}
+	return answers(reply), nil
 }
 
 func small(text string) render.Block {

@@ -33,8 +33,11 @@ func Open(r *rig.Rig, build func(ctx context.Context) assembly.Config, ready fun
 	b.DB, b.Settings, b.Guard, b.Log, b.Now, c.Sleep = r.DB, r.Settings, r.Guard, r.Log, r.Clock.Now, r.Clock.Sleep
 	b.People, b.Decider = cmp.Or(b.People, slackapi.NewPeople(r.Clock.Now)), cmp.Or(b.Decider, &decide.Decider{Models: b.Models})
 	all := assembly.New(ctx, c)
+	var beside sync.WaitGroup
+	beside.Go(func() { all.Bot.RecordIgnored(ctx) })
 	stop = sync.OnceFunc(func() {
 		cancel()
+		beside.Wait()
 		all.Wait()
 	})
 	r.T.Cleanup(stop)

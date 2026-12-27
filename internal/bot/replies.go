@@ -17,13 +17,14 @@ const typeReply = "reply"
 
 type Reply struct {
 	access.Subject
-	After    string
-	Text     string
-	Blocks   []any
-	Unshared []any
-	Private  bool
-	Notice   bool
-	News     bool
+	After        string
+	Text         string
+	Blocks       []any
+	Unshared     []any
+	UnsharedText string
+	Private      bool
+	Notice       bool
+	News         bool
 }
 
 type storedReply struct {
@@ -88,12 +89,12 @@ func (b *Bot) post(ctx context.Context, key string, r Reply) error {
 		_, err := b.Guard.Once(ctx, effect.Effect{Key: key, Do: func(ctx context.Context) (any, error) { return "", b.Guard.Tell(ctx, r.Subject, r.Text) }})
 		return err
 	}
-	p := access.Post{Subject: r.Subject, Key: key, Event: request.ReplyEvent, After: cmp.Or(r.After, r.Source), Private: r.Private, Forms: []access.Message{{Text: r.Text}}}
+	p := access.Post{Subject: r.Subject, Key: key, Event: request.ReplyEvent, After: cmp.Or(r.After, r.Source), Private: r.Private, Forms: []access.Message{{Text: r.Text, UnsharedText: r.UnsharedText}}}
 	if r.News {
 		p.Event = request.NewsEvent
 	}
 	if len(r.Blocks) > 0 {
-		p.Forms = []access.Message{{Text: r.Text, Blocks: r.Blocks, Unshared: r.Unshared}, {Text: r.Text}}
+		p.Forms = append([]access.Message{{Text: r.Text, Blocks: r.Blocks, Unshared: r.Unshared, UnsharedText: r.UnsharedText}}, p.Forms...)
 	}
 	_, err := b.Guard.PostOnce(ctx, p)
 	return err

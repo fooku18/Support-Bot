@@ -37,6 +37,10 @@ func TestConversations(t *testing.T) {
 		TurnOn:  func(channel, name string) error { return rig.TurnOn(t.Context(), w.Settings, channel, name) },
 		Handled: none("select exists (select 1 from slack_events where handled_at is null and lane like '%:' || $1 || ':%')"),
 		Idle:    none("select exists (select 1 from runs where channel_id = $1 and state not in ('waiting', 'done'))"),
+		Ignored: func(channel, bot string) bool {
+			var there bool
+			return w.DB.QueryRow(t.Context(), "select exists (select 1 from ignored_bots where channel_id = $1 and bot_id = $2)", channel, bot).Scan(&there) == nil && there
+		},
 		Due: func(channel string) error {
 			inASecondOfItsOwn := time.Now().Add(time.Duration(dues.Add(1))*time.Second - time.Minute)
 			if _, err := w.DB.Exec(t.Context(), "update followups f set due_at = $2 from runs r where r.id = f.run_id and r.channel_id = $1", channel, inASecondOfItsOwn); err != nil {

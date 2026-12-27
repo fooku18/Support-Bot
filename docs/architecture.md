@@ -556,7 +556,9 @@ registered commands.
   the thread. What only people of this workspace may read goes into `Reply.Unshared`, all
   the blocks with it, and into `Reply.UnsharedText` when the text names it too:
   `Guard.Post` and `Guard.Whisper` take them instead of `Blocks` and `Text` when Slack
-  says right before the post that the channel is not shared.
+  says right before the post that the channel is not shared. Such a private note is not
+  repeated while Slack asks to wait; the next try of the stored reply asks about the
+  channel again.
 - **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
   them out of what the model reads.
 - **Forms** store nothing before they are sent. What a form is about travels in its

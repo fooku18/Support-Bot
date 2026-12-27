@@ -172,5 +172,29 @@
     "file": "internal/bot/joined.go",
     "old": "` + \"`!help`\" + ` shows what else is available. Add",
     "new": "Add"
+  },
+  "SET-35": {
+    "break": "bots are recorded in channels that are off",
+    "file": "internal/settings/ignoredbots.go",
+    "old": "if err != nil || !enabled || bot == self {",
+    "new": "if err != nil || bot == self {"
+  },
+  "SET-36": {
+    "break": "a channel keeps one ignored bot more",
+    "file": "internal/settings/ignoredbots.go",
+    "old": "mostIgnoredBotsPerChannel = 20",
+    "new": "mostIgnoredBotsPerChannel = 21"
+  },
+  "SET-37": {
+    "break": "an expired record goes on counting",
+    "file": "internal/settings/ignoredbots.go",
+    "old": "\t\tcase was.LastSeenAt.Before(expired):\n",
+    "new": ""
+  },
+  "SET-38": {
+    "break": "a bot that is trusted in one more channel loses the others",
+    "file": "internal/settings/workspace.go",
+    "old": "append(slices.Clone(now[i].Channels), channel)",
+    "new": "[]string{channel}"
   }
 }

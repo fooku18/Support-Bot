@@ -14,6 +14,7 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/opcache"
 	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/trigger"
 	"lumi/internal/usage"
 )
@@ -103,7 +104,7 @@ func keepGoing(ctx context.Context, log *slog.Logger, name string, work func(ctx
 
 func forget(ctx context.Context, d *db.DB, ledger *usage.Store, log *slog.Logger) {
 	for ctx.Err() == nil {
-		for _, err := range []error{bot.Forget(ctx, d, time.Now()), run.Forget(ctx, d, time.Now()), opcache.Forget(ctx, d, time.Now()), ledger.Prune(ctx)} {
+		for _, err := range []error{bot.Forget(ctx, d, time.Now()), run.Forget(ctx, d, time.Now()), opcache.Forget(ctx, d, time.Now()), settings.ForgetIgnoredBots(ctx, d, time.Now()), ledger.Prune(ctx)} {
 			if err != nil && ctx.Err() == nil {
 				log.Warn("old data not deleted; the next try is in an hour", "error", err)
 			}
