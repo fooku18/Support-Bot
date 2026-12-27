@@ -14,9 +14,11 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 func scheduled(h *house.House, name, instructions, cron string) settings.Trigger {
@@ -169,6 +171,87 @@ func TestAScheduleHasTheAccessOfItsCreator(t *testing.T) {
 	toNextHour(h)
 	h.Due()
 	h.InChannel("None is open.")
+}
+
+func withSlack(h *house.House) {
+	h.T.Helper()
+	h.Kinds = []tool.Integration{slacktool.Integration(slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now})}
+	c, err := rig.Connect(h.T.Context(), h.Settings, slacktool.Kind, "Slack", nil, nil)
+	h.Must(err)
+	_, err = h.Settings.Assign(h.T.Context(), rig.Actor, fakeslack.TeamID, rig.Channel, map[string]string{c.Kind: c.ID})
+	h.Must(err)
+	h.Model.SetScript(sumsUp)
+}
+
+func sumsUp(r fakemodel.Request) *fakemodel.Reply {
+	_, listed, done := strings.Cut(r.AllText(), `{"threads":`)
+	switch {
+	case done:
+		return fakemodel.Text("This week: " + listed)
+	case strings.Contains(r.AllText(), "There is no tool named"):
+		return fakemodel.Text("I cannot list them.")
+	}
+	return fakemodel.Tool(slacktool.Threads, map[string]any{"hours": 168})
+}
+
+func TestAScheduleSumsUpTheThreadsOfItsChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLT-22", "SLT-12", "SCH-2")
+	h := house.New(t)
+	withSlack(h)
+	scheduled(h, "Week", "Sum up the threads of this week.", "0 * * * *")
+	h.Say(rig.Colleague, h.Say(rig.Colleague, "", "disk full on db-3"), "solved")
+	toNextHour(h)
+	h.Due()
+	h.InChannel("This week: ", "disk full on db-3", "solved", "⏰ Schedule *Week*")
+	for _, r := range h.Model.Requests() {
+		if !r.HasTool(slacktool.Threads) || r.HasTool(slacktool.Link) || r.HasTool(slacktool.Search) {
+			t.Errorf("tools: %v", r.Tools)
+		}
+	}
+}
+
+func TestAScheduleListsNothingWithoutAccess(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "ACC-11", "SCH-3", "SLT-2", "SLT-22")
+	h := house.New(t)
+	withSlack(h)
+	scheduled(h, "Week", "Sum up the threads of this week.", "0 * * * *")
+	h.Say(rig.Colleague, "", "disk full on db-3")
+	listed := func() int { return len(h.Slack.Calls("conversations.history")) }
+	ends := func(what string) {
+		t.Helper()
+		toNextHour(h)
+		h.Due()
+		h.Idle()
+		if n := listed(); n != 0 || len(posts(h)) != 0 {
+			t.Fatalf("%s: the channel was read %d times, %d posts", what, n, len(posts(h)))
+		}
+	}
+	during := func(change func()) {
+		h.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+			change()
+			h.Clock.Advance(61 * time.Second)
+			return fakemodel.Tool(slacktool.Threads, map[string]any{})
+		})
+	}
+	leave := func() { h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) }
+	share := func() { h.Slack.SetShared(rig.Channel, true) }
+	during(leave)
+	ends("the creator leaves before the call")
+	ends("the creator has left")
+	h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague, rig.Requester)
+	during(share)
+	ends("the channel is shared before the call")
+	ends("nobody has confirmed the shared channel")
+	if n := begun(h); n != 4 {
+		t.Fatalf("%d runs, want 4", n)
+	}
+	h.Must(h.Settings.TurnOn(t.Context(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts", Shared: true}))
+	h.Model.SetScript(sumsUp)
+	toNextHour(h)
+	h.Due()
+	h.InChannel("This week: ", "disk full on db-3", "⏰ Schedule *Week*")
 }
 
 func manage(input map[string]any) string {

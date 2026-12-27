@@ -66,10 +66,10 @@
     "new": "_ = slack"
   },
   "SLT-12": {
-    "break": "a schedule reads messages of Slack",
+    "break": "a webhook lists the threads of its channel",
     "file": "internal/run/kinds.go",
-    "old": "t.InThread && r.InChannel()",
-    "new": "t.InThread && r.Apart()"
+    "old": "t.InThreadOrSchedule && r.InChannel() && r.Kind != Schedule",
+    "new": "false"
   },
   "SLT-13": {
     "break": "a token that Slack refused is kept",
@@ -80,8 +80,8 @@
   "SLT-14": {
     "break": "a thread that is deleted meanwhile ends the list",
     "file": "internal/integrations/slacktool/threads.go",
-    "old": "if gone(err) {",
-    "new": "if gone(err) && ctx.Err() != nil {"
+    "old": "all, _, err := l.slack.Replies(ctx, l.Channel, root.TS, \"\", \"\", 1)\n\t\tif gone(err) {",
+    "new": "all, _, err := l.slack.Replies(ctx, l.Channel, root.TS, \"\", \"\", 1)\n\t\tif gone(err) && ctx.Err() != nil {"
   },
   "SLT-15": {
     "break": "a link to another host counts as one to Slack",
@@ -118,5 +118,11 @@
     "file": "internal/integrations/slacktool/integration.go",
     "old": "if !workspace.Allows(one.scope) {",
     "new": "if one.scope != searchScope && !workspace.Allows(one.scope) {"
+  },
+  "SLT-22": {
+    "break": "a schedule cannot list the threads of its channel",
+    "file": "internal/run/kinds.go",
+    "old": "r.Kind != Schedule",
+    "new": "true"
   }
 }

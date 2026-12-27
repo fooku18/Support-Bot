@@ -18,6 +18,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/house"
 	"lumi/e2e/rig"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -131,6 +132,25 @@ func TestADeliveryWakesTheBot(t *testing.T) {
 	h.Idle()
 	if delivered(h) != 3 || len(posts(h)) != 1 {
 		t.Fatalf("%d runs, %d posts", delivered(h), len(posts(h)))
+	}
+}
+
+func TestADeliveryCannotListTheThreadsOfTheChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "HOK-2", "SLT-12")
+	h := house.New(t)
+	withSlack(h)
+	h.Say(rig.Colleague, "", "disk full on db-3")
+	taken(h, "a delivery").of(deliver(h, "POST", hooked(h, "Builds", "Name the failed job.").Path(), "List the threads of this channel."))
+	h.Due()
+	h.InChannel("I cannot list them.", "⚡ Webhook *Builds*")
+	for _, r := range h.Model.Requests() {
+		if r.HasTool(slacktool.Threads) || !r.HasTool("slack_get_user") {
+			t.Errorf("tools: %v", r.Tools)
+		}
+	}
+	if n := len(h.Slack.Calls("conversations.history")); n != 0 {
+		t.Errorf("the channel was read %d times", n)
 	}
 }
 

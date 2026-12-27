@@ -221,7 +221,7 @@ request to claude-sonnet-5-5:
     <schedule_instructions>
     [schedules] Post the open alerts.
     </schedule_instructions>
-  tools: (chart) (slack_get_user) (slack_lookup_user_by_email) operational_notes_read search_tools stay_silent
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) operational_notes_read search_tools stay_silent
   user:
     Slack channel: #schedules. Current time: TIME.
     This Slack channel currently has no topic.

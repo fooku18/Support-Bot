@@ -92,6 +92,7 @@ func (r Run) Belongs(user string) bool {
 
 func (r Run) Without(t tool.Tool) bool {
 	return t.InThread && r.InChannel() ||
+		t.InThreadOrSchedule && r.InChannel() && r.Kind != Schedule ||
 		t.Attended && r.Unattended() ||
 		t.InName && (r.Borrowed() || r.Guided) ||
 		t.ByPerson && (r.Unattended() || r.Borrowed() || r.Subject().IsBot())

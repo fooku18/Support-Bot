@@ -13,22 +13,23 @@ import (
 )
 
 type Spec struct {
-	Name        string
-	Description string
-	Short       string
-	Input       schema.Schema
-	Writes      bool
-	Approved    bool
-	Stepwise    bool
-	Changes     bool
-	Public      bool
-	Always      bool
-	InThread    bool
-	Attended    bool
-	InName      bool
-	ByPerson    bool
-	Longest     time.Duration
-	Unsure      string
+	Name               string
+	Description        string
+	Short              string
+	Input              schema.Schema
+	Writes             bool
+	Approved           bool
+	Stepwise           bool
+	Changes            bool
+	Public             bool
+	Always             bool
+	InThread           bool
+	InThreadOrSchedule bool
+	Attended           bool
+	InName             bool
+	ByPerson           bool
+	Longest            time.Duration
+	Unsure             string
 }
 
 type Request struct {
