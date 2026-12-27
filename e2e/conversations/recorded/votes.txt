@@ -82,14 +82,14 @@ ada presses:
     text: The thread moved on since this answer. Mention me here to ask again.
   signs: none
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks schedule_followup search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:
     Slack channel: #votes. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
     <@lumi> Who owns the cart? STUB_REPLY team one
 request to claude-sonnet-5-5 with the effort high:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user search_tools update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user operational_notes_read search_tools update_steps
   the conversation before, then
   assistant:
     team one
@@ -101,7 +101,7 @@ request to claude-sonnet-5-5 with the effort high:
 
     <@lumi> Who owns the cart? STUB_REPLY team one
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks schedule_followup search_tools update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools update_steps
   the conversation before, then
   assistant:
     team one

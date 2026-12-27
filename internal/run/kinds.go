@@ -115,6 +115,8 @@ func (r Run) Unprompted() bool { return r.Unattended() || r.Kind == Alert }
 
 func (r Run) Borrowed() bool { return r.kind().Borrowed }
 
+func (r Run) AfterStop() bool { return r.before != "" }
+
 func (r Run) InChannel() bool { return r.ThreadTS == "" }
 
 func (r Run) againFor(user string) string {

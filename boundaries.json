@@ -47,8 +47,8 @@
       "packages": ["internal/run/...", "internal/coding/publish"]
     },
     {
-      "owns": "what a thread shows while a run works, what the model reads of a request, runs that start without a message, and whether a message is meant for the bot",
-      "packages": ["internal/progress", "internal/request", "internal/trigger", "internal/decide"]
+      "owns": "what a thread shows while a run works, what the model reads of a request, runs that start without a message, whether a message is meant for the bot, and short notes about incidents that threads share",
+      "packages": ["internal/progress", "internal/request", "internal/trigger", "internal/decide", "internal/opcache"]
     },
     { "owns": "plans, sandboxes, publication, what becomes of a merge request, reviews", "packages": ["internal/coding/..."] },
     { "owns": "Slack events, commands and messages; the settings pages and the API", "packages": ["internal/bot/...", "internal/ui/..."] },

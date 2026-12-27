@@ -94,10 +94,11 @@ type Guard struct {
 	mu        sync.Mutex
 	confirmed map[string]time.Time
 	topics    map[string]*string
+	seen      map[string]Visibility
 }
 
 func NewGuard(s *settings.Store, e *effect.Store, t *slacktransport.Transport, log *slog.Logger, now func() time.Time) *Guard {
-	return &Guard{Effects: e, settings: s, transport: t, log: log, now: now, confirmed: map[string]time.Time{}, topics: map[string]*string{}}
+	return &Guard{Effects: e, settings: s, transport: t, log: log, now: now, confirmed: map[string]time.Time{}, topics: map[string]*string{}, seen: map[string]Visibility{}}
 }
 
 type operator func(ctx context.Context, team, channel string) (settings.Channel, error)
@@ -207,6 +208,7 @@ func (g *Guard) isMember(ctx context.Context, slack *slackapi.Client, s Subject,
 	}
 	g.mu.Lock()
 	g.topics[s.Team+" "+s.Channel] = info.Topic.Value
+	g.seen[s.Team+" "+s.Channel] = Visibility{Private: info.Private(), Shared: info.Shared()}
 	g.mu.Unlock()
 	if info.Shared() != channel.Shared {
 		if err := g.settings.SeeShared(ctx, s.Team, s.Channel, info.Shared()); err != nil {
@@ -236,6 +238,22 @@ func (g *Guard) Topic(team, channel string) (topic string, known bool) {
 		return *said, true
 	}
 	return "", false
+}
+
+type Visibility struct{ Private, Shared bool }
+
+func (g *Guard) Visibility(ctx context.Context, s Subject) (Visibility, error) {
+	channel, err := g.DuringRun(ctx, s)
+	if err != nil {
+		return Visibility{Private: true, Shared: true}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	live, known := g.seen[s.Team+" "+s.Channel]
+	if !known {
+		return Visibility{Private: true, Shared: true}, nil
+	}
+	return Visibility{Private: live.Private || channel.Private, Shared: live.Shared || channel.Shared}, nil
 }
 
 func (g *Guard) FullMember(ctx context.Context, s Subject) error {

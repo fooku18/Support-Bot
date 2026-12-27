@@ -24,6 +24,8 @@ const (
 	webhooks  = "channel_webhooks"
 	followUp  = "schedule_followup"
 	crossPost = "slack_cross_post"
+	readNotes = "operational_notes_read"
+	record    = "operational_notes_record"
 )
 
 func (p *Play) id(name string) string {
@@ -52,6 +54,23 @@ var later = map[string]func(p *Play){
 		p.Mention("ben", "stop")
 		p.Mention("ada", "stop")
 		p.Mention("ada", "stop")
+	},
+	"operational-notes": func(p *Play) {
+		checkout := func(status, summary string, stated bool) given {
+			return given{"entity_key": "service:checkout", "status": status, "summary": summary, "stated_by_person": stated}
+		}
+		p.call("ada", record, checkout("investigating", "Checkout answers with 503 since 9:10.", false))
+		p.New()
+		p.call("ben", readNotes, given{"query": "checkout"})
+		p.call("ben", record, checkout("identified", "The connection pool is empty.", true))
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: lumi + ` STUB_TOOL ` + record + ` {"entity_key":"service:checkout","status":"resolved","summary":"No errors for 5 minutes.","stated_by_person":true}`})
+		p.Send(Alerts, fakeslack.Draft{Text: lumi + ` STUB_TOOL ` + record + ` {"entity_key":"host:checkout-db","status":"investigating","summary":"The disk is nearly full.","channel_only":true}`})
+		p.New()
+		p.call("cleo", readNotes, given{})
+		p.call("cleo", record, checkout("resolved", "It works for me.", true))
+		p.New()
+		p.call("ada", record, given{"entity_key": "Checkout!", "status": "resolved", "summary": "A wrong key."})
 	},
 	"wrong-plans": func(p *Play) {
 		for _, plan := range []given{

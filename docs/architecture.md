@@ -152,6 +152,17 @@ one `tool.Integration`, and list it in `integrations` in `internal/app/tools.go`
   `e2e/fakemcp` stands in for a server that speaks MCP.
 - What an operator has to prepare goes into [operations.md](operations.md).
 
+**Operational notes.** `opcache` is a `run.Part` with two tools of its own, so neither
+the toolbox nor a script knows them. `Cache.rights` says what a run may do with the notes:
+once when the tools are offered and again in every call, from `Guard.Visibility`, which is
+what Slack said at the last check of the membership, joined with the settings. A note
+belongs to a workspace or, with `channel_id`, to one channel. All writes of a workspace go
+one after another behind an advisory lock, so the limits hold and no note of a person is
+lost to one of a run. Recording changes nothing outside the database and is repeated
+safely, because `operational_note_calls` has each call. So the tool does not say `Writes`,
+and a run that answers an alert has it too. A note keeps the ID of its run without a
+reference, because it may outlive the run.
+
 **What leaves through the web.** A read of a page and a provider's own search carry words
 of the model out of the company, so both depend on the conversation, not on the run.
 `weblink` keeps the hash of every address a person sent: `request` hands it the thread
@@ -385,8 +396,9 @@ things with the row `installation`:
   start by itself.
 
 **What is old** goes once an hour through `forget`: handled events, rows of the ledger
-and, with `run.Forget`, the messages, files, results and links of a conversation 90 days
-after its last request. The rows that say who asked what stay.
+with `run.Forget`, the messages, files, results and links of a conversation 90 days
+after its last request, and with `opcache.Forget` the operational notes that have expired.
+The rows that say who asked what stay.
 
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
 plus one. All new ones run in one transaction before the new version starts, while the

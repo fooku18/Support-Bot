@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -100,10 +101,11 @@ func TestRunSurvivesAKill(t *testing.T) {
 	spec.Covers(t, "RUN-9")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
+	_, other := w.Channel("elsewhere")
 	var steps atomic.Int32
 	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		if steps.Add(1) == 1 {
-			return fakemodel.Tool("slack_get_user", map[string]string{"user": user})
+			return fakemodel.Tool("slack_get_user", map[string]string{"user": other})
 		}
 		if steps.Load() == 2 {
 			reply := fakemodel.Text("lost")
@@ -120,8 +122,9 @@ func TestRunSurvivesAKill(t *testing.T) {
 	if text := w.Await(channel, root, 1)[0].Plain(); !strings.Contains(text, "finished with 3 messages") {
 		t.Fatalf("answer: %s", text)
 	}
-	if n := len(w.Slack.Calls("users.info")); n != 2 {
-		t.Fatalf("users.info was called %d times, want 2: the finished tool call must not run again", n)
+	reads := slices.DeleteFunc(w.Slack.Calls("users.info"), func(c fakeslack.Call) bool { return c.Params.Get("user") != other })
+	if n := len(reads); n != 1 {
+		t.Fatalf("the tool asked users.info %d times, want 1: the finished call must not run again", n)
 	}
 }
 

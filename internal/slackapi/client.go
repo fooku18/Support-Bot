@@ -28,7 +28,7 @@ type Identity struct {
 type Channel struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
-	IsPrivate  bool   `json:"is_private"`
+	IsPrivate  *bool  `json:"is_private"`
 	IsArchived bool   `json:"is_archived"`
 	IsMember   bool   `json:"is_member"`
 	Topic      struct {
@@ -36,6 +36,8 @@ type Channel struct {
 	} `json:"topic"`
 	sharing
 }
+
+func (c Channel) Private() bool { return c.IsPrivate == nil || *c.IsPrivate }
 
 type User struct {
 	ID       string `json:"id"`

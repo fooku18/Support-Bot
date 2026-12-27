@@ -7,7 +7,7 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-1** A mention in an enabled channel starts one run, and its answer is posted in the thread of the message.
 - **RUN-2** A message starts one run, however often and in however many events Slack reports it.
 - **RUN-3** An event is stored before Slack gets its acknowledgement, and an event that was stored but not handled is handled at the next start.
-- **RUN-4** All requests of a thread share one conversation: the model sees the earlier requests, tool results and answers of the thread, and nothing of another thread.
+- **RUN-4** All requests of a thread share one conversation: the model sees the earlier requests, tool results and answers of the thread, and nothing of another thread except short [operational notes](operational-cache.md), which it reads with a tool, as leads to verify.
 - **RUN-5** Two requests in one thread run one after the other, in the order they arrived. Only a mention overtakes the run of a message without one (REP-15). A correction of the first (CTL-16) is no request of its own.
 - **RUN-6** The model gets the channel's name, the requester's mention and the current time with each request, also in the requester's time zone.
 - **RUN-7** What the model wrote before is sent back unchanged, including its thinking, so the provider's cache and its checks keep working.
