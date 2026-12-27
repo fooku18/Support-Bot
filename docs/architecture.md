@@ -319,11 +319,12 @@ stateDiagram-v2
   took. One without a thread never has more than `run.Standard`.
 - **Which tools it has.** A tool says in its `tool.Spec` what it needs of the run, and
   `Run.Without` leaves it out where that is missing, before the model, `search_tools` or
-  a script sees it. `InThread` needs a thread, `Attended` somebody who waits for the
-  answer. `InName` uses more than the requester's place in the channel, such as their
-  search token, or plans something in their name: a run of a `Borrowed` kind, which
-  somebody else started, does not have it, nor one in which somebody else answered a
-  question (`Run.Guided`). `ByPerson` needs the requester at hand to confirm it, which an
+  a script sees it. `InThread` needs a thread, `InThreadOrSchedule` a thread or
+  the run of a schedule, but not of a webhook, whose delivery somebody outside wrote.
+  `Attended` needs somebody who waits for the answer. `InName` uses more than the
+  requester's place in the channel, such as their search token, or plans something in
+  their name: a run of a `Borrowed` kind, which somebody else started, does not have it,
+  nor one in which somebody else answered a question (`Run.Guided`). `ByPerson` needs the requester at hand to confirm it, which an
   app cannot. A tool that is there anyway and only sometimes needs a click, such as
   `mcp_call`, looks at `Request.MayAsk`.
 - **Asked or not.** `Asked` in that table means that a person asked for this run just

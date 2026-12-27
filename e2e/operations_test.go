@@ -431,6 +431,10 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 	if got := w.Run("", "ask", "-channel", channel, `STUB_TOOL slack_read_message {"permalink":"`+link+`"}`); !strings.Contains(got.Out, "disk full on db-3") {
 		t.Errorf("a link to a message is not read: %s\n%.3000s", got.Err, got.Out)
 	}
+	got = w.Run("", "ask", "-channel", channel, `STUB_TOOL slack_channel_threads {}`)
+	if !strings.Contains(got.Out, "STUB_ERROR no tool slack_channel_threads") || strings.Contains(got.Out, "- `slack_channel_threads`:") || strings.Contains(got.Out, "disk full on db-3") {
+		t.Errorf("a question on the terminal lists the threads of the channel: %s\n%.3000s", got.Err, got.Out)
+	}
 }
 
 func TestAQuestionWithAWebPageAndWithoutABudget(t *testing.T) {

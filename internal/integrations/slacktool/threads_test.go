@@ -3,6 +3,8 @@ package slacktool_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -238,5 +240,79 @@ func TestAThreadIsDeletedDuringTheList(t *testing.T) {
 	b.fault(fakeslack.Fault{Error: "thread_not_found"}, "conversations.replies", "ts", gone)
 	if roots := strings.Join(b.list(`{}`).roots(), "|"); roots != "there" {
 		t.Errorf("threads: %s", roots)
+	}
+}
+
+func (b *bench) withoutAThread() *bench {
+	return &bench{b.By(access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}), b.searches}
+}
+
+func TestARunWithoutAThreadListsAll(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLT-5", "SLT-22")
+	b := newBench(t)
+	busy := b.say(rig.Colleague, "", "busy")
+	reply := b.say(rig.Colleague, busy, "reply")
+	alone := b.say(rig.Colleague, "", "alone")
+	got := b.withoutAThread().list(`{}`)
+	if roots := strings.Join(got.roots(), "|"); roots != "alone|busy|go" {
+		t.Fatalf("threads: %s", roots)
+	}
+	for what, links := range map[string][2]string{
+		"a message without replies": {got.Threads[0].Root.Link, fakeslack.Permalink(rig.Channel, alone, "")},
+		"the first of a thread":     {got.Threads[1].Root.Link, fakeslack.Permalink(rig.Channel, busy, "")},
+		"a reply":                   {got.Threads[1].Replies[0].Link, fakeslack.Permalink(rig.Channel, reply, busy)},
+	} {
+		if links[0] != links[1] {
+			t.Errorf("the link of %s is %s, want %s", what, links[0], links[1])
+		}
+	}
+}
+
+func TestAMessageIsDeletedDuringAListWithoutAThread(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLT-14")
+	b := newBench(t)
+	there := b.say(rig.Colleague, "", "there")
+	gone := b.say(rig.Colleague, "", "gone")
+	alone := b.withoutAThread()
+	b.fault(fakeslack.Fault{Error: "message_not_found"}, "chat.getPermalink", "message_ts", gone)
+	got := alone.list(`{}`)
+	if roots := strings.Join(got.roots(), "|"); roots != "there|go" || got.Omitted != 0 {
+		t.Fatalf("threads: %s, %d omitted", roots, got.Omitted)
+	}
+	if link := got.Threads[0].Root.Link; link != fakeslack.Permalink(rig.Channel, there, "") {
+		t.Errorf("link: %s", link)
+	}
+	b.fault(fakeslack.Fault{Error: "message_not_found"}, "chat.getPermalink", "channel", rig.Channel)
+	if result := alone.Call(slacktool.Threads, `{}`); result.Error || result.Text != `{"threads":[],"omitted":0}` {
+		t.Errorf("when all are deleted: %s", result.Text)
+	}
+	b.fault(fakeslack.Fault{Error: "internal_error"}, "chat.getPermalink", "message_ts", gone)
+	if result := alone.Call(slacktool.Threads, `{}`); !result.Error || !strings.HasPrefix(result.Text, "Slack could not be read right now; do not retry in this turn.") {
+		t.Errorf("when Slack gives no link: %s", result.Text)
+	}
+}
+
+type elsewhereLinks struct{ http.RoundTripper }
+
+func (e elsewhereLinks) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/chat.getPermalink") {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Request: r,
+			Body: io.NopCloser(strings.NewReader(`{"ok":true,"permalink":"https://slack.example.com/archives/C0123456789/p1700000000123456"}`))}, nil
+	}
+	return e.RoundTripper.RoundTrip(r)
+}
+
+func TestALinkOfAnotherHostEndsTheList(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLT-14")
+	b := newBench(t)
+	b.say(rig.Colleague, "", "there")
+	b.Transport.HTTP = &http.Client{Transport: elsewhereLinks{b.Transport.HTTP.Transport}}
+	for what, one := range map[string]*bench{"in a thread": b, "without a thread": b.withoutAThread()} {
+		if result := one.Call(slacktool.Threads, `{}`); !result.Error || strings.Contains(result.Text, "there") || !strings.HasPrefix(result.Text, "Slack could not be read right now; do not retry in this turn.") {
+			t.Errorf("%s: %s", what, result.Text)
+		}
 	}
 }

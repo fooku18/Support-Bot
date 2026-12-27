@@ -12,7 +12,7 @@ import (
 )
 
 func TestWhichRunsReadSlack(t *testing.T) {
-	spec.Covers(t, "SLT-8", "SLT-9", "SLT-12")
+	spec.Covers(t, "SLT-8", "SLT-9", "SLT-12", "SLT-22")
 	t.Parallel()
 	w := world.New(t)
 	w.Env["ADMIN_PUBLIC_URL"] = "https://lumi.example.com"
@@ -66,5 +66,5 @@ func TestWhichRunsReadSlack(t *testing.T) {
 	p.Stop()
 	p = w.Start()
 	p.Until("the schedule", func() bool { return len(w.Model.Requests()) > before })
-	tools("a schedule", last(), map[string]bool{link: false, threads: false, search: false, user_: true})
+	tools("a schedule", last(), map[string]bool{link: false, threads: true, search: false, user_: true})
 }
