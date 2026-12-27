@@ -22,17 +22,18 @@ hours. It is a lead that saves them time, never evidence.
 - **OPC-12** In a channel that is shared beyond the workspace, or marked as a test channel, a run has neither tool.
 - **OPC-13** A guest, a deleted user and somebody whom Slack does not confirm as a full member read only the notes of the channel itself, and their requests record nothing. That holds for every kind of run, such as the schedule or the webhook a guest added. A trusted app needs no such check.
 - **OPC-14** The run of a follow-up, a schedule or a webhook, an answer that somebody else asked to have again, and the first request after one that stopped can read notes and record none. The repair of a pipeline, a request from a merge request comment (MEN-4) and `lumi ask` have neither tool, and scripts of Code Mode never do.
-- **OPC-15** Both tools count as private data: a call of either ends web lookups in the thread (WEB-11).
+- **OPC-15** Both tools count as private data: a call of either ends web search and search-result links in the thread (WEB-11).
 - **OPC-18** What a run may do is checked again in every call, so a tool that was offered before the channel became private or shared, or its requester a guest, does what holds now.
 
 ## Failures
-- **OPC-10** A note that does not fit is refused with the reason and never shortened: an `entity_key` with other characters than `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`, or one that looks like a secret; a summary that is empty, too long, or over 4,096 bytes before anything is taken out of it; more or fewer hours than allowed. Line breaks and control characters in a summary become single spaces or vanish, secrets are replaced, and `<!here>`, `<!channel>` and `<!everyone>` lose their effect.
+- **OPC-10** A note that does not fit is refused with the reason and never shortened: an `entity_key` with other characters than `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`, or one that looks like a secret; a summary that is empty, or too long; more or fewer hours than allowed. Line breaks and control characters in a summary become single spaces or vanish, secrets are replaced, and `<!here>`, `<!channel>` and `<!everyone>` lose their effect.
 
 ## Limits
 - **OPC-8** A workspace has at most 30 active notes and a channel at most 15 of its own, also when many runs record at once. A new note takes the place of the oldest resolved one of a run, else of the oldest of a run. Only what a person stated may then take the place of a person's note, resolved ones first; a run is refused.
 - **OPC-9** A run records at most 3 notes. What changes nothing or is refused does not count. The same call made again after a restart records nothing twice.
 - **OPC-16** A read returns at most 20 notes and 8,000 bytes, those that were updated last, and says how many there are and whether some are missing. `query`, at most 80 characters, finds text in key and summary in any case. An answer to a recording names up to 5 other notes about the same name or one that shares a part of at least 3 characters, whatever stands before the first `:` of the key, the same name first.
 - **OPC-17** Notes go with their workspace, and those of a channel with the reset of the channel. Once an hour the expired ones are deleted, and what counts the recordings of a run after 7 days.
+- **OPC-19** A summary of more than 4,096 bytes, counted before it is cleaned and redacted, is refused without being processed, so that an oversized input cannot cost unbounded work before the limit on its length applies.
 
 ## Dropped
 - Hiding from a guest what a full member's request read from the notes earlier in the same thread. The guest can see that thread anyway, a note lives 48 hours at most between updates, and it comes from a public channel that is not shared.

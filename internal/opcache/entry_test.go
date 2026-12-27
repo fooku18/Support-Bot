@@ -43,6 +43,7 @@ func TestNestedBroadcastsTakeLinearTime(t *testing.T) {
 func TestAnOversizedSummaryIsRefusedBeforeItIsCleaned(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPC-10")
+	spec.Covers(t, "OPC-19")
 	fits := "It is slow."
 	for summary, want := range map[string]string{
 		fits + strings.Repeat(" ", mostRaw-len(fits)):   "",

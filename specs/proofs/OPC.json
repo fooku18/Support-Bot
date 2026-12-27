@@ -106,5 +106,11 @@
     "file": "internal/opcache/record.go",
     "old": "if !may.write {",
     "new": "if !may.read {"
+  },
+  "OPC-19": {
+    "break": "an oversized summary is cleaned and redacted all the same",
+    "file": "internal/opcache/entry.go",
+    "old": "if len(in.Summary) > mostRaw {",
+    "new": "if len(in.Summary) > 1<<20 {"
   }
 }
