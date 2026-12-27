@@ -315,7 +315,7 @@ credentials at their services as well.
 | What | How long |
 | --- | --- |
 | Events of Slack, once handled | 7 days |
-| Operational notes that threads of a workspace share | 1 to 48 hours, as the note says; they are deleted within an hour after that |
+| Operational notes that threads of a workspace share | 1 to 48 hours, as the note says; they are deleted in the hourly cleanup after that |
 | What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
 | Usage records | 400 days |
 | Work on code that was not published | 30 days after its last use |

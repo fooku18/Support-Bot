@@ -26,7 +26,7 @@ hours. It is a lead that saves them time, never evidence.
 - **OPC-18** What a run may do is checked again in every call, so a tool that was offered before the channel became private or shared, or its requester a guest, does what holds now.
 
 ## Failures
-- **OPC-10** A note that does not fit is refused with the reason and never shortened: an `entity_key` with other characters than `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`, or one that looks like a secret; a summary that is empty or too long; more or fewer hours than allowed. Line breaks and control characters in a summary become single spaces or vanish, secrets are replaced, and `<!here>`, `<!channel>` and `<!everyone>` lose their effect.
+- **OPC-10** A note that does not fit is refused with the reason and never shortened: an `entity_key` with other characters than `a-z`, `0-9`, `.`, `_`, `:`, `/` and `-`, or one that looks like a secret; a summary that is empty, too long, or over 4,096 bytes before anything is taken out of it; more or fewer hours than allowed. Line breaks and control characters in a summary become single spaces or vanish, secrets are replaced, and `<!here>`, `<!channel>` and `<!everyone>` lose their effect.
 
 ## Limits
 - **OPC-8** A workspace has at most 30 active notes and a channel at most 15 of its own, also when many runs record at once. A new note takes the place of the oldest resolved one of a run, else of the oldest of a run. Only what a person stated may then take the place of a person's note, resolved ones first; a run is refused.

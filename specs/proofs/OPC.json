@@ -56,7 +56,7 @@
   "OPC-10": {
     "break": "a secret in a summary is stored",
     "file": "internal/opcache/entry.go",
-    "old": "n.Summary = clean(redact.Secrets(clean(redact.Secrets(in.Summary))))",
+    "old": "n.Summary = quiet(redact.Secrets(clean(redact.Secrets(in.Summary))))",
     "new": "n.Summary = cleaned"
   },
   "OPC-11": {
