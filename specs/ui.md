@@ -38,6 +38,7 @@ show.
 - **UIX-22** A stored model that the deployment no longer offers is shown as such and stays until somebody chooses another.
 - **UIX-23** A channel that waits because it is shared says so with what that means, and an administrator confirms it with one button.
 - **UIX-42** Only an administrator changes the tools of a channel that is shared beyond the workspace, because people outside read what they find. That goes for every MCP server too, also one that members add elsewhere (MCP-43).
+- **UIX-55** The settings page of a channel lists the untrusted bots that were recently ignored there (SET-35): the name from Slack or else the recorded one, the ID, the approximate count and when each was last seen, all shown as text (UIX-32). An administrator has the button **Trust in this channel**, which adds the channel to the bot's entry among the trusted bots (SET-38). A member sees the list without the button and cannot send it either (UIX-9). Without an ignored bot the list is missing.
 
 ## Schedules and webhooks of a channel
 - **UIX-43** The pages **Schedules** and **Webhooks** list what the channel has: the name, whether it is on, as whom it runs, and for a schedule its times and its next run on the clock of its zone. The page of each one shows its instructions, changes it, turns it on and off and deletes it. A schedule can also run at once while it and its channel are on (SCH-9).

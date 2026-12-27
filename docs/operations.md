@@ -316,6 +316,7 @@ credentials at their services as well.
 | --- | --- |
 | Events of Slack, once handled | 7 days |
 | Operational notes that threads of a workspace share | 1 to 48 hours, as the note says; they are deleted in the hourly cleanup after that |
+| Which untrusted bots were ignored in a channel, with name and count and without their messages | 30 days after the last message, at most 20 bots for each channel |
 | What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
 | Usage records | 400 days |
 | Work on code that was not published | 30 days after its last use |
@@ -602,8 +603,9 @@ from the [manifest](../deploy/slack-app-settings.json) needs the events
   It has 5 seconds. Take a model of middle size, such as Claude Sonnet: the
   smallest ones answer more of what people say to each other.
 - **Trusting another app.** Turn on new messages in its channel and let the app
-  post something. The log line `bot message skipped` with
-  `reason=sender_not_trusted` holds the bot ID to enter in the settings.
+  post something. The settings page of the channel then lists it under **Ignored bots**,
+  where an administrator trusts it with one button, and `!config` names it. The log line
+  `bot message skipped` with `reason=sender_not_trusted` holds the bot ID too.
 - **Why it answered or kept quiet.** The lines `automatic reply accepted` and
   `automatic reply skipped` name the reason, channel, message and thread. The reason
   `decider` is the judgement of the model, and `decider_unavailable` means that it gave
