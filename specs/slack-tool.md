@@ -19,7 +19,8 @@ what the channel and the requester may see.
 - **SLT-9** Where a link cannot be read only because the bot or the requester is not in that public channel, and search is there, the model reads how to find the message with it.
 - **SLT-10** The model can look up a person of the workspace by ID, by mention or by e-mail address: names, title, address, time zone, and whether it is a guest, an administrator, a bot or a deactivated account.
 - **SLT-11** The names of the authors and of the people a text mentions come with links and lists, within the limits of CTX-7 and CTX-9.
-- **SLT-12** The runs of schedules and webhooks read no messages of Slack with these tools.
+- **SLT-12** A webhook run reads no messages of Slack with these tools, and a schedule run reads no linked messages or searches.
+- **SLT-22** A schedule run can list the earlier threads of its own channel with `slack_channel_threads`.
 - **SLT-21** When the Slack app lacks the scope for the search or for e-mail addresses, the connection works partly, and its page names the scope and what is missing without it.
 
 ## Failures

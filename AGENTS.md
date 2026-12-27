@@ -107,8 +107,8 @@ button under the exact change, and then a request without a mention gets it too;
 `Stepwise: true` beside it when one call makes several changes;
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
-needs more than a minute to read or two to write; `InThread`, `Attended`, `InName` or
-`ByPerson` when not every run may have it (see [The states of a
+needs more than a minute to read or two to write; `InThread`, `InThreadOrSchedule`,
+`Attended`, `InName` or `ByPerson` when not every run may have it (see [The states of a
 run](docs/architecture.md#the-states-of-a-run)). The model picks a tool by its name
 and the first 150 characters of the description, so say there what it is for, or say
 it in `Short`. Return data with `tool.JSON`,
