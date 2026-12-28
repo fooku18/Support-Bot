@@ -82,7 +82,7 @@ func ofTwo(blocks, text string) access.Message {
 
 func TestAPrivateNoteForOursAloneIsDecidedRightBeforeThePost(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CMD-48")
+	spec.Covers(t, "CMD-49")
 	r := rig.New(t)
 	r.Clock.StopAt(time.Now())
 	s := r.Ask(rig.Requester, "", "hello")
@@ -135,7 +135,7 @@ func TestAPrivateNoteForOursAloneIsDecidedRightBeforeThePost(t *testing.T) {
 
 func TestTheSimplerFormOfAPrivateNoteIsDecidedAgain(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CMD-48")
+	spec.Covers(t, "CMD-49")
 	for shared, want := range map[bool]string{false: "text for us", true: "text for all"} {
 		r := rig.New(t)
 		s := r.Ask(rig.Requester, "", "hello")
@@ -159,7 +159,7 @@ func TestTheSimplerFormOfAPrivateNoteIsDecidedAgain(t *testing.T) {
 
 func TestAPrivateNoteThatSlackPutsOffIsDecidedAnew(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CMD-48")
+	spec.Covers(t, "CMD-49")
 	r := rig.New(t)
 	s := r.Ask(rig.Requester, "", "hello")
 	r.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {

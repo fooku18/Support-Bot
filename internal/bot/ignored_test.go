@@ -227,9 +227,24 @@ func TestConfigNamesIgnoredBots(t *testing.T) {
 	}
 }
 
-func TestALateConfigNamesNoIgnoredBotsInASharedChannel(t *testing.T) {
+func TestConfigSendsNobodyToSettingsPagesThatAreOff(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CMD-48")
+	b := newBench(t)
+	b.stop()
+	b.add = func(all *bot.Bot) { all.PublicURL = "" }
+	b.start(run.Standard)
+	b.ignores("Builds")
+	_, entry := b.configure(rig.Requester, "")
+	want := ignoredHere + "Builds (B0E2E00000). An operator must enable the settings pages before an admin can trust them."
+	if !strings.HasSuffix(entry.Text, "\n"+want) || !strings.Contains(string(entry.Blocks), want) || strings.Contains(entry.Text+string(entry.Blocks), "full settings") {
+		t.Errorf("told %q with %s, want %q", entry.Text, entry.Blocks, want)
+	}
+}
+
+func TestALateConfigNamesNoIgnoredBotsInASharedChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CMD-49")
 	for what, c := range map[string]struct {
 		flags          map[string]any
 		restart, shown bool

@@ -63,9 +63,9 @@ func (b *Bot) ignoredLine(bots []settings.IgnoredBot) string {
 	if more := len(bots) - len(named); more > 0 {
 		list += fmt.Sprintf(" and %d more", more)
 	}
-	where := "full settings"
+	next := "An admin can trust them in full settings."
 	if b.PublicURL == "" {
-		where = "the settings pages"
+		next = "An operator must enable the settings pages before an admin can trust them."
 	}
-	return "Recently ignored bots that are not trusted here: " + list + ". An admin can trust them in " + where + "."
+	return "Recently ignored bots that are not trusted here: " + list + ". " + next
 }
