@@ -42,7 +42,8 @@ good.
 | [docs/decisions.md](docs/decisions.md) | why it is built this way |
 | [docs/operations.md](docs/operations.md) | everything an operator needs: settings, start, logs, deploy, backup, credentials, network |
 | [docs/cutover.md](docs/cutover.md) | how a deployment of the TypeScript version moves to this one |
-| `deploy/` | the Dockerfile, the Compose stack, templates for Kubernetes, and in `deploy/ci/` the workflows |
+| `deploy/` | the Dockerfile, the Compose stack and templates for Kubernetes |
+| `.github/workflows/` | the gate on GitHub, and the images that `main` publishes |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
@@ -156,8 +157,9 @@ reads or prints one. Tests use synthetic values and fake services.
 
 - Work on a branch and open a pull request into `main` when the gate passes. Never
   push to `main`.
-- Workflow files cannot be pushed from every machine. Change them in `deploy/ci/`
-  and say in the pull request that somebody has to copy them to `.github/workflows/`.
+- Workflow files cannot be pushed from every machine. When GitHub refuses yours, say in
+  the pull request that this part is **BLOCKED**. The rule of `main` requires the check
+  `checks`, so the job of the gate keeps that name.
 - Work items live in Linear, team `KAU`, project **Coding Bot**. The skill
   [linear](.agents/skills/linear/SKILL.md) says how to plan, track and link them,
   [refine](.agents/skills/refine/SKILL.md) how one gets ready to start. On a branch
