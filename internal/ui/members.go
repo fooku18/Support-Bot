@@ -30,13 +30,13 @@ func lockedBy(err error) (string, error) {
 	return reason, nil
 }
 
-func (v *visit) mayChooseServers(channel string) error {
-	self, err := v.slackSelf(channel, "MCP servers")
+func (v *visit) mustBeFullMember(channel, what string) error {
+	self, err := v.slackSelf(channel, what)
 	if err != nil || v.Session.Admin {
 		return err
 	}
 	if !self.FullMember(v.Workspace.TeamID) {
-		return &refusal{http.StatusForbidden, "Only full members of the Slack workspace can add or remove MCP servers, not Slack guests."}
+		return &refusal{http.StatusForbidden, "Only full members of the Slack workspace can add or remove " + what + ", not Slack guests."}
 	}
 	slack, err := v.Guard.Slack(v.Context(), v.Workspace.TeamID)
 	if err != nil {
@@ -44,7 +44,7 @@ func (v *visit) mayChooseServers(channel string) error {
 	}
 	info, err := slack.Channel(v.Context(), channel)
 	if err == nil && info.Shared() {
-		return &refusal{http.StatusForbidden, "Only administrators can add or remove MCP servers in a channel shared beyond the workspace."}
+		return &refusal{http.StatusForbidden, "Only administrators can add or remove " + what + " in a channel shared beyond the workspace."}
 	}
 	return err
 }

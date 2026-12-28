@@ -49,9 +49,9 @@ ada says in the channel #9:
     <@lumi> !config
   lumi tells ada alone in the channel:
     text: In #new-messages I answer mentions, follow-ups and new top-level messages. I use 1 tool and sonnet.
-    Recently ignored bots that are not trusted here: bot B0E2EOTHER (B0E2EOTHER). An admin can trust them in full settings.
+    Recently ignored bots that are not trusted here: bot B0E2EOTHER (B0E2EOTHER). Channel members can trust them in full settings (not guests).
     section (plain_text): In #new-messages I answer mentions, follow-ups and new top-level messages. I use 1 tool and sonnet.
-    small print (plain_text): Recently ignored bots that are not trusted here: bot B0E2EOTHER (B0E2EOTHER). An admin can trust them in full settings.
+    small print (plain_text): Recently ignored bots that are not trusted here: bot B0E2EOTHER (B0E2EOTHER). Channel members can trust them in full settings (not guests).
     buttons: [Edit settings]{"style":"primary"} [Open full settings]{"url":"https://settings.example.com/workspaces/TEAM/channels/CHANNEL/settings"}
     small print (plain_text): Tools, skills, schedules, webhooks and the budget are in the full settings.
   signs: none

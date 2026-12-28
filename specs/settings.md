@@ -43,6 +43,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-36** At most 20 ignored bots are kept per channel; the one seen longest ago goes first.
 - **SET-37** The record of an ignored bot expires 30 days after it was last seen. From then on it is not shown, a fresh sighting starts it again with the count 1 and the new name, and the hourly cleanup deletes it. It also goes when the channel is reset or the workspace is removed.
 - **SET-38** Trusting a bot for a channel or the workspace removes its ignored-bot records for those channels. Trusting a bot from a channel keeps the other channels where it is already trusted, and is recorded like every change (SET-20).
+- **SET-39** Ending the trust in a bot from a channel keeps its trust in other channels, and changes nothing for a bot that is trusted in all channels. A bot without a channel left is no longer among the trusted ones. It is recorded like every change (SET-20).
 
 ## Limits
 - **SET-23** Instructions have at most 4,000 characters, a label 80, a note 500, and a workspace trusts at most 100 bots.

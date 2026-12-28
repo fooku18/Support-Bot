@@ -236,6 +236,20 @@ func (s *Store) TrustBotInChannel(ctx context.Context, actor, team, channel, bot
 	})
 }
 
+func (s *Store) DistrustBotInChannel(ctx context.Context, actor, team, channel, bot string) (bool, error) {
+	return s.EditTrustedBots(ctx, actor, team, func(now []TrustedBot) []TrustedBot {
+		i := slices.IndexFunc(now, func(b TrustedBot) bool { return b.BotID == bot && !b.Everywhere })
+		if i < 0 {
+			return now
+		}
+		now[i].Channels = slices.DeleteFunc(slices.Clone(now[i].Channels), func(id string) bool { return id == channel })
+		if len(now[i].Channels) == 0 {
+			return slices.Delete(now, i, i+1)
+		}
+		return now
+	})
+}
+
 func editTrustedBots(ctx context.Context, tx pgx.Tx, actor, team string, edit func([]TrustedBot) ([]TrustedBot, error)) error {
 	var self string
 	if err := tx.QueryRow(ctx, "select bot_id from workspaces where team_id = $1 for update", team).Scan(&self); errors.Is(err, db.ErrNotFound) {

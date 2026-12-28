@@ -319,7 +319,7 @@ func (u *UI) channelServers(v *visit, out channelServers, all []settings.Connect
 	}
 	if out.MayChoose && !typed {
 		var err error
-		if out.Locked, err = lockedBy(v.mayChooseServers(channel)); err != nil {
+		if out.Locked, err = lockedBy(v.mustBeFullMember(channel, "MCP servers")); err != nil {
 			return nil, err
 		}
 		out.MayChoose = out.Locked == ""
@@ -332,7 +332,7 @@ func (u *UI) saveChannelServers(v *visit) error {
 	if v.Session.Admin {
 		save = u.Settings.AssignServers
 	}
-	err := v.mayChooseServers(channel)
+	err := v.mustBeFullMember(channel, "MCP servers")
 	if err == nil {
 		err = save(v.Context(), v.Actor(), v.Workspace.TeamID, channel, v.PostFormValue("fingerprint"), v.PostForm["server"])
 	}
