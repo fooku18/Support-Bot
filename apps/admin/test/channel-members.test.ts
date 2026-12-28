@@ -513,6 +513,23 @@ describe('what channel members can change', () => {
       expect(await trusted()).toEqual(before);
     });
 
+    it('keeps what an admin changes while Slack is asked', async () => {
+      const cookie = await member('jane@example.com');
+      const { csrf } = await hidden(cookie);
+      const everywhere = [{ botId: 'B0ALERT', channelIds: [], allChannels: true as const }];
+      whileAsked = () => store.setTrustedBotSenders('test', TEAM, everywhere);
+      await form(`${BOTS}/B0ALERT/delete`, { csrf }, cookie);
+      whileAsked = async () => undefined;
+      expect(await trusted()).toEqual(everywhere);
+      expect((await store.listAudit(1))[0]).toMatchObject({ actor: 'test' });
+      expect(await (await get(SETTINGS, cookie)).text()).toContain(
+        'This bot is trusted in all channels.',
+      );
+      whileAsked = () => store.setTrustedBotSenders('test', TEAM, []);
+      await form(BOTS, { csrf, botId: 'B0FEED' }, cookie);
+      expect(await trusted()).toEqual([{ botId: 'B0FEED', channelIds: [CHANNEL] }]);
+    });
+
     it('refuses anyone the channel rules leave out, and changes nothing', async () => {
       const cookie = await member('jane@example.com');
       members.clear();

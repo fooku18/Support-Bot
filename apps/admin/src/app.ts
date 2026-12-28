@@ -2596,11 +2596,15 @@ export function createApp(deps: AppDeps): AdminApp {
           try {
             if (!BOT_ID.test(botId)) throw new HttpError(400, 'Choose a bot.');
             await requireFullMember(session, teamId, channelId, 'trusted bots');
-            await store.setTrustedBotSenders(actor, teamId, (current) =>
-              bot === undefined
-                ? trustInChannel(current, botId, channelId)
-                : distrustInChannel(current, botId, channelId),
-            );
+            await store.setTrustedBotSenders(actor, teamId, (current) => {
+              if (bot === undefined) return trustInChannel(current, botId, channelId);
+              if (current.some((row) => row.botId === botId && row.allChannels === true))
+                throw new HttpError(
+                  409,
+                  'This bot is trusted in all channels. Admins change that under Defaults.',
+                );
+              return distrustInChannel(current, botId, channelId);
+            });
           } catch (err) {
             refuseOnTab(err, cardPath);
             return;
