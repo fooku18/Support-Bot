@@ -196,5 +196,11 @@
     "file": "internal/settings/workspace.go",
     "old": "append(slices.Clone(now[i].Channels), channel)",
     "new": "[]string{channel}"
+  },
+  "SET-39": {
+    "break": "a channel ends the trust of all channels",
+    "file": "internal/settings/workspace.go",
+    "old": "return b.BotID == bot && !b.Everywhere",
+    "new": "return b.BotID == bot"
   }
 }

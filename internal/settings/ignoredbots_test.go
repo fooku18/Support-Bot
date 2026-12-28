@@ -221,6 +221,34 @@ func TestTrustingAnIgnoredBot(t *testing.T) {
 	left("after what was refused", 1, 1)
 }
 
+func TestEndingTheTrustInABotInOneChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SET-39")
+	b := newBench(t)
+	const elsewhere = "C0000000002"
+	everywhere := settings.TrustedBot{BotID: "B0000000002", Channels: []string{}, Everywhere: true}
+	_, err := b.SaveTrustedBots(t.Context(), admin, team, []settings.TrustedBot{{BotID: stranger, Channels: []string{channel, elsewhere}}, everywhere})
+	b.must(err)
+	end := func(in, bot string, changes bool, want ...settings.TrustedBot) {
+		t.Helper()
+		changed, err := b.DistrustBotInChannel(t.Context(), admin, team, in, bot)
+		b.must(err)
+		b.equal("a change", changed, changes)
+		now, err := b.TrustedBots(t.Context(), team)
+		b.must(err)
+		b.equal("trusted", now, want)
+	}
+	left := settings.TrustedBot{BotID: stranger, Channels: []string{elsewhere}}
+	end(channel, stranger, true, left, everywhere)
+	latest, err := b.Changes(t.Context(), 1)
+	b.must(err)
+	b.equal("recorded", latest[0].Actor+" "+latest[0].Action, admin+" workspace.trustedBots")
+	end(channel, stranger, false, left, everywhere)
+	end(channel, everywhere.BotID, false, left, everywhere)
+	end(channel, "B0000000003", false, left, everywhere)
+	end(elsewhere, stranger, true, everywhere)
+}
+
 func busy(err error) bool {
 	e, ok := errors.AsType[*pgconn.PgError](err)
 	return ok && e.Code == "55P03"

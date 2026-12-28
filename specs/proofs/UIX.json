@@ -306,9 +306,21 @@
     "new": "failed := context.Cause(v.Context())"
   },
   "UIX-55": {
-    "break": "a member is offered to trust a bot",
+    "break": "an ignored bot is listed without how often and when it posted",
     "file": "internal/ui/channel-settings.html",
-    "old": "{{- if $.Admin}}\n<form method=\"post\" action=\"{{$base}}/trusted-bots\">",
-    "new": "{{- if true}}\n<form method=\"post\" action=\"{{$base}}/trusted-bots\">"
+    "old": "approx. {{count .Count \"ignored message\"}} · last seen {{time .Seen}}",
+    "new": ""
+  },
+  "UIX-56": {
+    "break": "anybody who is signed in trusts a bot in a channel",
+    "file": "internal/ui/channelbots.go",
+    "old": "err := v.mayTrustBots()\n",
+    "new": "var err error\n"
+  },
+  "UIX-57": {
+    "break": "the page offers to end the trust of all channels in one channel",
+    "file": "internal/ui/channel-settings.html",
+    "old": "{{- if not (or $locked .Everywhere)}}",
+    "new": "{{- if not $locked}}"
   }
 }

@@ -139,6 +139,7 @@ func TestWhatAMemberMayDo(t *testing.T) {
 		"POST /workspaces/{team}/channels/{channel}/settings",
 		"POST /workspaces/{team}/channels/{channel}/skills", "POST /workspaces/{team}/channels/{channel}/skills/{id}", "POST /workspaces/{team}/channels/{channel}/skills/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/test", "POST /workspaces/{team}/channels/{channel}/tools", "POST /workspaces/{team}/channels/{channel}/tools/skills",
+		"POST /workspaces/{team}/channels/{channel}/trusted-bots", "POST /workspaces/{team}/channels/{channel}/trusted-bots/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/webhooks", "POST /workspaces/{team}/channels/{channel}/webhooks/{id}", "POST /workspaces/{team}/channels/{channel}/webhooks/{id}/delete",
 		"POST /workspaces/{team}/channels/{channel}/webhooks/{id}/enabled",
 	}

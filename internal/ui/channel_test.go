@@ -266,7 +266,7 @@ func (s *site) nameless(bot string) {
 
 func TestIgnoredBotsOfAChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-55", "UIX-9", "UIX-32")
+	spec.Covers(t, "UIX-55", "UIX-57", "UIX-9", "UIX-32")
 	s := open(t)
 	moment := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
 	s.Clock.StopAt(time.Now())
@@ -288,7 +288,7 @@ func TestIgnoredBotsOfAChannel(t *testing.T) {
 		has(t, "the page of "+who, text, "Ignored bots", "bot B0123456789 B0123456789 · approx. 1,234 ignored messages · last seen 2026-03-02 12:00 UTC",
 			hostile+" B0123456781 · approx. 1 ignored message · last seen 2026-03-02 12:00 UTC")
 	}
-	has(t, "the page of a member", page.text(), "Ask an administrator to trust a bot here.")
+	has(t, "the page of a member", page.text(), "Only members of this channel can change its trusted bots. Your account has a password")
 	lacks(t, "the page of a member", page.text(), button)
 	lacks(t, "the page of a member", page.Body, "/trusted-bots")
 	trust := func(b *browser, bot string) page_ {
@@ -318,7 +318,8 @@ func TestIgnoredBotsOfAChannel(t *testing.T) {
 	}
 	p := trust(chief, "B0123456789")
 	has(t, "the page", p.text(), "Trusted bot added for this channel.", "Ignored bots")
-	lacks(t, "the page", p.text(), "B0123456789")
+	has(t, "the page", p.text(), "Trusted bots", "bot B0123456789 B0123456789 Stop trusting")
+	lacks(t, "the page", p.text(), "B0123456789 · approx.")
 	trusted("B0123456789 in " + rig.Channel + " C0E2EC0009")
 	if c := s.latest(); c.Actor != boss || c.Action != "workspace.trustedBots" {
 		t.Errorf("recorded %+v", c)
@@ -333,6 +334,67 @@ func TestIgnoredBotsOfAChannel(t *testing.T) {
 		t.Errorf("an unknown channel: %d", p.Status)
 	}
 	p = chief.submit(chief.open(path), button)
-	lacks(t, "the page", p.text(), "Ignored bots", "B0123456781")
+	lacks(t, "the page", p.text(), "Ignored bots", button)
 	trusted("B0123456781 in "+rig.Channel, "B0123456789 in "+rig.Channel+" C0E2EC0009")
+
+	p = chief.follow(chief.send(http.MethodPost, alerts+"/trusted-bots/B0123456789/delete", nil))
+	has(t, "the page", p.text(), "That bot is no longer trusted in this channel.")
+	trusted("B0123456781 in "+rig.Channel, "B0123456789 in C0E2EC0009")
+	_, err = s.Settings.SaveTrustedBots(t.Context(), "test", team, []settings.TrustedBot{{BotID: "B0123456789", Everywhere: true}})
+	s.Must(err)
+	p = chief.open(path)
+	has(t, "the page", p.text(), "bot B0123456789 B0123456789 · trusted in all channels by an administrator")
+	lacks(t, "the page", p.text(), "Stop trusting")
+	has(t, "the page", chief.follow(chief.send(http.MethodPost, alerts+"/trusted-bots/B0123456789/delete", nil)).text(), "Nothing changed.")
+	trusted("B0123456789 in ")
+}
+
+func TestWhoTrustsABotInAChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "UIX-56", "UIX-9")
+	s := open(t)
+	const path, bot, other = alerts + "/settings", "B0123456789", "B0123456781"
+	s.Clock.StopAt(time.Now())
+	b, withPassword := s.colleague(), s.signedIn(worker)
+	s.ignored(bot, "Alerts", 1)
+	s.ignored(other, "Builds", 1)
+	p := b.follow(b.send(http.MethodPost, alerts+"/trusted-bots", url.Values{"bot": {bot}}))
+	has(t, "the page of a member", p.text(), "Trusted bot added for this channel.", "Stop trusting", "Trust in this channel")
+	if c := s.latest(); c.Actor != "sso:colleague@example.com" || c.Action != "workspace.trustedBots" {
+		t.Errorf("recorded %+v", c)
+	}
+	before := s.latest().ID
+	refused := func(what string, b *browser, status int, why string) {
+		t.Helper()
+		p := b.open(path).text()
+		has(t, what, p, bot, other, why)
+		lacks(t, what, p, "Stop trusting", "Trust in this channel")
+		for to, form := range map[string]url.Values{"/trusted-bots": {"bot": {other}}, "/trusted-bots/" + bot + "/delete": nil} {
+			if p := b.send(http.MethodPost, alerts+to, form); p.Status != status || !strings.Contains(p.text(), why) {
+				t.Errorf("%s: %s answers %d %s", what, to, p.Status, p.text())
+			}
+		}
+		if now := s.latest(); now.ID != before {
+			t.Errorf("%s: something was changed: %+v", what, now)
+		}
+	}
+	const inside = "Only members of this channel can change its trusted bots. "
+	refused("a password account", withPassword, http.StatusForbidden, inside+"Your account has a password and no e-mail address")
+	account := fakeslack.User{ID: rig.Colleague, Name: "colleague", Email: "colleague@example.com"}
+	guest := account
+	guest.Guest = true
+	s.Slack.AddUser(guest)
+	refused("a guest", b, http.StatusForbidden, "Only full members of the Slack workspace can add or remove trusted bots, not Slack guests.")
+	s.Slack.AddUser(account)
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester)
+	refused("somebody who left", b, http.StatusForbidden, inside+"You are not in it.")
+	s.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Requester, rig.Colleague)
+	s.Slack.SetShared(rig.Channel, true)
+	refused("in a shared channel", b, http.StatusForbidden, "Only administrators can add or remove trusted bots in a channel shared beyond the workspace.")
+	s.Slack.SetShared(rig.Channel, false)
+	s.failing("conversations.members")
+	refused("while Slack fails", b, http.StatusBadGateway, inside+"Slack does not say whether you are one (missing_scope). Try again later.")
+	s.Slack.SetFault(nil)
+	p = b.follow(b.send(http.MethodPost, alerts+"/trusted-bots/"+bot+"/delete", nil))
+	has(t, "the page of a member", p.text(), "That bot is no longer trusted in this channel.")
 }

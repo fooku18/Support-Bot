@@ -183,7 +183,7 @@ func (b *bench) ignores(bots ...string) {
 
 const (
 	ignoredHere = "Recently ignored bots that are not trusted here: "
-	trustThem   = ". An admin can trust them in full settings."
+	trustThem   = ". Channel members can trust them in full settings (not guests)."
 )
 
 func TestConfigNamesIgnoredBots(t *testing.T) {
@@ -236,7 +236,7 @@ func TestConfigSendsNobodyToSettingsPagesThatAreOff(t *testing.T) {
 	b.start(run.Standard)
 	b.ignores("Builds")
 	_, entry := b.configure(rig.Requester, "")
-	want := ignoredHere + "Builds (B0E2E00000). An operator must enable the settings pages before an admin can trust them."
+	want := ignoredHere + "Builds (B0E2E00000). An operator must enable the settings pages before anyone can trust them."
 	if !strings.HasSuffix(entry.Text, "\n"+want) || !strings.Contains(string(entry.Blocks), want) || strings.Contains(entry.Text+string(entry.Blocks), "full settings") {
 		t.Errorf("told %q with %s, want %q", entry.Text, entry.Blocks, want)
 	}
