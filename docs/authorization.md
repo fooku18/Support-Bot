@@ -102,11 +102,18 @@ default as the final model fallback. Use the settings UI or the authorized
 [channel commands](channel-commands.md). Model instructions do not alter
 the compiled permissions.
 
-Only administrators change the workspace defaults (instructions and model),
-the trusted bot senders, remove a workspace or reset a saved channel. Single
-sign-on members and guests get `403` for those requests; they can still turn
-channels on and off and change a channel's own settings. See
+Only administrators change the workspace defaults (instructions and model) and
+the list of trusted bot senders there, remove a workspace or reset a saved
+channel. Single sign-on members and guests get `403` for those requests; they
+can still turn channels on and off and change a channel's own settings. See
 [workspace defaults](application-settings.md#workspace-defaults).
+
+A member trusts a bot, or stops trusting it, only for a Slack channel they are
+in, with the same Slack checks as for an MCP server opened to channel members:
+signed in with single sign-on, a full member of the workspace, and a channel
+that is not shared beyond it. A trusted bot's message is a request with the
+channel's tools, as if a person had written it. See
+[trusted bots](application-settings.md#trusted-bots).
 
 Check changes to these boundaries using the
 [designated test configuration](testing.md). Preserve the audit trail and

@@ -21,7 +21,7 @@ async function listen(handler: http.RequestListener) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
 
-describe('MCP servers that channel members can add', () => {
+describe('what channel members can change', () => {
   let store: AdminStore;
   let config: AdminConfig;
   let base: string;
@@ -32,6 +32,8 @@ describe('MCP servers that channel members can add', () => {
   let user: Record<string, unknown> | string;
   /** `conversations.info` of the channel, or the error Slack answers. */
   let info: Record<string, unknown> | string;
+  /** `conversations.history` of the channel, or the error Slack answers. */
+  let history: Array<Record<string, unknown>> | string;
   /** Runs while Slack is asked, so between the first look at the Save and its transaction. */
   let whileAsked: () => Promise<unknown>;
   let open: string;
@@ -43,6 +45,7 @@ describe('MCP servers that channel members can add', () => {
     calls = [];
     user = { id: MEMBER, team_id: TEAM };
     whileAsked = async () => undefined;
+    history = [];
     info = {
       id: CHANNEL,
       name: 'support',
@@ -70,6 +73,12 @@ describe('MCP servers that channel members can add', () => {
         );
       if (method === 'users.info')
         return reply(typeof user === 'string' ? { ok: false, error: user } : { ok: true, user });
+      if (method === 'conversations.history')
+        return reply(
+          typeof history === 'string'
+            ? { ok: false, error: history }
+            : { ok: true, messages: history },
+        );
       if (method === 'conversations.members')
         return reply({
           ok: true,
@@ -425,5 +434,125 @@ describe('MCP servers that channel members can add', () => {
     expect((await api(path, 'PUT', bearer, put)).status).toBe(200);
     expect(await assigned()).toEqual([closed]);
     expect(calls).toEqual([]);
+  });
+
+  describe('trusted bots', () => {
+    const SETTINGS = `/workspaces/${TEAM}/channels/${CHANNEL}/settings`;
+    const BOTS = `${SETTINGS}/trusted-bots`;
+    const OTHER = 'C0123456782';
+    const trusted = async () => (await store.installation(TEAM))!.trustedBotSenders;
+    const csrfOf = async (cookie: string) =>
+      /name="csrf" value="([^"]+)"/.exec(await (await get(SETTINGS, cookie)).text())![1]!;
+    const refusesTrust = async (cookie: string, reason: string) => {
+      const before = [await trusted(), await versions()];
+      const csrf = await csrfOf(cookie);
+      for (const [path, body] of [
+        [BOTS, { csrf, botId: 'B0FEED' }],
+        [`${BOTS}/B0ALERT/delete`, { csrf }],
+      ] as const) {
+        const refused = await form(path, body, cookie);
+        expect(refused.headers.get('location')).toBe(`${SETTINGS}#trusted-bots`);
+        expect(await (await get(SETTINGS, cookie)).text()).toContain(reason);
+      }
+      expect([await trusted(), await versions()]).toEqual(before);
+    };
+
+    beforeEach(async () => {
+      await store.setTrustedBotSenders('test', TEAM, [
+        { botId: 'B0ALERT', channelIds: [CHANNEL, OTHER] },
+        { botId: 'B0EVERY', channelIds: [], allChannels: true },
+      ]);
+      history = [
+        { ts: '6.0', bot_id: 'B0FEED' },
+        { ts: '5.0', bot_id: 'B0FEED', bot_profile: { name: '<Feed>' }, username: 'Other' },
+        { ts: '4.0', bot_id: 'B0ALERT', bot_profile: { name: 'Alerts' } },
+        { ts: '3.0', bot_id: 'B0BOT', bot_profile: { name: 'Assistant' } },
+        { ts: '2.0', user: MEMBER, text: 'hello' },
+        { ts: '1.0', bot_id: 'B0QUIET' },
+      ];
+    });
+
+    it('lets a member trust a bot that posted and stop trusting it, only for this channel', async () => {
+      const cookie = await member('jane@example.com');
+      const html = await (await get(SETTINGS, cookie)).text();
+      expect(html).toContain('name="botId" value="B0FEED"');
+      expect(html).toContain('name="botId" value="B0QUIET"');
+      for (const botId of ['B0ALERT', 'B0EVERY', 'B0BOT'])
+        expect(html).not.toContain(`name="botId" value="${botId}"`);
+      expect(html).toContain('&lt;Feed&gt; <span class="id">B0FEED</span>');
+      expect(html).toContain('Alerts <span class="id">B0ALERT</span>');
+      expect(html).toContain(`action="${BOTS}/B0ALERT/delete"`);
+      expect(html).not.toContain(`action="${BOTS}/B0EVERY/delete"`);
+
+      const csrf = await csrfOf(cookie);
+      const added = await form(BOTS, { csrf, botId: 'B0FEED' }, cookie);
+      expect(added.headers.get('location')).toBe(`${SETTINGS}#trusted-bots`);
+      const removed = await form(`${BOTS}/B0ALERT/delete`, { csrf }, cookie);
+      expect(removed.status).toBe(303);
+      expect(await trusted()).toEqual([
+        { botId: 'B0ALERT', channelIds: [OTHER] },
+        { botId: 'B0EVERY', channelIds: [], allChannels: true },
+        { botId: 'B0FEED', channelIds: [CHANNEL] },
+      ]);
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        actor: 'sso:jane@example.com',
+        action: 'installation.trustedBotSenders',
+      });
+
+      await form(BOTS, { csrf, botId: 'B0ALERT' }, cookie);
+      await form(`${BOTS}/B0FEED/delete`, { csrf }, cookie);
+      await form(BOTS, { csrf, botId: 'B0EVERY' }, cookie);
+      await form(`${BOTS}/B0EVERY/delete`, { csrf }, cookie);
+      expect(await trusted()).toEqual([
+        { botId: 'B0ALERT', channelIds: [OTHER, CHANNEL] },
+        { botId: 'B0EVERY', channelIds: [], allChannels: true },
+      ]);
+      const before = await trusted();
+      for (const botId of ['B0BOT', 'nonsense', ''])
+        expect((await form(BOTS, { csrf, botId }, cookie)).status).toBe(303);
+      expect(await trusted()).toEqual(before);
+    });
+
+    it('refuses anyone the channel rules leave out, and changes nothing', async () => {
+      const cookie = await member('jane@example.com');
+      members.clear();
+      await refusesTrust(cookie, 'Only members of this channel can change its trusted bots.');
+      members.add(MEMBER);
+      user = { id: MEMBER, team_id: TEAM, is_restricted: true };
+      await refusesTrust(cookie, 'can add or remove trusted bots, not Slack guests.');
+      user = 'internal_error';
+      await refusesTrust(cookie, 'Slack check failed: internal_error.');
+      user = { id: MEMBER, team_id: TEAM };
+      info = { ...(info as object), is_ext_shared: true };
+      await refusesTrust(cookie, 'Only admins can add or remove trusted bots in a channel shared');
+    });
+
+    it('shows a guest the trusted bots only and refuses their change', async () => {
+      config.uiLoginRequired = false;
+      const cookie = (await get('/workspaces', '')).headers
+        .getSetCookie()
+        .find((value) => value.startsWith('__Host-support_agent_visitor='))!
+        .split(';')[0]!;
+      calls = [];
+      const html = await (await get(SETTINGS, cookie)).text();
+      expect(html).toContain('B0ALERT');
+      expect(html).not.toContain('B0FEED');
+      expect(html).not.toContain(BOTS);
+      expect(calls).not.toContain('conversations.history');
+      const before = await trusted();
+      const csrf = await csrfOf(cookie);
+      expect((await form(BOTS, { csrf, botId: 'B0FEED' }, cookie)).status).toBe(401);
+      expect((await form(`${BOTS}/B0ALERT/delete`, { csrf }, cookie)).status).toBe(401);
+      expect(await trusted()).toEqual(before);
+    });
+
+    it('renders the settings when Slack does not list the messages', async () => {
+      history = 'internal_error';
+      const page = await get(SETTINGS, await member('jane@example.com'));
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain('Slack did not list the bots that posted here.');
+      expect(html).toContain('B0ALERT');
+    });
   });
 });

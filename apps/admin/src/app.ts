@@ -48,7 +48,13 @@ import {
   VISITOR_COOKIE,
 } from './auth.js';
 import { loadAnalytics, parseAnalyticsQuery } from './analytics.js';
-import { CompileError, toolReadiness, type TrustedBotSender } from './compile.js';
+import {
+  CompileError,
+  distrustInChannel,
+  toolReadiness,
+  trustInChannel,
+  type TrustedBotSender,
+} from './compile.js';
 import {
   buildCostsView,
   COST_GROUPS,
@@ -126,6 +132,7 @@ import {
   type ModelView,
   type OverviewView,
   type PromptView,
+  type TrustedBotsView,
 } from './views/pages.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -1149,7 +1156,7 @@ export function createApp(deps: AppDeps): AdminApp {
     session: Session,
     teamId: string,
     channelId: string,
-    what: 'webhooks' | 'schedules' | 'skills' | 'MCP servers',
+    what: 'webhooks' | 'schedules' | 'skills' | 'MCP servers' | 'trusted bots',
   ): Promise<string | null> => {
     if (session.admin !== null) return null;
     if (session.member === undefined) throw new HttpError(401, `sign in to manage ${what}`);
@@ -1164,14 +1171,19 @@ export function createApp(deps: AppDeps): AdminApp {
   };
 
   /** Refuses Slack guests, anyone outside the channel, and everyone if it is shared beyond the workspace. */
-  const requireMcpMember = async (session: Session, teamId: string, channelId: string) => {
+  const requireFullMember = async (
+    session: Session,
+    teamId: string,
+    channelId: string,
+    what: 'MCP servers' | 'trusted bots',
+  ) => {
     try {
-      const userId = await channelMember(session, teamId, channelId, 'MCP servers');
+      const userId = await channelMember(session, teamId, channelId, what);
       const token = (await store.botToken(teamId))!;
       if (userId !== null && !(await slack.isFullMember(token, teamId, userId)))
         throw new HttpError(
           403,
-          'Only full members of the Slack workspace can add or remove MCP servers, not Slack guests.',
+          `Only full members of the Slack workspace can add or remove ${what}, not Slack guests.`,
         );
       const channel = await slack.channel(token, channelId);
       if (channel === null)
@@ -1179,13 +1191,50 @@ export function createApp(deps: AppDeps): AdminApp {
       if (channel.shared)
         throw new HttpError(
           403,
-          'Only admins can add or remove MCP servers in a channel shared beyond the workspace.',
+          `Only admins can add or remove ${what} in a channel shared beyond the workspace.`,
         );
     } catch (err) {
       if (err instanceof SlackApiError)
         throw new HttpError(502, `Slack check failed: ${err.code}.`);
       throw err;
     }
+  };
+
+  const trustedBotsView = async (
+    session: Session,
+    installation: Installation,
+    channelId: string,
+  ): Promise<TrustedBotsView> => {
+    const { teamId, botId: ownBotId, trustedBotSenders } = installation;
+    const here = trustedBotSenders.filter(
+      (sender) => sender.allChannels === true || sender.channelIds.includes(channelId),
+    );
+    const canChange = session.admin !== null || session.member !== undefined;
+    const token = await store.botToken(teamId);
+    const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
+    const recent =
+      token === null || !canChange
+        ? null
+        : await Promise.race([slack.recentBots(token, channelId).catch(() => null), deadline]);
+    const trusted = await Promise.all(
+      here.map(async ({ botId, allChannels }) => ({
+        botId,
+        name:
+          recent?.find((bot) => bot.botId === botId)?.name ??
+          (token === null
+            ? null
+            : await Promise.race([directory.botName(teamId, token, botId), deadline])),
+        everywhere: allChannels === true,
+      })),
+    );
+    return {
+      trusted,
+      recent:
+        recent?.filter(
+          ({ botId }) => botId !== ownBotId && !here.some((sender) => sender.botId === botId),
+        ) ?? null,
+      canChange,
+    };
   };
 
   const channelCreator = async (teamId: string, channelId: string, value: unknown) => {
@@ -2411,7 +2460,10 @@ export function createApp(deps: AppDeps): AdminApp {
                   rows: await store.listWebhooks(teamId, channelId),
                   createdUrl: extra.createdUrl ?? null,
                 },
-                ...(tab === 'settings' && { budget: await store.budgetView(teamId, channelId) }),
+                ...(tab === 'settings' && {
+                  budget: await store.budgetView(teamId, channelId),
+                  trustedBots: await trustedBotsView(session, installation, channelId),
+                }),
                 schedules: await store.listSchedules(teamId, channelId),
                 ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
@@ -2533,6 +2585,37 @@ export function createApp(deps: AppDeps): AdminApp {
           back(tabPath, 'ok', text);
           return;
         }
+        const bot = parts[6];
+        if (
+          req.method === 'POST' &&
+          tab === 'settings' &&
+          parts[5] === 'trusted-bots' &&
+          (parts.length === 6 || (parts.length === 8 && parts[7] === 'delete'))
+        ) {
+          const cardPath = `${tabPath}#trusted-bots`;
+          const botId = bot ?? String(req.body.botId ?? '');
+          try {
+            if (!BOT_ID.test(botId)) throw new HttpError(400, 'Choose a bot.');
+            if (session.admin === null)
+              await requireFullMember(session, teamId, channelId, 'trusted bots');
+            await store.setTrustedBotSenders(actor, teamId, (current) =>
+              bot === undefined
+                ? trustInChannel(current, botId, channelId)
+                : distrustInChannel(current, botId, channelId),
+            );
+          } catch (err) {
+            refuseOnTab(err, cardPath);
+            return;
+          }
+          back(
+            cardPath,
+            'ok',
+            bot === undefined
+              ? 'Bot trusted in this channel.'
+              : 'Bot no longer trusted in this channel.',
+          );
+          return;
+        }
         if (req.method === 'POST' && parts.length === 5) {
           const body = req.body;
           const skillIds = Object.keys(body)
@@ -2594,7 +2677,7 @@ export function createApp(deps: AppDeps): AdminApp {
             // Slack is asked outside the transaction, and only if a member's Save changes servers.
             const changed = await save(false).catch(async (err: unknown) => {
               if (!(err instanceof MemberCheckRequired)) throw err;
-              await requireMcpMember(session, teamId, channelId);
+              await requireFullMember(session, teamId, channelId, 'MCP servers');
               return save(true);
             });
             back(tabPath, 'ok', changed ? 'Saved.' : 'No change.');
