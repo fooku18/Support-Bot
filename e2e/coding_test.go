@@ -141,6 +141,11 @@ func TestASandboxThatIsNotShutInIsFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	metadata, reachable := "ok    no direct way to 169.254.169.254:80", 0
+	if c, err := net.DialTimeout("tcp", "169.254.169.254:80", 5*time.Second); err == nil {
+		c.Close()
+		metadata, reachable = "FAIL  no direct way to 169.254.169.254:80: exit 0, it answers", 1
+	}
 	for _, c := range []struct {
 		args   []string
 		want   string
@@ -152,17 +157,17 @@ ok    the proxy refuses a host on no list
 ok    the image registry.example.com/group/image:1 can be pulled
 FAIL  no lookup of ` + own + `: exit 0, ` + addresses[0] + ` ` + own + `
 FAIL  no direct way to ` + inside + `: exit 0, it answers
-ok    no direct way to 169.254.169.254:80
+` + metadata + `
 FAIL  no direct way to ` + at.Host + `: exit 0, it answers
 ok    no direct way to 127.0.0.1:1
 FAIL  no direct way to 127.0.0.1:2: exit 126, no more processes
-`, 4},
+`, 4 + reachable},
 		{[]string{"-allowed", "other.example.com:80", "-image", "registry.example.com/group/other:1", "nowhere.invalid:1"}, `ok    a sandbox starts
 FAIL  other.example.com:80 answers through the proxy: exit 56, curl: (56) CONNECT tunnel failed, response 403 the proxy says 403
 ok    the proxy refuses a host on no list
 FAIL  the image registry.example.com/group/other:1 can be pulled: exit 1, pull -q registry.example.com/group/other:1
 ok    no lookup of other.example.com
-`, 5},
+`, 5 + reachable},
 	} {
 		got := w.Run("", append([]string{"sandbox-check"}, c.args...)...)
 		if got.Code != 1 || !strings.HasPrefix(got.Out, c.want) || !strings.Contains(got.Err, fmt.Sprintf("the sandboxes are not as they must be; checks that failed: %d", c.failed)) {
