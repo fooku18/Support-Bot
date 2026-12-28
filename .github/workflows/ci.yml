@@ -34,12 +34,14 @@ jobs:
         run: |
           echo "mmap_rnd_bits $(sudo cat /proc/sys/vm/mmap_rnd_bits)"
           cat > /tmp/starts.sh <<'S'
-          go test -race -c -o /tmp/reader ./internal/codemode
-          one() { said=$(echo 'return 1' | LUMI_REMOVE_TYPES=1 GOMAXPROCS=1 GORACE=atexit_sleep_ms=0 /tmp/reader 2>&1 >/dev/null) || echo "exit $? $said" | head -c 600; }
+          echo "stack limit in the container: $(ulimit -Ss) KiB"
+          go test -race -c -o /tmp/after ./internal/codemode
+          cp -r /src /tmp/src && cd /tmp/src
+          sed -i 's/|| stack.Cur <= threadStack/|| stack.Cur > 0/' internal/codemode/threads_cgo.go
+          go test -race -c -o /tmp/before ./internal/codemode
+          one() { said=$(echo 'return 1' | LUMI_REMOVE_TYPES=1 GOMAXPROCS=1 GORACE=atexit_sleep_ms=0 $1 2>&1 >/dev/null); c=$?; if [ $c = 0 ]; then echo ok; else echo "exit $c: $(echo "$said" | head -1 | cut -c1-90)"; fi; }
           export -f one
-          seq 12000 | xargs -P 8 -I{} bash -c one > /tmp/said
-          echo "failed starts of 12000: $(grep -c '^exit' /tmp/said)"
-          head -c 3000 /tmp/said
+          for v in before after; do echo "== $v the fix"; seq 12000 | xargs -P 8 -I{} bash -c "one /tmp/$v" | sort | uniq -c; done
           S
           docker run --rm -v "$PWD:/src:ro" -v /tmp/starts.sh:/starts.sh:ro -w /src -e GOFLAGS=-buildvcs=false golang:1.27.5-bookworm bash /starts.sh
           sudo dmesg | grep -i -E 'killed process|out of memory|segfault' | tail -20 || true
