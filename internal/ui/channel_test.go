@@ -340,6 +340,7 @@ func TestIgnoredBotsOfAChannel(t *testing.T) {
 	p = chief.follow(chief.send(http.MethodPost, alerts+"/trusted-bots/B0123456789/delete", nil))
 	has(t, "the page", p.text(), "That bot is no longer trusted in this channel.")
 	trusted("B0123456781 in "+rig.Channel, "B0123456789 in C0E2EC0009")
+	lacks(t, "the page", p.text(), "B0123456789")
 	_, err = s.Settings.SaveTrustedBots(t.Context(), "test", team, []settings.TrustedBot{{BotID: "B0123456789", Everywhere: true}})
 	s.Must(err)
 	p = chief.open(path)
