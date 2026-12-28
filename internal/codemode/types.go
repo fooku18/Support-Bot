@@ -26,6 +26,9 @@ const (
 
 func init() {
 	if os.Getenv(removeTypes) != "" {
+		if err := startWithSmallThreads(); err != nil {
+			panic(err)
+		}
 		debug.SetMaxStack(64 << 20)
 		if err := takeAtMost(memoryBytes, longestParse); err != nil {
 			panic(err)
