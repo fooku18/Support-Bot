@@ -30,6 +30,10 @@ jobs:
         run: |
           mkdir -p ~/lumi-check-state
           docker volume create --opt type=none --opt o=bind --opt "device=$HOME/lumi-check-state" lumi-check-state
+      - name: Shut containers off from the metadata service of the runner, which a test expects to be silent
+        run: sudo iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
+      - name: Fetch the modules first, because the gate cannot start its tools while Go reports downloads
+        run: go mod download
       - run: go run ./cmd/check
       - name: Let the cache read what the containers wrote
         if: always()
