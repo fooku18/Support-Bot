@@ -268,5 +268,11 @@
     "file": "internal/run/step.go",
     "old": "if t.stop == llm.StopEnd && j.last()",
     "new": "if false && j.last()"
+  },
+  "CTL-49": {
+    "break": "a stop cuts off a private note before Slack has answered",
+    "file": "internal/slackapi/write/write.go",
+    "old": "context.WithTimeout(context.WithoutCancel(ctx), writeDeadline)",
+    "new": "context.WithTimeout(ctx, writeDeadline)"
   }
 }
