@@ -33,11 +33,12 @@ With single sign-on configured, the sign-in page also offers **Sign in with
 single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
-In their own Slack channels they also add and remove the MCP servers an administrator
-opened with **Channel members can add this server**, unless they are Slack guests.
+In their own Slack channels they also add and remove [trusted bots](#trusted-bots) and
+the MCP servers an administrator opened with **Channel members can add this server**,
+unless they are Slack guests.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
 tool connections, MCP servers, the assignment of all other MCP servers to channels, the
-daily call limits of MCP tools, the workspace skill library, the workspace defaults, trusted bot senders,
+daily call limits of MCP tools, the workspace skill library, the workspace defaults, bots trusted in all channels,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
 Bearer API tokens (which only administrators can create) act with administrator authority across all `/api/*` routes, including workspace skills.
@@ -111,8 +112,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    own **Save changes**:
    - **Settings**: **When the assistant answers** (automatic thread replies
      are on, answering new top-level messages is off), **Instructions** and
-     **Model**. Below the form, **Mark as test channel** and, for
-     administrators, **Reset channel**.
+     **Model**. Below the form, [**Trusted bots**](#trusted-bots), **Mark as
+     test channel** and, for administrators, **Reset channel**.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Only administrators
@@ -215,7 +216,8 @@ which a channel without its own uses. The same page lists the trusted bot
 senders: bots the assistant treats as a person in their listed channels, such
 as the live-test harness or an alert bot that opens threads in a channel that
 answers every new thread. Their bot and channel names come from Slack; an ID
-shows where a name is unknown.
+shows where a name is unknown. Channel members trust a bot for one channel on
+that channel's page ([trusted bots](#trusted-bots)).
 
 Anyone who can open the settings UI can read the page. Only administrators
 change it; members and guests see the values read-only. The page also holds the
@@ -233,6 +235,27 @@ code. Channel instructions and model choices are application-specific overrides.
 Mastra Editor is not enabled as a competing configuration source. See
 [Mastra's Editor guidance](https://mastra.ai/docs/studio/editor) and the
 [development guide](development.md) for template ownership.
+
+## Trusted bots
+
+The assistant ignores other bots until someone trusts them. **Trusted bots** on
+the **Settings** tab of a channel lists the bots trusted there, and the
+untrusted ones among the channel's last 200 top-level messages, each with
+**Trust in this channel**. A trusted bot's messages count as requests from a
+person, so trust only bots whose messages you would act on yourself. With **New
+top-level messages in the channel** on, such a message can start an answer
+([new threads](thread-replies.md#new-threads)).
+
+- **Who.** Administrators, and members signed in with single sign-on who are in
+  the Slack channel and are full members of the workspace, not Slack guests. In
+  a channel shared beyond the workspace only administrators. The service asks
+  Slack on every change and changes nothing when Slack cannot confirm it. Guests
+  of the settings service see the trusted bots only.
+- **What it changes.** Only this channel: the bot's other channels stay. A bot
+  trusted in all channels shows here without **Stop trusting**; an administrator
+  changes it under [Defaults](#workspace-defaults), which also takes a bot ID
+  that has not posted yet.
+- **Audit.** `installation.trustedBotSenders`, with the member who changed it.
 
 ## Channel webhooks
 

@@ -44,6 +44,31 @@ export interface TrustedBotSender {
   allChannels?: true;
 }
 
+export function trustInChannel(
+  senders: TrustedBotSender[],
+  botId: string,
+  channelId: string,
+): TrustedBotSender[] {
+  const sender = senders.find((row) => row.botId === botId);
+  if (sender === undefined) return [...senders, { botId, channelIds: [channelId] }];
+  if (sender.allChannels === true || sender.channelIds.includes(channelId)) return senders;
+  return senders.map((row) =>
+    row === sender ? { ...row, channelIds: [...row.channelIds, channelId] } : row,
+  );
+}
+
+export function distrustInChannel(
+  senders: TrustedBotSender[],
+  botId: string,
+  channelId: string,
+): TrustedBotSender[] {
+  return senders.flatMap((row) => {
+    if (row.botId !== botId || row.allChannels === true) return [row];
+    const channelIds = row.channelIds.filter((id) => id !== channelId);
+    return channelIds.length === 0 ? [] : [{ ...row, channelIds }];
+  });
+}
+
 export interface InstallationRow {
   teamId: string;
   teamName: string;

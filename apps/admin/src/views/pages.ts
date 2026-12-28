@@ -1277,7 +1277,82 @@ export interface ChannelToolsView {
   /** The channel's monthly budget; the Settings tab shows it. */
   budget?: BudgetView;
   schedules?: Schedule[];
+  trustedBots?: TrustedBotsView;
   draftPrompt?: string;
+}
+
+export interface TrustedBotsView {
+  trusted: Array<{ botId: string; name: string | null; everywhere: boolean }>;
+  /** Untrusted bots that posted lately; null when they were not or could not be read. */
+  recent: Array<{ botId: string; name: string | null }> | null;
+}
+
+function trustedBotsCard(context: PageContext, base: string, view: TrustedBotsView): Raw {
+  const canChange = context.signedIn === true;
+  const row = (bot: { botId: string; name: string | null }, meta: string, action: Raw | string) =>
+    html`<div class="row">
+      <div class="row-main">
+        <div class="row-title">
+          ${bot.name ?? 'Unknown bot'} <span class="id">${bot.botId}</span>
+        </div>
+        <div class="row-meta">${meta}</div>
+      </div>
+      ${action}
+    </div>`;
+  return html`<section class="card" id="trusted-bots">
+    <div class="card-h">
+      <h2>${icon('bot')}Trusted bots</h2>
+      <p>
+        A trusted bot's messages count as requests from a person, for example from an alert bot in a
+        channel that answers new top-level messages. Trust only bots whose messages you would act on
+        yourself. The assistant ignores all other bots.
+        ${canChange ? '' : 'Members of the Slack channel can change this after signing in.'}
+      </p>
+    </div>
+    <div class="list">
+      ${
+        view.trusted.length === 0
+          ? html`<p class="empty">No trusted bot in this channel.</p>`
+          : view.trusted.map((bot) =>
+              row(
+                bot,
+                bot.everywhere ? 'Trusted in all channels, by an admin' : 'Trusted in this channel',
+                canChange && !bot.everywhere
+                  ? confirmButton(
+                      `${base}/settings/trusted-bots/${bot.botId}/delete`,
+                      'Stop trusting',
+                      'The assistant then ignores this bot in this channel.',
+                      context.csrf,
+                    )
+                  : '',
+              ),
+            )
+      }
+      ${
+        !canChange
+          ? ''
+          : view.recent === null
+            ? html`<p class="empty">
+                Slack did not list the bots that posted here. Reload the page to try again.
+              </p>`
+            : view.recent.length === 0
+              ? html`<p class="empty">No other bot posted here recently.</p>`
+              : view.recent.map((bot) =>
+                  row(
+                    bot,
+                    'Posted here recently, ignored by the assistant',
+                    postButton(
+                      `${base}/settings/trusted-bots`,
+                      'Trust in this channel',
+                      context.csrf,
+                      { botId: bot.botId },
+                      'quiet',
+                    ),
+                  ),
+                )
+      }
+    </div>
+  </section>`;
 }
 
 function webhookRow(context: PageContext, base: string, row: Webhook, write: boolean): Raw {
@@ -1813,7 +1888,6 @@ function channelTabs(base: string, tab: ChannelTab): Raw {
 
 function channelSettingsTab(
   context: PageContext,
-  workspacePath: string,
   base: string,
   channel: Channel,
   view: ChannelToolsView,
@@ -1835,9 +1909,8 @@ function channelSettingsTab(
             view.newThreads,
             'New top-level messages in the channel',
             html`For alert channels. A new message in the channel itself, not a reply in an existing
-              thread, can start an answer without a mention. Messages from people count; messages
-              from bots only for the trusted bot senders under
-              <a href="${workspacePath}/defaults">Defaults</a>.`,
+              thread, can start an answer without a mention. Messages from people count, and
+              messages from the <a href="#trusted-bots">trusted bots</a>.`,
           )}
         </div>
       </section>
@@ -1876,6 +1949,7 @@ ${prompt}</textarea>
         <button type="submit">${icon('save')}Save changes</button>
       </div>
     </form>
+    ${view.trustedBots === undefined ? '' : trustedBotsCard(context, base, view.trustedBots)}
     ${view.budget === undefined ? '' : budgetCard(context, `${base}/budget`, view.budget, 'channel')}
     <section class="card" id="channel-admin">
       <div class="row">
@@ -2109,7 +2183,7 @@ export function channelPage(
   const base = `${workspacePath}/channels/${channel.channelId}`;
   const body =
     tab === 'settings'
-      ? channelSettingsTab(context, workspacePath, base, channel, view)
+      ? channelSettingsTab(context, base, channel, view)
       : tab === 'tools'
         ? html`${channelToolsTab(context, workspacePath, base, channel.channelId, instances, view)}
           ${channelMcpLimits(context, base, view.mcp)}`

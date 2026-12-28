@@ -249,6 +249,29 @@ export class SlackApi {
     return typeof name === 'string' && name !== '' ? name : null;
   }
 
+  /** The bots among the last 200 top-level messages of a channel, newest first. */
+  async recentBots(
+    botToken: string,
+    channel: string,
+  ): Promise<Array<{ botId: string; name: string | null }>> {
+    const body = await this.call(
+      'conversations.history',
+      { channel, limit: '200' },
+      { bearer: botToken },
+    );
+    const bots = new Map<string, string | null>();
+    for (const message of (body.messages ?? []) as Array<Record<string, unknown>>) {
+      const botId = String(message.bot_id ?? '');
+      if (!/^B[A-Z0-9]+$/.test(botId) || bots.get(botId)) continue;
+      const profile = message.bot_profile as { name?: unknown } | undefined;
+      const name = [profile?.name, message.username].find(
+        (value) => typeof value === 'string' && value !== '',
+      );
+      bots.set(botId, (name as string | undefined) ?? null);
+    }
+    return [...bots].map(([botId, name]) => ({ botId, name }));
+  }
+
   /**
    * The public and private channels the bot is in: the only ones that can be
    * enabled. (`conversations.list` would page through every public channel of
