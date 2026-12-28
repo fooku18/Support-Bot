@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/lumi-check-state
           key: check-${{ github.sha }}-${{ github.run_attempt }}
@@ -30,11 +30,13 @@ jobs:
         run: |
           mkdir -p ~/lumi-check-state
           docker volume create --opt type=none --opt o=bind --opt "device=$HOME/lumi-check-state" lumi-check-state
-      - name: Shut containers off from the metadata service of the runner, which a test expects to be silent
-        run: sudo iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
-      - name: Fetch the modules first, because the gate cannot start its tools while Go reports downloads
-        run: go mod download
       - run: go run ./cmd/check
       - name: Let the cache read what the containers wrote
         if: always()
         run: sudo chown -R "$USER" ~/lumi-check-state
+      - name: Keep the proofs of a failed run too
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/lumi-check-state
+          key: check-${{ github.sha }}-${{ github.run_attempt }}
