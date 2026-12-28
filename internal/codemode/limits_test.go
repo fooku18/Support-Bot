@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -449,5 +450,26 @@ func TestANoteOnCodeModeReachesTheModel(t *testing.T) {
 	offered := b.offer("execute_typescript")
 	if !strings.HasSuffix(offered.Tools[2].Description, "Workspace admin note: "+note) || !strings.HasSuffix(offered.Tools[2].Short, "arithmetic.\n\nWorkspace admin note: "+note) {
 		t.Errorf("the note is missing: %s", offered.Tools[2].Short)
+	}
+}
+
+func TestAScriptIsNotBlamedForAKill(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "JSM-26")
+	for script, blamed := range map[string]bool{
+		"kill -9 $$": false,
+		"echo 'FATAL: unexpected memory mapping' >&2; exit 66":            false,
+		"echo 'fatal error: runtime: cannot allocate memory' >&2; exit 2": true,
+		"exit 4": true,
+	} {
+		_, err := exec.Command("sh", "-c", script).Output()
+		ended, ok := errors.AsType[*exec.ExitError](err)
+		if !ok {
+			t.Fatal(err)
+		}
+		why := whyItEnded(ended)
+		if _, itsFault := errors.AsType[*problem](why); itsFault != blamed || !blamed && !strings.Contains(why.Error(), "this is not its fault") {
+			t.Errorf("%s: %v", script, why)
+		}
 	}
 }

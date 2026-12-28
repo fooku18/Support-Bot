@@ -148,5 +148,11 @@
     "file": "internal/codemode/guest.go",
     "old": "if (arguments[i] !== undefined) throw refusal(name, instead);",
     "new": "if (arguments[i] === null) throw refusal(name, instead);"
+  },
+  "JSM-26": {
+    "break": "every end of the process that removes types is blamed on the script",
+    "file": "internal/codemode/types.go",
+    "old": "if ended.ExitCode() == tooMuch || atALimit ||",
+    "new": "if ended.ExitCode() != invalid || atALimit ||"
   }
 }
