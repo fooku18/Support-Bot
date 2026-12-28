@@ -1170,7 +1170,7 @@ export function createApp(deps: AppDeps): AdminApp {
     return userId;
   };
 
-  /** Refuses Slack guests, anyone outside the channel, and everyone if it is shared beyond the workspace. */
+  /** For anyone but an admin: refuses Slack guests, people outside the channel, and everyone if it is shared beyond the workspace. */
   const requireFullMember = async (
     session: Session,
     teamId: string,
@@ -1179,8 +1179,9 @@ export function createApp(deps: AppDeps): AdminApp {
   ) => {
     try {
       const userId = await channelMember(session, teamId, channelId, what);
+      if (userId === null) return;
       const token = (await store.botToken(teamId))!;
-      if (userId !== null && !(await slack.isFullMember(token, teamId, userId)))
+      if (!(await slack.isFullMember(token, teamId, userId)))
         throw new HttpError(
           403,
           `Only full members of the Slack workspace can add or remove ${what}, not Slack guests.`,
@@ -1200,6 +1201,12 @@ export function createApp(deps: AppDeps): AdminApp {
     }
   };
 
+  const botNames = (teamId: string, token: string | null) => {
+    const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
+    return async (botId: string) =>
+      token === null ? null : Promise.race([directory.botName(teamId, token, botId), deadline]);
+  };
+
   const trustedBotsView = async (
     session: Session,
     installation: Installation,
@@ -1209,21 +1216,19 @@ export function createApp(deps: AppDeps): AdminApp {
     const here = trustedBotSenders.filter(
       (sender) => sender.allChannels === true || sender.channelIds.includes(channelId),
     );
-    const canChange = session.admin !== null || session.member !== undefined;
     const token = await store.botToken(teamId);
-    const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
+    const nameOf = botNames(teamId, token);
     const recent =
-      token === null || !canChange
+      token === null || (session.admin === null && session.member === undefined)
         ? null
-        : await Promise.race([slack.recentBots(token, channelId).catch(() => null), deadline]);
+        : await Promise.race([
+            slack.recentBots(token, channelId).catch(() => null),
+            sleep(BOT_NAME_DEADLINE_MS, null, { ref: false }),
+          ]);
     const trusted = await Promise.all(
       here.map(async ({ botId, allChannels }) => ({
         botId,
-        name:
-          recent?.find((bot) => bot.botId === botId)?.name ??
-          (token === null
-            ? null
-            : await Promise.race([directory.botName(teamId, token, botId), deadline])),
+        name: recent?.find((bot) => bot.botId === botId)?.name ?? (await nameOf(botId)),
         everywhere: allChannels === true,
       })),
     );
@@ -1233,7 +1238,6 @@ export function createApp(deps: AppDeps): AdminApp {
         recent?.filter(
           ({ botId }) => botId !== ownBotId && !here.some((sender) => sender.botId === botId),
         ) ?? null,
-      canChange,
     };
   };
 
@@ -1915,18 +1919,13 @@ export function createApp(deps: AppDeps): AdminApp {
         const names = new Map(
           (await store.listChannels(teamId)).map((row) => [row.channelId, row.name]),
         );
-        const botToken = await store.botToken(teamId);
-        const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
-        if (botToken !== null)
-          await Promise.all(
-            installation.trustedBotSenders.map(async ({ botId }) => {
-              const name = await Promise.race([
-                directory.botName(teamId, botToken, botId),
-                deadline,
-              ]);
-              if (name !== null) names.set(botId, name);
-            }),
-          );
+        const nameOf = botNames(teamId, await store.botToken(teamId));
+        await Promise.all(
+          installation.trustedBotSenders.map(async ({ botId }) => {
+            const name = await nameOf(botId);
+            if (name !== null) names.set(botId, name);
+          }),
+        );
         htmlPage(
           res,
           defaultsPage(
@@ -2596,8 +2595,7 @@ export function createApp(deps: AppDeps): AdminApp {
           const botId = bot ?? String(req.body.botId ?? '');
           try {
             if (!BOT_ID.test(botId)) throw new HttpError(400, 'Choose a bot.');
-            if (session.admin === null)
-              await requireFullMember(session, teamId, channelId, 'trusted bots');
+            await requireFullMember(session, teamId, channelId, 'trusted bots');
             await store.setTrustedBotSenders(actor, teamId, (current) =>
               bot === undefined
                 ? trustInChannel(current, botId, channelId)

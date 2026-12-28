@@ -178,6 +178,11 @@ describe('what channel members can change', () => {
     });
   const member = async (email: string) =>
     `__Host-support_agent_session=${await new Sessions(store, config.sessionKey).create(await store.ssoAccount(email))}`;
+  const visitor = async () =>
+    (await get(TOOLS, '')).headers
+      .getSetCookie()
+      .map((line) => line.split(';')[0]!)
+      .find((pair) => pair.startsWith('__Host-support_agent_visitor='))!;
   const assigned = () => store.mcp.assignments(TEAM, CHANNEL);
   const assign = async (...ids: string[]) =>
     store.mcp.assign(
@@ -313,10 +318,7 @@ describe('what channel members can change', () => {
 
   it('refuses a guest, who sees every server read-only', async () => {
     config.uiLoginRequired = false;
-    const cookie = (await get(TOOLS, '')).headers
-      .getSetCookie()
-      .map((line) => line.split(';')[0]!)
-      .find((pair) => pair.startsWith('__Host-support_agent_visitor='))!;
+    const cookie = await visitor();
     const html = await (await get(TOOLS, cookie)).text();
     for (const id of [open, closed])
       expect(html).toMatch(new RegExp(`name="mcp_${id}"\\s+value="on"\\s+disabled`));
@@ -441,11 +443,9 @@ describe('what channel members can change', () => {
     const BOTS = `${SETTINGS}/trusted-bots`;
     const OTHER = 'C0123456782';
     const trusted = async () => (await store.installation(TEAM))!.trustedBotSenders;
-    const csrfOf = async (cookie: string) =>
-      /name="csrf" value="([^"]+)"/.exec(await (await get(SETTINGS, cookie)).text())![1]!;
     const refusesTrust = async (cookie: string, reason: string) => {
       const before = [await trusted(), await versions()];
-      const csrf = await csrfOf(cookie);
+      const csrf = (await hidden(cookie)).csrf;
       for (const [path, body] of [
         [BOTS, { csrf, botId: 'B0FEED' }],
         [`${BOTS}/B0ALERT/delete`, { csrf }],
@@ -484,7 +484,7 @@ describe('what channel members can change', () => {
       expect(html).toContain(`action="${BOTS}/B0ALERT/delete"`);
       expect(html).not.toContain(`action="${BOTS}/B0EVERY/delete"`);
 
-      const csrf = await csrfOf(cookie);
+      const csrf = (await hidden(cookie)).csrf;
       const added = await form(BOTS, { csrf, botId: 'B0FEED' }, cookie);
       expect(added.headers.get('location')).toBe(`${SETTINGS}#trusted-bots`);
       const removed = await form(`${BOTS}/B0ALERT/delete`, { csrf }, cookie);
@@ -527,12 +527,23 @@ describe('what channel members can change', () => {
       await refusesTrust(cookie, 'Only admins can add or remove trusted bots in a channel shared');
     });
 
+    it('lets an admin trust a bot in a shared channel without a Slack check', async () => {
+      await store.createAdmin('test', 'alice', 'unused');
+      const session = await new Sessions(store, config.sessionKey).create(
+        (await store.adminByName('alice'))!,
+      );
+      const cookie = `__Host-support_agent_session=${session}`;
+      const { csrf } = await hidden(cookie);
+      info = { ...(info as object), is_ext_shared: true };
+      calls = [];
+      await form(BOTS, { csrf, botId: 'B0FEED' }, cookie);
+      expect(calls).toEqual([]);
+      expect(await trusted()).toContainEqual({ botId: 'B0FEED', channelIds: [CHANNEL] });
+    });
+
     it('shows a guest the trusted bots only and refuses their change', async () => {
       config.uiLoginRequired = false;
-      const cookie = (await get('/workspaces', '')).headers
-        .getSetCookie()
-        .find((value) => value.startsWith('__Host-support_agent_visitor='))!
-        .split(';')[0]!;
+      const cookie = await visitor();
       calls = [];
       const html = await (await get(SETTINGS, cookie)).text();
       expect(html).toContain('B0ALERT');
@@ -540,7 +551,7 @@ describe('what channel members can change', () => {
       expect(html).not.toContain(BOTS);
       expect(calls).not.toContain('conversations.history');
       const before = await trusted();
-      const csrf = await csrfOf(cookie);
+      const csrf = (await hidden(cookie)).csrf;
       expect((await form(BOTS, { csrf, botId: 'B0FEED' }, cookie)).status).toBe(401);
       expect((await form(`${BOTS}/B0ALERT/delete`, { csrf }, cookie)).status).toBe(401);
       expect(await trusted()).toEqual(before);

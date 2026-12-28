@@ -1285,10 +1285,10 @@ export interface TrustedBotsView {
   trusted: Array<{ botId: string; name: string | null; everywhere: boolean }>;
   /** Untrusted bots that posted lately; null when they were not or could not be read. */
   recent: Array<{ botId: string; name: string | null }> | null;
-  canChange: boolean;
 }
 
 function trustedBotsCard(context: PageContext, base: string, view: TrustedBotsView): Raw {
+  const canChange = context.signedIn === true;
   const row = (bot: { botId: string; name: string | null }, meta: string, action: Raw | string) =>
     html`<div class="row">
       <div class="row-main">
@@ -1306,7 +1306,7 @@ function trustedBotsCard(context: PageContext, base: string, view: TrustedBotsVi
         A trusted bot's messages count as requests from a person, for example from an alert bot in a
         channel that answers new top-level messages. Trust only bots whose messages you would act on
         yourself. The assistant ignores all other bots.
-        ${view.canChange ? '' : 'Members of the Slack channel can change this after signing in.'}
+        ${canChange ? '' : 'Members of the Slack channel can change this after signing in.'}
       </p>
     </div>
     <div class="list">
@@ -1317,7 +1317,7 @@ function trustedBotsCard(context: PageContext, base: string, view: TrustedBotsVi
               row(
                 bot,
                 bot.everywhere ? 'Trusted in all channels, by an admin' : 'Trusted in this channel',
-                view.canChange && !bot.everywhere
+                canChange && !bot.everywhere
                   ? confirmButton(
                       `${base}/settings/trusted-bots/${bot.botId}/delete`,
                       'Stop trusting',
@@ -1329,7 +1329,7 @@ function trustedBotsCard(context: PageContext, base: string, view: TrustedBotsVi
             )
       }
       ${
-        !view.canChange
+        !canChange
           ? ''
           : view.recent === null
             ? html`<p class="empty">
