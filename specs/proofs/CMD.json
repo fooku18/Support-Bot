@@ -274,5 +274,17 @@
     "file": "internal/render/names.go",
     "old": "max(room-next, room/(len(lists)-i))",
     "new": "max(room-next, room)"
+  },
+  "CMD-48": {
+    "break": "the message does not name the ignored bots, only its notification does",
+    "file": "internal/bot/config.go",
+    "old": "small(render.Head(line, 2000))",
+    "new": "small(render.Head(summary, 2000))"
+  },
+  "CMD-49": {
+    "break": "the notification names ignored bots in a shared channel too",
+    "file": "internal/bot/config.go",
+    "old": "reply.UnsharedText = render.Escape(summary + \"\\n\" + line)",
+    "new": "reply.Text = render.Escape(summary + \"\\n\" + line)"
   }
 }

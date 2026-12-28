@@ -304,5 +304,11 @@
     "file": "internal/ui/triggers.go",
     "old": "_, failed := u.Settings.DeleteTrigger(context.WithoutCancel(v.Context()), settings.Editor{Actor: v.Actor()}, t.TeamID, t.ChannelID, t.ID)",
     "new": "failed := context.Cause(v.Context())"
+  },
+  "UIX-55": {
+    "break": "a member is offered to trust a bot",
+    "file": "internal/ui/channel-settings.html",
+    "old": "{{- if $.Admin}}\n<form method=\"post\" action=\"{{$base}}/trusted-bots\">",
+    "new": "{{- if true}}\n<form method=\"post\" action=\"{{$base}}/trusted-bots\">"
   }
 }

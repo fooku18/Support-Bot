@@ -184,7 +184,7 @@ func TestAWrongSettingSaysWhatItHasToBe(t *testing.T) {
 
 func TestOldDataIsDeletedEveryHour(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-14", "ANA-15", "OPC-17")
+	spec.Covers(t, "OPS-14", "ANA-15", "OPC-17", "SET-37")
 	d, log := dbtest.New(t), slog.New(slog.DiscardHandler)
 	for _, sql := range []string{
 		"insert into slack_events (id, lane, payload, handled_at) values ('old', 'x', '{}', now() - interval '8 days')",
@@ -193,6 +193,8 @@ func TestOldDataIsDeletedEveryHour(t *testing.T) {
 		"insert into workspaces (team_id, bot_user_id, bot_token) values ('T0E2E', 'U0E2EBOT01', '')",
 		`insert into operational_notes (team_id, entity_key, status, summary, source_channel_id, source_channel_name, source_run_id, source_kind, created_at, updated_at, expires_at)
 			values ('T0E2E', 'service:checkout', 'resolved', 'x', 'C0E2EC0001', 'alerts', gen_random_uuid(), 'bot_triage', now() - interval '2 days', now(), now())`,
+		"insert into channels (team_id, channel_id, name) values ('T0E2E', 'C0E2EC0001', 'alerts')",
+		"insert into ignored_bots (team_id, channel_id, bot_id, last_seen_at) values ('T0E2E', 'C0E2EC0001', 'B0E2EOTHER', now() - interval '31 days')",
 	} {
 		if _, err := d.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
@@ -202,7 +204,7 @@ func TestOldDataIsDeletedEveryHour(t *testing.T) {
 	defer stop()
 	go forget(ctx, d, &usage.Store{DB: d, Log: log}, log)
 	for left := 1; left > 0; time.Sleep(10 * time.Millisecond) {
-		if err := d.QueryRow(ctx, "select (select count(*) from slack_events) + (select count(*) from model_requests) + (select count(*) from operational_notes)").Scan(&left); err != nil {
+		if err := d.QueryRow(ctx, "select (select count(*) from slack_events) + (select count(*) from model_requests) + (select count(*) from operational_notes) + (select count(*) from ignored_bots)").Scan(&left); err != nil {
 			t.Fatal(err)
 		}
 	}

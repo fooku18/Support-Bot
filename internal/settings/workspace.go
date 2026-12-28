@@ -187,10 +187,20 @@ func trustedBots(ctx context.Context, q db.Querier, team string) ([]TrustedBot, 
 	return db.All[TrustedBot](ctx, q, "select bot_id, everywhere, channels from trusted_bots where team_id = $1 order by bot_id", team)
 }
 
+const trustsBot = "exists (select 1 from trusted_bots where team_id = $1 and bot_id = $3 and (everywhere or $2 = any(channels)))"
+
 func (s *Store) Trusts(ctx context.Context, team, channel, bot string) (bool, error) {
-	var trusted bool
-	err := s.db.QueryRow(ctx, "select exists (select 1 from trusted_bots where team_id = $1 and bot_id = $3 and (everywhere or $2 = any(channels)))", team, channel, bot).Scan(&trusted)
+	return trusts(ctx, s.db, team, channel, bot)
+}
+
+func trusts(ctx context.Context, q db.Querier, team, channel, bot string) (trusted bool, err error) {
+	err = q.QueryRow(ctx, "select "+trustsBot, team, channel, bot).Scan(&trusted)
 	return trusted, err
+}
+
+func (s *Store) BotAccess(ctx context.Context, team, channel, bot string) (trusted, enabled bool, err error) {
+	err = s.db.QueryRow(ctx, "select "+trustsBot+", coalesce((select enabled from channels where team_id = $1 and channel_id = $2), false)", team, channel, bot).Scan(&trusted, &enabled)
+	return trusted, enabled, err
 }
 
 func (s *Store) SaveTrustedBots(ctx context.Context, actor, team string, bots []TrustedBot) (bool, error) {
@@ -199,35 +209,69 @@ func (s *Store) SaveTrustedBots(ctx context.Context, actor, team string, bots []
 
 func (s *Store) EditTrustedBots(ctx context.Context, actor, team string, edit func([]TrustedBot) []TrustedBot) (bool, error) {
 	return s.change(ctx, func(tx pgx.Tx) error {
-		var self string
-		if err := tx.QueryRow(ctx, "select bot_id from workspaces where team_id = $1 for update", team).Scan(&self); errors.Is(err, db.ErrNotFound) {
-			return unknown("workspace")
-		} else if err != nil {
-			return err
-		}
-		was, err := trustedBots(ctx, tx, team)
-		if err != nil {
-			return err
-		}
-		now, err := cleanBots(edit(slices.Clone(was)), self)
-		if err != nil {
-			return err
-		}
-		if slices.EqualFunc(was, now, func(a, b TrustedBot) bool {
-			return a.BotID == b.BotID && a.Everywhere == b.Everywhere && slices.Equal(a.Channels, b.Channels)
-		}) {
-			return errUnchanged
-		}
-		if _, err := tx.Exec(ctx, "delete from trusted_bots where team_id = $1", team); err != nil {
-			return err
-		}
-		for _, b := range now {
-			if _, err := tx.Exec(ctx, "insert into trusted_bots (team_id, bot_id, everywhere, channels) values ($1, $2, $3, $4)", team, b.BotID, b.Everywhere, b.Channels); err != nil {
-				return err
-			}
-		}
-		return Record(ctx, tx, actor, "workspace.trustedBots", team, map[string]any{"from": was, "to": now})
+		return editTrustedBots(ctx, tx, actor, team, func(now []TrustedBot) ([]TrustedBot, error) { return edit(now), nil })
 	})
+}
+
+func (s *Store) TrustBotInChannel(ctx context.Context, actor, team, channel, bot string) (bool, error) {
+	return s.change(ctx, func(tx pgx.Tx) error {
+		return editTrustedBots(ctx, tx, actor, team, func(now []TrustedBot) ([]TrustedBot, error) {
+			var there bool
+			err := tx.QueryRow(ctx, "select true from channels where team_id = $1 and channel_id = $2 for share", team, channel).Scan(&there)
+			if errors.Is(err, db.ErrNotFound) {
+				return nil, unknown("channel")
+			}
+			if err != nil {
+				return nil, err
+			}
+			i := slices.IndexFunc(now, func(b TrustedBot) bool { return b.BotID == bot })
+			if i < 0 {
+				return append(now, TrustedBot{BotID: bot, Channels: []string{channel}}), nil
+			}
+			if !now[i].Everywhere {
+				now[i].Channels = append(slices.Clone(now[i].Channels), channel)
+			}
+			return now, nil
+		})
+	})
+}
+
+func editTrustedBots(ctx context.Context, tx pgx.Tx, actor, team string, edit func([]TrustedBot) ([]TrustedBot, error)) error {
+	var self string
+	if err := tx.QueryRow(ctx, "select bot_id from workspaces where team_id = $1 for update", team).Scan(&self); errors.Is(err, db.ErrNotFound) {
+		return unknown("workspace")
+	} else if err != nil {
+		return err
+	}
+	was, err := trustedBots(ctx, tx, team)
+	if err != nil {
+		return err
+	}
+	wanted, err := edit(slices.Clone(was))
+	if err != nil {
+		return err
+	}
+	now, err := cleanBots(wanted, self)
+	if err != nil {
+		return err
+	}
+	if slices.EqualFunc(was, now, func(a, b TrustedBot) bool {
+		return a.BotID == b.BotID && a.Everywhere == b.Everywhere && slices.Equal(a.Channels, b.Channels)
+	}) {
+		return errUnchanged
+	}
+	if _, err := tx.Exec(ctx, "delete from trusted_bots where team_id = $1", team); err != nil {
+		return err
+	}
+	for _, b := range now {
+		if _, err := tx.Exec(ctx, "insert into trusted_bots (team_id, bot_id, everywhere, channels) values ($1, $2, $3, $4)", team, b.BotID, b.Everywhere, b.Channels); err != nil {
+			return err
+		}
+	}
+	if err := forgetTrusted(ctx, tx, team); err != nil {
+		return err
+	}
+	return Record(ctx, tx, actor, "workspace.trustedBots", team, map[string]any{"from": was, "to": now})
 }
 
 func cleanBots(bots []TrustedBot, self string) ([]TrustedBot, error) {

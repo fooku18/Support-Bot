@@ -165,6 +165,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	keep("schedules and follow-ups", timer.Run)
 	keep("the search for open work", func(ctx context.Context) { lookAgain(ctx, all, log) })
 	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
+	keep("recording ignored bots", all.Bot.RecordIgnored)
 	if config.Work != nil {
 		keep("the care of sandboxes", config.Work.Tend)
 		keep("following merge requests", all.Follower.Tend)

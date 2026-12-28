@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -241,4 +245,94 @@ func TestMarkingAndResettingAChannel(t *testing.T) {
 	if got := s.Slack.Calls("chat.postMessage"); len(got) != 0 {
 		t.Errorf("the settings wrote to Slack: %v", got)
 	}
+}
+
+func (s *site) ignored(bot, name string, times int) {
+	s.T.Helper()
+	for n := range times {
+		sent := s.Clock.Now().Add(-time.Duration(n) * time.Second)
+		s.Must(s.Settings.RecordIgnoredBot(s.T.Context(), team, rig.Channel, bot, name, fmt.Sprintf("%d.%06d", sent.Unix(), n), s.Clock.Now()))
+	}
+}
+
+func (s *site) nameless(bot string) {
+	s.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "bots.info" && p.Get("bot") == bot {
+			return &fakeslack.Fault{Error: "bot_not_found"}
+		}
+		return nil
+	})
+}
+
+func TestIgnoredBotsOfAChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "UIX-55", "UIX-9", "UIX-32")
+	s := open(t)
+	moment := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	s.Clock.StopAt(time.Now())
+	chief := s.signedIn(boss)
+	const path, button = alerts + "/settings", "Trust in this channel"
+	lacks(t, "without an ignored bot the page", chief.shown(path), "Ignored bots", button)
+
+	s.Clock.StopAt(moment)
+	s.nameless("B0123456781")
+	s.ignored("B0123456781", hostile, 1)
+	s.ignored("B0123456789", "Recorded", 1234)
+	s.Clock.Advance(time.Hour)
+	chief = s.signedIn(boss)
+	b := s.signedIn(worker)
+	_, err := s.Settings.SaveTrustedBots(t.Context(), "test", team, []settings.TrustedBot{{BotID: "B0123456789", Channels: []string{"C0E2EC0009"}}})
+	s.Must(err)
+	page := b.open(path)
+	for who, text := range map[string]string{"a member": page.text(), "an administrator": chief.shown(path)} {
+		has(t, "the page of "+who, text, "Ignored bots", "bot B0123456789 B0123456789 · approx. 1,234 ignored messages · last seen 2026-03-02 12:00 UTC",
+			hostile+" B0123456781 · approx. 1 ignored message · last seen 2026-03-02 12:00 UTC")
+	}
+	has(t, "the page of a member", page.text(), "Ask an administrator to trust a bot here.")
+	lacks(t, "the page of a member", page.text(), button)
+	lacks(t, "the page of a member", page.Body, "/trusted-bots")
+	trust := func(b *browser, bot string) page_ {
+		return b.follow(b.send(http.MethodPost, alerts+"/trusted-bots", url.Values{"bot": {bot}}))
+	}
+	if p := trust(b, "B0123456789"); p.Status != http.StatusForbidden {
+		t.Errorf("a member trusts a bot: %d", p.Status)
+	}
+	trusted := func(want ...string) {
+		t.Helper()
+		bots, err := s.Settings.TrustedBots(t.Context(), team)
+		s.Must(err)
+		var got []string
+		for _, b := range bots {
+			got = append(got, b.BotID+" in "+strings.Join(b.Channels, " "))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("trusted are %q, want %q", got, want)
+		}
+	}
+	trusted("B0123456789 in C0E2EC0009")
+
+	action, fields, err := chief.open(path).form(button)
+	s.Must(err)
+	if action != alerts+"/trusted-bots" || len(fields) != 1 {
+		t.Fatalf("the button sends %v to %s", fields, action)
+	}
+	p := trust(chief, "B0123456789")
+	has(t, "the page", p.text(), "Trusted bot added for this channel.", "Ignored bots")
+	lacks(t, "the page", p.text(), "B0123456789")
+	trusted("B0123456789 in " + rig.Channel + " C0E2EC0009")
+	if c := s.latest(); c.Actor != boss || c.Action != "workspace.trustedBots" {
+		t.Errorf("recorded %+v", c)
+	}
+	has(t, "the page", trust(chief, "B0123456789").text(), "That bot is already trusted here.")
+	p = trust(chief, "nonsense")
+	has(t, "the page", p.text(), "is no bot ID")
+	if p.Status != http.StatusBadRequest {
+		t.Errorf("a wrong bot: %d", p.Status)
+	}
+	if p := chief.send(http.MethodPost, base+"/channels/C0E2EC0009/trusted-bots", url.Values{"bot": {"B0123456781"}}); p.Status != http.StatusNotFound {
+		t.Errorf("an unknown channel: %d", p.Status)
+	}
+	p = chief.submit(chief.open(path), button)
+	lacks(t, "the page", p.text(), "Ignored bots", "B0123456781")
+	trusted("B0123456781 in "+rig.Channel, "B0123456789 in "+rig.Channel+" C0E2EC0009")
 }

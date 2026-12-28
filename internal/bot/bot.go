@@ -51,10 +51,11 @@ type Bot struct {
 	forms    map[string]Form
 	commands []Command
 	follower *follow.Follower
+	ignored  chan ignoredSighting
 }
 
 func New(ctx context.Context, c Config) *Bot {
-	b := &Bot{Config: c, clicks: map[string]Action{}, forms: map[string]Form{}}
+	b := &Bot{Config: c, clicks: map[string]Action{}, forms: map[string]Form{}, ignored: make(chan ignoredSighting, mostIgnoredWaiting)}
 	b.replies, b.starts = make(chan struct{}, decisionsAtOnce), make(chan struct{}, decisionsAtOnce)
 	b.lanes = keyed.New(ctx, b.handleNext)
 	b.OnClick(run.ChoiceAction, b.choose)
@@ -176,9 +177,12 @@ func (b *Bot) concerns(ctx context.Context, kind string, d delivery, s access.Su
 	if err != nil || !wanted || d.Event.BotID == "" {
 		return wanted, err
 	}
-	trusted, err := b.Settings.Trusts(ctx, s.Team, s.Channel, d.Event.BotID)
+	trusted, enabled, err := b.Settings.BotAccess(ctx, s.Team, s.Channel, d.Event.BotID)
 	if err == nil && !trusted {
 		b.Log.Info("bot message skipped", "reason", "sender_not_trusted", "bot", d.Event.BotID, "channel", s.Channel, "message_ts", s.Source)
+		if enabled {
+			b.noticeIgnored(d, s)
+		}
 	}
 	return trusted, err
 }

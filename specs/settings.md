@@ -38,6 +38,12 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-21** No record of a change contains a credential, also not one that somebody typed into a text. Of a changed credential it says only that it changed.
 - **SET-22** A change of a channel's settings that was made on older settings is refused and changes nothing, so nobody overwrites a colleague unseen.
 
+## Ignored bots
+- **SET-35** When an untrusted bot posts in an enabled channel (a new message where new threads are on, a reply in a thread the bot takes part in, or a mention), the bot records its bot ID, sanitized name, message time and a best-effort count for that channel. It does so asynchronously, without extra database round trips or failure paths before the event is acknowledged. It never stores message text, its own bot ID, or events from disabled channels.
+- **SET-36** At most 20 ignored bots are kept per channel; the one seen longest ago goes first.
+- **SET-37** The record of an ignored bot expires 30 days after it was last seen. From then on it is not shown, a fresh sighting starts it again with the count 1 and the new name, and the hourly cleanup deletes it. It also goes when the channel is reset or the workspace is removed.
+- **SET-38** Trusting a bot for a channel or the workspace removes its ignored-bot records for those channels. Trusting a bot from a channel keeps the other channels where it is already trusted, and is recorded like every change (SET-20).
+
 ## Limits
 - **SET-23** Instructions have at most 4,000 characters, a label 80, a note 500, and a workspace trusts at most 100 bots.
 - **SET-24** A model has to be one the deployment offers, and an effort one of `low`, `medium`, `high`, `xhigh` and `max`.

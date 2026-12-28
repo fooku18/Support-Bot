@@ -76,6 +76,9 @@ var talk = map[string]func(p *Play){
 		p.Send(Alerts, fakeslack.Draft{Text: "ada acknowledged the alert. " + forNobody})
 		p.New()
 		p.Send(Stranger, fakeslack.Draft{Text: "Deployed version 5. STUB_REPLY never"})
+		p.Ignores(Stranger)
+		p.New()
+		p.Mention("ada", "!config")
 	},
 	"bots": func(p *Play) {
 		alert := json.RawMessage(`[{"color":"danger","fallback":"[FIRING] Error rate","title":"Error rate","title_link":"https://monitor.example.com/1","text":"5 % of requests fail","fields":[{"title":"Service","value":"checkout","short":true}]}]`)

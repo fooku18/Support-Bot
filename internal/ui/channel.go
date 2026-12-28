@@ -18,6 +18,7 @@ func (u *UI) addChannel() {
 	u.on("GET "+channel+"/tools", member, u.channelTools)
 	u.on("POST "+channel+"/tools", member, u.saveChannelTools)
 	u.on("POST "+channel+"/test", member, u.markTest)
+	u.on("POST "+channel+"/trusted-bots", admin, u.trustChannelBot)
 	u.on("POST "+channel+"/delete", admin, u.resetChannel)
 }
 
@@ -39,6 +40,7 @@ type channelPage struct {
 	Servers     *channelServers
 	Triggers    []triggerRow
 	Locked      string
+	IgnoredBots []ignoredBot
 }
 
 func (u *UI) showChannel(v *visit, tab string, fill func(*channelPage) error) error {
@@ -105,7 +107,10 @@ func (u *UI) readBack(c channelPage, own bool, tools int) string {
 }
 
 func (u *UI) channelSettings(v *visit) error {
-	return u.showChannel(v, "settings", func(*channelPage) error { return nil })
+	return u.showChannel(v, "settings", func(p *channelPage) (err error) {
+		p.IgnoredBots, err = u.ignoredBots(v, p.TeamID, p.ChannelID)
+		return err
+	})
 }
 
 func (u *UI) saveChannelSettings(v *visit) error {

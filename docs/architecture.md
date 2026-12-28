@@ -398,7 +398,8 @@ things with the row `installation`:
 
 **What is old** goes once an hour through `forget`: handled events, rows of the ledger
 with `run.Forget`, the messages, files, results and links of a conversation 90 days
-after its last request, and with `opcache.Forget` the operational notes that have expired.
+after its last request, with `opcache.Forget` the operational notes that have expired, and
+with `settings.ForgetIgnoredBots` the ignored bots not seen for 30 days.
 The rows that say who asked what stay.
 
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
@@ -513,6 +514,10 @@ tells somebody something. A follow-up is no request: what it read still gets its
 **A bot as a sender** is a `Subject` whose user is a bot ID (`IsBot`). `access`
 asks the settings whether it is trusted wherever it asks for the membership of a
 person, and tells it nothing. A person for whom a trusted app writes is the person.
+The message of a bot that nobody trusts is dropped before it is stored. `concerns` only
+puts the bot into a queue in memory, and `Bot.RecordIgnored`, started with `keep`, writes
+it to `ignored_bots`; when the queue is full or the write fails, the log says so and the
+count is too low. So an alert storm never delays an acknowledgement.
 
 **A vote** is a row in `votes`; the page **Analytics** reads them with
 `settings.VotedAnswers`. The buttons that answer again carry all they need in their
@@ -549,8 +554,11 @@ registered commands.
   once, in lanes of their own, one for each thread and one for each person there who
   is told something privately. So they keep their order and hold up nothing else in
   the thread. What only people of this workspace may read goes into `Reply.Unshared`, all
-  the blocks with it: `Guard.Post` takes them instead of `Blocks` when Slack says right
-  before the post that the channel is not shared.
+  the blocks with it, and into `Reply.UnsharedText` when the text names it too:
+  `Guard.Post` and `Guard.Whisper` take them instead of `Blocks` and `Text` when Slack
+  says right before the post that the channel is not shared. Such a private note is not
+  repeated while Slack asks to wait; the next try of the stored reply asks about the
+  channel again.
 - **Metadata** `lumi_reply` marks answers to commands, so that `request` leaves
   them out of what the model reads.
 - **Forms** store nothing before they are sent. What a form is about travels in its
