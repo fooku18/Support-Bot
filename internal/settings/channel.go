@@ -311,13 +311,24 @@ func (s *Store) Assign(ctx context.Context, actor, team, channel string, tools m
 	})
 }
 
-func (s *Store) ServersOff(ctx context.Context, team, channel string) (forMembers, forAdmins []string, err error) {
-	rows, err := db.All[struct {
-		Label      string `db:"label"`
-		ForMembers bool   `db:"for_members"`
-	}](ctx, s.db, `select label, for_members from connections c join mcp_servers on connection_id = c.id
+type ServerOff struct {
+	ID         string `db:"id"`
+	Label      string `db:"label"`
+	ForMembers bool   `db:"for_members"`
+	Problem    string `db:"problem"`
+	Within     bool   `db:"within"`
+}
+
+func (s *Store) serversOff(ctx context.Context, team, channel string) ([]ServerOff, error) {
+	return db.All[ServerOff](ctx, s.db, `select c.id, c.label, for_members, c.problem,
+			exists (select 1 from channels h where h.team_id = $1 and h.channel_id = $2 and not h.shared) as within
+		from connections c join mcp_servers on connection_id = c.id
 		where c.team_id = $1 and c.enabled and not exists (select 1 from channel_connections a where a.team_id = $1 and a.channel_id = $2 and a.connection_id = c.id)
 		order by c.label, c.id`, team, channel)
+}
+
+func (s *Store) ServersOff(ctx context.Context, team, channel string) (forMembers, forAdmins []string, err error) {
+	rows, err := s.serversOff(ctx, team, channel)
 	for _, r := range rows {
 		if r.ForMembers {
 			forMembers = append(forMembers, r.Label)
@@ -326,6 +337,26 @@ func (s *Store) ServersOff(ctx context.Context, team, channel string) (forMember
 		}
 	}
 	return forMembers, forAdmins, err
+}
+
+func (s *Store) WorkingServersOff(ctx context.Context, team, channel string) ([]ServerOff, error) {
+	rows, err := s.serversOff(ctx, team, channel)
+	if err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r ServerOff) bool { return !r.Within || r.Problem != "" })
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	known, err := s.Servers(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r ServerOff) bool { return !slices.ContainsFunc(known[r.ID].Tools, known[r.ID].Offers) }), nil
 }
 
 func assignAll(ctx context.Context, tx pgx.Tx, actor, team, channel string, servers bool, tools map[string]string) error {

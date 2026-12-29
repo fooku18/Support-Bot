@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"lumi/e2e/rig"
 	"lumi/internal/codemode"
 	"lumi/internal/integrations/crosspost"
+	"lumi/internal/integrations/remotemcp"
 	"lumi/internal/integrations/slacktool"
 	"lumi/internal/integrations/web"
 	"lumi/internal/llm"
@@ -116,6 +118,122 @@ func TestWhichRunHasWhichTool(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTheModelReadsWhichServersAreOffHere(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-46", "MCP-47", "MCP-48")
+	h := house.New(t)
+	h.Stop()
+	h.Tools = func(run.Run) []tool.Tool { return nil }
+	box := &tool.Toolbox{Settings: h.Settings, Log: h.Log, Kinds: []tool.Integration{remotemcp.Integration(h.Settings, http.DefaultClient, h.Log)}}
+	offered := offer(box, progress.New(t.Context(), h.DB, h.Guard, h.Log), h.Searches, h.Timer, nil)
+	h.Parts = []run.Part{{Offer: offered}}
+	h.Start()
+	server := func(slug, label string, forMembers bool) settings.Connection {
+		c, err := rig.WorkingServer(t.Context(), h.Settings, slug, label, forMembers)
+		h.Must(err)
+		return c
+	}
+	change := func(sql string, args ...any) {
+		t.Helper()
+		_, err := h.DB.Exec(t.Context(), sql, args...)
+		h.Must(err)
+	}
+
+	given := server("given", "Given here", true)
+	server("archive", "Order <archive>", false)
+	server("surveys", "Customer surveys", true)
+	server("off", "Turned off", true)
+	server("broken", "With a problem", true)
+	server("empty", "Without a tool", true)
+	server("withdrawn", "Without an allowed tool", true)
+	server("elsewhere", "Of another workspace", true)
+	const other = "T0E2EOTHER"
+	h.Must(h.Settings.Pair(t.Context(), rig.Actor, settings.Workspace{TeamID: other, Name: "Other", BotUserID: "U0E2EOTHER", BotID: "B0E2EOTHER"}, "xoxb-other"))
+	change("update connections set enabled = false where label = 'Turned off'")
+	change("update connections set problem = 'refused' where label = 'With a problem'")
+	change("delete from mcp_tools using connections c where c.id = connection_id and c.label = 'Without a tool'")
+	change("update mcp_tools set denied = true from connections c where c.id = connection_id and c.label = 'Without an allowed tool'")
+	change("update connections set team_id = $1 where label = 'Of another workspace'", other)
+
+	const first, last = "<mcp_servers_off_here>\nMCP servers of this workspace that this channel doesn't have. You cannot use them.", "\n- Customer surveys: a full member of the channel can add it\n%s- Order &lt;archive&gt;: an administrator adds it\n</mcp_servers_off_here>"
+	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if strings.Contains(r.AllText(), "no tool named") {
+			return fakemodel.Text("It is off here.")
+		}
+		return fakemodel.Tool("mcp_call", map[string]any{"server": "archive", "tool": "read_page", "arguments": map[string]any{}})
+	})
+	thread := h.Mention(rig.Requester, "", "Look into the order archive.")
+	h.Posted(thread, "It is off here.")
+	if asked := h.Model.Requests()[0].SystemText(); !strings.Contains(asked, "Order &lt;archive&gt;: an administrator adds it") {
+		t.Errorf("the request to the model lacks the list: %s", asked)
+	}
+	h.Idle()
+	var id string
+	h.Must(h.DB.QueryRow(t.Context(), "select id::text from runs").Scan(&id))
+
+	list := func(kind string) string {
+		t.Helper()
+		r := run.Run{ID: id, TeamID: fakeslack.TeamID, ChannelID: rig.Channel, ThreadTS: "1.0", UserID: rig.Requester, Kind: kind}
+		if kind == run.Schedule || kind == run.Webhook {
+			r.ThreadTS = ""
+		}
+		got, err := offered(t.Context(), r, settings.Channel{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Enabled: true})
+		h.Must(err)
+		var lists []string
+		for _, part := range got.System {
+			if strings.Contains(part, "<mcp_servers_off_here>") {
+				lists = append(lists, part)
+			}
+		}
+		return strings.Join(lists, "\n\n")
+	}
+	check := func(when, also string) {
+		t.Helper()
+		got := list(run.Mention)
+		if want := strings.Replace(last, "%s", also, 1); !strings.HasPrefix(got, first) || !strings.HasSuffix(got, "never say what it contains."+want) {
+			t.Errorf("%s the model reads %q, want at the end %q", when, got, want)
+		}
+	}
+	check("without any server", "- Given here: a full member of the channel can add it\n")
+	h.Must(rig.GiveServers(t.Context(), h.Settings, rig.Channel, given.ID))
+	check("with a server", "")
+
+	desk, err := box.Offer(t.Context(), fakeslack.TeamID, rig.Channel, id, nil)
+	h.Must(err)
+	dispatch := tool.Dispatcher{Guard: h.Guard, Log: h.Log, Latch: func(context.Context, string) error { return nil }}
+	refused, err := dispatch.Call(t.Context(), desk.Tools, "mcp_call", tool.Request{
+		Subject: h.Ask(rig.Requester, "", "go"), Run: id, Call: "1", Input: json.RawMessage(`{"server":"archive","tool":"read_page","arguments":{}}`),
+	})
+	h.Must(err)
+	if want := `There is no MCP server "archive" in this channel. There are: given.`; !refused.Error || refused.Text != want {
+		t.Errorf("a call of a server that is off says %+v, want %q", refused, want)
+	}
+
+	for _, kind := range []string{run.FollowUp, run.Reply, run.BotMention, run.Alert} {
+		if list(kind) == "" {
+			t.Errorf("%s does not get the list", kind)
+		}
+	}
+	for _, kind := range []string{run.Schedule, run.Webhook, run.Comment, run.Repair} {
+		if got := list(kind); got != "" {
+			t.Errorf("%s reads %q", kind, got)
+		}
+	}
+	change("update connections set enabled = false where label in ('Customer surveys', 'Order <archive>')")
+	if got := list(run.Mention); got != "" {
+		t.Errorf("without a server to add the model reads %q", got)
+	}
+	change("update connections set enabled = true where label in ('Customer surveys', 'Order <archive>')")
+	h.Must(h.Settings.SeeShared(t.Context(), fakeslack.TeamID, rig.Channel, true))
+	if got := list(run.Mention); got != "" {
+		t.Errorf("in a channel that became shared the model reads %q", got)
+	}
+	h.Must(h.Settings.TurnOn(t.Context(), rig.Actor, settings.Place{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts", Shared: true}))
+	if got := list(run.Mention); got != "" {
+		t.Errorf("in a shared channel that an administrator confirmed the model reads %q", got)
 	}
 }
 

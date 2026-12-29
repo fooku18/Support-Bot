@@ -858,6 +858,9 @@ page: a new server offers none.
   the log to see what became of a call, and for `the requester did not press` when nobody
   allowed it; neither names arguments.
 - Limits for each day count calls, not cost.
+- The bot tells people in the other channels of the workspace that a server exists, by its
+  label, and who can add it. So choose a label that says what the server is for and that
+  everybody there may read.
 - **Channel members can add this server**, on its page, lets people give it to the channels
   they are in. It is off at first. They need single sign-on, and the Slack app the scope
   `users:read.email`.

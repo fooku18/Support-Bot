@@ -118,6 +118,8 @@ asks their integrations for tools; no setting is cached, so a change counts at
 once. What an integration remembers of its service is in `tool.Kept`, which
 forgets it when the connection changes. An integration whose connections share their
 tools, such as the MCP servers of a channel, has `Together` instead of `Tools`.
+The MCP servers that the channel does not have are no tools: `offer` in
+`internal/app/tools.go` adds a list of their labels to the instructions (MCP-46).
 `run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may

@@ -25,6 +25,14 @@ func TestConversations(t *testing.T) {
 	if _, err := w.Settings.SetCrossPost(t.Context(), rig.Actor, "T0E2E00001", true); err != nil {
 		t.Fatal(err)
 	}
+	for _, one := range []struct {
+		slug, label string
+		forMembers  bool
+	}{{"surveys", "Customer surveys", true}, {"orders", "Order <archive>", false}} {
+		if _, err := rig.WorkingServer(t.Context(), w.Settings, one.slug, one.label, one.forMembers); err != nil {
+			t.Fatal(err)
+		}
+	}
 	none := func(sql string) func(string) bool {
 		return func(channel string) bool {
 			var open bool

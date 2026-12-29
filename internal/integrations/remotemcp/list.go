@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -17,11 +18,14 @@ import (
 
 const (
 	mostListed = 6_000
+	mostOff    = 2_000
 	inOverview = 8
 	perPage    = 64
 )
 
 const aboutList = "Tools of the remote MCP servers in this channel. Run one with mcp_call; mcp_describe_tools lists all tools and their arguments."
+
+const aboutOff = "MCP servers of this workspace that this channel doesn't have. You cannot use them. When the request names or clearly means one, say that it exists, that it is off in this channel, and who can add it on the channel's Tools page. The label is all you know about it: never say what it contains."
 
 type server struct {
 	settings.Connection
@@ -92,6 +96,27 @@ func (all servers) list() string {
 
 func enclosed(lines []string) string {
 	return strings.Join(slices.Concat([]string{"<mcp_tools>", aboutList}, lines, []string{"</mcp_tools>"}), "\n")
+}
+
+func OffHere(all []settings.ServerOff) string {
+	lines := make([]string, len(all))
+	for i, s := range all {
+		who := "an administrator adds it"
+		if s.ForMembers {
+			who = "a full member of the channel can add it"
+		}
+		lines[i] = "- " + render.Escape(s.Label) + ": " + who
+	}
+	for named := len(lines); ; named-- {
+		parts := slices.Concat([]string{"<mcp_servers_off_here>", aboutOff}, lines[:named])
+		if left := len(lines) - named; left > 0 {
+			parts = append(parts, fmt.Sprintf("and %d more", left))
+		}
+		text := strings.Join(append(parts, "</mcp_servers_off_here>"), "\n")
+		if named == 0 || utf8.RuneCountInString(text) <= mostOff {
+			return text
+		}
+	}
 }
 
 func (all servers) named(slug string) (server, error) {
