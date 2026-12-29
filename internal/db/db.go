@@ -103,7 +103,8 @@ func (d *DB) Tx(ctx context.Context, f func(tx pgx.Tx) error) error {
 func (d *DB) Silent(ctx context.Context) bool {
 	limited, cancel := context.WithTimeout(ctx, answersWithin)
 	defer cancel()
-	return d.Ping(limited) != nil && limited.Err() != nil && ctx.Err() == nil
+	err := d.Ping(limited)
+	return err != nil && (limited.Err() != nil || pgconn.Timeout(err)) && ctx.Err() == nil
 }
 
 func One[T any](ctx context.Context, q Querier, sql string, args ...any) (T, error) {
