@@ -37,3 +37,24 @@ func GiveServers(ctx context.Context, s *settings.Store, channel string, ids ...
 	}
 	return s.AssignServers(ctx, Actor, fakeslack.TeamID, channel, mark, ids)
 }
+
+var server = settings.Kind{Name: settings.Remote, Fields: []settings.Field{{Name: "slug"}, {Name: "endpoint"}, {Name: "token", Secret: true}}}
+
+func WorkingServer(ctx context.Context, s *settings.Store, slug, label string, forMembers bool) (settings.Connection, error) {
+	c, err := Connect(ctx, s, server, label, map[string]any{"slug": slug, "endpoint": "https://" + slug + ".invalid/mcp"}, settings.Credential{"token": "synthetic-bearer-token"})
+	if err != nil {
+		return c, err
+	}
+	if err := s.ListTools(ctx, c, []settings.FoundTool{{Name: "read_page", Class: settings.ReadOnly, Hash: "1", Input: []byte(`{"type":"object"}`)}}); err != nil {
+		return c, err
+	}
+	listed, err := s.Server(ctx, c)
+	if err != nil {
+		return c, err
+	}
+	shown := map[string]string{"read_page": listed.Shown(listed.Tools[0])}
+	if err := s.SavePermissions(ctx, Actor, fakeslack.TeamID, c.ID, settings.Permissions{Auto: true, Seen: shown, Picked: []string{"read_page"}}); err != nil || !forMembers {
+		return c, err
+	}
+	return c, s.OpenToMembers(ctx, Actor, fakeslack.TeamID, c.ID, true)
+}

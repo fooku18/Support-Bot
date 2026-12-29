@@ -63,13 +63,24 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool {
 			return r.Without(t) || t.Name == slacktool.Search && !searches.Allow(r.Subject())
 		})
+		if err != nil {
+			return tool.Offered{}, err
+		}
 		if r.InChannel() {
 			offered.Searches = 0
+		} else {
+			off, err := box.Settings.WorkingServersOff(ctx, r.TeamID, r.ChannelID)
+			if err != nil {
+				return tool.Offered{}, err
+			}
+			if len(off) > 0 {
+				offered.System = append(offered.System, remotemcp.OffHere(off))
+			}
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)
 		if channel.CrossPost {
 			offered.Tools = append(offered.Tools, share...)
 		}
-		return offered, err
+		return offered, nil
 	}
 }

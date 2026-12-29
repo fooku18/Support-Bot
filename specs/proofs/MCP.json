@@ -268,5 +268,29 @@
     "file": "internal/settings/servers.go",
     "old": "fingerprint([]any{used, open})",
     "new": "fingerprint([]any{used})"
+  },
+  "MCP-46": {
+    "break": "the model does not read which servers are off here",
+    "file": "internal/app/tools.go",
+    "old": "if len(off) > 0 {",
+    "new": "if len(off) > 1000 {"
+  },
+  "MCP-47": {
+    "break": "the model recommends a server that has a problem",
+    "file": "internal/settings/channel.go",
+    "old": "!r.Within || r.Problem != \"\"",
+    "new": "!r.Within"
+  },
+  "MCP-48": {
+    "break": "a channel shared beyond the workspace learns which servers there are",
+    "file": "internal/settings/channel.go",
+    "old": "!r.Within || r.Problem != \"\"",
+    "new": "r.Problem != \"\""
+  },
+  "MCP-49": {
+    "break": "the list of servers that are off may have ten times its length",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "= 2_000",
+    "new": "= 20_000"
   }
 }
