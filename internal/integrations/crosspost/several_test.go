@@ -380,7 +380,7 @@ func stopWhileIt(h *house.House, root, method, channel string, times int) {
 	rig.Eventually(h.T, "the stop", func() bool {
 		return h.Count("select count(*) from runs where outcome = 'canceled' and thread_ts = $1", root) == 1
 	})
-	rig.Eventually(h.T, "the end of the stopped event", func() bool { return h.Count("select count(*) from slack_events where handled_at is null") == 0 })
+	h.Interrupted(root)
 }
 
 func TestAStopEndsThePosts(t *testing.T) {

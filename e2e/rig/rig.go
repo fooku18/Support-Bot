@@ -73,6 +73,7 @@ type Rig struct {
 	Clock     *Clock
 	Log       *slog.Logger
 	journal   Journal
+	working   sync.Map
 }
 
 func New(t testing.TB) *Rig {

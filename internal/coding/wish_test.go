@@ -553,6 +553,7 @@ func TestAPersonInSlackCanStopIt(t *testing.T) {
 	w.Mention(rig.Requester, w.root, "cancel")
 	w.Mention(rig.Requester, w.root, "stop")
 	w.Told(rig.Requester, "Stopped.")
+	w.Interrupted(w.root)
 	release()
 	w.quiet(w.root)
 	w.look(time.Minute)

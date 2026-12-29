@@ -33,6 +33,7 @@ type Stage struct {
 	TurnOn   func(channel, name string) error
 	Handled  func(channel string) bool
 	Idle     func(channel string) bool
+	Held     func(channel string) bool
 	Due      func(channel string) error
 	Ignored  func(channel, bot string) bool
 	Deliver  func(path, body string) (int, error)
@@ -289,7 +290,7 @@ func (p *Play) settle() {
 			return false
 		}
 		if slices.ContainsFunc(p.waiting, p.Model.Waits) {
-			return p.working() || p.Quietly
+			return p.Held(p.Channel) && (p.working() || p.Quietly)
 		}
 		return !p.working() && p.Idle(p.Channel)
 	}
