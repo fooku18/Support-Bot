@@ -512,7 +512,8 @@ request has read the message already (`Thread.Read`) before it corrects a run or
 tells somebody something. A follow-up is no request: what it read still gets its answer. Every way out names its reason in the log.
 
 **A repeated alert** is found in `repeats.go`, after the decision and in the same
-transaction. `alertKey` makes the hash of a title, and `alerts` has a row for each alert
+transaction. `alertKey` makes the hash of a title and, when the title is
+the second line, of the line above it, and `alerts` has a row for each alert
 with one: with the event key of its run, or without when it was a repeat. The lock on the
 channel, which `judge` holds, lets only one of two equal alerts start a run. A repeat has
 no conversation, so `concerns` looks into `alerts` too when a message is deleted. The link

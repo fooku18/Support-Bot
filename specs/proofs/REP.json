@@ -212,14 +212,14 @@
   "REP-36": {
     "break": "alerts with another number are different ones",
     "file": "internal/bot/repeats.go",
-    "old": "alertNumber.ReplaceAllString(title, \"\")",
-    "new": "title"
+    "old": "alertNumber.ReplaceAllString(line, \"\")",
+    "new": "line"
   },
   "REP-37": {
     "break": "every message of an app can be a repeat",
     "file": "internal/bot/repeats.go",
-    "old": "if !alarming.MatchString(title) || wordsOutsideBrackets(title) < wordsOfATitle {",
-    "new": "if title == \"\" {"
+    "old": "return alarming.MatchString(line) && wordsOutsideBrackets(line) >= wordsOfATitle",
+    "new": "return line != \"\""
   },
   "REP-38": {
     "break": "an alert whose analysis failed is not looked into again",
@@ -250,5 +250,11 @@
     "file": "internal/bot/repeats.go",
     "old": "alertsKept    = 30 * 24",
     "new": "alertsKept    = 3000 * 24"
+  },
+  "REP-43": {
+    "break": "an alert that begins with another line has no title",
+    "file": "internal/bot/repeats.go",
+    "old": "linesToATitle = 2",
+    "new": "linesToATitle = 1"
   }
 }

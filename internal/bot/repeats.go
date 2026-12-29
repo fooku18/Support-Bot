@@ -22,6 +22,7 @@ const (
 	repeatsWithin = time.Hour
 	alertsKept    = 30 * 24 * time.Hour
 	wordsOfATitle = 2
+	linesToATitle = 2
 
 	textRepeated = "Same alert as at %s. "
 	textAnswered = "The analysis is %s. Mention me here for a fresh one."
@@ -40,17 +41,37 @@ var (
 )
 
 func alertKey(bot, text string) []byte {
-	title, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	title = uuids.ReplaceAllString(links.ReplaceAllString(title, ""), "")
-	title = partition.ReplaceAllString(alertNumber.ReplaceAllString(title, ""), "partition:")
-	if !alarming.MatchString(title) || wordsOutsideBrackets(title) < wordsOfATitle {
-		return nil
+	read, lines := bot, 0
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if lines++; lines > linesToATitle {
+			break
+		}
+		line = withoutWhatChanges(line)
+		read += "\n" + withoutItsEnd(line)
+		if isTitle(line) {
+			key := sha256.Sum256([]byte(read))
+			return key[:]
+		}
 	}
-	title = strings.TrimRightFunc(strings.Join(strings.Fields(title), " "), func(r rune) bool {
+	return nil
+}
+
+func withoutWhatChanges(line string) string {
+	line = uuids.ReplaceAllString(links.ReplaceAllString(line, ""), "")
+	return partition.ReplaceAllString(alertNumber.ReplaceAllString(line, ""), "partition:")
+}
+
+func withoutItsEnd(line string) string {
+	return strings.TrimRightFunc(strings.Join(strings.Fields(line), " "), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsPunct(r) || r == '>'
 	})
-	key := sha256.Sum256([]byte(bot + "\n" + title))
-	return key[:]
+}
+
+func isTitle(line string) bool {
+	return alarming.MatchString(line) && wordsOutsideBrackets(line) >= wordsOfATitle
 }
 
 func wordsOutsideBrackets(title string) (n int) {

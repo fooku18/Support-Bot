@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -124,7 +125,7 @@ func TestTheLineOfARepeatSurvivesARestart(t *testing.T) {
 
 func TestWhichAlertsAreTheSame(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-36", "REP-37")
+	spec.Covers(t, "REP-36", "REP-37", "REP-43")
 	b := newAlertBench(t)
 	const id = "3f2b8c1e-5a4d-4e6f-9b7a-0c1d2e3f4a5b"
 	for name, c := range map[string]struct {
@@ -150,7 +151,12 @@ func TestWhichAlertsAreTheSame(t *testing.T) {
 		"one word beside the brackets":   {"[P2] [Triggered on {host:a b}] Down", "[P2] [Triggered on {host:a b}] Down", false},
 		"cut inside of the brackets":     {"[P2] [Triggered on {consumer_group:shop us", "[P2] [Triggered on {consumer_group:shop us", false},
 		"no priority and no state":       {"Checkout is down", "Checkout is down", false},
-		"a priority below the title":     {"Checkout is down\n[P2] of the shop", "Checkout is down\n[P2] of the shop", false},
+		"a line above the title":         {"New alert\n#1: " + lag, "New alert\n\n#2: " + lagAgain, true},
+		"another line above the title":   {"Checkout is down\n" + lag, "Search is down\n" + lag, false},
+		"a line above only one of them":  {lag, "New alert\n" + lag, false},
+		"another group below a line":     {"New alert\n" + lag, "New alert\n" + strings.Replace(lag, "shop-us", "shop-ca", 1), false},
+		"another line below the title":   {lag + "\n[P1] of the shop", lag + "\n[P3] of the shop", true},
+		"a priority in the third line":   {"New alert\nCheckout is down\n" + lag, "New alert\nCheckout is down\n" + lag, false},
 		"two requests of an app":         {"Review 123", "Review 124", false},
 		"a priority that does not exist": {"[P7] Disk is full", "[P7] Disk is full", false},
 	} {
@@ -162,6 +168,35 @@ func TestWhichAlertsAreTheSame(t *testing.T) {
 			t.Errorf("%s: %d and %d runs, the same alert: %v", name, len(b.startedBy(first)), len(b.startedBy(second)), c.same)
 		}
 		b.passes(61 * time.Minute)
+	}
+}
+
+func TestAnAlertInAnAttachment(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-35", "REP-36", "REP-43")
+	for name, pretext := range map[string]string{"with a line above the title": "New alert", "with the title first": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newAlertBench(t)
+			n := 0
+			send := func(group string) string {
+				n++
+				attachment, err := json.Marshal([]map[string]any{{
+					"fallback": "New alert", "pretext": pretext, "color": "danger",
+					"title":      fmt.Sprintf("#%d: [P4] [Triggered on {consumer_group:%s,partition:%d}] Topic not being consumed - orders", 100+n, group, 18+n),
+					"title_link": fmt.Sprintf("https://alerts.example.com/alert/detail/%08d-5a4d-4e6f-9b7a-0c1d2e3f4a5b/details", n),
+					"text":       fmt.Sprintf("%d messages wait", 1000*n),
+					"fields":     []map[string]any{{"title": "Priority", "value": "P4", "short": true}, {"title": "Source", "value": "<https://monitor.example.com|Monitor>", "short": true}},
+					"footer":     "Alerting",
+				}})
+				b.Must(err)
+				return b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Attachments: attachment})
+			}
+			first := send("shop-us")
+			b.until(first, "done")
+			b.getsLine(send("shop-us"), analysisOf(first))
+			b.until(send("shop-ca"), "done")
+		})
 	}
 }
 
