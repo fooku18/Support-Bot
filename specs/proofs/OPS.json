@@ -105,7 +105,7 @@
     "break": "the token of a workspace is stored a second time, as it is",
     "file": "internal/settings/workspace.go",
     "old": "s.box.Seal(token, w.TeamID), w.Scopes, actor)",
-    "new": "s.box.Seal(token, w.TeamID), w.Scopes+token, actor)"
+    "new": "s.box.Seal(token, w.TeamID), w.Scopes, actor+token)"
   },
   "OPS-17": {
     "break": "a restored copy goes on with what was open",
