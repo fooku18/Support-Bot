@@ -1124,6 +1124,7 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 		stop := sync.OnceFunc(func() {
 			f.Say(rig.Colleague, root, "stop")
 			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
+			f.Interrupted(root)
 		})
 		f.forge.git.SetLost(func(done bool) bool {
 			if done {

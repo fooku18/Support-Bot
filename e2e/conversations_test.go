@@ -37,6 +37,7 @@ func TestConversations(t *testing.T) {
 		TurnOn:  func(channel, name string) error { return rig.TurnOn(t.Context(), w.Settings, channel, name) },
 		Handled: none("select exists (select 1 from slack_events where handled_at is null and lane like '%:' || $1 || ':%')"),
 		Idle:    none("select exists (select 1 from runs where channel_id = $1 and state not in ('waiting', 'done'))"),
+		Held:    none("select not exists (select 1 from runs where channel_id = $1 and state = 'working') or exists (select 1 from runs where channel_id = $1 and state = 'answered')"),
 		Ignored: func(channel, bot string) bool {
 			var there bool
 			return w.DB.QueryRow(t.Context(), "select exists (select 1 from ignored_bots where channel_id = $1 and bot_id = $2)", channel, bot).Scan(&there) == nil && there

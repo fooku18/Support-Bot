@@ -27,6 +27,7 @@ merge requests touch a service with an open incident?", in fewer steps.
 - **JSM-23** A server that stops ends its scripts at once. After the start such a script runs again from its beginning; it only reads, so nothing happens twice.
 - **JSM-13** A script that waits for something other than a read, which can never happen, ends at once, and the model reads that only reads can be waited for.
 - **JSM-14** No script harms the process or other requests: endless loops and regular expressions, unbounded memory and recursion, programs that keep the parser busy or grow without bound when their types are removed, floods of output, and scripts that tamper with their environment or forge calls. Each ends within its limits and the next one works.
+- **JSM-26** When the process that removes the types of a script ends for a reason that is not the script, such as a kill from outside, the model reads that the script did not run, that this is not its fault, and to run it once more. It is told that a program is nested too deeply or grows too large only when that process reached a limit of its own.
 
 ## Limits
 - **JSM-15** A script has 15 seconds, its reads included. The model reads that it was stopped.

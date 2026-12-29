@@ -33,6 +33,7 @@ type Stage struct {
 	TurnOn   func(channel, name string) error
 	Handled  func(channel string) bool
 	Idle     func(channel string) bool
+	Held     func(channel string) bool
 	Due      func(channel string) error
 	Ignored  func(channel, bot string) bool
 	Deliver  func(path, body string) (int, error)
@@ -246,10 +247,12 @@ func (p *Play) Hook(body string) {
 	p.Helper()
 	path := p.Found(`hooks/channel/[A-Za-z0-9_.~-]+`)
 	p.remark("another system", "sends to the webhook", body)
+	answers := func(what string) act { return act{"the webhook", "answers", what} }
+	remark := p.Slack.KeepPlace(p.Channel, answers("nothing yet"))
 	requests := p.requests()
 	code, err := p.Deliver("/"+path, body)
 	p.must(err)
-	p.remark("the webhook", "answers", fmt.Sprint(code))
+	remark(answers(fmt.Sprint(code)))
 	if code == 202 {
 		p.until("the run of the webhook", func() bool { return p.requests() > requests })
 	}
@@ -287,7 +290,7 @@ func (p *Play) settle() {
 			return false
 		}
 		if slices.ContainsFunc(p.waiting, p.Model.Waits) {
-			return p.working() || p.Quietly
+			return p.Held(p.Channel) && (p.working() || p.Quietly)
 		}
 		return !p.working() && p.Idle(p.Channel)
 	}

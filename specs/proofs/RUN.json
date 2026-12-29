@@ -136,5 +136,11 @@
     "file": "internal/db/insist.go",
     "old": "for full(err) && ctx.Err() == nil {",
     "new": "for false && full(err) && ctx.Err() == nil {"
+  },
+  "RUN-24": {
+    "break": "a connection attempt that times out counts as an answer",
+    "file": "internal/db/db.go",
+    "old": "(limited.Err() != nil || pgconn.Timeout(err))",
+    "new": "limited.Err() != nil"
   }
 }

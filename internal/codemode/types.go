@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,15 @@ const (
 	longestParse = 5 * time.Second
 	mostCode     = 1 << 20
 	invalid      = 3
+	tooMuch      = 4
 	wrapped      = "async function script() {\n%s\n}"
 )
 
 func init() {
 	if os.Getenv(removeTypes) != "" {
+		if err := startWithSmallThreads(); err != nil {
+			panic(err)
+		}
 		debug.SetMaxStack(64 << 20)
 		if err := takeAtMost(memoryBytes, longestParse); err != nil {
 			panic(err)
@@ -39,7 +44,7 @@ func answerParent() int {
 	}
 	out := api.Transform(fmt.Sprintf(wrapped, program), api.TransformOptions{Loader: api.LoaderTS, Target: api.ES2023})
 	if len(out.Code) > mostCode {
-		return 1
+		return tooMuch
 	}
 	if len(out.Errors) == 0 {
 		os.Stdout.Write(out.Code)
@@ -68,7 +73,19 @@ func javascript(ctx context.Context, program string) (string, error) {
 	case ok && ended.ExitCode() == invalid:
 		return "", &problem{"SyntaxError", string(out)}
 	case ok:
-		return "", &problem{"SyntaxError", "the program is nested too deeply or grows too large when it is read; write it flatter and shorter"}
+		return "", whyItEnded(ended)
 	}
 	return string(out), err
+}
+
+var limitsReached = []string{"out of memory", "cannot allocate memory", "failed to allocate", "stack exceeds"}
+
+func whyItEnded(ended *exec.ExitError) error {
+	said := string(ended.Stderr)
+	atALimit := slices.ContainsFunc(limitsReached, func(limit string) bool { return strings.Contains(said, limit) })
+	if ended.ExitCode() == tooMuch || atALimit || ended.UserTime()+ended.SystemTime() > longestParse-time.Second {
+		return &problem{"SyntaxError", "the program is nested too deeply or grows too large when it is read; write it flatter and shorter"}
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(said), "\n")
+	return fmt.Errorf("the script did not run, and this is not its fault: the process that removes its types ended early; run it once more (%w: %.200s)", ended, first)
 }

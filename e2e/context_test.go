@@ -15,7 +15,7 @@ import (
 
 func TestThreadAndFilesReachTheModel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "CTX-5", "FIL-3")
+	spec.Covers(t, "CTX-5", "FIL-3", "MDL-37")
 	w := world.New(t)
 	var watched atomic.Int32
 	w.Proxy.Handle("generativelanguage.googleapis.com", http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
@@ -54,5 +54,12 @@ func TestThreadAndFilesReachTheModel(t *testing.T) {
 	}
 	if n := len(w.Slack.Calls("download")); n != 2 || watched.Load() != 1 {
 		t.Fatalf("%d downloads and %d looks at the video for two files", n, watched.Load())
+	}
+	var rows int
+	if err := w.DB.QueryRow(t.Context(), "select count(*) from model_requests").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if asked := len(w.Model.Requests()); rows != asked {
+		t.Errorf("%d rows for %d requests to the model and a look at a video", rows, asked)
 	}
 }

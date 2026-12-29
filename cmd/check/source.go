@@ -105,15 +105,22 @@ func checkLint() error {
 func forLinux(name string, args ...string) (string, error) {
 	file := name
 	if name != "go" {
-		out, err := command("go", "tool", "-n", name)
+		path, err := exec.Command("go", "tool", "-n", name).Output()
 		if err != nil {
-			return out, err
+			var said []byte
+			if ended, ok := errors.AsType[*exec.ExitError](err); ok {
+				said = ended.Stderr
+			}
+			return fmt.Sprintf("%sgo tool -n %s: %v", said, name, err), err
 		}
-		file = strings.TrimSpace(out)
+		file = strings.TrimSpace(string(path))
 	}
 	cmd := exec.Command(file, args...)
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()
+	if err != nil {
+		out = fmt.Appendf(out, "\n%s: %v", name, err)
+	}
 	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
 }
 

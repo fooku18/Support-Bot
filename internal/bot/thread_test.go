@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -407,11 +408,14 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 				Content:    append(fakemodel.Tool("create", struct{}{}).Content, fakemodel.Tool("lookup", struct{}{}).Content...),
 				StopReason: "tool_use",
 			}))
+			end := sync.OnceFunc(func() { close(canceled) })
+			t.Cleanup(end)
 			root := b.Mention(rig.Requester, "", "create the issue")
 			<-started
 			b.Say(rig.Requester, root, "cancel")
 			rig.Eventually(t, "the end of the run", func() bool { return b.Count("select count(*) from runs where outcome = 'canceled'") == 1 })
-			close(canceled)
+			b.Interrupted(root)
+			end()
 			b.Posted(root, "Stopped.")
 			never := "There is no result: the run ended before this call did"
 			b.Mention(rig.Requester, root, "STUB_RECALL ("+c.want+"|"+never+")")

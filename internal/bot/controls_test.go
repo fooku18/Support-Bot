@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/bot"
 	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/spec"
@@ -657,5 +660,57 @@ func TestAPrivateNoteIsNotLost(t *testing.T) {
 	b.handled()
 	if n := len(b.Slack.Ephemerals(rig.Requester)); n != 1 {
 		t.Fatalf("the note was sent %d times", n)
+	}
+}
+
+func TestAPrivateNoteThatSlackPutsOffDuringAStopIsNotLost(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-49")
+	b := newBench(t)
+	b.stop()
+	watching, stopping := make(chan struct{}), make(chan struct{})
+	b.add = func(all *bot.Bot) {
+		all.OnCommand(bot.Command{Name: "watch", Do: func(ctx context.Context, _ bot.Call) (bot.Work, error) {
+			close(watching)
+			<-ctx.Done()
+			close(stopping)
+			return nil, ctx.Err()
+		}})
+	}
+	b.start(run.Standard)
+	b.Mention(rig.Requester, "", "!watch")
+	<-watching
+	answer := make(chan struct{})
+	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		if method == "chat.postEphemeral" {
+			return &fakeslack.Fault{RetryAfter: 1, Hold: answer}
+		}
+		return nil
+	})
+	b.Mention(rig.Requester, "", "!config")
+	rig.Eventually(t, "a note that Slack has not answered yet", func() bool { return len(b.Slack.Calls("chat.postEphemeral")) > 0 })
+	stopped := make(chan struct{})
+	go func() {
+		b.stop()
+		close(stopped)
+	}()
+	<-stopping
+	close(answer)
+	<-stopped
+	if n := b.Count("select count(*) from effects where key like 'reply:%'"); n != 0 {
+		t.Fatal("a note that Slack put off counts as sent")
+	}
+	b.Slack.SetFault(nil)
+	b.Clock.Advance(time.Minute)
+	b.add = func(all *bot.Bot) {
+		all.OnCommand(bot.Command{Name: "watch", Do: func(context.Context, bot.Call) (bot.Work, error) {
+			return func(context.Context, pgx.Tx) (bot.Then, error) { return bot.Then{}, nil }, nil
+		}})
+	}
+	b.start(run.Standard)
+	b.Told(rig.Requester, "I answer mentions")
+	b.handled()
+	if n := len(b.Slack.Ephemerals(rig.Requester)); n != 1 {
+		t.Errorf("the note was sent %d times", n)
 	}
 }

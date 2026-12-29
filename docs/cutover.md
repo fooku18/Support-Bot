@@ -280,21 +280,15 @@ After two weeks without going back, delete:
 
 ## The workflows of this repository
 
-`deploy/ci/` has the new workflows. GitHub runs only what is in `.github/workflows/`, and
-there the workflows of the TypeScript version remain until somebody whose access may change
-workflows replaces them:
+The change that removes the TypeScript version also replaces its workflows in
+`.github/workflows/`. `ci.yml` runs the gate and reports it as `checks`, the name that the
+rule of `main` requires, as before. `images.yml` takes the place of
+`publish-runtime-image.yml`.
 
-1. Write down the digests of the two images that `main-pair` names. A deployment that
-   follows the tag `main` has to name them instead, because the new images take that tag.
-2. Copy `deploy/ci/ci.yml` over `.github/workflows/ci.yml`, and `deploy/ci/images.yml` to
-   `.github/workflows/images.yml`.
-3. Delete `.github/workflows/publish-runtime-image.yml`.
-4. If a rule of `main` requires the check `checks`, let it require `Gate`.
-
-Do the second and third step in the pull request that removes the TypeScript version, so
-that the gate runs on it. Without them both old workflows fail at `npm ci`; nothing is
-published then, and nothing is tested either. After the merge the new `images.yml`
-publishes the first pair by itself.
+Before that change is merged into `main`, write down the digests of the two images that
+`main-pair` names. A deployment that follows the tag `main` has to name them instead,
+because the new images take that tag: after the merge `images.yml` publishes the first pair
+by itself.
 
 ## The TypeScript version in this repository
 

@@ -45,7 +45,10 @@ seconds, 40 take months. Deep nesting overflows its stack, which ends the whole 
 It also computes constants: an `enum` of 700 bytes whose values double took 4.6 GiB. So
 the server starts its own binary again for each script, with an empty environment, to
 remove the types. It is killed after 5 seconds of work, and Linux gives it no more than
-64 MiB on top of what a Go program needs. That costs 10 ms per script.
+64 MiB on top of what a Go program needs. That costs 10 ms per script. A build with
+cgo, as the tests are, gets its threads from the C library, and the whole stack of each
+counts against that limit. There the process first starts itself again with small stacks;
+the released program has no cgo.
 
 The price: the server must be allowed to start itself, which a container is. On other
 systems than Linux the memory of that process has no limit.

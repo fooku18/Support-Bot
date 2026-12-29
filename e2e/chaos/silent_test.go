@@ -84,12 +84,15 @@ func TestASilentDatabaseEndsTheProcess(t *testing.T) {
 	case <-time.After(patience.For(20 * time.Second)):
 		t.Fatal("no answer was posted")
 	}
-	for from := time.Now(); p.Running(); time.Sleep(100 * time.Millisecond) {
+	from := time.Now()
+	t.Logf("the database is silent since %s", from.UTC().Format(time.RFC3339Nano))
+	for ; p.Running(); time.Sleep(100 * time.Millisecond) {
 		if time.Since(from) > 30*time.Second {
 			p.Kill()
 			t.Fatal("the process does not end")
 		}
 	}
+	t.Logf("the process ended after %s", time.Since(from))
 	wire.release()
 	w.Start()
 	if n := len(w.Await(channel, root, 1)); n != 1 {
