@@ -233,7 +233,7 @@ func (b *Bot) act(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 		kind = run.NewMessage
 	}
 	if m.alert() {
-		kind = run.Alert
+		return b.acceptAlert(ctx, tx, t, m)
 	}
 	return b.accept(ctx, tx, t, m, kind)
 }

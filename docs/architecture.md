@@ -511,6 +511,16 @@ in the lane of that message. Decisions end in any order, so `joinIn` asks whethe
 request has read the message already (`Thread.Read`) before it corrects a run or
 tells somebody something. A follow-up is no request: what it read still gets its answer. Every way out names its reason in the log.
 
+**A repeated alert** is found in `repeats.go`, after the decision and in the same
+transaction. `alertKey` makes the hash of a title, and `alerts` has a row for each alert
+with one: with the event key of its run, or without when it was a repeat. The lock on the
+channel, which `judge` holds, lets only one of two equal alerts start a run. A repeat has
+no conversation, so `concerns` looks into `alerts` too when a message is deleted. The link
+needs a call to Slack and the first run may end meanwhile, so the stored reply only names
+the first alert (`Reply.Repeats`), and `post` writes the line when it is posted. Its `Text`
+is the line that promises nothing, for a version before this one that finds it in the
+database.
+
 **A bot as a sender** is a `Subject` whose user is a bot ID (`IsBot`). `access`
 asks the settings whether it is trusted wherever it asks for the membership of a
 person, and tells it nothing. A person for whom a trusted app writes is the person.

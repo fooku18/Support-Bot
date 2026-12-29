@@ -60,6 +60,7 @@ type Storm struct {
 	ledger   ledger
 	channels []string
 	far      []string
+	alarms   string
 	began    time.Time
 	shop     coder
 }

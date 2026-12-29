@@ -317,6 +317,7 @@ credentials at their services as well.
 | Events of Slack, once handled | 7 days |
 | Operational notes that threads of a workspace share | 1 to 48 hours, as the note says; they are deleted in the hourly cleanup after that |
 | Which untrusted bots were ignored in a channel, with name and count and without their messages | 30 days after the last message, at most 20 bots for each channel |
+| A hash of the title of each monitoring alert, to recognise a repeat | until the alert is deleted, or the next alert of its channel after 30 days |
 | What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
 | Usage records | 400 days |
 | Work on code that was not published | 30 days after its last use |
@@ -614,7 +615,8 @@ from the [manifest](../deploy/slack-app-settings.json) needs the events
 - **Why it answered or kept quiet.** The lines `automatic reply accepted` and
   `automatic reply skipped` name the reason, channel, message and thread. The reason
   `decider` is the judgement of the model, and `decider_unavailable` means that it gave
-  none. The others name a rule or a limit.
+  none. `repeated_alert` means that the alert got a line with a link to the thread of the
+  same alert instead of an analysis. The others name a rule or a limit.
 
 ## Models for another try
 

@@ -17,6 +17,7 @@ var levelers = []struct {
 	{regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)`), "TIME"},
 	{regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d( UTC)?`), "TIME"},
 	{regexp.MustCompile(`<!date\^\d+\^`), "<!date^TIME^"},
+	{regexp.MustCompile(`\|\d\d:\d\d UTC>`), "|TIME>"},
 	{regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`), "ID"},
 	{regexp.MustCompile(`"(id|deleted)":"[\w-]{12,}"`), `"$1":"ID"`},
 	{regexp.MustCompile(`"(age|expires_in)_minutes":\d+`), `"${1}_minutes":MINUTES`},

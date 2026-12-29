@@ -1,0 +1,146 @@
+package bot
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+
+	"lumi/internal/access"
+	"lumi/internal/db"
+	"lumi/internal/render"
+	"lumi/internal/run"
+)
+
+const (
+	repeatsWithin = time.Hour
+	alertsKept    = 30 * 24 * time.Hour
+	wordsOfATitle = 2
+
+	textRepeated = "Same alert as at %s. "
+	textAnswered = "The analysis is %s. Mention me here for a fresh one."
+	textAtWork   = "I’m looking into it %s."
+	textNoAnswer = "Mention me here for an analysis."
+	thatThread   = "in that thread"
+)
+
+var (
+	alarming    = regexp.MustCompile(`\[(?:P[1-5]\]|Triggered|Re-Triggered|Warn|No data)`)
+	links       = regexp.MustCompile(`\(https?://\S+\)|<?https?://[^\s<>|]+[|>]?`)
+	uuids       = regexp.MustCompile(`(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
+	alertNumber = regexp.MustCompile(`^[\s*_~]*#\d+:`)
+	partition   = regexp.MustCompile(`\bpartition:\d+\b`)
+	bracketed   = regexp.MustCompile(`\[[^\[\]]*(?:\]|$)`)
+)
+
+func alertKey(bot, text string) []byte {
+	title, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	title = uuids.ReplaceAllString(links.ReplaceAllString(title, ""), "")
+	title = partition.ReplaceAllString(alertNumber.ReplaceAllString(title, ""), "partition:")
+	if !alarming.MatchString(title) || wordsOutsideBrackets(title) < wordsOfATitle {
+		return nil
+	}
+	title = strings.TrimRightFunc(strings.Join(strings.Fields(title), " "), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r) || r == '>'
+	})
+	key := sha256.Sum256([]byte(bot + "\n" + title))
+	return key[:]
+}
+
+func wordsOutsideBrackets(title string) (n int) {
+	for bracketed.MatchString(title) {
+		title = bracketed.ReplaceAllString(title, " ")
+	}
+	for _, word := range strings.Fields(title) {
+		if strings.ContainsFunc(word, unicode.IsLetter) {
+			n++
+		}
+	}
+	return n
+}
+
+func (b *Bot) acceptAlert(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (Then, error) {
+	key := alertKey(m.User, m.text)
+	if key == nil {
+		return b.accept(ctx, tx, t, m, run.Alert)
+	}
+	first, err := b.analysed(ctx, tx, m, key)
+	if err != nil {
+		return Then{}, err
+	}
+	if first != "" {
+		b.skipped(m, "repeated_alert")
+		line := Reply{Subject: m.Subject, Repeats: first, Text: sameAlertAs(first) + textNoAnswer}
+		return Then{Say: []Reply{line}}, b.keepAlert(ctx, tx, m, key, "")
+	}
+	then, err := b.accept(ctx, tx, t, m, run.Alert)
+	if err != nil || len(then.Wake) == 0 {
+		return then, err
+	}
+	return then, b.keepAlert(ctx, tx, m, key, m.key)
+}
+
+func (b *Bot) analysed(ctx context.Context, tx pgx.Tx, m message, key []byte) (first string, err error) {
+	err = tx.QueryRow(ctx, `select a.source_ts from alerts a join runs r on r.event_key = a.event_key
+		where a.team_id = $1 and a.channel_id = $2 and a.key = $3 and r.created_at > $4
+			and (r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer')
+		order by r.created_at desc limit 1`, m.Team, m.Channel, key, b.Now().Add(-repeatsWithin)).Scan(&first)
+	if errors.Is(err, db.ErrNotFound) {
+		return "", nil
+	}
+	return first, err
+}
+
+func (b *Bot) keepAlert(ctx context.Context, tx pgx.Tx, m message, key []byte, event string) error {
+	if _, err := tx.Exec(ctx, "delete from alerts where team_id = $1 and channel_id = $2 and created_at < $3", m.Team, m.Channel, b.Now().Add(-alertsKept)); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "insert into alerts (team_id, channel_id, source_ts, key, event_key, created_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing",
+		m.Team, m.Channel, m.Source, key, event, b.Now())
+	return err
+}
+
+func forgetAlert(ctx context.Context, tx pgx.Tx, s access.Subject) error {
+	_, err := tx.Exec(ctx, "delete from alerts where team_id = $1 and channel_id = $2 and source_ts = $3", s.Team, s.Channel, s.Source)
+	return err
+}
+
+func (b *Bot) knowsAlert(ctx context.Context, s access.Subject) (known bool, err error) {
+	err = b.DB.QueryRow(ctx, "select exists (select 1 from alerts where team_id = $1 and channel_id = $2 and source_ts = $3)", s.Team, s.Channel, s.Source).Scan(&known)
+	return known, err
+}
+
+func sameAlertAs(first string) string {
+	at := sentAt(first)
+	return fmt.Sprintf(textRepeated, fmt.Sprintf("<!date^%d^{time}|%s UTC>", at.Unix(), at.UTC().Format("15:04")))
+}
+
+func (b *Bot) repeated(ctx context.Context, r Reply) (string, error) {
+	var going, answered bool
+	err := b.DB.QueryRow(ctx, `select r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer', r.outcome = 'answer' and r.answer_ts <> ''
+		from alerts a join runs r on r.event_key = a.event_key where a.team_id = $1 and a.channel_id = $2 and a.source_ts = $3`, r.Team, r.Channel, r.Repeats).Scan(&going, &answered)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return "", err
+	}
+	if !going {
+		return sameAlertAs(r.Repeats) + textNoAnswer, nil
+	}
+	slack, err := b.Guard.Slack(ctx, r.Team)
+	if err != nil {
+		return "", err
+	}
+	where := thatThread
+	if link := b.permalink(ctx, slack, r.Channel, r.Repeats); link != "" {
+		where = render.Link(link, thatThread)
+	}
+	if answered {
+		return sameAlertAs(r.Repeats) + fmt.Sprintf(textAnswered, where), nil
+	}
+	return sameAlertAs(r.Repeats) + fmt.Sprintf(textAtWork, where), nil
+}

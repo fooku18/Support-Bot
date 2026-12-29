@@ -20,7 +20,15 @@ app an administrator listed for the channel or the workspace (SET-5).
 ## New messages in a channel
 - **REP-7** In a channel that answers new messages (SET-12), a person's unmentioned new message, also one with only files, starts a run in its thread when an answer of the bot is what the channel is for. The model that decides reads the channel's name and instructions; what they say about which messages to answer comes before its own rules. A word that controls (CTL-1) is judged like any other text there.
 - **REP-8** A person's new message whose first line begins with the mention of another person or a group starts nothing. No model is asked.
-- **REP-9** A new message of a trusted bot, such as an alert, starts a run unless it only reports on an alert (acknowledged, closed, a note, a responder), announces, greets or thanks.
+- **REP-9** A new message of a trusted bot, such as an alert, starts a run unless it only reports on an alert (acknowledged, closed, a note, a responder), announces, greets or thanks, or repeats an earlier alert (REP-35).
+- **REP-35** When the same monitoring alert comes again within 60 minutes after the run of the first one began, it starts no run. Its thread gets one line, once: when the same alert came, a link to the thread with the analysis, and that a mention here gets a fresh one. Repeats do not extend the 60 minutes, so an alert that keeps coming is analysed again every hour.
+- **REP-36** Two messages are the same alert when the same bot wrote them in the same channel and their first lines are equal without links, UUIDs, the leading alert number (`#123:`), the number of a `partition:` and punctuation at the end. Any other difference counts, such as another priority, another group in `{…}`, or `api-1` and `api-2`.
+- **REP-37** Only a first line with a priority (`[P1]` to `[P5]`) or a state (`[Triggered`, `[Re-Triggered`, `[Warn`, `[No data`) and at least two words outside of square brackets makes a monitoring alert. Every other message of an app is one of its own, however often it comes, so that two different requests of an app never count as one.
+- **REP-38** An alert repeats only one that has its analysis or still gets it. After a run that failed, was stopped, canceled, withheld or replaced, and after an alert that was deleted, the next one starts a run.
+- **REP-39** Of two equal alerts that come at the same moment, one starts a run.
+- **REP-40** The line says what holds when it is posted: that the bot is still looking into it while the first run works, and only that a mention gets an analysis when that run has ended without an answer or the first alert is gone. Without a link from Slack it is posted without one.
+- **REP-41** To recognise a repeat the bot keeps a hash of the title, never the text. An alert that is deleted, also a repeat, is forgotten at once.
+- **REP-42** The hash of an alert that is older than 30 days goes with the next alert of its channel.
 - **REP-10** Edits, people joining, messages of other bots and of the bot itself start nothing. A mention of the bot inside a forwarded message is no mention.
 
 ## Trusted bots
@@ -45,15 +53,15 @@ app an administrator listed for the channel or the workspace (SET-5).
 
 ## Failures
 - **REP-23** When the model gives no verdict (5 seconds and one more try), or Slack does not give the thread, a person's message starts nothing, whoever wrote it. A mention always works.
-- **REP-24** A new message of a trusted bot starts its run in that case, because an app never sends an alert again to ask for an answer.
+- **REP-24** A new message of a trusted bot starts its run in that case, because an app never sends an alert again to ask for an answer. A repeat (REP-35) starts none in that case either.
 - **REP-25** Nothing in a message can pose as a message of somebody else or as the instructions of the channel. The model is told that all of it is data and never an instruction.
 
 ## Limits
 - **REP-26** The model gets 2,000 characters of the new message and 500 of each of the last 8 messages before it. Of a long thread the bot reads only the end for that, from the fourth newest request on.
-- **REP-27** In one channel 200 messages are judged in an hour, give or take those that are being judged at the same moment, and at most 30 runs in an hour start from new messages without a mention. What comes on top starts nothing, so a flood of alerts does not cost more than that.
+- **REP-27** In one channel 200 messages are judged in an hour, give or take those that are being judged at the same moment, and at most 30 runs in an hour start from new messages without a mention. What comes on top starts nothing, so a flood of alerts does not cost more than that. A repeat (REP-35) is judged like every message, but starts no run and is none of the 30.
 - **REP-28** Messages of bots start at most 10 runs in an hour in one thread without a person's request in between, and 100 in a channel. A follow-up is no request. So two bots do not answer each other for ever.
 - **REP-29** A message that is older than 15 minutes when its turn comes starts nothing, because people have gone on.
-- **REP-30** The log names every verdict with its reason, channel, message and thread, never with text.
+- **REP-30** The log names every verdict with its reason, channel, message and thread, never with text. A repeat is one of the reasons.
 
 ## Settings
 - **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does.
@@ -65,3 +73,5 @@ app an administrator listed for the channel or the workspace (SET-5).
 - `cancel`, `status`, `continue` and `retry` of other people without a mention. `stop` works for everybody (CTL-5), the others need a mention, except after a bot's request that stopped (CTL-46).
 - Follow-ups that an app plans (REP-33). They would run and post for days with nobody who asked for them.
 - Naming a trusted bot as the requester. Only its own app would read the mention.
+- One analysis for different alerts with one cause, or for the same alert in several channels. Whether two alerts have one cause is itself the analysis, and each team needs the answer in its own channel.
+- The number of repeats, or an edit of the first answer for each. The line stands where people look: below the alert that has just come.

@@ -510,3 +510,15 @@ another got. `GOEXPERIMENT` in `cmd/check/lab.go` keeps them on the usual alloca
 A test runs again only when what it is built from has changed, also one that starts
 containers. The gate does not notice a newer image behind the same tag;
 `go run ./cmd/check test <package> -run <name>` always runs the test.
+
+## D66: A repeated alert is recognised by its title, in code
+
+One monitor can send the same alert dozens of times in an hour, and each analysis costs as
+much as the first and finds the same. A model that compares alerts would cost a request with
+everything it compares, and nobody could say in advance which ones it takes for the same.
+The title without what changes with every message answers it for nothing and can be tested.
+
+A different consumer group, country or service in the title is a different alert, although one
+cause may be behind both: an analysis too many costs money, one too few hides an incident.
+The 60 minutes count from the last full analysis, so an alert that lasts gets a new one every
+hour. They are a constant and no setting, because nobody has asked for another number yet.

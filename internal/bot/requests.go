@@ -345,6 +345,9 @@ func (b *Bot) deleted(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 	if err != nil {
 		return Then{}, err
 	}
+	if err := forgetAlert(ctx, tx, m.Subject); err != nil {
+		return Then{}, err
+	}
 	then := Then{Interrupt: withdrawn}
 	for _, r := range withdrawn {
 		if r.SourceTS != m.Source && r.Unshown() {

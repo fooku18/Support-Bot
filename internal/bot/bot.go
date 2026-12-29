@@ -164,6 +164,9 @@ func (b *Bot) concerns(ctx context.Context, kind string, d delivery, s access.Su
 	case "":
 		return false, nil
 	case kindDeletion:
+		if known, err := b.knowsAlert(ctx, s); known || err != nil {
+			return known, err
+		}
 		return b.takesPart(ctx, s)
 	case kindReply:
 		wanted, err = b.takesPart(ctx, s)
