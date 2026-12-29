@@ -256,11 +256,12 @@ func TestSkills(t *testing.T) {
 
 func TestBudgets(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "IMP-28")
+	spec.Covers(t, "IMP-14", "IMP-28")
 	both(t, func(b *bench) {
 		today := time.Now().UTC().Format(time.DateOnly)
-		b.change("update agent_step_estimates set day = '"+today+"'", fmt.Sprintf("update provider_requests set day = '%s', completed_at = %d", today, time.Now().UnixMilli()))
-		b.says(b.run(), "- 2 monthly budgets. What was spent this month counts.")
+		b.change("update agent_step_estimates set day = '"+today+"'", fmt.Sprintf("update provider_requests set day = '%s', completed_at = %d", today, time.Now().UnixMilli()),
+			"update provider_requests set mode = 'coding' where id = '00000000-0000-4000-9000-000000000001'", "update agent_step_estimates set mode = 'coding' where id = '00000000-0000-4000-9000-000000000006'")
+		b.says(b.run(), "- 2 monthly budgets. What was spent this month counts.", "- 4 model requests, together 0.88 USD.", "- 2 records of Mastra Studio: they did not count for the figures.")
 		for channel, want := range map[string]string{"": "500.00 0.875", alerts: "12.50 0.875", "C0000000003": " 0"} {
 			budget, err := b.store().Budget(b.Context(), team, channel)
 			b.must(err)

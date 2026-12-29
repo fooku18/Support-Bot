@@ -403,3 +403,27 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 		t.Errorf("a credential is in the records: %s", raw)
 	}
 }
+
+func TestScopesThatDoNotCount(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SET-41", "SET-42")
+	b := newBench(t)
+	stored := func(want string) {
+		t.Helper()
+		w, err := b.Workspace(t.Context(), team)
+		if err != nil || w.Scopes != want {
+			t.Errorf("the scopes are %q, %v, want %q", w.Scopes, err, want)
+		}
+	}
+	was, err := b.Bot(t.Context(), team)
+	b.must(err)
+	b.must(b.Granted(t.Context(), was, "users:read, chat:write"))
+	stored("chat:write,users:read")
+	was, err = b.Bot(t.Context(), team)
+	b.must(err)
+	b.must(b.Granted(t.Context(), was, " ,"))
+	stored("chat:write,users:read")
+	b.must(b.Pair(t.Context(), admin, settings.Workspace{TeamID: team, Name: "Example", Scopes: "chat:write"}, "xoxb-new"))
+	b.must(b.Granted(t.Context(), was, "chat:write,chat:write.public"))
+	stored("chat:write")
+}

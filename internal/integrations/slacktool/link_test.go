@@ -35,6 +35,14 @@ func newBench(t *testing.T) *bench {
 	}), nil, nil), searches}
 }
 
+func (b *bench) hear() {
+	b.T.Helper()
+	slack, err := b.Guard.Slack(b.T.Context(), fakeslack.TeamID)
+	b.Must(err)
+	_, err = slack.Identity(b.T.Context())
+	b.Must(err)
+}
+
 func (b *bench) open(link string) (text string, refused bool) {
 	b.T.Helper()
 	quoted, _ := json.Marshal(link)
@@ -277,8 +285,8 @@ func TestSearchFindsWhatALinkMayNotOpen(t *testing.T) {
 	if found := b.Call(slacktool.Search, `{"query":`+string(quoted)+`}`); found.Error || !strings.Contains(found.Text, hint[2]) || !strings.Contains(found.Text, "the plan") {
 		t.Errorf("%s finds %s", hint[1], found.Text)
 	}
-	_, err := b.DB.Exec(t.Context(), "update workspaces set scopes = 'channels:history,chat:write'")
-	b.Must(err)
+	b.Slack.Lack("search:read.public")
+	b.hear()
 	if text, _ := b.open(fakeslack.Permalink(elsewhere, ts, "")); text != "requester_not_member: The asking user is not a member of the linked channel, so it is not read for them. They can join it or paste the message." {
 		t.Errorf("without search: %s", text)
 	}

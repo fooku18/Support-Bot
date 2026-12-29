@@ -314,6 +314,28 @@ func TestAPostNobodyConfirms(t *testing.T) {
 	}
 }
 
+func TestTheScopesThatSlackNamesCount(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SET-40", "XPO-13")
+	h := newHouse(t)
+	stored := func(scopes string) {
+		_, err := h.DB.Exec(t.Context(), "update workspaces set scopes = $1", scopes)
+		h.Must(err)
+	}
+	stored("chat:write,channels:read")
+	root, card := carded(h, "News.")
+	h.Press(rig.Requester, card, "Post")
+	h.Posted(root, `{"posted":true`)
+	h.Idle()
+	stored("channels:read,chat:write,chat:write.public")
+	h.Slack.Lack("chat:write.public")
+	root = h.Mention(rig.Requester, "", "Tell <#"+incidents+">.\n"+share(incidents, "News."))
+	h.Posted(root, "A workspace admin can add the `chat:write.public` scope")
+	if n := len(there(h, incidents)); n != 1 {
+		t.Errorf("%d posts, want only the one from before the scope was gone", n)
+	}
+}
+
 func TestSlackRefusesThePost(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "XPO-12", "XPO-13", "XPO-14")
@@ -326,10 +348,11 @@ func TestSlackRefusesThePost(t *testing.T) {
 		h.Posted(root, want)
 		h.Idle()
 	}
+	_, late := carded(h, "News.")
 	h.Slack.Lack("chat:write.public")
-	try("Nothing was posted. I am not a member of that channel, and this Slack app cannot post in channels it has not joined. " + scope)
-	_, err := h.DB.Exec(t.Context(), "update workspaces set scopes = 'chat:write,channels:read'")
-	h.Must(err)
+	h.Press(rig.Requester, late, "Post")
+	h.Posted(late.ThreadTS, "Nothing was posted. I am not a member of that channel, and this Slack app cannot post in channels it has not joined. "+scope)
+	h.Idle()
 	root := h.Mention(rig.Requester, "", "Tell <#"+incidents+">.\n"+share(incidents, "News."))
 	h.Posted(root, scope)
 	h.Slack.SetMembers(incidents, fakeslack.BotUser)
@@ -503,7 +526,7 @@ func TestNoChannelToOffer(t *testing.T) {
 		"nothing matches":         {func(*house.House) {}, "nowhere", hint, 1},
 		"no words":                {func(*house.House) {}, " # ", hint, 0},
 		"no Slack in the channel": {func(h *house.House) { h.Kinds = nil }, "incidents", hint, 0},
-		"no permission to search": {func(h *house.House) { h.Slack.Lack("search:read.public") }, "incidents", hint, 1},
+		"no permission to search": {func(h *house.House) { h.Slack.Lack("search:read.public") }, "incidents", hint, 0},
 		"slack fails":             {fault("assistant.search.context", fakeslack.Fault{Status: 503}), "incidents", hint, 1},
 		"no link to the thread":   {fault("chat.getPermalink", fakeslack.Fault{Error: "message_not_found"}), "incidents", hint, 0},
 		"switched off":            {func(h *house.House) { turn(h, false) }, "incidents", "Cross-posting is off here.", 0},

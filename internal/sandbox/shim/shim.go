@@ -68,7 +68,7 @@ func sharedRepositories() string {
 
 func passedOn(shared string) map[string]string {
 	env := map[string]string{"NODE_USE_ENV_PROXY": "1", "NX_NATIVE_COMMAND_RUNNER": "false", "NX_TUI": "false"}
-	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "GOPRIVATE"} {
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy", "GOPRIVATE"} {
 		if value := os.Getenv(name); value != "" {
 			env[name] = value
 		}

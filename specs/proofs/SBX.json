@@ -256,5 +256,11 @@
     "file": "internal/sandbox/daemon/repository.go",
     "old": "if len(large) > 0 {",
     "new": "if len(large) < 0 {"
+  },
+  "SBX-45": {
+    "break": "the services of a stack do not get the hosts of the operator",
+    "file": "internal/sandbox/shim/shim.go",
+    "old": "\"http_proxy\", \"NO_PROXY\", \"no_proxy\", ",
+    "new": "\"http_proxy\", "
   }
 }

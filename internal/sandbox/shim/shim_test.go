@@ -43,6 +43,25 @@ func TestContainersAndBuildsUseTheNetworkOfTheSandbox(t *testing.T) {
 	}
 }
 
+func TestTheHostsWithoutAProxyAreJoined(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-45")
+	set := Setting{Env: map[string]string{"NO_PROXY": "localhost,.svc,cost$1", "no_proxy": ".svc,other"}}
+	for given, want := range map[string]string{
+		`{}`:                "localhost,.svc,cost$$1,other,127.0.0.1,::1,db",
+		`{"NO_PROXY":null}`: "localhost,.svc,cost$$1,other,127.0.0.1,::1,db",
+		`{"NO_PROXY":"own, .svc","no_proxy":"db,lower"}`: "own,.svc,db,lower,localhost,cost$$1,other,127.0.0.1,::1",
+	} {
+		var env object
+		if err := json.Unmarshal([]byte(given), &env); err != nil {
+			t.Fatal(err)
+		}
+		if got := set.fill(env, []string{"db"}); got["NO_PROXY"] != want || got["no_proxy"] != want {
+			t.Errorf("%s becomes %v, want %s twice", given, got, want)
+		}
+	}
+}
+
 func TestServicesOfAStackFindEachOther(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-11")
@@ -64,7 +83,7 @@ func TestServicesOfAStackFindEachOther(t *testing.T) {
 	hosts := `"job=127.0.0.1","main-db=127.0.0.1","site=127.0.0.1"`
 	want := `{"db":{"container_name":"main-db","environment":{"HTTP_PROXY":"http://egress:3128","NO_PROXY":"` + all + `","NX_TUI":"false","no_proxy":"` + all + `"},"extra_hosts":["web=10.0.0.1","db=127.0.0.1",` + hosts + `],"image":"y","network_mode":"host",` + shared + `},` +
 		`"job":{"environment":{"HTTP_PROXY":"http://egress:3128","NO_PROXY":"` + all + `","NX_TUI":"false","no_proxy":"` + all + `"},"extra_hosts":["db=127.0.0.1",` + hosts + `,"web=127.0.0.1"],"image":"z","network_mode":"none",` + shared + `},` +
-		`"web":{"build":{"args":{"HTTP_PROXY":"http://egress:3128","NO_PROXY":"` + all + `","NX_TUI":"false","V":"1","no_proxy":"` + all + `"},"context":"/w","network":"host"},"environment":{"HTTP_PROXY":null,"NO_PROXY":"intern,` + all + `","NX_TUI":"false","no_proxy":"` + all + `"},` +
+		`"web":{"build":{"args":{"HTTP_PROXY":"http://egress:3128","NO_PROXY":"` + all + `","NX_TUI":"false","V":"1","no_proxy":"` + all + `"},"context":"/w","network":"host"},"environment":{"HTTP_PROXY":null,"NO_PROXY":"intern,` + all + `","NX_TUI":"false","no_proxy":"intern,` + all + `"},` +
 		`"expose":["9000"],"extra_hosts":["db=127.0.0.1",` + hosts + `,"web=127.0.0.1","database=127.0.0.1"],"image":"x","network_mode":"host",` + shared + `}}`
 	if string(got) != want || config["networks"] != nil {
 		t.Errorf("the services are\n%s\nwant\n%s", got, want)

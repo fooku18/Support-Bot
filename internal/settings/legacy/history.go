@@ -52,7 +52,7 @@ func (m *mover) takeRequests(ctx context.Context) error {
 	}
 	n, err := m.copy(ctx, "model_requests", requestColumns, `select day, coalesce(team_id, ''), coalesce(channel_id, ''), coalesce(requester_user_id, ''), coalesce(run_id, ''), route, model,
 		completed_at, coalesce(root_ts, ''), outcome, status, duration_ms, coalesce(input_tokens, 0), coalesce(output_tokens, 0)
-		from provider_requests where mode = 'answer' order by completed_at, id`, func(scan scanner) ([]any, error) {
+		from provider_requests where mode <> 'studio' order by completed_at, id`, func(scan scanner) ([]any, error) {
 		var r request
 		var completed int64
 		if err := scan(&r.day, &r.team, &r.channel, &r.user, &r.run, &r.route, &r.model, &completed, &r.thread, &r.outcome, &r.status, &r.duration, &r.input, &r.output); err != nil {
@@ -77,7 +77,7 @@ func (m *mover) takeRequests(ctx context.Context) error {
 	if err := m.putPrices(ctx, prices); err != nil {
 		return err
 	}
-	studio, err := m.number(ctx, "(select id from provider_requests where mode <> 'answer' union all select id from agent_step_estimates where mode <> 'answer') a")
+	studio, err := m.number(ctx, "(select id from provider_requests where mode = 'studio' union all select id from agent_step_estimates where mode = 'studio') a")
 	if studio > 0 {
 		m.stays("%s of Mastra Studio: they did not count for the figures.", count(studio, "record", "records"))
 	}
@@ -86,7 +86,7 @@ func (m *mover) takeRequests(ctx context.Context) error {
 
 func (m *mover) prices(ctx context.Context) (map[step][]float64, error) {
 	out := map[step][]float64{}
-	err := m.each(ctx, "select day, coalesce(team_id, ''), coalesce(channel_id, ''), run_id, route, model, estimate_usd from agent_step_estimates where mode = 'answer' and estimate_usd is not null order by day, id", func(scan scanner) error {
+	err := m.each(ctx, "select day, coalesce(team_id, ''), coalesce(channel_id, ''), run_id, route, model, estimate_usd from agent_step_estimates where mode <> 'studio' and estimate_usd is not null order by day, id", func(scan scanner) error {
 		var s step
 		var usd float64
 		err := scan(&s.day, &s.team, &s.channel, &s.run, &s.route, &s.model, &usd)

@@ -21,6 +21,7 @@ type Transport struct {
 	HTTP     *http.Client
 	Base     string
 	ReadOnly bool
+	Scopes   func(ctx context.Context, granted string)
 }
 
 var reads = []string{"info", "list", "members", "history", "replies", "test", "getPermalink", "context", "messages", "lookupByEmail"}
@@ -120,6 +121,9 @@ func (t *Transport) send(ctx context.Context, token, method, kind string, conten
 	}
 	if err := json.Unmarshal(body, &head); err != nil {
 		return &Error{Method: method, Code: "body", Unknown: true}
+	}
+	if granted := res.Header.Get("X-OAuth-Scopes"); granted != "" && t.Scopes != nil {
+		t.Scopes(ctx, granted)
 	}
 	if head.Error == "ratelimited" || head.Error == "rate_limited" {
 		return limited(method, res)

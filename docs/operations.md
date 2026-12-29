@@ -557,10 +557,15 @@ enforces them. Without them it is an offer, which
 [`lumi sandbox-check`](#prove-that-they-are-shut-in) finds. If a listed host has another port than 443 or
 80, add it to the last rule of the policy `lumi-egress`.
 
-A sandbox gets no name server, because a query for a name can carry data out. So it needs
-the address of the proxy instead of its name. In `lumi.yaml` Kubernetes puts that of the
-Service `lumi-egress` into `SANDBOX_PROXY`. The Service must be in the namespace of the
-server and there before the server starts. Restart the server after you made it anew.
+The template gives a sandbox no name server, because a query for a name can carry data out.
+You may give it one that knows only names inside the cluster and never asks outside. Then
+let the NetworkPolicy `sandboxes` allow DNS to that name server and to no other, and run
+[`lumi sandbox-check`](#prove-that-they-are-shut-in) afterwards.
+
+Without a name server a sandbox needs the address of the proxy instead of its name. In
+`lumi.yaml` Kubernetes puts that of the Service `lumi-egress` into `SANDBOX_PROXY`. The
+Service must be in the namespace of the server and there before the server starts.
+Restart the server after you made it anew.
 
 ### Images of a private registry
 
@@ -896,7 +901,8 @@ says that it could not read the complete list of its channels, look for
 The Slack app may post in public channels that it has not joined only with the scope
 `chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
 it, invite the bot to the destination. A new scope counts after the app was installed
-again through the settings, which store the new token.
+again, through the settings or on Slack's own pages. If Slack gives the bot another
+token then, install it through the settings, which store the token.
 
 ## Connections of the server
 

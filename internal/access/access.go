@@ -117,40 +117,40 @@ func (g *Guard) DuringRun(ctx context.Context, s Subject) (settings.Channel, err
 	return channel, err
 }
 
-func (g *Guard) check(ctx context.Context, s Subject, reuse time.Duration) (settings.Channel, string, error) {
+func (g *Guard) check(ctx context.Context, s Subject, reuse time.Duration) (settings.Channel, settings.Bot, error) {
 	if g.operator != nil {
 		channel, err := g.operator(ctx, s.Team, s.Channel)
-		return channel, "", err
+		return channel, settings.Bot{}, err
 	}
 	channel, err := g.settings.Channel(ctx, s.Team, s.Channel)
 	if err != nil {
-		return channel, "", err
+		return channel, settings.Bot{}, err
 	}
 	if !channel.Enabled {
-		return channel, "", &Denied{"channel_not_enabled"}
+		return channel, settings.Bot{}, &Denied{"channel_not_enabled"}
 	}
-	token, err := g.settings.BotToken(ctx, s.Team)
+	bot, err := g.settings.Bot(ctx, s.Team)
 	if errors.Is(err, db.ErrNotFound) {
-		return channel, "", &Denied{"workspace_not_paired"}
+		return channel, settings.Bot{}, &Denied{"workspace_not_paired"}
 	}
 	if err != nil {
-		return channel, "", err
+		return channel, settings.Bot{}, err
 	}
-	slack := slackapi.New(g.transport, token)
+	slack := slackapi.New(g.as(bot), bot.Token)
 	if s.IsBot() {
 		if trusted, err := g.settings.Trusts(ctx, s.Team, s.Channel, s.User); err != nil {
-			return channel, "", err
+			return channel, settings.Bot{}, err
 		} else if !trusted {
-			return channel, "", &Denied{"sender_not_trusted"}
+			return channel, settings.Bot{}, &Denied{"sender_not_trusted"}
 		}
 	}
 	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, reuse, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
-		return channel, "", err
+		return channel, settings.Bot{}, err
 	}
 	if s.Source == "" {
-		return channel, token, nil
+		return channel, bot, nil
 	}
-	return channel, token, g.confirm(sourcesIn(s)+s.Source, reuse, func() error { return stands(ctx, slack, s) })
+	return channel, bot, g.confirm(sourcesIn(s)+s.Source, reuse, func() error { return stands(ctx, slack, s) })
 }
 
 func sourcesIn(s Subject) string { return "source " + s.Team + " " + s.Channel + " " }
@@ -321,11 +321,11 @@ func (m Message) whisper(s Subject) slacktransport.Params {
 }
 
 func (g *Guard) forPost(ctx context.Context, s Subject) (*write.Writer, error) {
-	_, token, err := g.check(ctx, s, beforePost)
+	_, bot, err := g.check(ctx, s, beforePost)
 	if err != nil {
 		return nil, notPosted{err}
 	}
-	return write.New(g.transport, token), nil
+	return write.New(g.as(bot), bot.Token), nil
 }
 
 func (g *Guard) applyUnshared(ctx context.Context, s Subject, m Message) (Message, *write.Writer, error) {
@@ -411,11 +411,11 @@ func (g *Guard) Share(ctx context.Context, s Subject, file, title string) error 
 }
 
 func (g *Guard) Update(ctx context.Context, s Subject, ts string, forms ...Message) error {
-	_, token, err := g.check(ctx, s, duringRun)
+	_, bot, err := g.check(ctx, s, duringRun)
 	if err != nil {
 		return err
 	}
-	w := write.New(g.transport, token)
+	w := write.New(g.as(bot), bot.Token)
 	return g.first(s, forms, func(m Message) error {
 		p := m.params(s)
 		p["ts"] = ts
@@ -434,9 +434,23 @@ func (g *Guard) first(s Subject, forms []Message, send func(m Message) error) (e
 }
 
 func (g *Guard) Slack(ctx context.Context, team string) (*slackapi.Client, error) {
-	token, err := g.settings.BotToken(ctx, team)
+	bot, err := g.settings.Bot(ctx, team)
 	if err != nil {
 		return nil, err
 	}
-	return slackapi.New(g.transport, token), nil
+	return slackapi.New(g.as(bot), bot.Token), nil
+}
+
+func (g *Guard) as(bot settings.Bot) *slacktransport.Transport {
+	t := *g.transport
+	if g.operator == nil {
+		t.Scopes = func(ctx context.Context, granted string) {
+			ctx, cancel := context.WithTimeout(ctx, beforePost)
+			defer cancel()
+			if err := g.settings.Granted(ctx, bot, granted); err != nil {
+				g.log.Warn("the scopes of the slack app cannot be stored", "error", err)
+			}
+		}
+	}
+	return &t
 }

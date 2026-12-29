@@ -322,5 +322,11 @@
     "file": "internal/ui/channel-settings.html",
     "old": "{{- if not (or $locked .Everywhere)}}",
     "new": "{{- if not $locked}}"
+  },
+  "UIX-58": {
+    "break": "the defaults page waits for Slack as long as a request may take",
+    "file": "internal/ui/defaults.go",
+    "old": "context.WithTimeout(v.Context(), allNames)",
+    "new": "context.WithTimeout(v.Context(), longestRequest)"
   }
 }
