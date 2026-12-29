@@ -1,0 +1,16 @@
+{{define "actions"}}{{if .Admin}}<a class="button" href="/workspaces/{{.Workspace.TeamID}}/skills/new">{{icon "plus"}}New skill</a>{{end}}{{end}}
+
+{{define "body"}}
+<div class="card rows">
+{{- range .Data}}
+<div class="row"><span class="avatar">{{icon "skills"}}</span>
+<div class="grow"><a class="whole" href="{{.Path}}"><strong>{{.Slug}}</strong></a> <span class="tag">{{.Where}}</span>
+<p class="help">{{.Description}}</p>
+<p class="help">Changed {{time .UpdatedAt}}</p></div>
+{{template "state" .State}}</div>
+{{- else}}
+<p class="empty">No skill yet.{{if not .Admin}} Administrators write those of the workspace.{{end}}</p>
+{{- end}}
+</div>
+<p class="help">A skill for a single channel is added on the tools page of that channel.</p>
+{{end}}

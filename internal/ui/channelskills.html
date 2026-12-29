@@ -1,0 +1,48 @@
+{{define "body"}}{{with .Data}}
+<section class="card">
+<h2>Skills</h2>
+<p class="help">Instructions for one kind of task, which the assistant loads when it needs them. The workspace's own are under <a href="{{.Library}}">Skills</a>.</p>
+{{- if or .Own .New}}
+<h3>Only in this channel</h3>
+<div class="rows">
+{{- range .Own}}{{template "skill" .}}{{else}}
+<p class="help">None yet.</p>
+{{- end}}
+</div>
+{{- with .New}}
+<p><a class="button quiet" href="{{.}}">{{icon "plus"}}New skill for this channel</a></p>
+{{- end}}
+{{- end}}
+{{- with .General}}
+<h3>In all channels</h3>
+<div class="rows">
+{{- range .}}{{template "skill" .}}{{end}}
+</div>
+{{- end}}
+{{- if .Choices}}
+<form method="post" action="{{.Tools}}/skills">
+<fieldset{{if not .MayChoose}} disabled{{end}}>
+<h3>From the workspace</h3>
+{{- range .Choices}}
+<input type="hidden" name="was_{{.ID}}" value="{{if .Chosen}}true{{end}}">
+<label class="choice"><input type="checkbox" name="{{.ID}}" value="true"{{if .Checked}} checked{{end}}>
+<span><strong>{{.Slug}}</strong>{{if not .Enabled}} <span class="tag">Off</span>{{end}}
+<span class="help">{{.Description}}</span></span></label>
+{{- end}}
+</fieldset>
+{{- if .MayChoose}}
+<button>Save skills</button>
+{{- else}}
+<p class="help">Shared beyond the workspace: only an administrator chooses its skills, because people outside can read them.</p>
+{{- end}}
+</form>
+{{- else if not .General}}
+<p class="help">The workspace has no skill to choose.</p>
+{{- end}}
+</section>
+{{end}}{{end}}
+
+{{define "skill"}}
+<div class="row"><div class="grow"><a class="whole" href="{{.Path}}"><strong>{{.Slug}}</strong></a>{{if not .Enabled}} <span class="tag">Off</span>{{end}}
+<p class="help">{{.Description}}</p></div></div>
+{{- end}}

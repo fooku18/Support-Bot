@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "project_root=\"$(git rev-parse --show-toplevel)\" && CLAUDE_PROJECT_DIR=\"$project_root\" node \"$project_root/.agents/hooks/linear-reminder.mjs\"",
+            "command": "project_root=\"$(git rev-parse --show-toplevel)\" && CLAUDE_PROJECT_DIR=\"$project_root\" sh \"$project_root/.agents/hooks/linear-reminder.sh\"",
             "timeout": 10
           }
         ]

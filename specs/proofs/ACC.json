@@ -1,0 +1,86 @@
+{
+  "ACC-1": {
+    "break": "anybody counts as a member",
+    "file": "internal/access/access.go",
+    "old": "if !in {",
+    "new": "if !in && false {"
+  },
+  "ACC-2": {
+    "break": "a check before a tool call is reused for an hour",
+    "file": "internal/access/access.go",
+    "old": "duringRun  = 60 * time.Second",
+    "new": "duringRun  = time.Hour"
+  },
+  "ACC-3": {
+    "break": "a post relies on the check of the run",
+    "file": "internal/access/access.go",
+    "old": "g.check(ctx, s, beforePost)",
+    "new": "g.check(ctx, s, time.Hour)"
+  },
+  "ACC-4": {
+    "break": "a deleted request still counts",
+    "file": "internal/access/access.go",
+    "old": "if !found {",
+    "new": "if !found && false {"
+  },
+  "ACC-5": {
+    "break": "a confirmation counts for everybody in the channel",
+    "file": "internal/access/access.go",
+    "old": "\"member \"+s.Team+\" \"+s.Channel+\" \"+s.User",
+    "new": "\"member \"+s.Team+\" \"+s.Channel"
+  },
+  "ACC-6": {
+    "break": "the bot does not check its own membership",
+    "file": "internal/access/access.go",
+    "old": "if !info.IsMember {",
+    "new": "if !info.IsMember && false {"
+  },
+  "ACC-7": {
+    "break": "an error of Slack counts as membership",
+    "file": "internal/access/access.go",
+    "old": "\tin, err := slack.IsMember(ctx, s.Channel, s.User)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "\tin, err := slack.IsMember(ctx, s.Channel, s.User)\n\tif err != nil {\n\t\treturn nil\n\t}"
+  },
+  "ACC-8": {
+    "break": "a refused answer is tried again",
+    "file": "internal/run/deliver.go",
+    "old": "if access.IsDenied(err) {",
+    "new": "if access.IsDenied(err) && false {"
+  },
+  "ACC-9": {
+    "break": "a run asks Slack every ten seconds",
+    "file": "internal/access/access.go",
+    "old": "duringRun  = 60 * time.Second",
+    "new": "duringRun  = 10 * time.Second"
+  },
+  "ACC-10": {
+    "break": "a deleted first message changes nothing",
+    "file": "internal/slackapi/client.go",
+    "old": "if m.TS == thread && m.Deleted() {",
+    "new": "if m.TS == thread && m.TS == ts && m.Deleted() {"
+  },
+  "ACC-11": {
+    "break": "a channel that is on stays served when it becomes shared",
+    "file": "internal/access/access.go",
+    "old": "if info.Shared() && !channel.SharedConfirmed {",
+    "new": "if info.Shared() && !channel.SharedConfirmed && !channel.Enabled {"
+  },
+  "ACC-12": {
+    "break": "a confirmation outlives the sharing it was given for",
+    "file": "internal/settings/channel.go",
+    "old": "set shared = $3, shared_confirmed = false where",
+    "new": "set shared = $3 where"
+  },
+  "ACC-13": {
+    "break": "a result is withheld without a word",
+    "file": "internal/run/deliver.go",
+    "old": "if r.Kind == Mention && ",
+    "new": "if false && r.Kind == Mention && "
+  },
+  "ACC-14": {
+    "break": "a deletion that Slack reports changes nothing for a minute",
+    "file": "internal/bot/bot.go",
+    "old": "b.Guard.Forget(s)",
+    "new": ""
+  }
+}

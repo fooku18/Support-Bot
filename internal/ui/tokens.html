@@ -1,0 +1,18 @@
+{{define "body"}}
+{{- with .Data.Fresh}}
+<div class="notice good" role="status"><p><strong>Copy the new token now. It is not shown again.</strong></p><code class="secret">{{.}}</code></div>
+{{- end}}
+<div class="card rows">
+{{- range .Data.Tokens}}
+<div class="row"><div class="grow"><strong>{{.Name}}</strong><p class="help">Created {{time .CreatedAt}} by {{.CreatedBy}}</p></div>
+{{template "confirm" (list (printf "/tokens/%d/delete" .ID) "Delete" "Whatever still uses this token loses access at once.")}}</div>
+{{- else}}
+<p class="empty">No tokens.</p>
+{{- end}}
+</div>
+<form class="card" method="post" action="/tokens">
+<h2>Create a token</h2>
+<label class="field">Name of the script or system that uses it <input name="name" value="{{.Typed "name" ""}}" autocomplete="off" maxlength="64" required></label>
+<button>Create token</button>
+</form>
+{{end}}

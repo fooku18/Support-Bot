@@ -1,0 +1,9 @@
+{{define "body"}}
+<div class="card rows">
+{{- range .Data}}
+<div class="row"><span class="avatar">{{icon "connections"}}</span>
+<div class="grow"><a class="whole" href="/workspaces/{{$.Workspace.TeamID}}/tools/new?kind={{.Name}}"><strong>{{.Title}}</strong></a>
+<p class="help">{{.About}}</p></div></div>
+{{- end}}
+</div>
+{{end}}

@@ -1,0 +1,152 @@
+{
+  "FIL-1": {
+    "break": "only plain text counts as text",
+    "file": "internal/request/files.go",
+    "old": "strings.HasPrefix(mime, \"text/\")",
+    "new": "strings.HasPrefix(mime, \"text/plain\")"
+  },
+  "FIL-2": {
+    "break": "the author of a file is missing",
+    "file": "internal/request/files.go",
+    "old": "f.Size, f.author, f.ts})",
+    "new": "f.Size, \"\", f.ts})"
+  },
+  "FIL-3": {
+    "break": "the page reader is not used",
+    "file": "internal/app/reader.go",
+    "old": "return reader.Video",
+    "new": "return nil"
+  },
+  "FIL-4": {
+    "break": "the bytes of a file are not stored",
+    "file": "internal/llm/llm.go",
+    "old": "`json:\"data,omitempty\"`",
+    "new": "`json:\"-\"`"
+  },
+  "FIL-5": {
+    "break": "the files of the first message come last",
+    "file": "internal/request/thread.go",
+    "old": "out = append(earlier[:1:1], out[:len(out)-1]...)",
+    "new": "out = slices.Clone(out)"
+  },
+  "FIL-6": {
+    "break": "a deleted file stays in the conversation",
+    "file": "internal/request/kept.go",
+    "old": "return slices.Contains(gone, b.ID) &&",
+    "new": "return len(gone) == 0 && slices.Contains(gone, b.ID) &&"
+  },
+  "FIL-7": {
+    "break": "the model does not hear about missing files",
+    "file": "internal/request/request.go",
+    "old": "text += append(before, left...).text()",
+    "new": "_ = append(before, left...).text()"
+  },
+  "FIL-8": {
+    "break": "text in another encoding is accepted",
+    "file": "internal/request/files.go",
+    "old": "!utf8.Valid(data)",
+    "new": "(!utf8.Valid(data) && len(data) == 0)"
+  },
+  "FIL-9": {
+    "break": "a redirect is followed anywhere",
+    "file": "internal/slackapi/files.go",
+    "old": "return onFileHost(r.URL)",
+    "new": "return nil"
+  },
+  "FIL-10": {
+    "break": "encryption goes unnoticed",
+    "file": "internal/pdf/pdf.go",
+    "old": "t[\"Encrypt\"] != nil",
+    "new": "t[\"Encrypted\"] != nil"
+  },
+  "FIL-11": {
+    "break": "the reader may take 15 minutes",
+    "file": "internal/pagereader/video.go",
+    "old": "videoTime = 90 * time.Second",
+    "new": "videoTime = 900 * time.Second"
+  },
+  "FIL-12": {
+    "break": "a file Slack does not know about counts as deleted",
+    "file": "internal/request/kept.go",
+    "old": "if err != nil {\n\t\t\t\tc.Log.Warn(\"slack does not say whether a file still exists; it stays\", \"file\", id, \"error\", err)\n\t\t\t} else if deleted {",
+    "new": "if err != nil || deleted {"
+  },
+  "FIL-13": {
+    "break": "files may fill the whole context",
+    "file": "internal/request/files.go",
+    "old": "share := c.Models.Model(model).ContextTokens / 3",
+    "new": "share := c.Models.Model(model).ContextTokens"
+  },
+  "FIL-14": {
+    "break": "a conversation holds 200 files",
+    "file": "internal/request/files.go",
+    "old": "files: llm.MostFiles - len(kept)",
+    "new": "files: 10*llm.MostFiles - len(kept)"
+  },
+  "FIL-15": {
+    "break": "a picture may be 80,000 pixels high",
+    "file": "internal/request/files.go",
+    "old": "mostPixels     = 8_000",
+    "new": "mostPixels     = 80_000"
+  },
+  "FIL-16": {
+    "break": "a PDF may unpack 640 MB",
+    "file": "internal/pdf/pdf.go",
+    "old": "mostUnpacked = 64 << 20",
+    "new": "mostUnpacked = 640 << 20"
+  },
+  "FIL-17": {
+    "break": "a description may have 120,000 characters",
+    "file": "internal/pagereader/pagereader.go",
+    "old": "mostText  = 12_000",
+    "new": "mostText  = 120_000"
+  },
+  "FIL-18": {
+    "break": "a refused request is not tried without its files",
+    "file": "internal/run/rewrite.go",
+    "old": "j.Steps > 0",
+    "new": "j.Steps >= 0"
+  },
+  "FIL-19": {
+    "break": "loading files may take 40 minutes",
+    "file": "internal/request/files.go",
+    "old": "loadTime       = 4 * time.Minute",
+    "new": "loadTime       = 40 * time.Minute"
+  },
+  "FIL-20": {
+    "break": "reading a PDF may take 500 seconds",
+    "file": "internal/pdf/pdf.go",
+    "old": "longest      = 5 * time.Second",
+    "new": "longest      = 500 * time.Second"
+  },
+  "FIL-21": {
+    "break": "a file that crashed its reader is not named",
+    "file": "internal/request/files.go",
+    "old": "blocks, err = nil, unreadable",
+    "new": "blocks, err = nil, nil"
+  },
+  "FIL-22": {
+    "break": "200 files may be downloaded",
+    "file": "internal/request/files.go",
+    "old": "downloads: llm.MostFiles}",
+    "new": "downloads: 10 * llm.MostFiles}"
+  },
+  "FIL-23": {
+    "break": "a file of which only the ID is known is not looked up",
+    "file": "internal/slackapi/files.go",
+    "old": "return f.Access == \"check_file_info\"",
+    "new": "return f.Access == \"\" && f.ID == \"\""
+  },
+  "FIL-24": {
+    "break": "the log has the name of a file that is left out",
+    "file": "internal/request/files.go",
+    "old": "\"attachment left out\", \"run\", r.ID,",
+    "new": "\"attachment left out\", \"run\", r.ID, \"name\", f.Name,"
+  },
+  "FIL-25": {
+    "break": "a file that never fits is left out as if the next request could take it",
+    "file": "internal/request/files.go",
+    "old": "return nil, tooLong",
+    "new": "return nil, noRoom"
+  }
+}

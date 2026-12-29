@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.Title}} · Lumi settings</title>
+<link rel="stylesheet" href="{{.Style}}">
+</head>
+<body>
+{{- if .Session.Key}}
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<aside class="sidebar">
+{{template "brand"}}
+{{template "navigation" .}}
+</aside>
+<div class="content">
+<header class="topbar">
+{{template "brand"}}
+<details class="menu"><summary>{{icon "menu"}}Menu</summary>{{template "navigation" .}}</details>
+</header>
+<main class="main" id="main" tabindex="-1">
+{{- with .Back}}
+<a class="back" href="{{.Path}}">{{icon "chevron"}}{{.Title}}</a>
+{{- end}}
+<div class="head">
+<h1>{{.Title}}</h1>
+{{- with .State}} {{template "state" .}}{{end}}
+{{- block "actions" .}}{{end}}
+</div>
+{{- with .Sub}}
+<p class="lead">{{.}}</p>
+{{- end}}
+{{- with .Tabs}}
+<nav class="tabs" aria-label="Pages of this subject">
+{{- range .}}
+<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a>
+{{- end}}
+</nav>
+{{- end}}
+{{template "notices" .}}
+{{template "body" .}}
+{{- range .Cards}}{{.}}{{end}}
+</main>
+</div>
+</div>
+{{- else}}
+<main class="narrow" id="main">
+{{template "brand"}}
+<h1>{{.Title}}</h1>
+{{template "notices" .}}
+{{template "body" .}}
+</main>
+{{- end}}
+</body>
+</html>

@@ -1,0 +1,11 @@
+{{define "actions"}}{{template "channel-switch" .}}{{end}}
+
+{{define "body"}}
+{{template "waits" .}}
+<section class="card rows">
+<h2>Schedules</h2>
+<p class="help">The assistant runs at the times of each schedule, follows its instructions and posts a new message here, or stays silent when the instructions say so. It only reads, as the person named. Runs are at least an hour apart; one that is missed by more than an hour is skipped. Members of the channel can also ask the assistant for a schedule in a thread.</p>
+{{template "triggers" .}}
+</section>
+{{template "add-trigger" list . "schedule"}}
+{{end}}

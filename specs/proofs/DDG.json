@@ -1,0 +1,128 @@
+{
+  "DDG-1": {
+    "break": "the toolsets an administrator names are ignored",
+    "file": "internal/integrations/datadog/integration.go",
+    "old": "if len(o.Toolsets) > 0 {",
+    "new": "if len(o.Toolsets) > 99 {"
+  },
+  "DDG-2": {
+    "break": "a redirect is followed",
+    "file": "internal/mcp/mcp.go",
+    "old": "return http.ErrUseLastResponse }",
+    "new": "return nil }"
+  },
+  "DDG-3": {
+    "break": "a rejected token counts as an outage",
+    "file": "internal/integrations/datadog/integration.go",
+    "old": "case http.StatusUnauthorized:",
+    "new": "case http.StatusTeapot:"
+  },
+  "DDG-4": {
+    "break": "the inputs of a tool are left out of its description",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "described{t.Name, t.Description, t.InputSchema}",
+    "new": "described{t.Name, t.Description, nil}"
+  },
+  "DDG-5": {
+    "break": "a keyword in the name counts like one in the description",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "scores[t.Name] += 3",
+    "new": "scores[t.Name]++"
+  },
+  "DDG-6": {
+    "break": "a tool that Datadog marks as one that changes something is offered",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "\t\treturn *marked\n",
+    "new": "\t\treturn *marked || !changes.MatchString(t.Name)\n"
+  },
+  "DDG-7": {
+    "break": "a denied tool is offered",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "for _, name := range s.denied {\n\t\tleft[name] = true",
+    "new": "for _, name := range s.denied {\n\t\tleft[name] = false"
+  },
+  "DDG-8": {
+    "break": "the first list of tools is kept until a restart",
+    "file": "internal/integrations/datadog/integration.go",
+    "old": "reads, err := s.refresh(ctx)",
+    "new": "reads, err := s.known(ctx)"
+  },
+  "DDG-9": {
+    "break": "the lines of a streamed answer are not put together",
+    "file": "internal/mcp/answer.go",
+    "old": "data = append(append(data, bytes.TrimPrefix(part, []byte(\" \"))...), '\\n')",
+    "new": "data = bytes.TrimPrefix(part, []byte(\" \"))"
+  },
+  "DDG-10": {
+    "break": "a query for expired logs is sent",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "if gone != \"\" {",
+    "new": "if gone != \"\" && false {"
+  },
+  "DDG-11": {
+    "break": "the note on the expired part is lost",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "note = partly",
+    "new": "_ = partly"
+  },
+  "DDG-12": {
+    "break": "a query of Flex Logs is judged by the indexes",
+    "file": "internal/integrations/datadog/retention.go",
+    "old": "|| asked.StorageTier != nil && asked.StorageTier != \"indexes\" {",
+    "new": "{"
+  },
+  "DDG-13": {
+    "break": "a missing write permission is suggested like a read scope",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "if slices.ContainsFunc(names, writes.MatchString) {",
+    "new": "if slices.ContainsFunc(names, writes.MatchString) && false {"
+  },
+  "DDG-14": {
+    "break": "an ended session fails the call",
+    "file": "internal/mcp/mcp.go",
+    "old": "if ended {",
+    "new": "if ended && false {"
+  },
+  "DDG-15": {
+    "break": "a call above the limit fails at once",
+    "file": "internal/mcp/mcp.go",
+    "old": "if rest.Again(ctx, err, attempt) {",
+    "new": "if rest.Again(ctx, err, attempt+9) {"
+  },
+  "DDG-16": {
+    "break": "an answer of any size is read",
+    "file": "internal/mcp/answer.go",
+    "old": "const mostBytes = 4_000_000",
+    "new": "const mostBytes = 40_000_000"
+  },
+  "DDG-17": {
+    "break": "descriptions that do not fit are cut",
+    "file": "internal/integrations/datadog/tools.go",
+    "old": "if len(result.Text) > mostDescribed {",
+    "new": "if len(result.Text) > 10*mostDescribed {"
+  },
+  "DDG-18": {
+    "break": "the indexes are read before every query",
+    "file": "internal/integrations/datadog/retention.go",
+    "old": "if !at.IsZero() && time.Since(at) < fresh {",
+    "new": "if !at.IsZero() && time.Since(at) < fresh && false {"
+  },
+  "DDG-19": {
+    "break": "a server that refuses the greeting because it speaks a newer version counts as an outage",
+    "file": "internal/mcp/mcp.go",
+    "old": "if newer || greeting && e.Code == unknownMethod {",
+    "new": "if newer {"
+  },
+  "DDG-20": {
+    "break": "an answer without content passes for an empty result",
+    "file": "internal/mcp/mcp.go",
+    "old": "if answer.Content == nil && answer.StructuredContent == nil {",
+    "new": "if answer.Content == nil && answer.StructuredContent == nil && answer.IsError {"
+  },
+  "DDG-21": {
+    "break": "a stream is read for as long as it lasts",
+    "file": "internal/mcp/mcp.go",
+    "old": "http.NewRequestWithContext(traced, http.MethodPost, s.URL",
+    "new": "http.NewRequestWithContext(context.WithoutCancel(traced), http.MethodPost, s.URL"
+  }
+}

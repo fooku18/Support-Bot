@@ -1,0 +1,21 @@
+{{define "body"}}
+<section class="card">
+<dl class="facts">
+<dt>Role</dt><dd>{{if .Session.Admin}}Administrator{{else}}Member: changes channels and sees everything else{{end}}</dd>
+<dt>Signs in with</dt><dd>{{if .Session.Single}}Single sign-on{{else}}A password{{end}}</dd>
+</dl>
+</section>
+{{- if not .Session.Single}}
+<form class="card" method="post" action="/account/password">
+<h2>Change your password</h2>
+<label class="field">Current password <input name="current" type="password" autocomplete="current-password" required></label>
+<label class="field">New password, 12 characters or more <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+<p class="help">You are signed out everywhere and sign in with the new one.</p>
+<button>Change password</button>
+</form>
+{{- end}}
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Sign out everywhere</h2><p class="help">Ends your sessions in all browsers, this one included.</p></div>
+{{template "button" (list "/account/sign-out-everywhere" "Sign out everywhere" "quiet")}}</div>
+</section>
+{{end}}

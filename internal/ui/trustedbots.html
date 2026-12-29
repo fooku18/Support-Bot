@@ -1,0 +1,27 @@
+{{define "body"}}
+{{- $bots := printf "/workspaces/%s/defaults/trusted-bots" .Workspace.TeamID}}
+<section class="card">
+<h2>Trusted bots</h2>
+<p class="help">Bots the assistant treats as a person in the channels listed: an alert or incident bot that opens threads in a channel that answers new messages, for example. It ignores all other bots.</p>
+<div class="rows">
+{{- range .Data}}
+<div class="row"><div class="grow"><strong>{{or .Name .ID}}</strong><p class="help">{{if .Name}}{{.ID}} · {{end}}{{.Where}}</p></div>
+{{- if $.Admin}}
+{{template "confirm" (list (printf "%s/%s/delete" $bots .ID) "Remove" "The assistant ignores this bot from now on.")}}
+{{- end}}</div>
+{{- else}}
+<p class="empty">No trusted bot.</p>
+{{- end}}
+</div>
+{{- if .Admin}}
+<form method="post" action="{{$bots}}">
+<h3>Trust a bot</h3>
+<label class="field">Bot ID <input name="bot" value="{{.Typed "bot" ""}}" placeholder="B0123456789" autocomplete="off" required></label>
+<label class="field">Channel IDs, separated by commas <input name="channels" value="{{.Typed "channels" ""}}" placeholder="C0123456789" autocomplete="off"></label>
+<label class="choice"><input type="checkbox" name="everywhere" value="true"{{if .Typed "everywhere" ""}} checked{{end}}>
+<span><strong>All channels</strong><span class="help">Leave the channel IDs empty. The bot then counts as a person in every channel.</span></span></label>
+<button>Trust this bot</button>
+</form>
+{{- end}}
+</section>
+{{end}}

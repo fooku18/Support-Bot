@@ -1,0 +1,19 @@
+{{define "body"}}
+{{- if .Data.SingleSignOn}}
+<div class="card"><a class="button" href="/login/oidc?next={{.Data.Next}}">Sign in with single sign-on</a>
+{{- if .Data.Passwords}}
+<p class="help">Password accounts sign in below.</p>
+{{- end}}</div>
+{{- end}}
+{{- if .Data.Passwords}}
+<form class="card" method="post" action="/login">
+<input type="hidden" name="next" value="{{.Data.Next}}">
+<label class="field">Name <input name="name" value="{{.Typed "name" ""}}" autocomplete="username" autocapitalize="none" required autofocus></label>
+<label class="field">Password <input name="password" type="password" autocomplete="current-password" required></label>
+<button>Sign in</button>
+</form>
+{{- if .Data.First}}
+<p class="help">There is no account yet. Create the first administrator on the server: <code>lumi admin &lt;name&gt;</code></p>
+{{- end}}
+{{- end}}
+{{end}}

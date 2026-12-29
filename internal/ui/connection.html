@@ -1,0 +1,129 @@
+{{define "body"}}
+{{- $base := printf "/workspaces/%s/tools" .Workspace.TeamID}}{{$path := printf "%s/%s" $base .Data.ID}}
+{{- $used := count (len .Data.Used) "channel"}}
+{{- with .Data.Trouble}}
+<div class="notice {{.Tone}}"><p><strong>{{.Word}}:</strong> {{.Detail}}</p>
+{{- if and (eq .Tone "bad") $.Data.Used}}<p>Until it works, the assistant answers without it in {{$used}}.</p>{{end}}</div>
+{{- end}}
+<form class="card" method="post" action="{{if .Data.ID}}{{$path}}{{else}}{{$base}}{{end}}">
+<fieldset{{if not (and .Admin .Data.Known)}} disabled{{end}}>
+{{- if not .Data.ID}}
+<input type="hidden" name="kind" value="{{.Data.Kind.Name}}">
+{{- end}}
+<label class="field">Label <input name="label" value="{{.Data.Label}}" maxlength="80" autocomplete="off" required></label>
+{{- range .Data.Fields}}
+{{- $name := printf "field_%s" .Name}}
+<label class="field">{{.Label}}{{if .Optional}} (optional){{end}}
+{{- if .Secret}} <input name="{{$name}}" type="password" autocomplete="off">
+{{- if .Stored}}<span class="help">A stored credential is never shown. Leave this empty to keep it.</span>{{end}}
+{{- else if .List}} <textarea name="{{$name}}" rows="3" spellcheck="false">
+{{.Value}}</textarea>
+{{- else}} <input name="{{$name}}" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if and .Fixed $.Data.ID}} readonly{{end}}>
+{{- end}}
+{{- with .Hint}}<span class="help">{{.}}</span>{{end}}
+{{- if and .Fixed $.Data.ID}}<span class="help">It stays as it was added.</span>{{else}}{{with .Must}}<span class="help">Must be {{.}}.</span>{{end}}{{end}}</label>
+{{- end}}
+<label class="field">Note for the assistant (optional)
+<textarea name="note" rows="3" maxlength="500">
+{{.Data.Note}}</textarea><span class="help">{{if eq .Data.Kind.Name "mcp"}}It is added to the list of MCP servers in each request.{{else}}It is added to the descriptions of these tools.{{end}} At most 500 characters.</span></label>
+</fieldset>
+{{- if and .Admin .Data.Known}}
+<button>{{if .Data.ID}}Save and check{{else}}Add and check{{end}}</button>
+{{- else if not .Admin}}
+<p class="help">Only administrators change connections.</p>
+{{- end}}
+</form>
+{{- if .Data.ID}}
+<section class="card">
+<h2>Used by {{$used}}</h2>
+<p>{{range $i, $c := .Data.Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it under the tools of a channel.{{end}}</p>
+{{- with .Data.Server}}
+<form method="post" action="{{$path}}/new-channels">
+<fieldset{{if not $.Admin}} disabled{{end}}>
+<label class="choice"><input type="checkbox" name="on" value="true"{{if .NewChannels}} checked{{end}}>
+<span><strong>Give to new channels</strong><span class="help">A channel turned on for the first time gets this server without an administrator, unless it is shared beyond the workspace. Channels that already exist stay as they are.</span></span></label>
+</fieldset>
+{{- if $.Admin}}
+<button class="quiet">Save</button>
+{{- end}}
+</form>
+<form method="post" action="{{$path}}/channel-members">
+<fieldset{{if not $.Admin}} disabled{{end}}>
+<label class="choice"><input type="checkbox" name="on" value="true"{{if .ForMembers}} checked{{end}}>
+<span><strong>Channel members can add this server</strong><span class="help">Members of a Slack channel who signed in with single sign-on add or remove this server on their channel’s Tools page, but Slack guests cannot. In a channel shared beyond the workspace only administrators do.</span></span></label>
+</fieldset>
+{{- if $.Admin}}
+<button class="quiet">Save</button>
+{{- end}}
+</form>
+{{- end}}
+</section>
+{{- with .Data.Server}}
+<form class="card modes" method="post" action="{{$path}}/permissions">
+<h2>Tool permissions</h2>
+<p class="help">These permissions apply to every channel using this server, and count from the next call on.</p>
+{{- range .News}}
+<div class="notice warn"><p>{{.}}</p></div>
+{{- end}}
+<input type="hidden" name="seen" value="{{.Seen}}">
+<fieldset{{if not $.Admin}} disabled{{end}}>
+{{- range .Modes}}
+<label class="choice"><input type="radio" name="mode" value="{{.Name}}"{{if .Chosen}} checked{{end}}>
+<span><strong>{{.Title}}</strong><span class="help">{{.Help}}</span></span></label>
+{{- end}}
+{{- range .Modes}}{{$mode := .Name}}
+<div class="{{$mode}} rows">
+{{- range .Tools}}
+<label class="choice"><input type="checkbox" name="{{$mode}}_{{.Name}}" value="true"{{if .Selected}} checked{{end}}{{if not .Selectable}} disabled{{end}}>
+<span><code>{{.Name}}</code><span class="help">{{.Class}}</span></span></label>
+{{- else}}
+<p class="empty">No tool is known yet. The list appears when the server answers a check.</p>
+{{- end}}
+</div>
+{{- end}}
+</fieldset>
+{{- if $.Admin}}
+<button>Save permissions</button>
+{{- end}}
+</form>
+{{- if .Hints}}
+<form class="card" method="post" action="{{$path}}/when-to-use">
+<h2>When to use</h2>
+<p class="help">Tells the assistant what each tool is for, in every channel using this server. It never sees the server’s own descriptions. One sentence: when the tool helps, and what it leaves out. Leave empty to remove it.</p>
+<fieldset{{if not $.Admin}} disabled{{end}}>
+{{- range .Hints}}
+<input type="hidden" name="was_{{.Tool}}" value="{{.Stored}}">
+<label class="field"><code>{{.Tool}}</code>{{if not .Offered}} <span class="tag">Not offered</span>{{end}} <input name="hint_{{.Tool}}" value="{{.Text}}" maxlength="300" autocomplete="off"></label>
+{{- end}}
+</fieldset>
+{{- if $.Admin}}
+<button>Save when to use</button>
+{{- end}}
+</form>
+{{- end}}
+{{- if .Limits}}
+<section class="card">
+<h2>Daily call limits</h2>
+<p class="help">How often the workspace, all its channels together, may call each tool per day (UTC). A call must be under the limit of its channel and of the workspace. {{if $.Admin}}Leave empty for no limit. 0 blocks the tool at once.{{else}}Only administrators change the limits.{{end}} Resets at 00:00 UTC.</p>
+{{template "limits" (list $ .Limits)}}
+</section>
+{{- end}}
+{{- end}}
+{{- if .Admin}}
+<section class="card rows">
+<div class="row"><div class="grow"><h2>Check</h2><p class="help">{{with .Data.Checked}}Checked {{time .}}.{{else}}Not checked since its last change.{{end}} The assistant repeats it every few minutes.</p></div>
+{{template "button" (list (printf "%s/check" $path) "Check now" "quiet")}}</div>
+{{- if .Data.Enabled}}
+<div class="row"><div class="grow"><h2>Turn off</h2><p class="help">The assistant stops using it in {{$used}}. Their settings stay.</p></div>
+<form method="post" action="{{$path}}/enabled"><button class="quiet" name="enabled" value="false">Turn off</button></form></div>
+{{- else}}
+<div class="row"><div class="grow"><h2>Turn on</h2><p class="help">The assistant uses it again in {{$used}}.</p></div>
+<form method="post" action="{{$path}}/enabled"><button name="enabled" value="true">Turn on</button></form></div>
+{{- end}}
+<div class="row"><div class="grow"><h2>Delete</h2><p class="help">{{if .Data.Used}}Take it out of its channels first.{{else}}Deletes the connection and its stored credential.{{end}}</p></div>
+{{- if not .Data.Used}}
+{{template "confirm" (list (printf "%s/delete" $path) "Delete" "The connection and its credential are gone for good. This cannot be undone.")}}
+{{- end}}</div>
+</section>
+{{- end}}{{end}}
+{{end}}

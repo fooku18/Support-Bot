@@ -1,0 +1,104 @@
+{
+  "ANA-1": {
+    "break": "a link does not say which days it shows",
+    "file": "internal/ui/analytics.go",
+    "old": "q := url.Values{\"from\": {day(w.From)}, \"to\": {day(w.To)}}",
+    "new": "q := url.Values{}"
+  },
+  "ANA-2": {
+    "break": "test channels count like all others",
+    "file": "internal/usage/report.go",
+    "old": "c.channel_id = m.channel_id and c.test)",
+    "new": "c.channel_id = m.channel_id and false)"
+  },
+  "ANA-3": {
+    "break": "a run counts on the day of its last request",
+    "file": "internal/usage/report.go",
+    "old": "min(at) as first, count(*) as requests",
+    "new": "max(at) as first, count(*) as requests"
+  },
+  "ANA-4": {
+    "break": "the decisions about messages are not counted",
+    "file": "internal/usage/report.go",
+    "old": "coalesce(sum(requests), 0)::int as requests",
+    "new": "coalesce(sum(requests) filter (where run_id is not null), 0)::int as requests"
+  },
+  "ANA-5": {
+    "break": "an unknown cost is shown as zero",
+    "file": "internal/usage/report.go",
+    "old": "\"sum(usd) as usd, count(*) filter (where measured) as measured",
+    "new": "\"coalesce(sum(usd), 0) as usd, count(*) filter (where measured) as measured"
+  },
+  "ANA-6": {
+    "break": "a run with one priced request counts with what is known",
+    "file": "internal/usage/report.go",
+    "old": "measured > 0 and priced = measured\"",
+    "new": "measured > 0 and priced > 0\""
+  },
+  "ANA-7": {
+    "break": "the channels are in the order of their IDs",
+    "file": "internal/usage/report.go",
+    "old": "order by x.runs desc, x.channel_id",
+    "new": "order by x.channel_id"
+  },
+  "ANA-8": {
+    "break": "the cheapest threads are listed as the most expensive",
+    "file": "internal/usage/report.go",
+    "old": "order by round(sum(usd)::numeric, 6) desc, first limit 10",
+    "new": "order by round(sum(usd)::numeric, 6), first limit 10"
+  },
+  "ANA-9": {
+    "break": "a fourth model has a color of its own",
+    "file": "internal/ui/figures.go",
+    "old": "own := min(3, len(models))",
+    "new": "own := min(4, len(models))"
+  },
+  "ANA-10": {
+    "break": "only the latest 40 answers are listed",
+    "file": "internal/ui/analytics.go",
+    "old": "shownVotes      = 50",
+    "new": "shownVotes      = 40"
+  },
+  "ANA-11": {
+    "break": "every member deletes written feedback",
+    "file": "internal/ui/analytics.go",
+    "old": "u.on(\"POST /feedback/{id}/delete\", admin,",
+    "new": "u.on(\"POST /feedback/{id}/delete\", member,"
+  },
+  "ANA-12": {
+    "break": "the first page adds up 30 days",
+    "file": "internal/ui/analytics.go",
+    "old": "v.last(7)}}",
+    "new": "v.last(30)}}"
+  },
+  "ANA-13": {
+    "break": "a cell that starts with = stays a formula",
+    "file": "internal/ui/costs.go",
+    "old": "if text != \"\" && strings.ContainsRune(",
+    "new": "if false && strings.ContainsRune("
+  },
+  "ANA-14": {
+    "break": "an unknown grouping is not refused",
+    "file": "internal/ui/costs.go",
+    "old": "l.Group, known = usage.FindGroup(name); !known {",
+    "new": "l.Group, known = usage.FindGroup(name); !known && name == \"\" {"
+  },
+  "ANA-15": {
+    "break": "the ledger keeps a year",
+    "file": "internal/usage/ledger.go",
+    "old": "const KeptDays = 400",
+    "new": "const KeptDays = 365"
+  },
+  "ANA-16": {
+    "break": "ten runs are enough to say what 90% stay under",
+    "file": "internal/usage/report.go",
+    "old": "\") >= 20 then",
+    "new": "\") >= 10 then"
+  },
+  "ANA-17": {
+    "break": "a chart shows a year",
+    "file": "internal/ui/figures.go",
+    "old": "longestChart = 92",
+    "new": "longestChart = 366"
+  }
+}

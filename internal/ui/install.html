@@ -1,0 +1,11 @@
+{{define "body"}}
+<div class="card">
+<p>Slack asks which workspace gets the app. Doing it again for a workspace renews its token and keeps its settings.</p>
+<p><a class="button" href="{{.Data}}">Continue to Slack</a></p>
+</div>
+<div class="card">
+<h2>Somebody else installs apps?</h2>
+<p>Send this link to them alone. It works once, in the next 10 minutes, and needs no account here. Whoever opens it can add a workspace of their own, and everybody there can then use the assistant.</p>
+<code class="secret">{{.Data}}</code>
+</div>
+{{end}}
