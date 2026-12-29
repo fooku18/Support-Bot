@@ -87,13 +87,12 @@ func wordsOutsideBrackets(title string) (n int) {
 }
 
 func (b *Bot) acceptAlert(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (Then, error) {
-	key := alertKey(m.User, m.text)
-	if key == nil {
-		return b.accept(ctx, tx, t, m, run.Alert)
-	}
-	first, err := b.analysed(ctx, tx, m, key)
+	first, key, err := b.repeats(ctx, tx, m)
 	if err != nil {
 		return Then{}, err
+	}
+	if key == nil {
+		return b.accept(ctx, tx, t, m, run.Alert)
 	}
 	if first != "" {
 		b.skipped(m, "repeated_alert")
@@ -107,15 +106,21 @@ func (b *Bot) acceptAlert(ctx context.Context, tx pgx.Tx, t *run.Thread, m messa
 	return then, b.keepAlert(ctx, tx, m, key, m.key)
 }
 
-func (b *Bot) analysed(ctx context.Context, tx pgx.Tx, m message, key []byte) (first string, err error) {
-	err = tx.QueryRow(ctx, `select a.source_ts from alerts a join runs r on r.event_key = a.event_key
+func (b *Bot) repeats(ctx context.Context, q db.Querier, m message) (first string, key []byte, err error) {
+	if !m.alert() {
+		return "", nil, nil
+	}
+	if key = alertKey(m.User, m.text); key == nil {
+		return "", nil, nil
+	}
+	err = q.QueryRow(ctx, `select a.source_ts from alerts a join runs r on r.event_key = a.event_key
 		where a.team_id = $1 and a.channel_id = $2 and a.key = $3 and r.created_at > $4
 			and (r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer')
 		order by r.created_at desc limit 1`, m.Team, m.Channel, key, b.Now().Add(-repeatsWithin)).Scan(&first)
 	if errors.Is(err, db.ErrNotFound) {
-		return "", nil
+		return "", key, nil
 	}
-	return first, err
+	return first, key, err
 }
 
 func (b *Bot) keepAlert(ctx context.Context, tx pgx.Tx, m message, key []byte, event string) error {
@@ -143,15 +148,6 @@ func sameAlertAs(first string) string {
 }
 
 func (b *Bot) repeated(ctx context.Context, r Reply) (string, error) {
-	var going, answered bool
-	err := b.DB.QueryRow(ctx, `select r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer', r.outcome = 'answer' and r.answer_ts <> ''
-		from alerts a join runs r on r.event_key = a.event_key where a.team_id = $1 and a.channel_id = $2 and a.source_ts = $3`, r.Team, r.Channel, r.Repeats).Scan(&going, &answered)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return "", err
-	}
-	if !going {
-		return sameAlertAs(r.Repeats) + textNoAnswer, nil
-	}
 	slack, err := b.Guard.Slack(ctx, r.Team)
 	if err != nil {
 		return "", err
@@ -159,6 +155,15 @@ func (b *Bot) repeated(ctx context.Context, r Reply) (string, error) {
 	where := thatThread
 	if link := b.permalink(ctx, slack, r.Channel, r.Repeats); link != "" {
 		where = render.Link(link, thatThread)
+	}
+	var going, answered bool
+	err = b.DB.QueryRow(ctx, `select r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer', r.outcome = 'answer' and r.answer_ts <> ''
+		from alerts a join runs r on r.event_key = a.event_key where a.team_id = $1 and a.channel_id = $2 and a.source_ts = $3`, r.Team, r.Channel, r.Repeats).Scan(&going, &answered)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return "", err
+	}
+	if !going {
+		return sameAlertAs(r.Repeats) + textNoAnswer, nil
 	}
 	if answered {
 		return sameAlertAs(r.Repeats) + fmt.Sprintf(textAnswered, where), nil

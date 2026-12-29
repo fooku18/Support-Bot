@@ -60,6 +60,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 ## Limits
 - **REP-26** The model gets 2,000 characters of the new message and 500 of each of the last 8 messages before it. Of a long thread the bot reads only the end for that, from the fourth newest request on.
 - **REP-27** In one channel 200 messages are judged in an hour, give or take those that are being judged at the same moment, and at most 30 runs in an hour start from new messages without a mention. What comes on top starts nothing, so a flood of alerts does not cost more than that. A repeat (REP-35) is judged like every message, but starts no run and is none of the 30.
+- **REP-44** A repeat gets its line also when the channel has reached a limit on runs (REP-27, REP-28), because the flood that reaches it is when the line helps most. Any other alert is held back then before a model is asked. When the first run is lost while the model decides, the repeat starts none either.
 - **REP-28** Messages of bots start at most 10 runs in an hour in one thread without a person's request in between, and 100 in a channel. A follow-up is no request. So two bots do not answer each other for ever.
 - **REP-29** A message that is older than 15 minutes when its turn comes starts nothing, because people have gone on.
 - **REP-30** The log names every verdict with its reason, channel, message and thread, never with text. A repeat is one of the reasons.

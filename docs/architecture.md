@@ -517,7 +517,9 @@ tells somebody something. A follow-up is no request: what it read still gets its
 transaction. `alertKey` makes the hash of a title and, when the title is
 the second line, of the line above it, and `alerts` has a row for each alert
 with one: with the event key of its run, or without when it was a repeat. The lock on the
-channel, which `judge` holds, lets only one of two equal alerts start a run. A repeat has
+channel, which `judge` holds, lets only one of two equal alerts start a run. `unwanted` asks the same
+`repeats` before the decision, so that a limit on runs does not hold back a repeat; `accept`
+checks the limits again when it is none after all. A repeat has
 no conversation, so `concerns` looks into `alerts` too when a message is deleted. The link
 needs a call to Slack and the first run may end meanwhile, so the stored reply only names
 the first alert (`Reply.Repeats`), and `post` writes the line when it is posted. Its `Text`

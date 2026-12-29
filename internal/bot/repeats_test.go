@@ -264,9 +264,50 @@ func TestTwoEqualAlertsAtOnce(t *testing.T) {
 	if n := len(b.startedBy(two[0])) + len(b.startedBy(two[1])); n != 1 {
 		t.Errorf("two equal alerts at once started %d runs", n)
 	}
-	if n := len(b.Own(two[0])) + len(b.Own(two[1])); n == 0 {
-		t.Error("the repeat got no line")
+	repeat := two[0]
+	if len(b.startedBy(repeat)) > 0 {
+		repeat = two[1]
 	}
+	b.Posted(repeat, "Same alert as at ")
+	b.handled()
+	lines := 0
+	for _, own := range b.Own(repeat) {
+		if strings.HasPrefix(own.Text, "Same alert as at ") {
+			lines++
+		}
+	}
+	if lines != 1 {
+		t.Errorf("the repeat got %d lines", lines)
+	}
+}
+
+func TestARepeatGetsItsLineAtTheLimitOfRuns(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-27", "REP-44")
+	b := newAlertBench(t)
+	first := b.analysed(lag)
+	b.earlierRuns(29, run.Alert, alerts, "1.000001", 0)
+	b.getsLine(b.app(alerts, "", lagAgain), analysisOf(first))
+	b.earlierRuns(70, run.BotMention, alerts, "1.000001", 0)
+	b.getsLine(b.app(alerts, "", lag), analysisOf(first))
+	decisions := len(b.model.Decisions())
+	if decisions != 3 {
+		t.Errorf("%d decisions for an alert and two repeats", decisions)
+	}
+	b.startsNothing(b.app(alerts, "", "[P1] Another thing happens"), "an alert too many")
+	b.startsNothing(b.app(alerts, "", "Checkout is down"), "a message of an app too many")
+	if n := len(b.model.Decisions()); n != decisions {
+		t.Errorf("a model was asked %d times about alerts that start nothing anyway", n-decisions)
+	}
+	decide := b.undecidedOn("Topic")
+	repeat := b.app(alerts, "", lag)
+	b.decisions(decisions + 1)
+	b.Slack.Delete(rig.Channel, first)
+	rig.Eventually(t, "the deletion of the first alert", func() bool {
+		return b.Count("select count(*) from alerts where source_ts = $1", first) == 0
+	})
+	decide()
+	b.startsNothing(repeat, "a repeat whose first alert is gone")
 }
 
 func TestTheLineOfARepeatSaysWhatHolds(t *testing.T) {
@@ -288,6 +329,28 @@ func TestTheLineOfARepeatSaysWhatHolds(t *testing.T) {
 		resume()
 		b.until(first, "done")
 		b.getsLine(b.app(alerts, "", lag), sameAs(first)+"The analysis is in that thread. Mention me here for a fresh one.")
+	})
+	t.Run("the first run ends while Slack looks for the link", func(t *testing.T) {
+		t.Parallel()
+		b := newAlertBench(t)
+		b.model.Pause()
+		first := b.app(alerts, "", lag)
+		b.until(first, "working")
+		var asked atomic.Int32
+		ended := make(chan struct{})
+		b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+			if method == "chat.getPermalink" {
+				asked.Add(1)
+				return &fakeslack.Fault{Hold: ended}
+			}
+			return nil
+		})
+		repeat := b.app(alerts, "", lag)
+		rig.Eventually(t, "the search for the link", func() bool { return asked.Load() > 0 })
+		b.Mention(rig.Requester, first, "stop")
+		b.until(first, "done")
+		close(ended)
+		b.getsLine(repeat, sameAs(first)+noPromise)
 	})
 	for name, ends := range map[string]func(b *bench, first string){
 		"the first run ends without an answer": func(b *bench, first string) { b.Mention(rig.Requester, first, "stop") },

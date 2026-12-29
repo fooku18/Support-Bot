@@ -256,5 +256,11 @@
     "file": "internal/bot/repeats.go",
     "old": "linesToATitle = 2",
     "new": "linesToATitle = 1"
+  },
+  "REP-44": {
+    "break": "a repeat is held back by the limit on runs",
+    "file": "internal/bot/unasked.go",
+    "old": "if first == \"\" || err != nil {",
+    "new": "if first == \"\" || first != \"\" || err != nil {"
   }
 }

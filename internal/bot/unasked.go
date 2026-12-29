@@ -106,8 +106,14 @@ func (b *Bot) unwanted(ctx context.Context, m message) (reason string, err error
 	case b.Now().Sub(sentAt(m.Source)) > oldest:
 		return "too_old", nil
 	}
-	if reason, err = b.overLimit(ctx, b.DB, m); reason != "" || err != nil {
-		return reason, err
+	if reason, err = b.overLimit(ctx, b.DB, m); err != nil {
+		return "", err
+	}
+	if reason != "" {
+		first, _, err := b.repeats(ctx, b.DB, m)
+		if first == "" || err != nil {
+			return reason, err
+		}
 	}
 	var judged int
 	if err := b.DB.QueryRow(ctx, "select count(*) from model_requests where team_id = $1 and channel_id = $2 and at > $3 and purpose = $4", m.Team, m.Channel, b.Now().Add(-time.Hour), decide.Purpose).Scan(&judged); err != nil {
