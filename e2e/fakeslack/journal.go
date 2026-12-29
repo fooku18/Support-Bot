@@ -20,6 +20,18 @@ func (s *Slack) Remark(channel string, remark any) {
 	s.journal = append(s.journal, Happening{Remark: remark, Channel: channel})
 }
 
+func (s *Slack) KeepPlace(channel string, meanwhile any) (remark func(any)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := len(s.journal)
+	s.journal = append(s.journal, Happening{Remark: meanwhile, Channel: channel})
+	return func(remark any) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.journal[at].Remark = remark
+	}
+}
+
 func (s *Slack) Journal(channel string) []Happening {
 	s.mu.Lock()
 	defer s.mu.Unlock()

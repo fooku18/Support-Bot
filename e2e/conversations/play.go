@@ -246,10 +246,12 @@ func (p *Play) Hook(body string) {
 	p.Helper()
 	path := p.Found(`hooks/channel/[A-Za-z0-9_.~-]+`)
 	p.remark("another system", "sends to the webhook", body)
+	answers := func(what string) act { return act{"the webhook", "answers", what} }
+	remark := p.Slack.KeepPlace(p.Channel, answers("nothing yet"))
 	requests := p.requests()
 	code, err := p.Deliver("/"+path, body)
 	p.must(err)
-	p.remark("the webhook", "answers", fmt.Sprint(code))
+	remark(answers(fmt.Sprint(code)))
 	if code == 202 {
 		p.until("the run of the webhook", func() bool { return p.requests() > requests })
 	}
