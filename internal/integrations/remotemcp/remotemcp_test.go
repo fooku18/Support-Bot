@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"lumi/e2e/fakehost"
 	"lumi/e2e/fakemcp"
@@ -364,6 +365,40 @@ func TestTheListForTheModel(t *testing.T) {
 		}
 	}); !slices.Equal(names, []string{"mcp_describe_tools", "mcp_call"}) {
 		t.Errorf("tools: %q", names)
+	}
+}
+
+func TestTheListOfServersThatAreOffIsShort(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-49")
+	var all []settings.ServerOff
+	for i := range 60 {
+		all = append(all, settings.ServerOff{Label: fmt.Sprintf("Süd & Nord %02d", i)})
+		got := remotemcp.OffHere(all)
+		lines := strings.Split(got, "\n")
+		body := lines[2 : len(lines)-1]
+		named := len(body)
+		if named <= i {
+			named--
+			if want := fmt.Sprintf("and %d more", len(all)-named); body[named] != want {
+				t.Fatalf("of %d servers the list ends with %q, want %q", len(all), body[named], want)
+			}
+			next := fmt.Sprintf("- Süd &amp; Nord %02d: an administrator adds it\n", named)
+			if size := utf8.RuneCountInString(got + next); size <= 2000 {
+				t.Errorf("of %d servers one more would fit: %d characters", len(all), size)
+			}
+		}
+		for n, line := range body[:named] {
+			if want := fmt.Sprintf("- Süd &amp; Nord %02d: an administrator adds it", n); line != want {
+				t.Fatalf("line %d is %q, want %q", n, line, want)
+			}
+		}
+		if size := utf8.RuneCountInString(got); size > 2000 {
+			t.Fatalf("%d servers take %d characters", len(all), size)
+		}
+		if i == 59 && named > 40 {
+			t.Errorf("%d of 60 servers are named", named)
+		}
 	}
 }
 

@@ -33,6 +33,9 @@ data from outside.
 ## Using them
 - **MCP-19** The model has two tools for all servers of a channel together. `mcp_describe_tools` lists servers and tool names and gives the inputs of one tool. `mcp_call` runs one. Neither shows a description of the server, also not inside the inputs, because the server could steer the model with it. Of the inputs only the known words of JSON Schema stay.
 - **MCP-20** Under **When to use** an administrator writes one sentence per tool. The model reads with every request which servers the channel has, by slug and label, with the administrator's note on each and these sentences. A tool without one is only found with `mcp_describe_tools`. A server without a tool it may offer is named as such.
+- **MCP-46** The model also reads which other MCP servers the workspace has that are off in this channel, also when the channel has none at all: each by its label, with who can add it, a full member of the channel (MCP-43) or an administrator. When a request names or clearly means one, it can so say that the server exists, is off here and who can add it. The label is all it learns, and it can call none of their tools.
+- **MCP-47** That list names only servers that would work: none that is turned off, has a problem or has no tool it may offer. `!help` names those with a problem or without a tool too, because it tells what can be added (CMD-45).
+- **MCP-48** Nobody outside learns of these servers. The list is missing in a channel that is shared beyond the workspace, also when it became shared during the request, and in requests from a comment on a merge request and repairs of a pipeline. Schedules and webhooks do not get it either, because nobody asked. A follow-up does, because people read it in their thread.
 - **MCP-21** A sentence stays when its tool is not offered any more, marked as such on the page, but the model does not get it.
 - **MCP-22** What the bot shows of a server comes from its last list, which is read when somebody saves or checks the connection and every 5 minutes. Listing and describing tools, a script or a restart does not ask the server.
 - **MCP-23** A script can call the tools too, except those that can run a query: one selected in spite of its name and one with an argument `confirmed`.
@@ -68,6 +71,7 @@ data from outside.
 
 ## Limits
 - **MCP-40** A call takes 20 seconds, an approved one 50. A server lists at most 1,000 tools. A sentence has 300 characters, and the list of them in a request 6,000: past that the last sentences are left out, never a server.
+- **MCP-49** The list of servers that are off has at most 2,000 characters. Past that it names whole lines only and says how many more there are.
 - **MCP-41** A card holds 8,000 characters. A longer call is refused, never cut, and the model is asked for a shorter query. A call with something in it that looks like a credential gets no card either.
 - **MCP-42** The numbers of calls are kept for 30 days. Whether a call was approved is in the log, with server, tool and requester but without arguments.
 
