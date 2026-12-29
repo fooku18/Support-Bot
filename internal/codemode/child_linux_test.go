@@ -25,15 +25,16 @@ func TestTheThreadsOfTheReaderFitIntoItsLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	const starts, atOnce = 400, 8
+	const raised = `most=$(ulimit -Hs); [ "$most" != unlimited ] && [ "$most" -lt 65536 ] || most=65536; ulimit -Ss "$most" && exec "$0"`
 	var all sync.WaitGroup
 	for range atOnce {
 		all.Go(func() {
 			for range starts / atOnce {
-				child := exec.CommandContext(t.Context(), "bash", "-c", `ulimit -Ss 65536 && exec "$0"`, self)
+				child := exec.CommandContext(t.Context(), "bash", "-c", raised, self)
 				child.Env = []string{removeTypes + "=1", "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0"}
 				child.Stdin = strings.NewReader("return 1")
 				if said, err := child.CombinedOutput(); err != nil {
-					t.Errorf("with threads of 64 MiB the reader ends with %v: %.300s", err, said)
+					t.Errorf("with threads of 64 MiB, or what this machine allows, the reader ends with %v: %.300s", err, said)
 					return
 				}
 			}
