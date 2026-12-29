@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -860,21 +861,99 @@ func TestADecisionSurvivesARestart(t *testing.T) {
 
 func TestTheMessageBelowANewOne(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-1")
-	b := newBench(t)
-	b.answersNewMessages("")
-	b.silentOn("nothing", 500*time.Millisecond)
-	fresh := b.Say(rig.Requester, "", "How many orders? STUB_REPLY 42")
-	b.decisions(1)
-	below := b.Say(rig.Requester, fresh, "and refunds? STUB_REPLY 17")
-	b.Posted(fresh, "42")
-	b.handled()
-	if got := len(b.startedBy(below)); got == 0 {
-		var corrected int
-		b.Must(b.DB.QueryRow(t.Context(), "select count(*) from corrections where source_ts = $1", below).Scan(&corrected))
-		if corrected != 1 {
-			t.Error("the message below the new one is lost")
-		}
+	spec.Covers(t, "REP-1", "CTL-16")
+	const question, second = "How many orders? STUB_REPLY 42", "and refunds? STUB_REPLY 17"
+	corrected := func(b *bench) {
+		rig.Eventually(b.T, "the correction", func() bool { return b.Count("select count(*) from corrections") == 1 })
+	}
+	for name, c := range map[string]struct {
+		order     func(b *bench) (fresh, below string)
+		answers   []string
+		runs      []int
+		corrected int
+	}{
+		"before it is decided": {func(b *bench) (fresh, below string) {
+			resume := b.model.Pause()
+			b.T.Cleanup(resume)
+			decide := b.undecidedOn("How many orders?")
+			fresh = b.Say(rig.Requester, "", question)
+			b.decisions(1)
+			below = b.Say(rig.Requester, fresh, second)
+			rig.Eventually(b.T, "the message below waits for the decision", func() bool {
+				return b.Count("select count(*) from slack_events where id like 'reply:%' and lane like 'new:%'") == 1
+			})
+			decide()
+			corrected(b)
+			resume()
+			return fresh, below
+		}, []string{"17"}, []int{1, 0}, 1},
+		"before its run asks the model": {func(b *bench) (fresh, below string) {
+			held, reached := make(chan struct{}), make(chan struct{}, 1)
+			resume := b.model.Pause()
+			release := sync.OnceFunc(func() { close(held); resume() })
+			b.T.Cleanup(release)
+			b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+				if method != "users.info" {
+					return nil
+				}
+				select {
+				case reached <- struct{}{}:
+				default:
+				}
+				return &fakeslack.Fault{Hold: held}
+			})
+			fresh = b.Say(rig.Requester, "", question)
+			rig.Eventually(b.T, "the run that prepares its request", func() bool { return len(reached) == 1 })
+			below = b.Say(rig.Requester, fresh, second)
+			corrected(b)
+			release()
+			return fresh, below
+		}, []string{"17"}, []int{1, 0}, 1},
+		"while the model answers": {func(b *bench) (fresh, below string) {
+			resume := b.model.Pause()
+			b.T.Cleanup(resume)
+			fresh = b.Say(rig.Requester, "", question)
+			b.requests(1)
+			below = b.Say(rig.Requester, fresh, second)
+			corrected(b)
+			resume()
+			return fresh, below
+		}, []string{"17"}, []int{1, 0}, 1},
+		"after the answer": {func(b *bench) (fresh, below string) {
+			fresh = b.Say(rig.Requester, "", question)
+			b.Posted(fresh, "42")
+			b.until(fresh, "done")
+			return fresh, b.Say(rig.Requester, fresh, second)
+		}, []string{"42", "17"}, []int{1, 1}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.answersNewMessages("")
+			b.silentOn("nothing", 0)
+			fresh, below := c.order(b)
+			answers := func() (texts []string) {
+				for _, m := range b.Own(fresh) {
+					texts = append(texts, m.Text)
+				}
+				return texts
+			}
+			rig.Eventually(t, "the answer to the message below", func() bool { return slices.Contains(answers(), "17") })
+			b.handled()
+			if got := answers(); !slices.Equal(got, c.answers) {
+				t.Errorf("the bot answers %q, want %q", got, c.answers)
+			}
+			if got := []int{len(b.startedBy(fresh)), len(b.startedBy(below))}; !slices.Equal(got, c.runs) {
+				t.Errorf("the new message and the one below it started %v runs, want %v", got, c.runs)
+			}
+			if got := b.Count("select count(*) from corrections where source_ts = $1 and read", below); got != c.corrected {
+				t.Errorf("the run read %d corrections, want %d", got, c.corrected)
+			}
+			requests := b.model.Requests()
+			if text := requests[len(requests)-1].AllText(); !strings.Contains(text, "How many orders?") || !strings.Contains(text, "and refunds?") {
+				t.Errorf("the model does not know both messages: %s", text)
+			}
+		})
 	}
 }
 
