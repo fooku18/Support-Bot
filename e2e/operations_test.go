@@ -439,7 +439,7 @@ func TestAQuestionOnTheTerminal(t *testing.T) {
 
 func TestAQuestionWithAWebPageAndWithoutABudget(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-19", "OPS-22")
+	spec.Covers(t, "OPS-19", "OPS-22", "MDL-37")
 	w := world.New(t)
 	channel, _ := w.Channel("alerts")
 	w.Proxy.Handle("generativelanguage.googleapis.com", http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
@@ -459,10 +459,17 @@ func TestAQuestionWithAWebPageAndWithoutABudget(t *testing.T) {
 	if got := w.Run("", "ask", "-channel", channel, question); got.Code != 0 || !strings.Contains(got.Out, "The port is 8123.") {
 		t.Errorf("a page behind a link in the question is not read: %s\n%.3000s", got.Err, got.Out)
 	}
-	if err := (world.Admin{World: w}).Budget(channel, "0"); err != nil {
+	var rows int
+	if err := w.DB.QueryRow(t.Context(), "select count(*) from model_requests").Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	asked := len(w.Model.Requests())
+	if rows != asked {
+		t.Errorf("%d rows for %d requests to the model and a page that was read", rows, asked)
+	}
+	if err := (world.Admin{World: w}).Budget(channel, "0"); err != nil {
+		t.Fatal(err)
+	}
 	if got := w.Run("", "ask", "-channel", channel, "go"); got.Code != 1 || !strings.Contains(got.Err, "This channel has used its monthly budget.") || len(w.Model.Requests()) != asked {
 		t.Errorf("a question in a channel without a budget: %+v", got)
 	}

@@ -37,7 +37,8 @@ valid, affordable and counted whichever model reads it.
 - **MDL-17** Other parts of the bot can ask a model for one short answer in a given JSON shape. It takes at most 5 seconds and, 2 seconds later, one more try, and anything but a complete object is an error.
 
 ## Usage
-- **MDL-18** Every request to a provider leaves one row: when, for what, run, channel, person, model, route, effort, tokens read, written and cached, searches, duration and outcome. Failed and interrupted requests, repeated ones and those outside a run are rows too. Two kinds leave none: requests of the page reader (ANA-4), and a request that was cut off because the process was killed, since a row is written only when its request ends.
+- **MDL-18** Every request to a provider, except those of the page reader (MDL-37), leaves one row: when, for what, run, channel, person, model, route, effort, tokens read, written and cached, searches, duration and outcome. Failed and interrupted requests, repeated ones and those outside a run are rows too. A row is written only when its request ends, so one that was cut off because the process was killed has none.
+- **MDL-37** The requests of the page reader, which reads web pages and describes videos, leave no row.
 - **MDL-19** A row holds the price in US dollars. It comes from the price list that the gateway of the request shows to the key of the request, else from the provider's list prices, including the higher price of long requests and of Vertex AI outside its global location. An unknown price stays empty; it is never zero.
 - **MDL-20** A row that cannot be stored is logged and never stops an answer.
 
