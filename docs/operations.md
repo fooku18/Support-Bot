@@ -558,10 +558,14 @@ enforces them. Without them it is an offer, which
 80, add it to the last rule of the policy `lumi-egress`.
 
 The template gives a sandbox no name server, because a query for a name can carry data out.
-You may give it one that knows only names inside the cluster and never asks outside.
-Without one a sandbox needs the address of the proxy instead of its name. In `lumi.yaml` Kubernetes puts that of the
-Service `lumi-egress` into `SANDBOX_PROXY`. The Service must be in the namespace of the
-server and there before the server starts. Restart the server after you made it anew.
+You may give it one that knows only names inside the cluster and never asks outside. Then
+let the NetworkPolicy `sandboxes` allow DNS to that name server and to no other, and run
+[`lumi sandbox-check`](#prove-that-they-are-shut-in) afterwards.
+
+Without a name server a sandbox needs the address of the proxy instead of its name. In
+`lumi.yaml` Kubernetes puts that of the Service `lumi-egress` into `SANDBOX_PROXY`. The
+Service must be in the namespace of the server and there before the server starts.
+Restart the server after you made it anew.
 
 ### Images of a private registry
 

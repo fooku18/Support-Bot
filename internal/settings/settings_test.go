@@ -404,9 +404,9 @@ func TestEveryChangeIsRecordedWithoutCredentials(t *testing.T) {
 	}
 }
 
-func TestTheScopesOfAReplacedTokenDoNotCount(t *testing.T) {
+func TestScopesThatDoNotCount(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SET-40")
+	spec.Covers(t, "SET-41", "SET-42")
 	b := newBench(t)
 	stored := func(want string) {
 		t.Helper()
@@ -419,6 +419,8 @@ func TestTheScopesOfAReplacedTokenDoNotCount(t *testing.T) {
 	b.must(err)
 	b.must(b.Granted(t.Context(), was, "users:read, chat:write"))
 	stored("chat:write,users:read")
+	was, err = b.Bot(t.Context(), team)
+	b.must(err)
 	b.must(b.Granted(t.Context(), was, " ,"))
 	stored("chat:write,users:read")
 	b.must(b.Pair(t.Context(), admin, settings.Workspace{TeamID: team, Name: "Example", Scopes: "chat:write"}, "xoxb-new"))

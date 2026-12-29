@@ -208,5 +208,17 @@
     "file": "internal/access/access.go",
     "old": "\tif g.operator == nil {\n\t\tt.Scopes",
     "new": "\tif g.operator != nil {\n\t\tt.Scopes"
+  },
+  "SET-41": {
+    "break": "an answer that names no scopes empties the list",
+    "file": "internal/settings/workspace.go",
+    "old": "if now == \"\" || now == b.scopes {",
+    "new": "if now == b.scopes {"
+  },
+  "SET-42": {
+    "break": "the scopes of a replaced token are stored",
+    "file": "internal/settings/workspace.go",
+    "old": "and bot_token = $3 and",
+    "new": "and (bot_token = $3 or true) and"
   }
 }

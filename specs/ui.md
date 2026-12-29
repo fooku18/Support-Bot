@@ -29,7 +29,8 @@ show.
 - **UIX-16** When Slack does not list the channels, the page shows the last list with its age, or the channels with settings, and says so.
 - **UIX-17** Turning a channel on asks Slack first: the bot has to be in it. Only an administrator turns on a channel that is shared beyond the workspace.
 - **UIX-18** The defaults page holds the instructions, models and effort a channel starts from, the trusted bots with their names, and the switch for cross-posting. A save of the first three that a colleague overtook is refused like one of a channel (UIX-20).
-- **UIX-50** The defaults page says when the Slack app lacks the scope `chat:write.public`: the bot then posts a summary only in channels it was invited to (XPO-13). It asks Slack each time it is opened, for at most 2 seconds, and otherwise shows what is known (SET-40).
+- **UIX-50** The defaults page says when the Slack app lacks the scope `chat:write.public`: the bot then posts a summary only in channels it was invited to (XPO-13). It asks Slack each time it is opened (SET-40).
+- **UIX-58** That question takes at most 2 seconds, with storing the answer. When Slack answers later, the page comes with what is known.
 
 ## Channels
 - **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart.

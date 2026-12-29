@@ -445,7 +445,7 @@ func (g *Guard) as(bot settings.Bot) *slacktransport.Transport {
 	t := *g.transport
 	if g.operator == nil {
 		t.Scopes = func(ctx context.Context, granted string) {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), beforePost)
+			ctx, cancel := context.WithTimeout(ctx, beforePost)
 			defer cancel()
 			if err := g.settings.Granted(ctx, bot, granted); err != nil {
 				g.log.Warn("the scopes of the slack app cannot be stored", "error", err)
