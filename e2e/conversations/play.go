@@ -56,12 +56,13 @@ type Play struct {
 	sent     []string
 	waiting  []string
 	people   map[string]string
+	pressed  map[string][]string
 }
 
 var cast = []string{"ada", "ben", "cleo"}
 
 func (s *Stage) cast(t testing.TB, n int, name string) *Play {
-	p := &Play{TB: t, Stage: s, Name: name, Channel: fmt.Sprintf("C0PLAY%03dA", n), Other: fmt.Sprintf("C0PLAY%03dB", n), people: map[string]string{}}
+	p := &Play{TB: t, Stage: s, Name: name, Channel: fmt.Sprintf("C0PLAY%03dA", n), Other: fmt.Sprintf("C0PLAY%03dB", n), people: map[string]string{}, pressed: map[string][]string{}}
 	members := []string{fakeslack.BotUser}
 	for i, who := range cast {
 		p.people[who] = fmt.Sprintf("U0PLAY%03d%c", n, 'A'+i)
@@ -200,7 +201,6 @@ func (p *Play) Refuse(channel string, methods ...string) {
 	defer p.mu.Unlock()
 	if p.faults == nil {
 		p.faults = map[string]func(string) *fakeslack.Fault{}
-		p.Slack.SetFault(p.Stage.fault)
 	}
 	p.faults[channel] = func(method string) *fakeslack.Fault {
 		if len(left) == 0 {
@@ -215,13 +215,24 @@ func (p *Play) Refuse(channel string, methods ...string) {
 	}
 }
 
-func (s *Stage) fault(method string, params url.Values) *fakeslack.Fault {
+func (s *Stage) Fault(method string, params url.Values) *fakeslack.Fault {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if one := s.faults[params.Get("channel")]; one != nil && !strings.Contains(params.Get("metadata"), status) {
-		return one(method)
+		if fault := one(method); fault != nil {
+			return fault
+		}
+	}
+	if method == "views.open" || method == "chat.postEphemeral" {
+		return &fakeslack.Fault{Hold: closedAfter(2 * s.Silence)}
 	}
 	return nil
+}
+
+func closedAfter(d time.Duration) <-chan struct{} {
+	c := make(chan struct{})
+	time.AfterFunc(d, func() { close(c) })
+	return c
 }
 
 func (p *Play) requests() (n int) {
