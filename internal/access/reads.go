@@ -13,11 +13,11 @@ const (
 )
 
 func (g *Guard) Readable(ctx context.Context, s Subject, channel string) error {
-	token, err := g.settings.BotToken(ctx, s.Team)
+	bot, err := g.settings.Bot(ctx, s.Team)
 	if err != nil {
 		return err
 	}
-	slack := slackapi.New(g.transport, token)
+	slack := slackapi.New(g.as(bot), bot.Token)
 	there, err := placeOf(ctx, slack, channel)
 	if err != nil {
 		return err

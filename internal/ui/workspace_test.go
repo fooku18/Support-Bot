@@ -363,14 +363,33 @@ func TestTheDefaults(t *testing.T) {
 
 func TestTheScopeForCrossPosts(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "UIX-50")
+	spec.Covers(t, "SET-40", "UIX-50")
 	s := open(t)
 	b := s.signedIn(worker)
 	const lacking = "The Slack app lacks the scope chat:write.public, so the assistant posts only in channels it was invited to."
-	for scopes, lacks := range map[string]bool{"": false, "chat:write,chat:write.public": false, "chat:write,users:read": true} {
-		s.Must(s.Settings.Pair(t.Context(), "test", settings.Workspace{TeamID: team, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: scopes}, fakeslack.BotToken))
-		if says := strings.Contains(b.shown(base+"/defaults"), lacking); says != lacks {
-			t.Errorf("with the scopes %q the page says so: %v", scopes, says)
+	silent := func(string, url.Values) *fakeslack.Fault { return &fakeslack.Fault{Status: http.StatusBadGateway} }
+	for _, c := range []struct {
+		stored        string
+		lost, unasked bool
+		says          bool
+	}{
+		{stored: "chat:write,users:read"},
+		{stored: "chat:write,chat:write.public", lost: true, says: true},
+		{stored: "", unasked: true},
+		{stored: "chat:write,chat:write.public", unasked: true},
+		{stored: "chat:write,users:read", unasked: true, says: true},
+	} {
+		s.Must(s.Settings.Pair(t.Context(), "test", settings.Workspace{TeamID: team, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: c.stored}, fakeslack.BotToken))
+		s.Slack.Lack()
+		if c.lost {
+			s.Slack.Lack("chat:write.public")
+		}
+		s.Slack.SetFault(nil)
+		if c.unasked {
+			s.Slack.SetFault(silent)
+		}
+		if says := strings.Contains(b.shown(base+"/defaults"), lacking); says != c.says {
+			t.Errorf("%+v: the page says so: %v", c, says)
 		}
 	}
 }

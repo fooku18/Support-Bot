@@ -33,7 +33,7 @@ first. "The source" is the channel of the thread, "a destination" one of the oth
 - **XPO-28** When Slack asks to wait at most 20 seconds, the bot waits once for each channel, checks everything again and posts. After a longer or a second wait the channel is named as not reached.
 - **XPO-29** A stop ends the posts after the one that is under way. A channel that is only being checked gets nothing any more. When no channel was left, the next request in the thread knows what became of the message. The notice of a request that ended without an answer names every channel that may already have the message.
 - **XPO-27** The list of the bot's channels is complete or refused. When a page fails or lacks what the checks need, or when reading takes more than 30 seconds, there is neither a list nor a card, and the requester is asked to try again.
-- **XPO-13** A destination does not need the bot as a member when the app has the scope `chat:write.public`. Without the scope the answer says how to add it or to invite the bot.
+- **XPO-13** A destination does not need the bot as a member when the app has the scope `chat:write.public` (SET-40). Without the scope the answer says how to add it or to invite the bot.
 - **XPO-14** When Slack gives no link to the new message within 5 seconds, it counts as posted, without a link.
 - **XPO-19** The search for channels needs what the search for messages needs (SLT-8). Without it, when it fails and when it finds nothing to offer, the requester is asked to pick the channel with `#`.
 

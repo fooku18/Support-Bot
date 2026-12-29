@@ -6,6 +6,7 @@ is about the settings themselves; pages, API and accounts build on it.
 
 ## Workspaces
 - **SET-1** Pairing a workspace stores its bot token. Pairing it again replaces the token and keeps every other setting.
+- **SET-40** What the bot token may do is what Slack said last: every answer of Slack names the scopes of the token. So a scope that the app got or lost on Slack's own pages counts without **Add to Slack**, for cross-posts (XPO-13), the search (SLT-8), the check of the Slack connection (SLT-21) and the settings pages (UIX-50), also when the list came with an import. The known list stays when Slack does not answer or names none. An answer to a token that was replaced meanwhile changes nothing.
 - **SET-2** Removing a workspace removes its channels, connections and credentials.
 - **SET-3** A workspace has defaults: instructions, model, planning model, coding model and effort. A channel uses each of them until it sets its own.
 - **SET-4** The model reads the workspace's instructions and then the channel's own, both with every request.

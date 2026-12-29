@@ -202,5 +202,11 @@
     "file": "internal/settings/workspace.go",
     "old": "return b.BotID == bot && !b.Everywhere",
     "new": "return b.BotID == bot"
+  },
+  "SET-40": {
+    "break": "the scopes that Slack names are not stored",
+    "file": "internal/access/access.go",
+    "old": "\tif g.operator == nil {\n\t\tt.Scopes",
+    "new": "\tif g.operator != nil {\n\t\tt.Scopes"
   }
 }

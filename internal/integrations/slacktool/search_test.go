@@ -136,6 +136,7 @@ func TestARefusedSearch(t *testing.T) {
 	b.Slack.Lack("search:read.public")
 	call("Slack refused the message search: the app needs the Agents & AI Apps feature and the search:read.public scope")
 	b.Slack.Lack()
+	b.hear()
 	b.Clock.Advance(3 * time.Hour)
 	b.Slack.ExpireSearches()
 	if !b.searches.Allow(by) {

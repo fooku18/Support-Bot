@@ -7,11 +7,11 @@ import (
 )
 
 func (g *Guard) writer(ctx context.Context, team string) (*write.Writer, error) {
-	token, err := g.settings.BotToken(ctx, team)
+	bot, err := g.settings.Bot(ctx, team)
 	if err != nil {
 		return nil, err
 	}
-	return write.New(g.transport, token), nil
+	return write.New(g.as(bot), bot.Token), nil
 }
 
 func (g *Guard) RemoveOwn(ctx context.Context, s Subject, ts string) error {

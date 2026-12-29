@@ -80,7 +80,7 @@ type source struct {
 
 func (c *Crossing) source(ctx context.Context) (source, error) {
 	g := c.guard
-	channel, token, err := g.check(ctx, c.Subject, c.reuse)
+	channel, bot, err := g.check(ctx, c.Subject, c.reuse)
 	if NotMember(err) {
 		return source{}, &Denied{RequesterRefused}
 	}
@@ -90,7 +90,7 @@ func (c *Crossing) source(ctx context.Context) (source, error) {
 	if !channel.CrossPost {
 		return source{}, &Denied{CrossPostOff}
 	}
-	slack := slackapi.New(g.transport, token)
+	slack := slackapi.New(g.as(bot), bot.Token)
 	if err := g.confirm("public source "+c.Team+" "+c.Channel, c.reuse, func() error {
 		here, err := placeOf(ctx, slack, c.Channel)
 		if err == nil && (!public(here) || !here.Not(aloneFlags...) || !here.Flags["is_member"]) {
@@ -107,7 +107,7 @@ func (c *Crossing) source(ctx context.Context) (source, error) {
 	}
 	workspace, err := g.settings.Workspace(ctx, c.Team)
 	c.reuse = betweenPosts
-	return source{slack, write.New(g.transport, token), workspace.Allows(WritePublic)}, err
+	return source{slack, write.New(g.as(bot), bot.Token), workspace.Allows(WritePublic)}, err
 }
 
 func (c *Crossing) to(ctx context.Context, from source, target string) (slackapi.Place, error) {

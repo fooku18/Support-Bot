@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -89,8 +90,21 @@ type defaultsPage struct {
 
 func (u *UI) defaults(v *visit) error {
 	stored := v.Workspace.Defaults
-	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, ""), v.Workspace.Allows(access.WritePublic)}
+	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, ""), u.postsAnywhere(v)}
 	return v.show("defaults", page{Title: "Defaults", Sub: "What every channel of this workspace starts from.", Data: data})
+}
+
+func (u *UI) postsAnywhere(v *visit) bool {
+	ctx, cancel := context.WithTimeout(v.Context(), allNames)
+	defer cancel()
+	if slack, err := u.Guard.Slack(ctx, v.Workspace.TeamID); err == nil {
+		slack.Identity(ctx)
+	}
+	workspace, err := u.Settings.Workspace(v.Context(), v.Workspace.TeamID)
+	if err != nil {
+		workspace = v.Workspace
+	}
+	return workspace.Allows(access.WritePublic)
 }
 
 func (u *UI) saveDefaults(v *visit) error {

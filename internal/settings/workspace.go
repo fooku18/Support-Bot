@@ -76,17 +76,40 @@ func (s *Store) Pair(ctx context.Context, actor string, w Workspace, token strin
 	return err
 }
 
+type Bot struct {
+	Token        string
+	team, scopes string
+	sealed       []byte
+}
+
+func (s *Store) Bot(ctx context.Context, team string) (Bot, error) {
+	b := Bot{team: team}
+	if err := s.db.QueryRow(ctx, "select bot_token, scopes from workspaces where team_id = $1", team).Scan(&b.sealed, &b.scopes); err != nil {
+		return Bot{}, err
+	}
+	if len(b.sealed) == 0 {
+		return Bot{}, db.ErrNotFound
+	}
+	var err error
+	b.Token, err = s.box.Open(b.sealed, team)
+	redact.Hold(b.Token)
+	return b, err
+}
+
 func (s *Store) BotToken(ctx context.Context, team string) (string, error) {
-	var sealed []byte
-	if err := s.db.QueryRow(ctx, "select bot_token from workspaces where team_id = $1", team).Scan(&sealed); err != nil {
-		return "", err
+	b, err := s.Bot(ctx, team)
+	return b.Token, err
+}
+
+func (s *Store) Granted(ctx context.Context, b Bot, scopes string) error {
+	all := strings.FieldsFunc(scopes, func(r rune) bool { return r == ',' || r == ' ' })
+	slices.Sort(all)
+	now := strings.Join(all, ",")
+	if now == "" || now == b.scopes {
+		return nil
 	}
-	if len(sealed) == 0 {
-		return "", db.ErrNotFound
-	}
-	token, err := s.box.Open(sealed, team)
-	redact.Hold(token)
-	return token, err
+	_, err := s.db.Exec(ctx, "update workspaces set scopes = $1 where team_id = $2 and bot_token = $3 and scopes <> $1", now, b.team, b.sealed)
+	return err
 }
 
 func (s *Store) RemoveWorkspace(ctx context.Context, actor, team string) error {

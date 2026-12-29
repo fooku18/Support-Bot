@@ -897,7 +897,8 @@ says that it could not read the complete list of its channels, look for
 The Slack app may post in public channels that it has not joined only with the scope
 `chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
 it, invite the bot to the destination. A new scope counts after the app was installed
-again through the settings, which store the new token.
+again, through the settings or on Slack's own pages. If Slack gives the bot another
+token then, install it through the settings, which store the token.
 
 ## Connections of the server
 

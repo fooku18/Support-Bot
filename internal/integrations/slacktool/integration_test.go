@@ -2,6 +2,7 @@ package slacktool_test
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 
 	"lumi/e2e/fakeslack"
@@ -14,24 +15,24 @@ import (
 
 func TestAScopeTheSlackAppLacks(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SLT-21")
+	spec.Covers(t, "SET-40", "SLT-21")
 	r := rig.New(t)
 	slack := slacktool.Integration(slacktool.Slack{Guard: r.Guard, Settings: r.Settings})
 	box := &tool.Toolbox{Settings: r.Settings, Kinds: []tool.Integration{slack}, Log: r.Log}
 	c, err := rig.Connect(t.Context(), r.Settings, slack.Kind, "Slack", nil, nil)
 	r.Must(err)
-	for scopes, want := range map[string]string{
-		"users:read,users:read.email,search:read.public": "",
-		"":                            "",
-		"users:read,users:read.email": "The Slack app lacks the scope search:read.public for searching messages. Add it to the app and install the app again with Add to Slack.",
-		"users:read":                  "The Slack app lacks the scope search:read.public for searching messages and users:read.email for finding people by e-mail address. Add it to the app and install the app again with Add to Slack.",
+	for lost, want := range map[string]string{
+		"":                                    "",
+		"search:read.public":                  "The Slack app lacks the scope search:read.public for searching messages. Add it to the app and install the app again with Add to Slack.",
+		"search:read.public,users:read.email": "The Slack app lacks the scope search:read.public for searching messages and users:read.email for finding people by e-mail address. Add it to the app and install the app again with Add to Slack.",
 	} {
-		r.Must(r.Settings.Pair(t.Context(), rig.Actor, settings.Workspace{TeamID: c.TeamID, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: scopes}, fakeslack.BotToken))
+		r.Must(r.Settings.Pair(t.Context(), rig.Actor, settings.Workspace{TeamID: c.TeamID, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID, Scopes: "users:read,search:read.public"}, fakeslack.BotToken))
+		r.Slack.Lack(strings.Split(lost, ",")...)
 		now, err := r.Settings.Connection(t.Context(), c.TeamID, c.ID)
 		r.Must(err)
 		r.Must(box.Check(t.Context(), now))
 		if now, err = r.Settings.Connection(t.Context(), c.TeamID, c.ID); err != nil || now.Warning != want || now.Problem != "" || now.CheckedAt == nil {
-			t.Errorf("with the scopes %q: %+v, %v", scopes, now, err)
+			t.Errorf("without the scopes %q: %+v, %v", lost, now, err)
 		}
 	}
 }
