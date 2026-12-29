@@ -72,7 +72,7 @@ func (e engine) do(method, path string, in object) []byte {
 	return out
 }
 
-func (e engine) image(name string) {
+func (e engine) image(name string, env ...string) {
 	e.t.Helper()
 	recipe, err := os.ReadFile("../../deploy/Dockerfile")
 	if err != nil {
@@ -84,6 +84,9 @@ func (e engine) image(name string) {
 	}
 	last, _, _ = strings.Cut(last, "\nFROM ")
 	last = "FROM " + os.Getenv("LUMI_TEST_SANDBOX_IMAGE") + "\nLABEL " + checkLabel + "=1\n" + strings.Replace(last, "--from=build ", "", 1)
+	for _, pair := range env {
+		last += "\nENV " + pair + "\n"
+	}
 	binary, err := os.ReadFile(boxes.Program(e.t))
 	if err != nil {
 		e.t.Fatal(err)
@@ -127,13 +130,13 @@ func (e engine) join(network string, aliases ...string) {
 	})
 }
 
-func onDocker(t *testing.T) (*bench, engine, *docker.Runtime) {
+func onDocker(t *testing.T, env ...string) (*bench, engine, *docker.Runtime) {
 	t.Helper()
 	e := engine{t, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
 	}}}}
 	name := "lumi-check-" + strings.ToLower(rand.Text()[:10])
-	e.image(name)
+	e.image(name, env...)
 	e.join(name)
 	r, err := docker.New("", name, name, name, "")
 	if err != nil {
@@ -315,6 +318,36 @@ func TestTheStackOfARepositoryRunsInTheSandbox(t *testing.T) {
 		return strings.Contains(b.use("process_logs", object{"id": "p1"}), "PORT CONFLICT: db, twin all listen on 9000.")
 	})
 	b.contains(b.sh("docker compose --profile twin down; echo $(docker ps -aq | wc -l) left"), "\n0 left\n")
+}
+
+func TestAServiceReachesTheHostsOfTheOperatorDirectly(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-45")
+	direct, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, _ := onDocker(t, "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=localhost,127.0.0.1,"+direct)
+	listener, err := net.Listen("tcp", ":0")
+	b.Must(err)
+	site := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "reached directly") })}}
+	site.Start()
+	defer site.Close()
+	address := fmt.Sprintf("http://%s:%d/", direct, listener.Addr().(*net.TCPAddr).Port)
+	b.project("group/app", map[string]string{
+		"server":       compiled(t),
+		"Dockerfile":   "FROM scratch\nCOPY --chmod=755 server /server\nRUN [\"/server\", \"ask\", \"" + address + "\"]\nENTRYPOINT [\"/server\"]\n",
+		"compose.yaml": "services:\n  web: {build: {context: ., args: {NO_PROXY: own.example.com}}, environment: {NO_PROXY: own.example.com}}\n",
+	})
+	b.use("clone_repository", object{"project": "group/app"})
+	for _, command := range []string{
+		"docker compose --progress plain build --no-cache web",
+		"docker compose run --rm web ask " + address,
+		"docker build --progress=plain --no-cache -t own .",
+		"docker run --rm own ask " + address,
+	} {
+		b.contains(b.sh(command+" 2>&1"), "reached directly")
+	}
 }
 
 func TestTheModelSeesAPage(t *testing.T) {

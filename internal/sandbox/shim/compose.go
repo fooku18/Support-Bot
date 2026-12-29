@@ -117,15 +117,20 @@ func joinSandbox(config object, set Setting) {
 }
 
 func (set Setting) fill(env object, hosts []string) object {
+	literal := func(value string) string { return strings.ReplaceAll(value, "$", "$$") }
+	lists := []string{text(env["NO_PROXY"]), text(env["no_proxy"]), literal(set.Env["NO_PROXY"]), literal(set.Env["no_proxy"]), "localhost,127.0.0.1,::1"}
 	for name, value := range set.Env {
 		if _, given := env[name]; !given {
-			env[name] = strings.ReplaceAll(value, "$", "$$")
+			env[name] = literal(value)
 		}
 	}
-	for _, name := range []string{"NO_PROXY", "no_proxy"} {
-		direct := strings.FieldsFunc(text(env[name]), func(r rune) bool { return r == ',' || r == ' ' })
-		env[name] = strings.Join(slices.Compact(append(direct, append([]string{"localhost", "127.0.0.1", "::1"}, hosts...)...)), ",")
+	var direct []string
+	for _, host := range strings.FieldsFunc(strings.Join(append(lists, hosts...), ","), func(r rune) bool { return r == ',' || r == ' ' }) {
+		if !slices.Contains(direct, host) {
+			direct = append(direct, host)
+		}
 	}
+	env["NO_PROXY"], env["no_proxy"] = strings.Join(direct, ","), strings.Join(direct, ",")
 	return env
 }
 
