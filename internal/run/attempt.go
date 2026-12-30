@@ -1,7 +1,9 @@
 package run
 
 import (
+	"cmp"
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,6 +33,35 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 	if r.State == stateAnswered && r.Outcome == outcomeFailed {
 		r.Outcome = outcomeWithheld
 		return e.close(ctx, r)
+	}
+	if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes {
+		var recovered bool
+		err := e.atWork(ctx, r.ID, func() error {
+			return crash.Guard(func() error {
+				j := &job{Run: r}
+				answer, found, err := e.answerInHand(ctx, j)
+				if err != nil || !found {
+					return err
+				}
+				j.Retry = false
+				e.Log.Warn("alert run given up during second try; posting the answer in hand", "run", r.ID)
+				if err := e.finish(ctx, j, outcomeAnswer, answer); err != nil {
+					return err
+				}
+				recovered = true
+				return nil
+			})
+		})
+		switch {
+		case err == nil && recovered:
+			return nil
+		case ctx.Err() != nil || errors.Is(err, errMoved):
+			return cmp.Or(err, ctx.Err())
+		case crash.Of(err) != nil:
+			e.Log.Error("alert recovery crashed", "run", r.ID, "error", err)
+		case err != nil:
+			return err
+		}
 	}
 	r.Outcome, r.Answer, r.Retry = outcomeFailed, r.goesOn(noticeFailed), r.kind().Retry
 	return e.store.locked(ctx, r, func(tx pgx.Tx) error {
