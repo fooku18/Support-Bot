@@ -83,7 +83,7 @@ func (all servers) list() string {
 	for i, s := range all {
 		lines = append(lines, heads[i])
 		if s.Note != "" {
-			add("  Workspace admin note: " + render.Escape(s.Note))
+			lines = append(lines, s.note())
 		}
 		for _, t := range s.offered() {
 			if t.Hint != "" {
@@ -92,6 +92,14 @@ func (all servers) list() string {
 		}
 	}
 	return enclosed(lines)
+}
+
+func (s server) note() string {
+	note := render.Escape(s.Note)
+	if !strings.Contains(note, "\n") {
+		return "  Workspace admin note: " + note
+	}
+	return fmt.Sprintf("  <workspace_admin_note server=%q>\n%s\n  </workspace_admin_note>", s.slug, note)
 }
 
 func enclosed(lines []string) string {

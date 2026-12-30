@@ -30,6 +30,9 @@ var startsOff = map[string]bool{"invited": true}
 var talk = map[string]func(p *Play){
 	"prompt": func(p *Play) {
 		p.Prompts = true
+		p.Set("the MCP server Handbook with a guide", func() error {
+			return p.Admin.Guide(p.Channel, "Handbook", "# How to read the handbook\n\n- Search first, then read one page.\n- Pages of <2025 are out of date.\n\nNever quote a page in full.")
+		})
 		p.Mention("ada", "STUB_REPLY hello")
 		p.Say("ada", "And tomorrow? STUB_REPLY rain")
 		p.call("ada", "slack_get_user", given{"user": p.people["ben"]})

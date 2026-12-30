@@ -117,7 +117,7 @@
     "break": "the model does not read when to use a tool",
     "file": "internal/integrations/remotemcp/list.go",
     "old": "add(\"  - \" + t.Name + \": \" + render.Escape(t.Hint))",
-    "new": "_ = t.Name"
+    "new": "add(\"  - \" + t.Name)"
   },
   "MCP-21": {
     "break": "the model reads the sentence of a tool that is not offered",
@@ -292,5 +292,23 @@
     "file": "internal/integrations/remotemcp/list.go",
     "old": "= 2_000",
     "new": "= 20_000"
+  },
+  "MCP-50": {
+    "break": "a note on a server that is too long is cut instead of refused",
+    "file": "internal/settings/connection.go",
+    "old": "c.Note = tidy(*e.Note)",
+    "new": "c.Note = string([]rune(tidy(*e.Note))[:min(len([]rune(tidy(*e.Note))), kind.LongestNote())])"
+  },
+  "MCP-51": {
+    "break": "a note that does not fit the list is left out",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "lines = append(lines, s.note())",
+    "new": "add(s.note())"
+  },
+  "MCP-52": {
+    "break": "a note can end its own mark",
+    "file": "internal/integrations/remotemcp/list.go",
+    "old": "note := render.Escape(s.Note)",
+    "new": "note := s.Note"
   }
 }

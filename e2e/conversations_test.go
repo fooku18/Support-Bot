@@ -28,7 +28,7 @@ func TestConversations(t *testing.T) {
 	for _, one := range []struct {
 		slug, label string
 		forMembers  bool
-	}{{"surveys", "Customer surveys", true}, {"orders", "Order <archive>", false}} {
+	}{{"surveys", "Customer surveys", true}, {"orders", "Order <archive>", false}, {"handbook", "Handbook", false}} {
 		if _, err := rig.WorkingServer(t.Context(), w.Settings, one.slug, one.label, one.forMembers); err != nil {
 			t.Fatal(err)
 		}

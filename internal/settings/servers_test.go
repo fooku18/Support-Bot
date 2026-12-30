@@ -239,6 +239,26 @@ func TestAnOlderPageDoesNotUndoWhatAColleagueChose(t *testing.T) {
 	overtaken(page, "")
 }
 
+func TestTheGuideToAServer(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-50", "SET-23")
+	b := newBench(t)
+	c := b.server("handbook")
+	const start = "# Guide\n\n- One  <b>\n\t- Two\n\n"
+	longest := start + strings.Repeat("ä", 8000-len(start))
+	typed := " " + strings.ReplaceAll(longest, "\n", "\r\n") + "\r\n"
+	saved, err := b.SaveConnection(t.Context(), admin, team, c.ID, remote, settings.Edit{Note: &typed})
+	b.must(err)
+	b.equal("the note", saved.Note, longest)
+	for note, words := range map[string]string{longest + "ä": "at most 8000", "a\x00b": "printable"} {
+		_, err := b.SaveConnection(t.Context(), admin, team, c.ID, remote, settings.Edit{Note: &note})
+		b.refused(err, words)
+	}
+	saved, err = b.Connection(t.Context(), team, c.ID)
+	b.must(err)
+	b.equal("the note after a refusal", saved.Note, longest)
+}
+
 func TestTextsForTheAssistant(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MCP-20", "MCP-21", "MCP-40")
