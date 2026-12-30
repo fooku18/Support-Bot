@@ -35,7 +35,11 @@ func (u *UI) audit(v *visit) error {
 }
 
 func (u *UI) changes(v *visit, most int) ([]change, error) {
-	list, err := u.Settings.Changes(v.Context(), most)
+	read := u.Settings.ChangesForMembers
+	if v.Session.Admin {
+		read = u.Settings.Changes
+	}
+	list, err := read(v.Context(), most)
 	if err != nil {
 		return nil, err
 	}

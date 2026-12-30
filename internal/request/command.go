@@ -24,13 +24,16 @@ func Mention(user string) *regexp.Regexp {
 	return regexp.MustCompile(`<@` + regexp.QuoteMeta(user) + `(?:\|[^<>\r\n]*)?>`)
 }
 
-func Command(text, botUser string) string {
+func Command(text, botUser string, direct bool) string {
 	line := strings.TrimLeft(text, " \t\r\n")
 	at := Mention(botUser).FindStringIndex(line)
-	if at == nil || at[0] != 0 {
+	switch {
+	case at != nil && at[0] == 0:
+		line = strings.TrimLeft(line[at[1]:], " \t\r\n")
+	case !direct:
 		return ""
 	}
-	line = sentUsing.ReplaceAllString(strings.TrimLeft(line[at[1]:], " \t\r\n"), "")
+	line = sentUsing.ReplaceAllString(line, "")
 	if bare := strings.TrimSpace(line); questions.MatchString(bare) {
 		return "!help"
 	} else if m := quoted.FindStringSubmatch(bare); m != nil {

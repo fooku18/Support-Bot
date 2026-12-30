@@ -65,6 +65,7 @@ Most used first.
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits |
 | JSM | [code-mode](code-mode.md) | scripts over read tools |
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` |
+| DIR | [direct](direct.md) | direct messages: who may write, what works there, their page, how long they are kept |
 | FRK | [fork](fork.md) | `!fork` |
 | FBK | [feedback](feedback.md) | votes and answering again |
 | OPC | [operational-cache](operational-cache.md) | short notes about incidents that threads share for hours |

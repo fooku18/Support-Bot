@@ -27,6 +27,8 @@ func (s Subject) OfThread() Subject {
 	return s
 }
 
+func (s Subject) Direct() bool { return settings.IsDirect(s.Channel) }
+
 func (s Subject) IsBot() bool { return IsBot(s.User) }
 
 func IsBot(user string) bool { return strings.HasPrefix(user, "B") }
@@ -47,11 +49,15 @@ const (
 	notFullMember = "requester_not_full_member"
 	unconfirmed   = "shared_channel_not_confirmed"
 	deleted       = "request_deleted"
+	notEnabled    = "channel_not_enabled"
+	notOwnDirect  = "direct_message_of_somebody_else"
 )
 
 func NotMember(err error) bool { return deniedFor(err, notMember) }
 
 func NotFullMember(err error) bool { return deniedFor(err, notFullMember) }
+
+func NotEnabled(err error) bool { return deniedFor(err, notEnabled) }
 
 func Deleted(err error) bool { return deniedFor(err, deleted) }
 
@@ -127,7 +133,7 @@ func (g *Guard) check(ctx context.Context, s Subject, reuse time.Duration) (sett
 		return channel, settings.Bot{}, err
 	}
 	if !channel.Enabled {
-		return channel, settings.Bot{}, &Denied{"channel_not_enabled"}
+		return channel, settings.Bot{}, &Denied{notEnabled}
 	}
 	bot, err := g.settings.Bot(ctx, s.Team)
 	if errors.Is(err, db.ErrNotFound) {
@@ -137,14 +143,19 @@ func (g *Guard) check(ctx context.Context, s Subject, reuse time.Duration) (sett
 		return channel, settings.Bot{}, err
 	}
 	slack := slackapi.New(g.as(bot), bot.Token)
-	if s.IsBot() {
+	if s.IsBot() && !s.Direct() {
 		if trusted, err := g.settings.Trusts(ctx, s.Team, s.Channel, s.User); err != nil {
 			return channel, settings.Bot{}, err
 		} else if !trusted {
 			return channel, settings.Bot{}, &Denied{"sender_not_trusted"}
 		}
 	}
-	if err := g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, reuse, func() error { return g.isMember(ctx, slack, s, channel) }); err != nil {
+	if s.Direct() {
+		err = g.checkDirect(ctx, slack, s, reuse)
+	} else {
+		err = g.confirm("member "+s.Team+" "+s.Channel+" "+s.User, reuse, func() error { return g.isMember(ctx, slack, s, channel) })
+	}
+	if err != nil {
 		return channel, settings.Bot{}, err
 	}
 	if s.Source == "" {
@@ -248,6 +259,9 @@ func (g *Guard) Visibility(ctx context.Context, s Subject) (Visibility, error) {
 	if err != nil {
 		return Visibility{Private: true, Shared: true}, err
 	}
+	if s.Direct() {
+		return Visibility{Private: true}, nil
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	live, known := g.seen[s.Team+" "+s.Channel]
@@ -300,6 +314,14 @@ type Message struct {
 
 func (m Message) saysMoreToOurs() bool { return len(m.Unshared) > 0 || m.UnsharedText != "" }
 
+func (m Message) toOurs() Message {
+	if len(m.Unshared) > 0 {
+		m.Blocks = m.Unshared
+	}
+	m.Text = cmp.Or(m.UnsharedText, m.Text)
+	return m
+}
+
 func (m Message) params(s Subject) slacktransport.Params {
 	p := slacktransport.Params{"channel": s.Channel, "text": m.Text}
 	if len(m.Blocks) > 0 {
@@ -333,6 +355,9 @@ func (g *Guard) applyUnshared(ctx context.Context, s Subject, m Message) (Messag
 	if err != nil || !m.saysMoreToOurs() {
 		return m, w, err
 	}
+	if s.Direct() {
+		return m.toOurs(), w, nil
+	}
 	asked := g.now()
 	info, err := g.Present(ctx, s.Team, s.Channel)
 	if err != nil {
@@ -342,10 +367,7 @@ func (g *Guard) applyUnshared(ctx context.Context, s Subject, m Message) (Messag
 		return m, nil, err
 	}
 	if !info.Shared() && g.now().Sub(asked) < beforePost {
-		if len(m.Unshared) > 0 {
-			m.Blocks = m.Unshared
-		}
-		m.Text = cmp.Or(m.UnsharedText, m.Text)
+		m = m.toOurs()
 	}
 	return m, w, nil
 }

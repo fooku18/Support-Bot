@@ -45,6 +45,7 @@ type reader struct {
 	bot, botUser string
 	known        []string
 	forgotten    []string
+	direct       bool
 }
 
 func (rd reader) leavesOut(m slackapi.Message) bool {
@@ -54,7 +55,7 @@ func (rd reader) leavesOut(m slackapi.Message) bool {
 	if m.BotID == rd.bot {
 		return m.Metadata.EventType == ReplyEvent || m.Metadata.EventType == run.StatusEvent
 	}
-	return m.BotID == "" && Command(m.Text, rd.botUser) != ""
+	return m.BotID == "" && Command(m.Text, rd.botUser, rd.direct) != ""
 }
 
 func (rd reader) remembers(m slackapi.Message) bool {

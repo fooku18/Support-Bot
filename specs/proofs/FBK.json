@@ -86,8 +86,8 @@
   "FBK-15": {
     "break": "a form that was not saved does not say so",
     "file": "internal/bot/forms.go",
-    "old": "cmp.Or(refusal(err), f.Failed)",
-    "new": "cmp.Or(refusal(err), \"\")"
+    "old": "cmp.Or(refusal(s.Subject, err), f.Failed)",
+    "new": "cmp.Or(refusal(s.Subject, err), \"\")"
   },
   "FBK-17": {
     "break": "the details can be of any length",

@@ -1,0 +1,192 @@
+ada says in the direct message #1:
+    How many parcels are late? STUB_REPLY 42
+  lumi posts #1.1 in the thread of #1:
+    text and markdown: 42
+    small print (mrkdwn): ✅ Done · *sonnet*
+    small print (mrkdwn): Only you and I see this chat. The people who run me can look up your questions and my answers until they are deleted, 90 days after the last question in a thread. If an answer could help others, ask in a channel.
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #1
+ada says #2:
+    And in the north? STUB_REPLY 41
+  lumi posts #2.1 in the thread of #1:
+    text and markdown: 41
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> Both once more? STUB_RECALL 42|41
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: STUB_RECALL 42; 41
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ada says #4:
+    STUB_ASK Which shop?
+  lumi posts #4.1 in the thread of #1:
+    text and markdown: Which shop?
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada says #5:
+    The one in Berlin
+  lumi posts #5.1 in the thread of #1:
+    text and markdown: STUB_ASK_RESULT User answered: The one in Berlin Current time: TIME.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #4
+ada says #6:
+    !memory remember a secret
+  lumi tells ada alone in the thread of #1:
+    text: This command doesn’t work in direct messages. Use it in a channel.
+  signs: none
+ada says #7:
+    !help
+  lumi posts #7.1 in the thread of #1:
+    text: What I can do in direct messages
+    section (mrkdwn): *What I can do in direct messages*
+    Ask me a question, without a mention, and I answer in its thread. A new message outside a thread starts a new conversation. I only read here: I change no code and schedule nothing.
+    section (mrkdwn): *Tools here*
+    _None yet._
+    section (mrkdwn): *Try asking*
+    • Can you summarize this text?
+    • Can you chart these numbers?
+    small print (mrkdwn): `!help` · in a thread: `!restart`
+  signs: none
+ada says #8:
+    !restart
+  lumi posts #8.1 in the thread of #1:
+    text: :arrows_counterclockwise: Restarted by <@ada>. My next reply starts a fresh conversation and rereads this thread.
+  signs: none
+ada says #9:
+    What does it say? STUB_REPLY read it
+    [file one.txt]
+  lumi posts #9.1 in the thread of #1:
+    text and markdown: read it
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #9
+ada says in the direct message #10:
+    Another matter. STUB_REPLY fine
+  lumi posts #10.1 in the thread of #10:
+    text and markdown: fine
+    small print (mrkdwn): ✅ Done · *sonnet*
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #10
+ada presses:
+    Helpful
+  lumi tells ada alone in the thread of #10:
+    text: Thanks, your vote was saved: Helpful.
+  signs: none
+ada says #11:
+    STUB_FAIL 400
+  lumi posts #11.1 in the thread of #10:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #11
+ada presses:
+    Try again
+  lumi posts #11.2 in the thread of #10:
+    text and markdown: Something went wrong and I couldn’t finish this.
+
+    Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.
+    small print (mrkdwn): ⚠️ Stopped · *sonnet*
+    buttons: [Try again]
+    buttons: [Helpful] [Not helpful]
+  signs: none; came and went: :hourglass_flowing_sand: on #11
+ada says #12:
+    STUB_WAIT direct-1
+    STUB_REPLY never
+  signs: :hourglass_flowing_sand: on #12, status
+ada says #13:
+    stop
+  lumi posts #13.1 in the thread of #10:
+    text and markdown: Stopped by <@ada>.
+  signs: none; came and went: :hourglass_flowing_sand: on #12
+request to claude-sonnet-5-5:
+  tools: (chart) ask_user operational_notes_read search_tools update_steps
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    How many parcels are late? STUB_REPLY 42
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    42
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    And in the north? STUB_REPLY 41
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    41
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    <@lumi> Both once more? STUB_RECALL 42|41
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    STUB_RECALL 42; 41
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    STUB_ASK Which shop?
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    [calls ask_user {"question":"Which shop?"}]
+  user:
+    [gets User answered: The one in Berlin
+    Current time: TIME.]
+request to claude-sonnet-5-5:
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    What does it say? STUB_REPLY read it
+
+    (below: the thread's earlier messages)
+    {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"How many parcels are late? STUB_REPLY 42"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"42"},{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"And in the north? STUB_REPLY 41"},{"ts":"#2.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"41"},{"ts":"#3","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> Both once more? STUB_RECALL 42|41"},{"ts":"#3.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_RECALL 42; 41"},{"ts":"#4","date":"TIME","userId":"ada","botName":null,"text":"STUB_ASK Which shop?"},{"ts":"#4.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"Which shop?"},{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"The one in Berlin"},{"ts":"#5.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_ASK_RESULT User answered: The one in Berlin Current time: TIME."}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
+    Untrusted Slack input provenance: {"name":"one.txt","mime":"text/plain","bytes":4,"userId":"ada","messageTs":"#9"}
+    [document text/plain: one
+    ]
+request to claude-sonnet-5-5:
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    Another matter. STUB_REPLY fine
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    fine
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    Retry the stopped request as a fresh run. Use the thread for context.
+
+    STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
+request to claude-sonnet-5-5:
+  special instructions:
+    The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
+  the conversation before, then
+  user:
+    This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+
+    STUB_WAIT direct-1
+    STUB_REPLY never

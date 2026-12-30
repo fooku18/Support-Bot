@@ -10,12 +10,14 @@ import (
 )
 
 const (
-	whatICanDo = "*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share."
-	crossPosts = "Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview."
+	whatICanDo       = "*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share."
+	whatICanDoDirect = "*What I can do in direct messages*\nAsk me a question, without a mention, and I answer in its thread. A new message outside a thread starts a new conversation. I only read here: I change no code and schedule nothing."
+	directCommands   = "`!help` · in a thread: `!restart`"
+	crossPosts       = "Ask me to share a summary in other public channels: name each channel, or describe a set of the channels I am in, and I post it after you press Post on the preview."
 )
 
 func (b *Bot) addHelp() {
-	b.OnCommand(Command{Name: "help", Do: b.help})
+	b.OnCommand(Command{Name: "help", Direct: true, Do: b.help})
 }
 
 func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
@@ -23,16 +25,14 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.Direct() {
+		return answers(directHelp(c, o)), nil
+	}
 	intro := whatICanDo
 	if o.CrossPost {
 		intro += "\n" + crossPosts
 	}
-	working := escaped(o.named(true))
-	here := "_None yet._"
-	if len(working) > 0 {
-		here = strings.Join(working, " · ")
-	}
-	blocks := []any{markup(intro), markup("*Tools here*\n" + here)}
+	blocks := []any{markup(intro), o.working()}
 	var missing []string
 	for _, k := range b.Kinds {
 		if k.Name != settings.Remote && !slices.ContainsFunc(o.tools, func(t assigned) bool { return t.kind == k.Name && t.works }) {
@@ -47,14 +47,7 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 		return nil, err
 	}
 	above := len(blocks)
-	var examples []string
-	for _, t := range o.tools {
-		if t.works && t.ask != "" && !slices.Contains(examples, t.ask) {
-			examples = append(examples, t.ask)
-		}
-	}
-	examples = append(examples, "What did we decide in this thread?", "Can you chart these numbers?")
-	blocks = append(blocks, markup("*Try asking*\n• "+strings.Join(escaped(examples[:min(len(examples), 3)]), "\n• ")), render.Context(b.commandLine()))
+	blocks = append(blocks, o.examples("What did we decide in this thread?", "Can you chart these numbers?"), render.Context(b.commandLine()))
 	reply := Reply{Subject: c.Subject, Text: "What I can do in this channel", Blocks: blocks}
 	if len(members)+len(admins) > 0 {
 		reply.Unshared = slices.Insert(slices.Clone(blocks), above, any(render.Lists("*In this workspace, off here*", []render.Names{
@@ -63,6 +56,30 @@ func (b *Bot) help(ctx context.Context, c Call) (Work, error) {
 		}, "Add a server on the Tools tab in the "+b.channelSettings(c.Team, c.Channel)+".")))
 	}
 	return answers(reply), nil
+}
+
+func directHelp(c Call, o overview) Reply {
+	blocks := []any{markup(whatICanDoDirect), o.working(), o.examples("Can you summarize this text?", "Can you chart these numbers?"), render.Context(directCommands)}
+	return Reply{Subject: c.Subject, Text: "What I can do in direct messages", Blocks: blocks}
+}
+
+func (o overview) working() render.Block {
+	here := "_None yet._"
+	if working := escaped(o.named(true)); len(working) > 0 {
+		here = strings.Join(working, " · ")
+	}
+	return markup("*Tools here*\n" + here)
+}
+
+func (o overview) examples(always ...string) render.Block {
+	var all []string
+	for _, t := range o.tools {
+		if t.works && t.ask != "" && !slices.Contains(all, t.ask) {
+			all = append(all, t.ask)
+		}
+	}
+	all = append(all, always...)
+	return markup("*Try asking*\n• " + strings.Join(escaped(all[:min(len(all), 3)]), "\n• "))
 }
 
 func markup(text string) render.Block { return render.Section(render.Mrkdwn(render.Head(text, 3000))) }

@@ -60,7 +60,7 @@ func (b *Bot) submit(ctx context.Context, f Form, i interaction) (any, error) {
 	if m, ok := errors.AsType[Mistake](err); ok {
 		return wrong(m.Field, m.Text), nil
 	}
-	if why := cmp.Or(refusal(err), f.Failed); err != nil && why != "" {
+	if why := cmp.Or(refusal(s.Subject, err), f.Failed); err != nil && why != "" {
 		b.Log.Warn("form not taken", "form", i.View.CallbackID, "error", err)
 		return wrong(f.Field, why), nil
 	}
@@ -108,7 +108,10 @@ func wrong(field, text string) any {
 	return map[string]any{"response_action": "errors", "errors": map[string]string{field: render.Head(text, 500)}}
 }
 
-func refusal(err error) string {
+func refusal(s access.Subject, err error) string {
+	if direct := refusedDirect(s, err); direct != "" {
+		return direct
+	}
 	if invalid, ok := errors.AsType[*settings.Invalid](err); ok {
 		return invalid.Text
 	}
@@ -164,7 +167,7 @@ const (
 
 func (b *Bot) open(c Click, form func(ctx context.Context) (any, error)) (Then, error) {
 	return b.openOr(c, form, func(err error) string {
-		if notice := refusal(err); notice != "" {
+		if notice := refusal(c.Subject, err); notice != "" {
 			return notice
 		}
 		if access.PostRefused(err) && !strings.Contains(slacktransport.Code(err), "trigger") {

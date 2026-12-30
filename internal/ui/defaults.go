@@ -90,11 +90,11 @@ type defaultsPage struct {
 
 func (u *UI) defaults(v *visit) error {
 	stored := v.Workspace.Defaults
-	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, ""), u.postsAnywhere(v)}
+	data := defaultsPage{stored.Fingerprint(), stored.Instructions, u.choices(v, settings.Choices{Defaults: stored}, settings.Defaults{}, ""), u.withScopes(v).Allows(access.WritePublic)}
 	return v.show("defaults", page{Title: "Defaults", Sub: "What every channel of this workspace starts from.", Data: data})
 }
 
-func (u *UI) postsAnywhere(v *visit) bool {
+func (u *UI) withScopes(v *visit) settings.Workspace {
 	ctx, cancel := context.WithTimeout(v.Context(), allNames)
 	defer cancel()
 	if slack, err := u.Guard.Slack(ctx, v.Workspace.TeamID); err == nil {
@@ -102,9 +102,9 @@ func (u *UI) postsAnywhere(v *visit) bool {
 	}
 	workspace, err := u.Settings.Workspace(v.Context(), v.Workspace.TeamID)
 	if err != nil {
-		workspace = v.Workspace
+		return v.Workspace
 	}
-	return workspace.Allows(access.WritePublic)
+	return workspace
 }
 
 func (u *UI) saveDefaults(v *visit) error {

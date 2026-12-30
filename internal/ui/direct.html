@@ -1,0 +1,31 @@
+{{define "actions"}}{{template "channel-switch" .}}{{end}}
+
+{{define "body"}}
+{{- $base := printf "/workspaces/%s/channels/%s" .Data.TeamID .Data.ChannelID}}
+{{- with .Data.Missing}}
+<div class="notice warn"><p>The Slack app lacks {{range $i, $s := .}}{{if $i}} and {{end}}{{$s}}{{end}}, so direct messages do not reach the assistant. Add what is missing under the scopes of the app, and install the app again with Add to Slack.</p></div>
+{{- end}}
+<section class="card">
+<p>Every full member of the workspace can write to the assistant when this is on; guests cannot. It only reads there: no changes to code, no schedules and no posts elsewhere. A conversation is deleted 90 days after its last question.</p>
+</section>
+<form method="post" action="{{$base}}/settings">
+<input type="hidden" name="fingerprint" value="{{.Data.Fingerprint}}">
+<input type="hidden" name="was_instructions" value="{{.Data.Stored}}">
+<section class="card">
+<h2>Instructions</h2>
+<p class="help" id="about-instructions">What the assistant should know or do in direct messages. It reads the workspace instructions first, then these. At most 4,000 characters.</p>
+<textarea name="instructions" rows="8" maxlength="4000" aria-label="Instructions" aria-describedby="about-instructions" placeholder="Nothing yet.">
+{{.Data.Draft.Instructions}}</textarea>
+{{- with .Data.WorkspaceInstructions}}
+<details class="more"><summary>Workspace instructions</summary><pre>{{.}}</pre></details>
+{{- end}}
+</section>
+<section class="card">
+<h2>Model</h2>
+<p class="help">Counts from the next request, also in threads that exist. More effort answers slower and costs more.</p>
+{{template "choose-models" .Data.Draft}}
+</section>
+<div class="save"><button>Save changes</button></div>
+</form>
+{{template "tool-choices" .}}
+{{end}}

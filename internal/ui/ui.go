@@ -68,6 +68,7 @@ func New(c Config) *UI {
 	u.addWorkspaces()
 	u.addInstallation()
 	u.addChannels()
+	u.addDirect()
 	u.addChannel()
 	u.addTriggers()
 	u.addConnections()

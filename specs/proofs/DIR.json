@@ -1,0 +1,194 @@
+{
+  "DIR-1": {
+    "break": "a message without a mention is no request",
+    "file": "internal/bot/message.go",
+    "old": "\tif !e.direct() {\n\t\treturn e.Type == \"app_mention\"",
+    "new": "\tif true {\n\t\treturn e.Type == \"app_mention\""
+  },
+  "DIR-2": {
+    "break": "a message in a thread begins a new conversation",
+    "file": "internal/run/store.go",
+    "old": "place.Thread = cmp.Or(s.Thread, s.EventKey)",
+    "new": "place.Thread = cmp.Or(s.Source, s.EventKey)"
+  },
+  "DIR-3": {
+    "break": "a refusal in a direct message sounds like one in a channel",
+    "file": "internal/bot/requests.go",
+    "old": "s.Direct() && (access.NotEnabled",
+    "new": "false && (access.NotEnabled"
+  },
+  "DIR-4": {
+    "break": "nobody asks whether the person is a full member",
+    "file": "internal/access/direct.go",
+    "old": "\treturn g.fullMember(ctx, s, reuse)\n",
+    "new": "\treturn nil\n"
+  },
+  "DIR-5": {
+    "break": "a chat that is not described as a direct message of the person counts",
+    "file": "internal/access/direct.go",
+    "old": "if !info.IsDirect || info.User == \"\" || info.User != s.User {",
+    "new": "if info.User == \"nobody\" {"
+  },
+  "DIR-6": {
+    "break": "a message that its author deleted is answered",
+    "file": "internal/bot/message.go",
+    "old": "case e.Type == \"message\" && e.gone() != \"\":",
+    "new": "case e.Type == \"message\" && e.gone() != \"\" && !e.direct():"
+  },
+  "DIR-7": {
+    "break": "a correction becomes a request of its own",
+    "file": "internal/run/thread.go",
+    "old": "(r.kind().Changes || !mentioned || r.Direct())",
+    "new": "(r.kind().Changes && !r.Direct() || !mentioned)"
+  },
+  "DIR-8": {
+    "break": "a reply to an open question replaces the request",
+    "file": "internal/bot/requests.go",
+    "old": "if m.Direct() && t.Asked() != nil {",
+    "new": "if false && t.Asked() != nil {"
+  },
+  "DIR-9": {
+    "break": "every answer says who reads it",
+    "file": "internal/run/store.go",
+    "old": "and answer_ts <> '' and outcome <> $3)",
+    "new": "and answer_ts <> '' and outcome <> $3 and false)"
+  },
+  "DIR-10": {
+    "break": "a command needs a mention",
+    "file": "internal/request/command.go",
+    "old": "\tcase !direct:\n",
+    "new": "\tdefault:\n"
+  },
+  "DIR-11": {
+    "break": "commands of a channel work in a direct message",
+    "file": "internal/bot/commands.go",
+    "old": "if m.Direct() && (!found || !c.Direct) {",
+    "new": "if m.Direct() && !found {"
+  },
+  "DIR-12": {
+    "break": "help is that of a channel",
+    "file": "internal/bot/help.go",
+    "old": "\tif c.Direct() {\n\t\treturn answers(directHelp",
+    "new": "\tif false {\n\t\treturn answers(directHelp"
+  },
+  "DIR-13": {
+    "break": "the threads of a channel can be listed",
+    "file": "internal/app/tools.go",
+    "old": "r.Direct() && t.Name == slacktool.Threads || ",
+    "new": ""
+  },
+  "DIR-14": {
+    "break": "work on code is in reach",
+    "file": "internal/coding/stage.go",
+    "old": "\tif r.Direct() {\n\t\treturn now, nil\n\t}\n",
+    "new": ""
+  },
+  "DIR-15": {
+    "break": "the request names a channel",
+    "file": "internal/request/request.go",
+    "old": "\tif r.Direct() {\n\t\ttext = directMessage",
+    "new": "\tif false {\n\t\ttext = directMessage"
+  },
+  "DIR-16": {
+    "break": "a direct message does not find the tools of the shared settings",
+    "file": "internal/settings/connection.go",
+    "old": "used.channel_id = $2 order by c.kind, c.label, c.id`, team, Profile(channel))",
+    "new": "used.channel_id = $2 order by c.kind, c.label, c.id`, team, channel)"
+  },
+  "DIR-17": {
+    "break": "direct messages start turned on",
+    "file": "internal/settings/channel.go",
+    "old": "\"', true, false, false) on conflict do nothing\"",
+    "new": "\"', true, true, false) on conflict do nothing\""
+  },
+  "DIR-18": {
+    "break": "the budget of direct messages is looked for under the ID of the chat",
+    "file": "internal/settings/budget.go",
+    "old": "\tchannel = Profile(channel)\n",
+    "new": ""
+  },
+  "DIR-19": {
+    "break": "each chat has a limit of its own",
+    "file": "internal/settings/servers.go",
+    "old": "\tchannel = Profile(channel)\n",
+    "new": ""
+  },
+  "DIR-20": {
+    "break": "the page does not say for whom it counts",
+    "file": "internal/ui/direct.go",
+    "old": "These settings apply to the direct messages of all users in this workspace.",
+    "new": "Settings of the assistant."
+  },
+  "DIR-21": {
+    "break": "members reach the shared settings",
+    "file": "internal/ui/direct.go",
+    "old": "return (v.isAPI() || v.Session.Admin) && servesDirect[v.Pattern]",
+    "new": "return servesDirect[v.Pattern]"
+  },
+  "DIR-22": {
+    "break": "a skill can belong to direct messages",
+    "file": "internal/settings/skills.go",
+    "old": "if channel == DirectID {",
+    "new": "if false {"
+  },
+  "DIR-23": {
+    "break": "a missing scope is not named",
+    "file": "internal/ui/direct.go",
+    "old": "if !now.Allows(scope) {",
+    "new": "if !now.Allows(scope) && scope == \"\" {"
+  },
+  "DIR-24": {
+    "break": "the API does not know the tools of direct messages",
+    "file": "internal/ui/direct.go",
+    "old": "\"PUT \", \"GET /tools\", \"PUT /tools/{kind}\",",
+    "new": "\"PUT \", \"PUT /tools/{kind}\","
+  },
+  "DIR-25": {
+    "break": "direct messages stand in the list of channels",
+    "file": "internal/settings/channel.go",
+    "old": "selectOverview+\" where c.team_id = $1\"+butDirect+\"",
+    "new": "selectOverview+\" where c.team_id = $1\"+\""
+  },
+  "DIR-26": {
+    "break": "a connection links to the page of a channel",
+    "file": "internal/ui/direct.go",
+    "old": "Path: tabOf(v.base(), id, \"tools\")",
+    "new": "Path: v.base() + \"/channels/\" + id + \"/tools\""
+  },
+  "DIR-27": {
+    "break": "direct messages look like a channel in the exports",
+    "file": "internal/usage/ledger.go",
+    "old": "if e.Key[len(e.Key)-1] == direct {",
+    "new": "if false {"
+  },
+  "DIR-28": {
+    "break": "a vote links to the chat",
+    "file": "internal/ui/analytics.go",
+    "old": "if ts == \"\" || settings.IsDirect(channel) {",
+    "new": "if ts == \"\" {"
+  },
+  "DIR-29": {
+    "break": "a message that is given up gets no notice",
+    "file": "internal/bot/bot.go",
+    "old": "if clicked || d.Event.asks() {",
+    "new": "if clicked || d.Event.Type == \"app_mention\" {"
+  },
+  "DIR-30": {
+    "break": "conversations in direct messages stay",
+    "file": "internal/run/forget.go",
+    "old": "channel_id like 'D%'",
+    "new": "channel_id = 'D'"
+  },
+  "DIR-31": {
+    "break": "the installation does not ask for the scope",
+    "file": "internal/ui/install.go",
+    "old": "\"im:history\", ",
+    "new": ""
+  },
+  "DIR-32": {
+    "break": "members read the changes of the shared settings",
+    "file": "internal/ui/audit.go",
+    "old": "\tif v.Session.Admin {\n",
+    "new": "\tif v.Session.Admin || most > 0 {\n"
+  }
+}

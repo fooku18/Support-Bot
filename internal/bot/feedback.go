@@ -58,7 +58,7 @@ func (b *Bot) draft(ctx context.Context, c Click, at place) (string, error) {
 	if err != nil || !found || m.User != c.User {
 		return "", err
 	}
-	command, text, _ := b.find(request.Command(m.Text, workspace.BotUserID))
+	command, text, _ := b.find(request.Command(m.Text, workspace.BotUserID, false))
 	if command.Name != "feedback" {
 		return "", nil
 	}

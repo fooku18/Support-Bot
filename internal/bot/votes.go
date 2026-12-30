@@ -192,6 +192,9 @@ func (b *Bot) improve(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 	if err != nil {
 		return Then{}, err
 	}
+	if t == nil {
+		return says(noticeTooLate)
+	}
 	done, err := t.Improved(ctx, r.ID)
 	if err != nil {
 		return Then{}, err

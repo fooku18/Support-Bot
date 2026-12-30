@@ -35,7 +35,7 @@ func (u *UI) channelSkills(v *visit) (any, error) {
 		return nil, err
 	}
 	out := channelSkillsCard{Tools: v.channelBase() + "/tools", Library: v.skillsOf(""), MayChoose: v.MayChooseTools(channel)}
-	if v.Session.Admin || v.Session.Single {
+	if !v.isDirect() && (v.Session.Admin || v.Session.Single) {
 		out.New = v.skillsOf(channel.ChannelID) + "/new"
 	}
 	for _, k := range all {
@@ -82,5 +82,5 @@ func (u *UI) chooseSkills(v *visit) error {
 	if err != nil {
 		return v.again(err, u.channelTools)
 	}
-	return v.done(v.channelBase()+"/tools", savedOr(saved))
+	return v.done(v.channelTab("tools"), savedOr(saved))
 }

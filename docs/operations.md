@@ -341,9 +341,10 @@ credentials at their services as well.
 | Which untrusted bots were ignored in a channel, with name and count and without their messages | 30 days after the last message, at most 20 bots for each channel |
 | A hash of the title of each monitoring alert, to recognise a repeat, with how often it came in 30 days | until the alert is deleted, or the next alert of its channel after 30 days |
 | What the model remembers of a conversation, with files and results of tools | 90 days after its last request. The thread in Slack is read again when somebody asks later |
-| Usage records | 400 days |
+| A conversation in a [direct message](../specs/direct.md), with its questions, answers and votes | deleted entirely 90 days after its last request. Its usage records stay as below |
+| Usage records, with who, when and cost and without text | 400 days |
 | Work on code that was not published | 30 days after its last use |
-| Requests with their corrections, questions, plans and answers, who asked, votes, written feedback until an administrator deletes it, the history of the settings | for ever |
+| Requests with their corrections, questions, plans and answers, who asked, votes, written feedback until an administrator deletes it, the history of the settings; all of this in channels, not in direct messages | for ever |
 
 ## Settings pages
 
@@ -399,6 +400,12 @@ state: send the `fingerprint` of the last `GET`, its `revision` as `expectedRevi
 `configRevision` as `expectedConfigRevision`. `<team>` stands for
 `/api/installations/<team ID>`, `<channel>` for `<team>/channels/<channel ID>`.
 
+The channel ID `direct` stands for the shared settings of all
+[direct messages](../specs/direct.md). It works with `<channel>` itself, `/tools`,
+`/model`, `/prompt`, `/budget`, `/mcp-servers`, their `/limits` and `/skills`; every other
+address answers 404, and `<team>/channels` does not list it. The ID of a single direct
+message (`D…`) answers 404 everywhere.
+
 | Address | Methods | Fields of a change |
 | --- | --- | --- |
 | `/api/installations` | `GET` | |
@@ -441,10 +448,20 @@ state: send the `fingerprint` of the last `GET`, its `revision` as `expectedRevi
    may install apps can use it. Send it to nobody else: it can add any workspace, and
    everybody there can then use the bot at your cost.
 4. Invite the bot to a channel, which turns the channel on.
+5. For [direct messages](../specs/direct.md) open the page **Direct messages** of the
+   workspace, choose tools and a budget, and turn them on. They are off at first.
 
 Install the app again the same way after its scopes changed; that stores the new
 token. `chat:write.public` is optional: without it the bot posts in another channel
 only where it was invited.
+
+An app that was created before the bot answered direct messages needs three changes in
+its settings at Slack: the scopes `im:history` and `im:read`, the event `message.im`, and
+under **App Home** the Messages tab with **Allow users to send Slash commands and messages
+from the messages tab**. Then choose **Add to Slack** again. Set tools and budget on the page
+**Direct messages** before that: from then on every full member can write to the bot, if
+the page says **On**. The page names a scope that is missing, not a missing event or tab.
+To stop them at once, turn them off there; people then read that the bot does not answer.
 
 ## Sandboxes
 

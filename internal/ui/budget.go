@@ -45,13 +45,16 @@ func budgetPage(team, channel string) string {
 	if channel == "" {
 		return workspaces + "/" + team + "/defaults#budget"
 	}
-	return workspaces + "/" + team + "/channels/" + channel + "/settings#budget"
+	return tabOf(workspaces+"/"+team, channel, "settings") + "#budget"
 }
 
 func (u *UI) budgets(v *visit, p places) ([]budgetRow, error) {
 	all, err := u.Settings.Budgets(v.Context())
 	out := make([]budgetRow, 0, len(all))
 	for _, b := range all {
+		if b.ChannelID == settings.DirectID && !v.Session.Admin {
+			continue
+		}
 		out = append(out, budgetRow{b, p.of(b.TeamID, b.ChannelID), budgetPage(b.TeamID, b.ChannelID)})
 	}
 	return out, err

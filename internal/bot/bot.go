@@ -281,7 +281,7 @@ func (b *Bot) giveUp(ctx context.Context, id string, payload []byte, notice stri
 	if clicked {
 		s = c.Subject
 	}
-	if clicked || d.Event.Type == "app_mention" {
+	if clicked || d.Event.asks() {
 		then.Tell = notice
 	}
 	return b.settle(ctx, id, s, func(context.Context, pgx.Tx) (Then, error) { return then, nil })
@@ -333,7 +333,10 @@ func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error
 	case kindDeletion:
 		do = func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.deleted(ctx, tx, m) }
 	case kindMention:
-		if err = b.awaitInvitation(ctx, m.Team, m.Channel); err == nil {
+		if !m.Direct() {
+			err = b.awaitInvitation(ctx, m.Team, m.Channel)
+		}
+		if err == nil {
 			do, err = b.message(ctx, m)
 		}
 	case kindReply, kindNew:
@@ -389,7 +392,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do Work) 
 			return err
 		}
 		if then.Tell != "" {
-			then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Text: then.Tell})
+			then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Once: then.Tell == noticeDirect, Text: then.Tell})
 		}
 		for _, r := range then.Say {
 			if err := r.queue(ctx, tx); err != nil {

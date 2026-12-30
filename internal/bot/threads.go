@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -26,12 +27,15 @@ const (
 func (b *Bot) addThreadCommands() {
 	b.OnCommand(Command{Name: "mute", Long: "in a thread: stop my unprompted replies there", Thread: true, Do: inThread(whereMute, muted, mute(true, alreadyMuted))})
 	b.OnCommand(Command{Name: "unmute", Long: "in a thread: resume them", Thread: true, Do: inThread(whereUnmute, unmuted, mute(false, notMuted))})
-	b.OnCommand(Command{Name: "restart", Long: "in a thread: my next reply starts a fresh conversation that rereads the thread", Thread: true, Do: inThread(whereRestart, restarted, restart)})
+	b.OnCommand(Command{Name: "restart", Direct: true, Long: "in a thread: my next reply starts a fresh conversation that rereads the thread", Thread: true, Do: inThread(whereRestart, restarted, restart)})
 }
 
 func inThread(where, done string, change func(ctx context.Context, t *run.Thread) (refusal string, err error)) func(context.Context, Call) (Work, error) {
 	return func(_ context.Context, c Call) (Work, error) {
 		if c.Thread == c.Source {
+			if c.Direct() {
+				return tells(strings.Replace(where, "<@%s> ", "", 1)), nil
+			}
 			return tells(fmt.Sprintf(where, c.Bot)), nil
 		}
 		return func(ctx context.Context, tx pgx.Tx) (Then, error) {

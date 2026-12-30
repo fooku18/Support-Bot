@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -34,6 +35,22 @@ type Channel struct {
 	Shared                bool   `db:"shared"`
 	SharedConfirmed       bool   `db:"shared_confirmed"`
 }
+
+const (
+	DirectID   = "direct"
+	DirectName = "Direct messages"
+)
+
+func IsDirect(channel string) bool { return strings.HasPrefix(channel, "D") }
+
+func Profile(channel string) string {
+	if IsDirect(channel) {
+		return DirectID
+	}
+	return channel
+}
+
+const AddDirect = "insert into channels (team_id, channel_id, name, private, enabled, auto_replies) values ($1, '" + DirectID + "', '" + DirectName + "', true, false, false) on conflict do nothing"
 
 func (c Channel) Waits() bool { return c.Enabled && c.Shared && !c.SharedConfirmed }
 
@@ -64,6 +81,7 @@ const channelColumns = `c.team_id, c.channel_id, c.name, c.private, c.enabled, c
 	c.auto_replies, c.new_threads, w.cross_post and not c.private as cross_post`
 
 const (
+	butDirect      = " and c.channel_id <> '" + DirectID + "'"
 	fromChannels   = " from channels c join workspaces w on w.team_id = c.team_id"
 	selectChannels = "select " + channelColumns + fromChannels
 	selectOverview = "select " + channelColumns + `, c.model || c.planning_model || c.coding_model || c.effort <> '' as own_model,
@@ -79,6 +97,7 @@ func LockChannel(ctx context.Context, tx pgx.Tx, team, channel string) (Channel,
 }
 
 func oneChannel(ctx context.Context, q db.Querier, lock, team, channel string) (Channel, error) {
+	channel = Profile(channel)
 	c, err := db.One[Channel](ctx, q, selectChannels+" where c.team_id = $1 and c.channel_id = $2"+lock, team, channel)
 	if errors.Is(err, db.ErrNotFound) {
 		return Channel{TeamID: team, ChannelID: channel}, nil
@@ -87,15 +106,15 @@ func oneChannel(ctx context.Context, q db.Querier, lock, team, channel string) (
 }
 
 func (s *Store) Channels(ctx context.Context, team string) ([]Channel, error) {
-	return db.All[Channel](ctx, s.db, selectChannels+" where c.team_id = $1 order by c.name, c.channel_id", team)
+	return db.All[Channel](ctx, s.db, selectChannels+" where c.team_id = $1"+butDirect+" order by c.name, c.channel_id", team)
 }
 
 func (s *Store) ChannelsWithID(ctx context.Context, channel string) ([]Channel, error) {
-	return db.All[Channel](ctx, s.db, selectChannels+" where c.channel_id = $1 order by c.team_id", channel)
+	return db.All[Channel](ctx, s.db, selectChannels+" where c.channel_id = $1"+butDirect+" order by c.team_id", channel)
 }
 
 func (s *Store) ChannelOverviews(ctx context.Context, team string) ([]Overview, error) {
-	return db.All[Overview](ctx, s.db, selectOverview+" where c.team_id = $1 order by c.name, c.channel_id", team)
+	return db.All[Overview](ctx, s.db, selectOverview+" where c.team_id = $1"+butDirect+" order by c.name, c.channel_id", team)
 }
 
 type Place struct {
@@ -141,6 +160,10 @@ func (s *Store) TurnOn(ctx context.Context, actor string, p Place) error {
 		return giveDefaultTools(ctx, tx, actor, p)
 	})
 	return err
+}
+
+func (s *Store) TurnOnDirect(ctx context.Context, actor, team string) error {
+	return s.updateChannel(ctx, actor, "channel.enable", team, DirectID, "enabled = true where not enabled", nil)
 }
 
 func (s *Store) SeeShared(ctx context.Context, team, channel string, shared bool) error {
@@ -205,6 +228,9 @@ func (s *Store) updateChannel(ctx context.Context, actor, action, team, channel,
 }
 
 func (s *Store) ResetChannel(ctx context.Context, actor, team, channel string) error {
+	if channel == DirectID {
+		return unknown("channel")
+	}
 	_, err := s.change(ctx, func(tx pgx.Tx) error {
 		was, err := lockChoices(ctx, tx, team, channel)
 		if err != nil {

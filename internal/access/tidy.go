@@ -39,6 +39,19 @@ func (g *Guard) Tell(ctx context.Context, s Subject, notice string) error {
 	if s.IsBot() {
 		return nil
 	}
+	if s.Direct() {
+		slack, err := g.Slack(ctx, s.Team)
+		if err == nil {
+			err = g.ownDirect(ctx, slack, s, beforePost)
+		}
+		if IsDenied(err) {
+			g.log.Warn("private notice not sent", "channel", s.Channel, "reason", err)
+			return nil
+		}
+		if err != nil {
+			return notPosted{err}
+		}
+	}
 	w, err := g.writer(ctx, s.Team)
 	if err != nil {
 		return err

@@ -8,13 +8,13 @@
   "CMD-2": {
     "break": "a command counts anywhere in the text",
     "file": "internal/request/command.go",
-    "old": "if at == nil || at[0] != 0 {\n\t\treturn \"\"\n\t}\n\tline = sentUsing",
-    "new": "if at == nil {\n\t\treturn \"\"\n\t}\n\tif i := strings.Index(line, \"!mute\"); i > 0 {\n\t\treturn line[i:]\n\t}\n\tline = sentUsing"
+    "old": "\tline = sentUsing.ReplaceAllString(line, \"\")\n",
+    "new": "\tif i := strings.Index(line, \"!mute\"); i > 0 {\n\t\treturn line[i:]\n\t}\n\tline = sentUsing.ReplaceAllString(line, \"\")\n"
   },
   "CMD-3": {
     "break": "an unknown command is ignored without a word",
     "file": "internal/bot/commands.go",
-    "old": "\t\treturn tells(b.usage()), nil\n\t}\n\tif c.Members {",
+    "old": "\t\treturn tells(b.usageIn(m.Subject)), nil\n\t}\n\tif c.Members {",
     "new": "\t\treturn nothing, nil\n\t}\n\tif c.Members {"
   },
   "CMD-4": {
@@ -207,7 +207,7 @@
     "break": "a form that did not open is not mentioned",
     "file": "internal/bot/forms.go",
     "old": "\t\tb.Log.Warn(\"form not opened\", \"action\", c.Action, \"error\", err)\n",
-    "new": "\t\tb.Log.Warn(\"form not opened\", \"action\", c.Action, \"error\", err)\n\t\tif notice := refusal(err); notice == \"\" {\n\t\t\treturn\n\t\t}\n"
+    "new": "\t\tb.Log.Warn(\"form not opened\", \"action\", c.Action, \"error\", err)\n\t\tif notice := refusal(c.Subject, err); notice == \"\" {\n\t\t\treturn\n\t\t}\n"
   },
   "CMD-37": {
     "break": "the sum of all notes has no limit",

@@ -25,6 +25,7 @@ type Reply struct {
 	Repeats      string
 	Private      bool
 	Notice       bool
+	Once         bool
 	News         bool
 }
 
@@ -71,7 +72,7 @@ func (b *Bot) deliver(ctx context.Context, event string, payload []byte) error {
 	}
 	r := s.Reply
 	err := b.post(ctx, "reply:"+event, r)
-	final := access.IsDenied(err) || access.PostRefused(err) || r.Private && errors.Is(err, access.ErrUnsure)
+	final := access.IsDenied(err) || access.PostRefused(err) || r.Private && errors.Is(err, access.ErrUnsure) || r.Once && ctx.Err() == nil
 	if err != nil && !final {
 		if r.Private {
 			return undelivered{err, patientAttempts}

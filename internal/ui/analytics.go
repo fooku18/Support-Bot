@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -59,6 +60,9 @@ func (p places) of(team, channel string) string {
 		return "Workspace " + p.workspace(team)
 	}
 	name := channel
+	if settings.Profile(channel) == settings.DirectID {
+		name = settings.DirectName
+	}
 	for _, c := range p.channels {
 		if c.TeamID == team && c.ChannelID == channel && c.Name != "" {
 			name = "#" + c.Name
@@ -78,7 +82,11 @@ type choice struct {
 func (p places) choices(f usage.Filter) []choice {
 	chosen, found := f.Team+"/"+f.Channel, f.Channel == ""
 	out := []choice{{"", "All channels", found}}
-	for _, c := range p.channels {
+	all := p.channels
+	for _, w := range p.spaces {
+		all = append(slices.Clip(all), settings.Channel{TeamID: w.TeamID, ChannelID: settings.DirectID})
+	}
+	for _, c := range all {
 		one := choice{c.TeamID + "/" + c.ChannelID, p.of(c.TeamID, c.ChannelID), false}
 		if c.Test {
 			one.Label += " (test)"
@@ -135,7 +143,7 @@ func (w view) Deletes(id int64) string {
 	return fmt.Sprintf("/feedback/%d/delete?%s", id, query)
 }
 
-var slackPlace = regexp.MustCompile(`^(T[A-Z0-9]{1,31})/([A-Z0-9]{2,32})$`)
+var slackPlace = regexp.MustCompile(`^(T[A-Z0-9]{1,31})/(direct|[A-CE-Z0-9][A-Z0-9]{1,31})$`)
 
 func (v *visit) view() (w view, err error) {
 	if w.Range, err = v.days(); err != nil {
@@ -223,7 +231,7 @@ type report struct {
 }
 
 func slackLink(channel, ts, thread string) string {
-	if ts == "" {
+	if ts == "" || settings.IsDirect(channel) {
 		return ""
 	}
 	link := "https://slack.com/archives/" + channel + "/p" + strings.ReplaceAll(ts, ".", "")

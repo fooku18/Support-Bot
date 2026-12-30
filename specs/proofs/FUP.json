@@ -92,8 +92,8 @@
   "FUP-16": {
     "break": "a mention is added to a follow-up, which cannot do what it asks for",
     "file": "internal/run/thread.go",
-    "old": "(r.kind().Changes || !mentioned)",
-    "new": "(r.kind().Changes || !mentioned || r.Unattended())"
+    "old": "(r.kind().Changes || !mentioned || r.Direct())",
+    "new": "(r.kind().Changes || !mentioned || r.Direct() || r.Unattended())"
   },
   "FUP-17": {
     "break": "a range of weekdays that ends with SUN goes backwards",

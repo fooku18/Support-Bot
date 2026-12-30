@@ -78,6 +78,8 @@ func kindsThat(are func(Kind) bool) []string {
 	return slices.DeleteFunc(names, func(name string) bool { return !are(kinds[name]) })
 }
 
+func (r Run) Direct() bool { return settings.IsDirect(r.ChannelID) }
+
 func (r Run) kind() Kind { return kinds[r.Kind] }
 
 func (r Run) IsMessage() bool { return !slices.Contains(NoMessage, r.Kind) }
@@ -99,7 +101,7 @@ func (r Run) Without(t tool.Tool) bool {
 }
 
 func (r Run) caller() llm.Caller {
-	c := llm.Caller{Purpose: "run", Run: r.ID, Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID}
+	c := llm.Caller{Purpose: "run", Run: r.ID, Team: r.TeamID, Channel: settings.Profile(r.ChannelID), Thread: r.ThreadTS, User: r.UserID}
 	if r.Kind == Ask {
 		c.Purpose, c.Thread = Ask, ""
 	}
@@ -126,7 +128,7 @@ func (r Run) againFor(user string) string {
 		return AgainApp
 	case r.UserID != user:
 		return AgainOther
-	case r.kind().Changes:
+	case r.kind().Changes && !r.Direct():
 		return Again
 	}
 	return AgainReads

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +21,7 @@ type Command struct {
 	Long    string
 	Thread  bool
 	Members bool
+	Direct  bool
 	Do      func(ctx context.Context, c Call) (Work, error)
 }
 
@@ -35,6 +37,7 @@ var errUsage = errors.New("the text of the command does not fit")
 
 const (
 	membersOnly = "Only full members of this workspace can change my settings and memory here. Mention me with your question as usual."
+	notInDirect = "This command doesn’t work in direct messages. Use it in a channel."
 	usageEnd    = "Memory is saved only by these explicit commands. Changes count from the next request. Deletion does not erase Slack history, earlier runs or backups."
 )
 
@@ -75,8 +78,11 @@ func (b *Bot) find(line string) (c Command, text string, found bool) {
 
 func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 	c, text, found := b.find(m.command)
+	if m.Direct() && (!found || !c.Direct) {
+		return tells(notInDirect), nil
+	}
 	if !found || (c.Args == "" && strings.TrimSpace(text) != "") {
-		return tells(b.usage()), nil
+		return tells(b.usageIn(m.Subject)), nil
 	}
 	if c.Members {
 		if err := b.Guard.FullMember(ctx, m.Subject); access.IsDenied(err) {
@@ -88,7 +94,7 @@ func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 	b.Log.Info("command", "event", m.key, "command", c.Name)
 	do, err := c.Do(ctx, Call{Subject: m.Subject, Key: m.key, Bot: m.bot, Text: text, Files: m.files > 0})
 	if errors.Is(err, errUsage) {
-		return tells(b.usage()), nil
+		return tells(b.usageIn(m.Subject)), nil
 	}
 	if !access.MayStand(err) && (access.IsDenied(err) || access.PostRefused(err)) {
 		b.Log.Warn("command refused", "event", m.key, "command", c.Name, "error", err)
@@ -114,15 +120,22 @@ func answers(r Reply) Work {
 	return func(context.Context, pgx.Tx) (Then, error) { return Then{Say: []Reply{r}}, nil }
 }
 
-func (b *Bot) usage() string {
-	all := make([]string, len(b.commands))
-	for i, c := range b.commands {
+func (b *Bot) usageIn(s access.Subject) string {
+	if !s.Direct() {
+		return listed(b.commands) + " " + usageEnd
+	}
+	return listed(slices.DeleteFunc(slices.Clone(b.commands), func(c Command) bool { return !c.Direct }))
+}
+
+func listed(commands []Command) string {
+	all := make([]string, len(commands))
+	for i, c := range commands {
 		all[i] = strings.TrimSpace("!" + c.Name + " " + c.Args)
 		if c.Long != "" {
 			all[i] += " (" + c.Long + ")"
 		}
 	}
-	return render.Escape("Commands: " + strings.Join(all, "; ") + ". " + usageEnd)
+	return render.Escape("Commands: " + strings.Join(all, "; ") + ".")
 }
 
 func person(user string) render.Block { return render.Block{"type": "user", "user_id": user} }

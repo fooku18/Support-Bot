@@ -285,6 +285,14 @@ func (s store) modelOf(ctx context.Context, conversation string) (key string, er
 	return key, err
 }
 
+func (s store) firstInDirect(ctx context.Context, r Run) (first bool, err error) {
+	if !r.Direct() {
+		return false, nil
+	}
+	err = s.db.QueryRow(ctx, "select not exists (select 1 from runs where team_id = $1 and channel_id = $2 and answer_ts <> '' and outcome <> $3)", r.TeamID, r.ChannelID, outcomeCanceled).Scan(&first)
+	return first, err
+}
+
 func (s store) mentionWaits(ctx context.Context, r Run) (waits bool, err error) {
 	err = s.db.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and state = 'queued' and kind = $2)", r.ConversationID, Mention).Scan(&waits)
 	return waits, err

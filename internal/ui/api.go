@@ -213,7 +213,12 @@ func (u *UI) apiTurnChannel(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := u.turn(c.Context(), c.Actor, true, c.Workspace.TeamID, c.PathValue("channel"), *in.Enabled); err != nil {
+	if c.isDirect() {
+		err = u.turnDirect(c.visit, c.Actor, *in.Enabled)
+	} else {
+		err = u.turn(c.Context(), c.Actor, true, c.Workspace.TeamID, c.PathValue("channel"), *in.Enabled)
+	}
+	if err != nil {
 		return nil, err
 	}
 	now, err := u.Settings.Channel(c.Context(), c.Workspace.TeamID, c.PathValue("channel"))

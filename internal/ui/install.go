@@ -15,7 +15,7 @@ type SlackApp struct {
 
 var scopes = []string{
 	"app_mentions:read", "channels:history", "groups:history", "chat:write", "chat:write.public", "files:read", "files:write",
-	"reactions:write", "users:read", "users:read.email", "channels:read", "groups:read", "assistant:write", "search:read.public",
+	"reactions:write", "users:read", "users:read.email", "channels:read", "groups:read", "im:history", "im:read", "assistant:write", "search:read.public",
 }
 
 const (

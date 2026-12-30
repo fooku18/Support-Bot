@@ -126,7 +126,7 @@ const (
 		coalesce(sum(requests), 0)::int as requests, coalesce(sum(not_completed), 0)::int as not_completed, coalesce(sum(read), 0)::bigint as read, coalesce(sum(written), 0)::bigint as written, ` + added + " from parts"
 	perRun = "select count(*) filter (where " + whole + ") as runs, count(*) filter (where not (" + whole + ")) as left_by, max(usd) filter (where " + whole + ") as most, percentile_cont(0.5) within group (order by usd) filter (where " + whole + `) as median,
 		case when count(*) filter (where ` + whole + ") >= 20 then percentile_cont(0.9) within group (order by usd) filter (where " + whole + ") end as p90 from parts where run_id is not null"
-	threads = "select team_id, channel_id, thread_ts, min(first) as first, count(run_id) as runs, sum(requests)::int as requests, " + added + ` from parts where thread_ts <> ''
+	threads = "select team_id, channel_id, thread_ts, min(first) as first, count(run_id) as runs, sum(requests)::int as requests, " + added + ` from parts where thread_ts <> '' and channel_id <> '` + direct + `'
 		group by team_id, channel_id, thread_ts having count(run_id) > 0 and sum(usd) > 0 order by round(sum(usd)::numeric, 6) desc, first limit 10`
 )
 

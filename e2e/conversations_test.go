@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lumi/e2e/conversations"
+	"lumi/e2e/fakeslack"
 	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
@@ -64,6 +65,9 @@ func TestConversations(t *testing.T) {
 			return err
 		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,
+	}
+	if err := w.Settings.TurnOnDirect(t.Context(), rig.Actor, fakeslack.TeamID); err != nil {
+		t.Fatal(err)
 	}
 	w.Slack.SetFault(stage.Fault)
 	p := w.Start()

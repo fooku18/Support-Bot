@@ -15,9 +15,9 @@ each request to a model, see [models](models.md#usage).
 
 ## The page
 - **ANA-7** **Overview** shows the totals, the runs of each day and one row for each channel, the busiest first: runs, threads, requesters, days with a run and the last of them, cost and cost per run. A row leads to the figures of that channel.
-- **ANA-8** **Cost and models** shows the cost of each day by model, one row for each model with its requests, runs, cost, tokens, time per request and share that did not complete, what the requests were for, and the ten most expensive threads with a link to Slack.
+- **ANA-8** **Cost and models** shows the cost of each day by model, one row for each model with its requests, runs, cost, tokens, time per request and share that did not complete, what the requests were for, and the ten most expensive threads with a link to Slack. [Direct messages](direct.md) are not among these threads (DIR-27).
 - **ANA-9** A chart shows the three most expensive models and all others together. Its values can also be read as a table.
-- **ANA-10** The latest 50 answers somebody voted on are listed with a link, the model, both counts and the reasons, for all channels and days.
+- **ANA-10** The latest 50 answers somebody voted on are listed with a link, the model, both counts and the reasons, for all channels and days. One in a [direct message](direct.md) has no link (DIR-27).
 - **ANA-11** Written feedback is listed for all channels and days, newest first and 50 on a page: when, channel, sender, a link to the thread and the text as it was written. An administrator can delete a report. The record names who deleted it, without its text.
 - **ANA-12** The first page of the settings shows the runs, the requesters, the model requests and the cost of the last seven days.
 

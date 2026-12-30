@@ -436,6 +436,11 @@ again. What stays says who asked what. Slack repeats an event for an hour at mos
 days leave time to look into a failure. Neither is a setting (D6): nobody could say which
 other number would be better.
 
+A conversation in a direct message goes entirely after these 90 days, with question and
+answer. In a channel colleagues can read both in Slack anyway; what somebody asked alone
+should not stay in the database for ever. The usage records stay for the budget and the
+costs, because they hold no text.
+
 ## D52: A restored database knows that it is one
 
 After a restore the bot must not post an answer twice or repeat a write that happened
@@ -604,3 +609,20 @@ providers offer instead was not examined.
 The marks in the log are made with a key of the process, because the instructions hold
 notes and memories of a channel, and a plain hash would let anybody who reads the log
 check a guess at a short one. The price is that they end with the process.
+
+## D70: All direct messages share one row of settings
+
+Each direct message is a channel of its own for Slack. A row of settings for each would
+make an administrator choose the tools for every person, and would show on the pages who
+writes to the bot. So all of them use the row `direct` of the workspace. `settings.Profile`
+leads there from the ID of a chat, and the budget, the limits and the ledger know only that
+row. Conversations and runs keep the real ID, so what two people say never mixes. IDs of
+Slack are upper case and cannot collide with it.
+
+A direct message is known by the `D` at the beginning of its ID and is no kind of run. A
+kind is lost when somebody tries again or asks for a better answer, the place is not, so
+the limits hold there as well.
+
+A run there only reads. A change to code, a schedule and a post elsewhere are work that
+colleagues should see and be able to stop. They are off at first, because the rights of
+the tools reach every full member at once.

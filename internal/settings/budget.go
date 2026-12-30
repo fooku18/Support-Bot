@@ -50,20 +50,29 @@ func (s *Store) Budget(ctx context.Context, team, channel string) (Budget, error
 	return b, err
 }
 
-type UsedUp struct{ OfChannel bool }
+type UsedUp struct{ OfChannel, Direct bool }
+
+const startsAgain = " I can start new work again next month (UTC) or when an admin raises the budget."
 
 func (u *UsedUp) Scope() string {
-	if u.OfChannel {
+	switch {
+	case u.Direct:
+		return "direct_messages"
+	case u.OfChannel:
 		return "channel"
 	}
 	return "workspace"
 }
 
 func (u *UsedUp) Error() string {
-	return "This " + u.Scope() + " has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget."
+	if u.Direct {
+		return DirectName + " have used their monthly budget." + startsAgain
+	}
+	return "This " + u.Scope() + " has used its monthly budget." + startsAgain
 }
 
 func WithinBudget(ctx context.Context, q db.Querier, team, channel string) error {
+	channel = Profile(channel)
 	used := &UsedUp{}
 	err := q.QueryRow(ctx, "select b.channel_id is not null from budgets b"+andSpent+" where b.team_id = $1 and (b.channel_id is null or b.channel_id = $2) and s.spent >= b.usd order by b.channel_id nulls last limit 1",
 		team, channel).Scan(&used.OfChannel)
@@ -73,6 +82,7 @@ func WithinBudget(ctx context.Context, q db.Querier, team, channel string) error
 	if err != nil {
 		return err
 	}
+	used.Direct = used.OfChannel && channel == DirectID
 	return used
 }
 
