@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -788,6 +789,8 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		asked := len(b.model.seen())
 		log := b.journal()
 		reached, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
 		var once atomic.Bool
 		b.Log = slog.New(hookLog{
 			Handler: b.Log.Handler(),
@@ -801,17 +804,19 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		})
 		own, err := db.Open(t.Context(), b.DB.Config().ConnString())
 		b.Must(err)
+		t.Cleanup(own.Close)
 		shared := b.DB
 		b.DB = own
 		e, stop := b.engine()
 		b.DB = shared
+		t.Cleanup(unblock)
 		e.Wake(conversation)
 		b.waitForRecovery(s, reached, asked)
 		if n := b.Count("select count(*) from runs where source_ts = $1 and at_work", s.Source); n != 1 {
 			t.Fatalf("at_work count %d, want 1", n)
 		}
 		own.Close()
-		close(release)
+		unblock()
 		stop()
 		b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.CountCrash(t.Context(), tx) }))
 		if n := b.deaths(s); n != 4 {
@@ -832,6 +837,8 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		asked := len(b.model.seen())
 		log := b.journal()
 		reached, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
 		var once atomic.Bool
 		b.Log = slog.New(hookLog{
 			Handler: b.Log.Handler(),
@@ -845,14 +852,16 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		})
 		own, err := db.Open(t.Context(), b.DB.Config().ConnString())
 		b.Must(err)
+		t.Cleanup(own.Close)
 		shared := b.DB
 		b.DB = own
 		e, stop := b.engine()
 		b.DB = shared
+		t.Cleanup(unblock)
 		e.Wake(conversation)
 		b.waitForRecovery(s, reached, asked)
 		own.Close()
-		close(release)
+		unblock()
 		rig.Eventually(t, "serve noticing the outage", func() bool {
 			return len(log.lines("run interrupted; it continues from its last step")) >= 1
 		})
