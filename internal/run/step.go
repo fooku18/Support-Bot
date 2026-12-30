@@ -85,7 +85,15 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		return err
 	}
 	j.Steps++
-	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds())
+	line := []any{"run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds()}
+	if reply.Sent.Known() {
+		line = append(line, "tools_hash", reply.Sent.Tools, "system_hash", reply.Sent.System, "tool_choice", reply.Sent.Choice)
+		if j.sent.Known() {
+			line = append(line, "prefix_same", reply.Sent.Extends(j.sent))
+		}
+	}
+	j.sent = reply.Sent
+	e.Log.Info("model step", line...)
 	return e.take(ctx, j, turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks, Run: j.ID}, stop: reply.Stop}, took)
 }
 
@@ -107,7 +115,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	limits, again := j.stage.Limits, j.secondTry()
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
-		Messages: withCurrentSkills(j.messages(), j.skills),
+		Messages: withCurrentSkills(tool.WithLoads(j.messages()), j.skills),
 		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2) || again,
 		Effort:   j.Effort,
 		For:      j.caller(),
@@ -125,13 +133,19 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	if again {
 		r.Searches = 0
 	}
-	for _, t := range offered.Tools {
-		r.Tools = append(r.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
-	}
+	r.Tools, r.Findable = definitions(offered.Tools), definitions(offered.Findable)
 	if j.last().Role == llm.User && !again {
 		r.Messages = append(r.Messages, j.notes(r.NoTools)...)
 	}
 	return r, nil
+}
+
+func definitions(tools []tool.Tool) []llm.ToolDef {
+	var out []llm.ToolDef
+	for _, t := range tools {
+		out = append(out, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
+	}
+	return out
 }
 
 func (e *Engine) take(ctx context.Context, j *job, t turn, took time.Duration) error {

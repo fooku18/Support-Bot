@@ -15,6 +15,12 @@ valid, affordable and counted whichever model reads it.
 - **MDL-6** Claude's thinking goes back only as long as everything in front of it is what Claude saw. After a change (instructions, tools, a shortened history) the thinking up to that change is left out, all newer thinking stays, and the request is accepted.
 - **MDL-7** The effort of a channel sets how much the model thinks. A level the model does not have becomes the highest one it has; a model without levels gets none.
 - **MDL-8** Consecutive requests of a conversation begin with the same content, and Claude's instructions and history are marked for caching, so a long conversation is read from the provider's cache.
+- **MDL-38** On both routes to Claude every tool that `search_tools` can find is declared from the first request on, as deferred, which Claude neither reads nor counts until a search returns it. So a search changes neither the instructions nor the declared tools of the next request, not by one byte, and the thinking in front of it stays.
+- **MDL-39** To Claude the result of a search is the references to the tools it loaded that the request still declares as deferred, and nothing beside them, because Claude refuses a reference to anything else and any text next to one. Each reference brings the whole description, so the words of the result are not missed.
+- **MDL-43** The result of a search without such a tool goes to Claude as its text: nothing found, a failure, or tools that are all gone.
+- **MDL-45** A search whose result was shortened to save room keeps its references, so shortening takes no tool away and changes no declaration.
+- **MDL-40** A loaded tool that no result in the request refers to, because the model called it without a search or the search was left out of a shortened conversation, is declared to Claude in full. So it stays usable (TOL-7), and only such a request costs the cache.
+- **MDL-42** The other routes, and a request in which nothing can be found, declare no deferred tool: they have the tools that are loaded.
 - **MDL-9** A tool call is run only when the model ended its reply to make it. A reply that was refused, cut off or broken off runs nothing, and a call whose input is not valid JSON is answered with an error.
 - **MDL-10** When a provider pauses a long reply, the bot lets it continue.
 - **MDL-11** In the last step the model is told that no more tool calls are possible and that it has to answer.
@@ -46,6 +52,8 @@ valid, affordable and counted whichever model reads it.
 - **MDL-21** A request is sent again up to three times, after 2, 5 and 15 seconds, when it found no connection, when its answer broke off, or when the provider is busy or failed: HTTP 429, every status from 500 on, or a 404 that is no JSON. A provider that asks for more time gets it, up to 30 seconds; when it asks for more, or still refuses two minutes after the first try, the bot gives up.
 - **MDL-22** Any other refusal by a provider ends the run at once (RUN-13). The log has the status and a short reason without secrets, also when there was no connection.
 - **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
+- **MDL-41** A request with deferred tools that a provider refuses with HTTP 400 is sent once more without them, with the loaded tools in full. So a gateway that does not know deferred tools, or a description it does not take, costs the cache and not the answer.
+- **MDL-44** When a refused request holds both reasoning and deferred tools, the reasoning is left out first (MDL-23). When the refusal speaks of tools, the deferred tools go first and the reasoning stays.
 - **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable. When it declines the second try of an answer to an alert, the first answer is posted instead and stays (REP-50).
 - **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests. The second try of an answer to an alert has no such repetition (REP-49).
 - **MDL-26** A conversation in which a tool call never got its result goes on. The model is told that the result is unknown.

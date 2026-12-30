@@ -124,7 +124,7 @@ func TestTheLogSaysWhyTheProcessEnded(t *testing.T) {
 
 func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8", "OPS-27")
+	spec.Covers(t, "OPS-6", "OPS-7", "OPS-8", "OPS-27", "OPS-33", "OPS-34")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
 	w.Slack.AddUser(fakeslack.User{ID: "U0E2EP9999", Name: "marker-result"})
@@ -182,6 +182,17 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 	for _, one := range append(stepped, called...) {
 		if _, timed := one["ms"].(float64); !timed || one["run"] != finished[0]["run"] {
 			t.Errorf("a line without its time or its run: %v", one)
+		}
+	}
+	for i, one := range stepped {
+		same, compared := one["prefix_same"]
+		if one["tools_hash"] != stepped[0]["tools_hash"] || one["system_hash"] != stepped[0]["system_hash"] || one["tool_choice"] != "auto" || compared != (i > 0) || compared && same != true {
+			t.Errorf("step %d does not begin like the one before: %v", i+1, one)
+		}
+		for _, name := range []string{"tools_hash", "system_hash"} {
+			if hash, _ := one[name].(string); len(hash) != 12 {
+				t.Errorf("%s is %v", name, one[name])
+			}
 		}
 	}
 	if strings.Contains(p.Log(), "marker-") {

@@ -189,8 +189,29 @@ link to the first message of the thread, with a dot before the last six. The lin
 `model step` and `tool call` with the same `run` have what happened before, with the time,
 the tokens and the size of each.
 
+With Claude a line `model step` also says whether the request could be read from the cache:
+
+| Field | Says |
+| --- | --- |
+| `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request and at the first one after a restart |
+| `tools_hash`, `system_hash` | marks of the tools Claude reads from the start and of the instructions. A tool that a search finds is in neither |
+| `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an alert |
+
+- `prefix_same` is `true` and `cache_read` is 0: the provider or the gateway lost it, or more
+  than five minutes lay between the steps. One such step proves nothing; look at the share.
+- `prefix_same` is `false`: compare with the line before. Another `tools_hash`: a tool was
+  declared in full, a connection changed, or web search ended because private data came in.
+  Another `system_hash`: settings, skills or the list of tools changed. Another
+  `tool_choice`: only the messages are read again. All three alike: the messages changed,
+  most likely because a long conversation was shortened. A changed skill, a note of the bot
+  about a reply that was cut off, another model and another effort do it too.
+
+The marks are made with a key that the process draws at its start. Compare them only
+between two starts, and do not look for the same one after a deploy.
+
 | Message | What to do |
 | --- | --- |
+| `model request failed` with `status` 400, and the request goes on | the provider refused the reasoning or the deferred tools of the request, and it was sent once more without (MDL-23, MDL-41). If every request to Claude has it, the gateway does not take deferred tools: answers are right, but each search costs the cache |
 | `run failed` | `status` and `reason` are of the provider: a wrong key, no credit, a model that is gone |
 | `run failed; the database refuses to store it` | a bug, unless PostgreSQL is at one of its limits: report it with `error` |
 | `run crashed`, `tool crashed`, `a request to the server crashed`, `work in the background crashed…` | a bug: report it with `error` and `stack` |

@@ -27,25 +27,25 @@ type antMessage struct {
 var ephemeral = map[string]string{"type": "ephemeral"}
 
 func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error) {
-	tools := antTools(r)
-	seen := &seal{sha256.New()}
+	tools, deferred := antTools(r)
+	seen, sent := &seal{sha256.New()}, Sent{}
 	seen.system(r.System, tools)
 	body := map[string]any{
 		"model":         m.ID,
 		"max_tokens":    m.MaxOutput,
 		"stream":        true,
 		"cache_control": ephemeral,
-		"messages":      antMessages(r.Messages, seen),
 	}
-	if system := antSystem(r.System); len(system) > 0 {
+	system := antSystem(r.System)
+	if len(system) > 0 {
 		body["system"] = system
 	}
 	if len(tools) > 0 {
-		choice := "auto"
+		sent.Choice = "auto"
 		if r.NoTools {
-			choice = "none"
+			sent.Choice = "none"
 		}
-		body["tools"], body["tool_choice"] = tools, map[string]string{"type": choice}
+		body["tools"], body["tool_choice"] = append(tools, deferred.list...), map[string]string{"type": sent.Choice}
 	}
 	output := map[string]any{}
 	if effort, think := antEffort(m.ID, r.Effort); effort != "" {
@@ -60,6 +60,9 @@ func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error)
 	if len(output) > 0 {
 		body["output_config"] = output
 	}
+	sent.Tools, sent.System = mark(evenly(tools)), mark(evenly(system))
+	sent.follow(evenly([]any{m.ID, body["thinking"], output}))
+	body["messages"] = antMessages(r.Messages, deferred, seen, &sent)
 	path, header := "/messages", map[string]string{"Anthropic-Version": "2023-06-01"}
 	if a.vertex {
 		delete(body, "model")
@@ -68,6 +71,7 @@ func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error)
 	}
 	read := antReader{route: m.Route, seen: seen}
 	err := a.stream(ctx, path, header, body, read.event)
+	read.reply.Sent = sent
 	return read.reply, err
 }
 
@@ -116,15 +120,65 @@ func antSystem(parts []string) []any {
 	return out
 }
 
-func antTools(r Request) []any {
-	out := make([]any, 0, len(r.Tools)+1)
-	for _, t := range r.Tools {
-		out = append(out, map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.Input, "eager_input_streaming": true})
-	}
-	if r.Searches > 0 {
-		out = append(out, map[string]any{"type": "web_search_20250305", "name": "web_search", "max_uses": r.Searches})
+type antDeferred struct {
+	list   []any
+	byName map[string]any
+}
+
+func (d antDeferred) in(b Block) []any {
+	var out []any
+	for _, name := range b.Loads {
+		if d.byName[name] != nil {
+			out = append(out, map[string]string{"type": "tool_reference", "tool_name": name})
+		}
 	}
 	return out
+}
+
+func (d antDeferred) definitions(b Block) []any {
+	var out []any
+	for _, name := range b.Loads {
+		if d.byName[name] != nil {
+			out = append(out, d.byName[name])
+		}
+	}
+	return out
+}
+
+func antTool(t ToolDef) map[string]any {
+	return map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.Input, "eager_input_streaming": true}
+}
+
+func antTools(r Request) ([]any, antDeferred) {
+	referred := map[string]bool{}
+	for _, m := range r.Messages {
+		for _, b := range m.Blocks {
+			for _, name := range b.Loads {
+				referred[name] = true
+			}
+		}
+	}
+	findable := func(name string) bool {
+		return slices.ContainsFunc(r.Findable, func(t ToolDef) bool { return t.Name == name })
+	}
+	read, whole := make([]any, 0, len(r.Tools)+len(r.Findable)+1), map[string]bool{}
+	for _, t := range r.Tools {
+		if !referred[t.Name] || !findable(t.Name) {
+			read, whole[t.Name] = append(read, antTool(t)), true
+		}
+	}
+	if r.Searches > 0 {
+		read = append(read, map[string]any{"type": "web_search_20250305", "name": "web_search", "max_uses": r.Searches})
+	}
+	deferred := antDeferred{byName: map[string]any{}}
+	for _, t := range r.Findable {
+		if !whole[t.Name] {
+			one := antTool(t)
+			one["defer_loading"] = true
+			deferred.list, deferred.byName[t.Name] = append(deferred.list, one), one
+		}
+	}
+	return read, deferred
 }
 
 type seal struct{ hash.Hash }
@@ -139,16 +193,27 @@ func (s *seal) system(parts []string, tools []any) {
 }
 
 func (s *seal) add(who Role, b Block, sent any) {
-	s.Write([]byte("\n" + string(who) + " " + b.MIME + "\n"))
+	s.put(who, b.MIME, plainly(b, sent))
+}
+
+func (s *seal) put(who Role, kind string, sent []byte) {
+	s.Write([]byte("\n" + string(who) + " " + kind + "\n"))
+	s.Write(sent)
+}
+
+func plainly(b Block, sent any) []byte {
 	if b.Data != nil {
-		s.Write(b.Data)
-		return
+		return b.Data
 	}
+	return evenly(sent)
+}
+
+func evenly(sent any) []byte {
 	var plain any
 	raw, _ := json.Marshal(sent)
 	json.Unmarshal(raw, &plain)
 	raw, _ = json.Marshal(plain)
-	s.Write(raw)
+	return raw
 }
 
 func (s *seal) now() string { return hex.EncodeToString(s.Sum(nil))[:24] }
@@ -158,9 +223,11 @@ type antPart struct {
 	role      Role
 	content   any
 	reasoning bool
+	raw       []byte
+	defines   []byte
 }
 
-func antMessages(all []Message, seen *seal) []antMessage {
+func antMessages(all []Message, deferred antDeferred, seen *seal, sent *Sent) []antMessage {
 	if last := len(all) - 1; last >= 0 && all[last].Role == Assistant && !slices.ContainsFunc(all[last].Blocks, func(b Block) bool { return b.Kind == Search }) {
 		all = append(slices.Clone(all), Message{Role: User, Blocks: []Block{{Kind: Text, Text: "Continue."}}})
 	}
@@ -172,9 +239,17 @@ func antMessages(all []Message, seen *seal) []antMessage {
 			if b.Kind == Search && never[b.ID] {
 				continue
 			}
-			part := antPart{i, m.Role, antBlock(b), b.Kind == Reasoning}
+			part := antPart{message: i, role: m.Role, content: antBlock(b), reasoning: b.Kind == Reasoning}
+			if loaded := deferred.in(b); len(loaded) > 0 {
+				part.content = map[string]any{"type": "tool_result", "tool_use_id": b.ID, "content": loaded}
+				part.defines = evenly(deferred.definitions(b))
+			}
+			part.raw = plainly(b, part.content)
 			if !part.reasoning {
-				seen.add(m.Role, b, part.content)
+				seen.put(m.Role, b.MIME, part.raw)
+				if part.defines != nil {
+					seen.put("tools", "", part.defines)
+				}
 			} else if b.Seal != seen.now() {
 				changed = len(parts)
 			}
@@ -191,6 +266,7 @@ func antMessages(all []Message, seen *seal) []antMessage {
 			out, last = append(out, antMessage{Role: string(p.role)}), p.message
 		}
 		out[len(out)-1].Content = append(out[len(out)-1].Content, p.content)
+		sent.follow([]byte(p.role), p.raw, p.defines)
 	}
 	return out
 }

@@ -17,6 +17,8 @@ itself. This spec holds for every tool, whatever it reads.
 - **TOL-8** A tool can say that it is always offered. The model has it from the first step, and no search returns it.
 
 ## Calling tools
+- **TOL-24** No two tools a run can have share a name, because a provider refuses every request that declares both, also when nobody asked for either.
+- **TOL-25** The name of every tool and the description of its inputs have the form that every provider takes, for the same reason.
 - **TOL-9** The calls of one step run one after another, in the order the model wrote them.
 - **TOL-10** A call whose input does not fit, or names a field that the tool does not have, is not made. The model reads what is wrong with it.
 - **TOL-11** Before a tool that can return private data runs, the conversation is stored as private. If that cannot be stored, the tool does not run.

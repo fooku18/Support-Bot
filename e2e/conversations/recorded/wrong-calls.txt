@@ -120,7 +120,7 @@ request to claude-sonnet-5-5:
   assistant:
     [calls search_tools {"query":"chart"}]
   user:
-    [gets {"loaded":["chart"],"message":"Found and loaded 1 tool(s): chart. Call them now.","results":[{"description":"Draw a chart in the reply when it makes numbers clearer or the asker wants one. Returns a fenced cha (and so on)","name":"chart"}]}]
+    [gets [the tool chart]]
 request to claude-sonnet-5-5:
   the conversation before, then
   assistant:

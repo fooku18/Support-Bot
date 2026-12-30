@@ -273,6 +273,31 @@ func TestFoundToolsStayLoaded(t *testing.T) {
 	same(t, "tools of another conversation", names(seen[4]), []string{"search_tools"})
 }
 
+func TestAToolCalledWithoutASearchRunsAndStays(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "TOL-7", "TOL-1")
+	forge, wiki := kindOf("forge", reader{name: "forge_read", about: "Read projects."}), kindOf("wiki", reader{name: "wiki_read"})
+	b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		if n == 1 {
+			return several("forge_read", "wiki_read")
+		}
+		return text("done")
+	})
+	b.use(forge, wiki)
+	b.assign("forge", b.connect(forge, "Main").ID)
+	b.connect(wiki, "Of another channel")
+	e, _ := b.engine()
+	b.answers(b.ask(e, "go"), 1)
+	seen := b.model.seen()
+	if len(seen[0].Findable) != 1 || seen[0].Findable[0].Name != "forge_read" {
+		t.Fatalf("the model can find %v", seen[0].Findable)
+	}
+	same(t, "tools at first", names(seen[0]), []string{"search_tools"})
+	contains(t, results(seen[1])[0], "forge_read read Main")
+	contains(t, results(seen[1])[1], `There is no tool named "wiki_read" here now.`)
+	same(t, "tools after the call", names(seen[1]), []string{"search_tools", "forge_read"})
+}
+
 func TestCallsOfAStepRunInOrder(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "TOL-9")

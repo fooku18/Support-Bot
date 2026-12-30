@@ -24,6 +24,8 @@ type Model struct {
 
 func (m Model) Name() string { return cmp.Or(m.Label, m.Key) }
 
+func (m Model) defers() bool { return m.Route == routeAnthropic || m.Route == routeVertexClaude }
+
 const (
 	routeAnthropic    = "anthropic"
 	routeOpenAI       = "openai"

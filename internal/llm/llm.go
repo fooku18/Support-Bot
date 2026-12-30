@@ -34,6 +34,7 @@ type Block struct {
 	Native  json.RawMessage `json:"native,omitempty"`
 	Route   string          `json:"route,omitempty"`
 	Seal    string          `json:"seal,omitempty"`
+	Loads   []string        `json:"-"`
 }
 
 type Source struct {
@@ -69,6 +70,7 @@ type Request struct {
 	System   []string
 	Messages []Message
 	Tools    []ToolDef
+	Findable []ToolDef
 	NoTools  bool
 	Searches int
 	Effort   string
@@ -98,6 +100,7 @@ type Reply struct {
 	Blocks []Block
 	Stop   Stop
 	Usage  Usage
+	Sent   Sent
 }
 
 func (r Reply) Text() string { return JoinText(r.Blocks) }

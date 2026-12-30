@@ -83,7 +83,9 @@ request to claude-sonnet-5-5:
   assistant:
     [calls search_tools {"query":"slack_read_message"}]
   user:
-    [gets {"loaded":["slack_read_message","slack_channel_threads","slack_search_messages"],"message":"Found and loaded 3 tool(s): slack_read_message, slack_channel_threads, slack_search_messages. Call them now.","results":[{"description":"Read the Slack message a message link points at, with its thread, for example an alert the user link (and so on)","name":"slack_read_message"},{"description":"List the recent threads of the channel this conversation is in, newest first, to find an earlier ale (and so on)","name":"slack_channel_threads"},{"description":"Search messages in this workspace's public channels with the asking user's permissions (Slack's Real (and so on)","name":"slack_search_messages"}]}]
+    [gets [the tool slack_read_message]
+    [the tool slack_channel_threads]
+    [the tool slack_search_messages]]
 request to claude-sonnet-5-5:
   the conversation before, then
   assistant:
@@ -150,7 +152,9 @@ request to claude-sonnet-5-5:
   assistant:
     [calls search_tools {"query":"slack_get_user"}]
   user:
-    [gets {"loaded":["slack_get_user","slack_lookup_user_by_email","slack_read_message"],"message":"Found and loaded 3 tool(s): slack_get_user, slack_lookup_user_by_email, slack_read_message. Call them now. Some were already loaded.","results":[{"description":"Look up one Slack user of this workspace by user ID (e.g. U0123456789) or raw mention (e.g. <@U01234 (and so on)","name":"slack_get_user"},{"description":"Find the Slack user of this workspace with an e-mail address: returns the same profile as slack_get_ (and so on)","name":"slack_lookup_user_by_email"},{"description":"Read the Slack message a message link points at, with its thread, for example an alert the user link (and so on)","name":"slack_read_message"}]}]
+    [gets [the tool slack_get_user]
+    [the tool slack_lookup_user_by_email]
+    [the tool slack_read_message]]
 request to claude-sonnet-5-5:
   the conversation before, then
   assistant:

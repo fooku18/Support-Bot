@@ -125,7 +125,9 @@ kind and its settings, so neither another one nor another host takes over in the
 middle. The engine adds `ask_user` and leaves out what the kind of the run may
 not have. The model then sees a list of names and loads the tools it needs with
 `search_tools`; which ones are loaded follows from the stored conversation, not
-from a state of its own.
+from a state of its own. `tool.Discover` gives both: `Tools`, which the model has now and
+which alone may be run, and `Findable`, everything a search can load. A tool that the
+model calls by its name from the list without a search counts as loaded with that call.
 
 A tool does not know its connection, only the toolbox does, so what every tool of a
 connection gets, such as the note of the administrator, is added there (`noted`). Which
@@ -729,8 +731,30 @@ same for every route:
 4. Hand each attempt to `usage`, which stores one row with its tokens and price.
 
 `llm.Catalog.Ask` is the same for one short JSON answer. A caller names itself in
-`Request.For`; that is what a row is counted for. Changing `System`, `Tools` or
-`Searches` within a conversation costs the cache and Claude's earlier thinking.
+`Request.For`; that is what a row is counted for.
+
+**What costs the cache.** A provider reads from its cache only what begins like an
+earlier request, in the order tools, instructions, messages. Claude's cache is lost from
+the first change on:
+
+| Change | Read again at the full price | Claude's earlier thinking |
+| --- | --- | --- |
+| `System`, a tool that is declared in full, `Searches` | everything | is left out |
+| `NoTools`: the last step, too little time, the second try of an alert | the messages | stays |
+| an earlier message, such as when the conversation is shortened | from there on | from there on it is left out |
+| a tool that a search loads | nothing | stays |
+
+The last row is why Claude gets the tools of `Request.Findable` as deferred
+([D69](decisions.md#d69-claude-gets-every-tool-at-once-most-of-them-deferred)). `antTools`
+declares them behind all others, the same ones in the same order at every step, and
+`antMessages` puts a `tool_reference` for each name of `Block.Loads` in place of the text
+of the search. `tool.WithLoads` reads these names from the stored result before each
+request, and nothing of it is stored, so older conversations, another model and a restart
+need no care. The `seal` holds a deferred tool where the first reference to it stands,
+and leaves one that nobody has found out of it. So does the provider.
+
+`Reply.Sent` holds marks of what the accepted request began with; the engine compares them
+with those of the step before and logs the result.
 
 ## Coding
 

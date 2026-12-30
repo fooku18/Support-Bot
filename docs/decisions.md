@@ -560,3 +560,40 @@ it is a fact and does not depend on how the model writes.
 
 The model gets links and no text of the earlier answers. An analysis that reads the last
 one first tends to repeat it, and a wrong cause would then look better confirmed each time.
+
+## D69: Claude gets every tool at once, most of them deferred
+
+A tool that `search_tools` found used to be added to the list of tools. That list is the
+first thing in Claude's cache, so each search made Claude read tools, instructions and the
+whole conversation again at the full price, and its earlier thinking was lost. Claude can
+take a tool with `defer_loading`: it is declared, but neither read nor counted until a
+`tool_reference` in the result of a tool names it. The list then never changes.
+
+Everything that can be found is declared from the first request on, not only what was
+found, so that no byte changes and nothing depends on how a gateway compares. These are a
+few dozen tools of the bot itself. The tools of MCP servers are not among them: they go
+through `mcp_call` (D45), so neither their number nor their schemas reach this list.
+Claude takes 10,000 deferred tools. They are left out of the budget of a request, as all
+descriptions of tools are (MDL-14); a deferred one costs no tokens anyway.
+
+The result of a search holds the references alone. Claude refuses text beside them in the
+same result. The text could stand behind the results in the same message, but then several
+searches need a rule for whose text is whose, text is refused there while a web search is
+still open, and descriptions would stand outside a tool result, where a model trusts more.
+The text says nothing that the loaded descriptions do not say better, so it is left out.
+
+A tool that is loaded without a reference is declared in full, as before. That happens
+when the model calls one without searching, or when shortening took the search away. It
+costs the cache once and is rare; a made-up search in the conversation would avoid it, but
+tell the model something that did not happen.
+
+A request with deferred tools that is refused goes out once more in the old form. Not every
+gateway knows deferred tools, and one wrong description would otherwise stop every request
+of a channel. The bot does not remember the refusal: each step tries again, so the log keeps
+showing it and it ends by itself once the cause is gone.
+
+The other providers keep the growing list. What they offer instead was not examined.
+
+The marks in the log are made with a key of the process, because the instructions hold
+notes and memories of a channel, and a plain hash would let anybody who reads the log
+check a guess at a short one. The price is that they end with the process.

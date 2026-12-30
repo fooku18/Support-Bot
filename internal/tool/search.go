@@ -17,6 +17,7 @@ import (
 
 type Offered struct {
 	Tools    []Tool
+	Findable []Tool
 	System   []string
 	Searches int
 	InReach  []string
@@ -45,6 +46,7 @@ func Discover(all []Tool, history []llm.Message) Offered {
 		return out
 	}
 	loaded := loadedIn(history)
+	out.Findable = hidden
 	out.Tools = append([]Tool{search(hidden, loaded)}, out.Tools...)
 	for _, name := range loaded {
 		if i := slices.IndexFunc(hidden, func(t Tool) bool { return t.Name == name }); i >= 0 {
@@ -93,13 +95,29 @@ func loadedIn(history []llm.Message) []string {
 	}
 	for _, m := range history {
 		for _, b := range m.Blocks {
-			var f found
-			switch {
-			case b.Kind == llm.Call:
+			if b.Kind == llm.Call {
 				add(b.Name)
-			case b.Kind == llm.Result && b.Name == searchTools && json.Unmarshal([]byte(b.Text), &f) == nil:
-				add(f.Loaded...)
 			}
+			add(loads(b)...)
+		}
+	}
+	return out
+}
+
+func loads(b llm.Block) []string {
+	var f found
+	if b.Kind != llm.Result || b.Name != searchTools || json.Unmarshal([]byte(b.Text), &f) != nil {
+		return nil
+	}
+	return f.Loaded
+}
+
+func WithLoads(history []llm.Message) []llm.Message {
+	out := slices.Clone(history)
+	for i, m := range out {
+		out[i].Blocks = slices.Clone(m.Blocks)
+		for at, b := range m.Blocks {
+			out[i].Blocks[at].Loads = loads(b)
 		}
 	}
 	return out
