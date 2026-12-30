@@ -382,6 +382,11 @@ everything else. And the model gets two tools for all servers together, because 
 for each remote one would put names and inputs of strangers into every request. An
 integration says that with `Together` instead of `Tools`.
 
+The guide to a server is its note, not a skill. A skill is tied to channels and not to
+servers, and the model may leave it unread; the note reaches every channel that has the
+server and no other. The price is up to 8,000 characters in each of their requests. The
+note of every other connection stays short, because each of its tools repeats it.
+
 What a server offers, what of it is allowed and the sentences about it are rows of
 `mcp_tools`, written when the connection is checked. So a call, a script or a page asks
 the database what there is, and the server only to run a call.

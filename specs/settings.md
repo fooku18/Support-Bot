@@ -49,7 +49,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-39** Ending the trust in a bot from a channel keeps its trust in other channels, and changes nothing for a bot that is trusted in all channels. A bot without a channel left is no longer among the trusted ones. It is recorded like every change (SET-20).
 
 ## Limits
-- **SET-23** Instructions have at most 4,000 characters, a label 80, a note 500, and a workspace trusts at most 100 bots.
+- **SET-23** Instructions have at most 4,000 characters, a label 80, a note 500 on one line, that of an MCP server more (MCP-50), and a workspace trusts at most 100 bots.
 - **SET-24** A model has to be one the deployment offers, and an effort one of `low`, `medium`, `high`, `xhigh` and `max`.
 - **SET-25** A mention in a channel that is off waits at most 3 seconds for the invitation to arrive.
 

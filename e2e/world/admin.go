@@ -52,3 +52,7 @@ func (a Admin) Server(label string, forMembers bool) error {
 	}
 	return a.World.Settings.OpenToMembers(context.Background(), rig.Actor, fakeslack.TeamID, c.ID, forMembers)
 }
+
+func (a Admin) Guide(channel, label, note string) error {
+	return rig.GiveWithNote(context.Background(), a.World.Settings, channel, label, note)
+}

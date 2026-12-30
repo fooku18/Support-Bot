@@ -181,9 +181,17 @@ type Edit struct {
 const (
 	longestLabel = 80
 	longestNote  = 500
+	longestGuide = 8_000
 )
 
-func (e Edit) texts(c *Connection) error {
+func (k Kind) LongestNote() int {
+	if k.Name == Remote {
+		return longestGuide
+	}
+	return longestNote
+}
+
+func (e Edit) texts(kind Kind, c *Connection) error {
 	if e.Label != nil {
 		c.Label = strings.TrimSpace(*e.Label)
 	}
@@ -191,10 +199,13 @@ func (e Edit) texts(c *Connection) error {
 		return invalid("The label must have 1 to %d printable characters.", longestLabel)
 	}
 	if e.Note != nil {
-		c.Note = strings.Join(strings.Fields(*e.Note), " ")
+		c.Note = tidy(*e.Note)
+		if kind.Name != Remote {
+			c.Note = strings.Join(strings.Fields(c.Note), " ")
+		}
 	}
-	if utf8.RuneCountInString(c.Note) > longestNote || control.MatchString(c.Note) {
-		return invalid("The note must have at most %d printable characters.", longestNote)
+	if utf8.RuneCountInString(c.Note) > kind.LongestNote() || control.MatchString(c.Note) {
+		return invalid("The note must have at most %d printable characters.", kind.LongestNote())
 	}
 	if e.Enabled != nil {
 		c.Enabled = *e.Enabled
@@ -238,7 +249,7 @@ func (s *Store) saveConnection(ctx context.Context, tx pgx.Tx, actor, team, id s
 		}
 	}
 	now := was
-	if err := e.texts(&now); err != nil {
+	if err := e.texts(kind, &now); err != nil {
 		return id, err
 	}
 	stored := map[string]any{}

@@ -2,6 +2,8 @@ package rig
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"lumi/e2e/fakeslack"
 	"lumi/internal/settings"
@@ -57,4 +59,19 @@ func WorkingServer(ctx context.Context, s *settings.Store, slug, label string, f
 		return c, err
 	}
 	return c, s.OpenToMembers(ctx, Actor, fakeslack.TeamID, c.ID, true)
+}
+
+func GiveWithNote(ctx context.Context, s *settings.Store, channel, label, note string) error {
+	all, err := s.Connections(ctx, fakeslack.TeamID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(c settings.Connection) bool { return c.Label == label })
+	if i < 0 {
+		return fmt.Errorf("there is no connection %q", label)
+	}
+	if _, err := s.SaveConnection(ctx, Actor, fakeslack.TeamID, all[i].ID, server, settings.Edit{Note: &note}); err != nil {
+		return err
+	}
+	return GiveServers(ctx, s, channel, all[i].ID)
 }

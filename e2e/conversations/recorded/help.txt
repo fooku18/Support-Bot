@@ -12,7 +12,7 @@ ada says in the channel #1:
     Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *In this workspace, off here*
     Channel members can add (not guests): Customer surveys
-    An admin can add: Order &lt;archive&gt;
+    An admin can add: Handbook · Order &lt;archive&gt;
     Add a server on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *Try asking*
     • Has anyone reported this error before?
@@ -34,7 +34,7 @@ ada says #2:
     Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *In this workspace, off here*
     Channel members can add (not guests): Customer surveys
-    An admin can add: Order &lt;archive&gt;
+    An admin can add: Handbook · Order &lt;archive&gt;
     Add a server on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *Try asking*
     • Has anyone reported this error before?
@@ -82,7 +82,7 @@ cleo says #9:
     Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *In this workspace, off here*
     Channel members can add (not guests): Customer surveys
-    An admin can add: Order &lt;archive&gt;
+    An admin can add: Handbook · Order &lt;archive&gt;
     Add a server on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *Try asking*
     • Has anyone reported this error before?
@@ -107,7 +107,7 @@ ada says #10:
     Assign a ready connection on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *In this workspace, off here*
     Channel members can add (not guests): Customer surveys · Inventory &lt;data&gt; · Release notes
-    An admin can add: Audit archive · Order &lt;archive&gt;
+    An admin can add: Audit archive · Handbook · Order &lt;archive&gt;
     Add a server on the Tools tab in the <https://settings.example.com/workspaces/TEAM/channels/CHANNEL/tools|channel settings>.
     section (mrkdwn): *Try asking*
     • Has anyone reported this error before?

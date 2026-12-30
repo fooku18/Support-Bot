@@ -106,6 +106,49 @@ func TestAddingAServerAndItsPermissions(t *testing.T) {
 	has(t, "another endpoint without the token", p.text(), "Enter Bearer token again")
 }
 
+func TestTheGuideToAServerOnItsPageAndInTheAPI(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MCP-50", "UIX-34")
+	s := open(t)
+	c := s.remote("docs", offering("read_page", map[string]any{"readOnlyHint": true}, object))
+	b := s.signedIn(boss)
+	path := base + "/tools/" + c.ID
+	const start = "# Guide\r\n\r\n- One\r\n"
+	longest := start + strings.Repeat("a", 8000-len(start)+strings.Count(start, "\r"))
+	stored := strings.ReplaceAll(longest, "\r\n", "\n")
+	p := b.submit(b.open(path), "Save and check", "note", longest+"a")
+	_, shown, err := p.form("Save and check")
+	s.Must(err)
+	if p.Status != http.StatusBadRequest || shown.Get("note") != longest+"a" {
+		t.Errorf("a note that is too long comes back with %d and %d characters", p.Status, len(shown.Get("note")))
+	}
+	has(t, "the page", p.text(), "The note must have at most 8000 printable characters.", "It is sent with every request in the channels that have this server. At most 8000 characters.")
+	lacks(t, "the page", p.Body, `name="note" rows="14" maxlength`)
+	p = b.submit(p, "Save and check", "note", longest)
+	has(t, "the page", p.text(), "Saved.")
+	saved, err := s.Settings.Connection(t.Context(), team, c.ID)
+	s.Must(err)
+	if saved.Note != stored {
+		t.Errorf("stored are %d characters", len(saved.Note))
+	}
+	script, address := s.script(), api+"/tools/"+c.ID
+	body := func(note string) string {
+		raw, err := json.Marshal(map[string]string{"note": note})
+		s.Must(err)
+		return string(raw)
+	}
+	status, out := script.call("PUT", address, body(stored+"a"))
+	if raw, _ := json.Marshal(out); status != http.StatusBadRequest || !strings.Contains(string(raw), "at most 8000") {
+		t.Errorf("the API answers a note that is too long with %d %s", status, raw)
+	}
+	if got := at(script.must("PUT", address, body("# Short\n\n- One")), "instance", "note"); got != "# Short\n\n- One" {
+		t.Errorf("the API stored %q", got)
+	}
+	other := b.open(base + "/tools/" + s.forge("Forge").ID)
+	has(t, "another connection", other.Body, `name="note" rows="3" maxlength="500"`)
+	has(t, "another connection", other.text(), "It is added to the descriptions of these tools. At most 500 characters.")
+}
+
 func TestTheLimitsOnThePages(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MCP-30", "MCP-33", "MCP-34", "MCP-35", "UIX-34")
