@@ -40,6 +40,7 @@ func Run(t testing.TB, plan Plan) {
 		s.shop = openWorkshop(t.Context(), s)
 	}
 	lives := s.settle(t)
+	s.watch(t.Context())
 	w.Slack.SetFault(s.onSlack)
 	w.Slack.Disorder(s.scatter)
 	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -65,6 +66,7 @@ func Run(t testing.TB, plan Plan) {
 		busy.Go(func() { s.clock(storm, clock) })
 	}
 	busy.Go(func() { s.hurry(storm) })
+	busy.Go(func() { s.alarm(storm) })
 	if s.shop != nil {
 		one := s.person(len(lives))
 		busy.Go(func() { s.shop.live(t.Context(), storm, one) })

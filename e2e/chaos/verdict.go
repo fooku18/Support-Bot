@@ -80,7 +80,7 @@ func (s *Storm) judge(ctx context.Context) *verdict {
 	if v.runs, err = db.All[outcome](ctx, s.w.DB, selectOutcomes); err != nil {
 		s.w.T.Fatal(err)
 	}
-	for _, channel := range slices.Concat(s.channels, s.far) {
+	for _, channel := range slices.Concat(s.channels, s.far, []string{s.alarms}) {
 		for _, m := range s.w.Slack.Channel(channel) {
 			p := post{Message: m}
 			var meta struct {
@@ -98,6 +98,7 @@ func (s *Storm) judge(ctx context.Context) *verdict {
 	v.ofRequests()
 	v.ofQuestions()
 	v.ofTriggers()
+	v.ofAlerts()
 	v.ofWrites()
 	if s.shop != nil {
 		s.shop.judge(v)

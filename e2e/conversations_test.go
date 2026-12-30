@@ -60,6 +60,7 @@ func TestConversations(t *testing.T) {
 		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,
 	}
+	w.Slack.SetFault(stage.Fault)
 	p := w.Start()
 	stage.Deliver = func(path, body string) (int, error) { return conversations.Deliver(p.URL(path), body) }
 	t.Run("as recorded", func(t *testing.T) {

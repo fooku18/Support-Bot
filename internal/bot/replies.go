@@ -22,6 +22,7 @@ type Reply struct {
 	Blocks       []any
 	Unshared     []any
 	UnsharedText string
+	Repeats      string
 	Private      bool
 	Notice       bool
 	News         bool
@@ -85,6 +86,12 @@ func (b *Bot) deliver(ctx context.Context, event string, payload []byte) error {
 }
 
 func (b *Bot) post(ctx context.Context, key string, r Reply) error {
+	if r.Repeats != "" {
+		var err error
+		if r.Text, err = b.repeated(ctx, r); err != nil {
+			return err
+		}
+	}
 	if r.Notice {
 		_, err := b.Guard.Once(ctx, effect.Effect{Key: key, Do: func(ctx context.Context) (any, error) { return "", b.Guard.Tell(ctx, r.Subject, r.Text) }})
 		return err

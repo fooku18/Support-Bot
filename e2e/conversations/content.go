@@ -143,4 +143,20 @@ var content = map[string]func(p *Play){
 		p.New()
 		p.Send(Alerts, fakeslack.Draft{Text: "Disk is full", Blocks: blocks})
 	},
+	"repeated-alerts": func(p *Play) {
+		p.Set("answers to new messages", func() error { return p.Admin.Replies(p.Channel, true, true) })
+		p.Send(Alerts, fakeslack.Draft{Text: "#101: [P2] [Triggered on {queue:orders,partition:3}] Queue is not read\nSTUB_WAIT repeated-alerts-1\nSTUB_REPLY the consumer is down"})
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#102: [P2] [Triggered on {queue:orders,partition:4}] Queue is not read"})
+		p.GoOn("repeated-alerts-1")
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#103: [P2] [Triggered on {queue:orders,partition:3}] Queue is not read"})
+		p.Mention("ada", "Is it still down? STUB_REPLY no")
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#104: [P1] [Triggered on {queue:orders,partition:3}] Queue is not read\nSTUB_REPLY it is urgent now"})
+		for _, one := range []string{"105", "106"} {
+			p.New()
+			p.Send(Alerts, fakeslack.Draft{Attachments: json.RawMessage(`[{"pretext":"New alert","title":"#` + one + `: [P4] [Triggered on {queue:mails,partition:` + one + `}] Queue is not read","title_link":"https://alerts.example.com/` + one + `","text":"Mails wait","footer":"Alerting"}]`)})
+		}
+	},
 }

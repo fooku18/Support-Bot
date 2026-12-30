@@ -202,5 +202,65 @@
     "file": "internal/bot/unasked.go",
     "old": "case when count(*) < $4 then $3 else min(source_ts) end",
     "new": "coalesce(min(source_ts), case when $4 > 0 then $3 end)"
+  },
+  "REP-35": {
+    "break": "an alert that comes again is analysed again",
+    "file": "internal/bot/repeats.go",
+    "old": "if first != \"\" {",
+    "new": "if first != \"\" && false {"
+  },
+  "REP-36": {
+    "break": "alerts with another number are different ones",
+    "file": "internal/bot/repeats.go",
+    "old": "alertNumber.ReplaceAllString(line, \"\")",
+    "new": "line"
+  },
+  "REP-37": {
+    "break": "every message of an app can be a repeat",
+    "file": "internal/bot/repeats.go",
+    "old": "return alarming.MatchString(line) && wordsOutsideBrackets(line) >= wordsOfATitle",
+    "new": "return line != \"\""
+  },
+  "REP-38": {
+    "break": "an alert whose analysis failed is not looked into again",
+    "file": "internal/bot/repeats.go",
+    "old": "\t\t\tand (r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer')\n",
+    "new": ""
+  },
+  "REP-39": {
+    "break": "two equal alerts at once start two runs",
+    "file": "internal/bot/unasked.go",
+    "old": "settings.LockChannel(ctx, tx, m.Team, m.Channel)",
+    "new": "b.Settings.Channel(ctx, m.Team, m.Channel)"
+  },
+  "REP-40": {
+    "break": "the line promises an analysis that has ended",
+    "file": "internal/bot/repeats.go",
+    "old": "if !going {",
+    "new": "if !going && r.Repeats == \"\" {"
+  },
+  "REP-41": {
+    "break": "a deleted repeat is kept",
+    "file": "internal/bot/bot.go",
+    "old": "known || err != nil {\n\t\t\treturn known, err",
+    "new": "known && false || err != nil {\n\t\t\treturn known, err"
+  },
+  "REP-42": {
+    "break": "alerts are kept for ever",
+    "file": "internal/bot/repeats.go",
+    "old": "alertsKept    = 30 * 24",
+    "new": "alertsKept    = 3000 * 24"
+  },
+  "REP-43": {
+    "break": "an alert that begins with another line has no title",
+    "file": "internal/bot/repeats.go",
+    "old": "linesToATitle = 2",
+    "new": "linesToATitle = 1"
+  },
+  "REP-44": {
+    "break": "a repeat is held back by the limit on runs",
+    "file": "internal/bot/unasked.go",
+    "old": "if first == \"\" || err != nil {",
+    "new": "if first == \"\" || first != \"\" || err != nil {"
   }
 }
