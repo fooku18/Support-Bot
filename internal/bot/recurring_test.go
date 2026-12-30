@@ -78,24 +78,24 @@ func TestAnAlertThatKeepsComingSaysHowOften(t *testing.T) {
 	}
 }
 
-func TestTheThirdAlertInADayHasTheCount(t *testing.T) {
+func TestTheThirdAlertInADayHasCountAndProposal(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-53", "REP-57", "REP-58")
 	b := newAlertBench(t)
-	text := lag + "\nSTUB_REPLY **No action needed.** It is read again.\nSTUB_AGAIN **No action needed.** Again. **Proposal: accept it.**"
-	for n := 1; n <= 3; n++ {
-		times, requests := 0, n
-		if n == 3 {
-			times, requests = 3, 4
+	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		if strings.Contains(r.AllText(), "This alert came 3 times in this channel since ") {
+			return fakemodel.Text("**No action needed.** It is read again.\n" + proposal)
 		}
-		b.saysHowOften(b.answerTo(b.app(alerts, "", text)), times)
-		if got := len(b.model.Requests()); got != requests {
-			t.Errorf("%d requests after alert %d, want %d", got, n, requests)
-		}
-		if n < 3 && strings.Contains(b.lastRequest(), "This alert came") {
-			t.Errorf("alert %d is told a count", n)
+		return fakemodel.Text("**No action needed.** It is read again.")
+	})
+	for n, want := range []string{"", "", "\n" + proposal + "\n\nCame 3 times in 30 days."} {
+		if got := b.answerTo(b.app(alerts, "", lag)).Text; got != "**No action needed.** It is read again."+want {
+			t.Errorf("the answer to alert %d:\n%s", n+1, got)
 		}
 		b.passes(3 * time.Hour)
+	}
+	if n := len(b.model.Requests()); n != 3 {
+		t.Errorf("%d requests for three alerts", n)
 	}
 }
 
