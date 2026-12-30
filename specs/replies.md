@@ -44,6 +44,16 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person just now. Those of follow-ups, schedules and webhooks count among them. The other places stay free for mentions.
 - **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, its thread says so once, and everybody in the channel can try it again (CTL-46). So people can tell an alert with nothing to add from one nobody looked into.
 
+## Answers to alerts
+- **REP-45** The answer to an alert says first whether somebody must act. The model is told to begin its first line with exactly one of `**No action needed.**`, `**Keep an eye on it.**` (with the signal to watch) and `**Action needed: <team or role>.**`, to give the reason in one sentence, and to write at most 200 words. These three heads stay English when the rest of the answer is in another language, so that people find them at a glance everywhere.
+- **REP-46** Code checks the answer before it is posted: its first line that is not empty begins with one of the heads, bold or not, "Action needed" with a name, and it has at most 250 words. A Markdown link counts as its label, and what has neither a letter nor a digit is no word. The 50 words more than the model is told keep a small excess from costing a request. An answer that holds is posted at once.
+- **REP-47** An answer that misses goes back to the model with what is missing. The second answer is posted, whatever it is like. An answer that is posted although it misses is named in the log, without its text.
+- **REP-48** An answer goes back once, also when the bot restarts meanwhile. It needs a step that is left and 45 seconds (RUN-18); without them the first answer is posted.
+- **REP-49** The second try offers neither tools nor web search and asks for one answer: a reply over the output limit is not asked for again. A provider that is busy or out of order is still tried as in MDL-21, a pause goes on (MDL-10), and a request that a restart cut off is sent again (RUN-9).
+- **REP-50** When the second try brings no answer, because it ran out of time, failed, was refused, hit the output limit, came back empty or called a tool, the first answer is posted like any other, also after a restart in between. What belongs to the run stays with whichever answer is posted, such as **Create MR** (PLN-22).
+- **REP-51** Later requests of the thread read the answer that was posted, and neither the other one nor the note to the model. A mention that takes the place of the run during the second try (REP-15) reads the answer the run had by then as something that was not posted.
+- **REP-52** This holds for the run that a new message of a trusted bot started, also when that run stopped and is tried again (CTL-6). Answers to mentions, replies, new messages of people, schedules, webhooks and follow-ups are never sent back, and neither is one to an alert that somebody has answered again after a vote (FBK-7).
+
 ## While it decides
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
 - **REP-19** What holds after the decision counts. When automatic replies, new messages or the channel are off by then, the thread is muted, the message deleted or its writer gone, nothing starts.
@@ -69,6 +79,8 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does.
 
 ## Dropped
+- A tool that ends the run with the head as a field. The loop has no such tools, so it would need rules for mixed calls, for the last step without tools and for restarts.
+- The heads in the language of the answer. Code could not check them, and a channel would show several words for the same thing.
 - A classification service in place of a model (D18). It cannot tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it would have answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the service in 102.
 - An answer to every new message, as if it mentioned the bot, in a channel that answers new messages. Every announcement and every thanks would get a thread. Who wants an answer to every message writes that into the channel's instructions, which come first (REP-7).
 - A run for an app's message without any text. There is nothing in it to answer.

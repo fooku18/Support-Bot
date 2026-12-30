@@ -12,9 +12,11 @@ import (
 
 type directive struct{ name, argument string }
 
-var directivePattern = regexp.MustCompile(`\bSTUB_(REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH|TOOL|WAIT|FAIL|REFUSE)\b[ \t]*(.*)$`)
+var directivePattern = regexp.MustCompile(`\bSTUB_(REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH|AGAIN|TOOL|WAIT|FAIL|REFUSE)\b[ \t]*(.*)$`)
 
-var note = regexp.MustCompile(`^(<system-reminder|Your last response hit the per-response output limit|This is the last step of this run)`)
+const sentBack = "This answer was not posted"
+
+var note = regexp.MustCompile(`^(<system-reminder|` + sentBack + `|Your last response hit the per-response output limit|This is the last step of this run)`)
 
 func requestPart(text string) string {
 	for _, marker := range []string{threadContext, forkContext} {
@@ -225,6 +227,13 @@ func (m *Model) respond(req Request) *Reply {
 	}
 	if silent {
 		return &Reply{StopReason: stop, Hold: hold, Gate: gate}
+	}
+	if last := req.Blocks(len(req.Messages) - 1); strings.HasPrefix(last[len(last)-1].Text, sentBack) {
+		for _, d := range directives {
+			if d.name == "AGAIN" {
+				lines = []string{d.argument}
+			}
+		}
 	}
 	r := Text(strings.Join(lines, "\n"))
 	r.Hold, r.Gate = hold, gate

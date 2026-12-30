@@ -23,9 +23,9 @@ ada says in the channel #4:
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #4
 B0E2EALERT says in the channel #5:
-    Checkout is slow. STUB_REPLY it is the database
+    Checkout is slow. STUB_REPLY **Action needed: checkout team.** It is the database.
   lumi posts #5.1 in the thread of #5:
-    text and markdown: it is the database
+    text and markdown: **Action needed: checkout team.** It is the database.
     small print (mrkdwn): ✅ Done · *sonnet*
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #5
@@ -71,13 +71,33 @@ request to claude-sonnet-5-5:
     [document text/plain: exit 1
     ]
 request to claude-sonnet-5-5:
+  special instructions:
+    ## The answer to an alert
+
+    An app posted this message and nobody asked, so people want to see at a glance whether somebody must act. The first line of your answer begins with exactly one of these three heads, in bold and in English as they stand here, also when the rest is in another language:
+
+    - **No action needed.** when the evidence shows that nobody has to do anything.
+    - **Keep an eye on it.** when the evidence does not settle whether somebody has to act. Name the signal to watch.
+    - **Action needed: <team or role>.** when somebody has to do something. Put who that is in place of <team or role>.
+
+    Give the reason in one sentence right after the head, then the evidence. Write at most 200 words altogether; this replaces the length and the opening named under "Your reply".
   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) operational_notes_read operational_notes_record search_tools update_steps
   user:
     Slack channel: #new-messages. Current time: TIME.
     This Slack channel currently has no topic.
 
-    Checkout is slow. STUB_REPLY it is the database
+    Checkout is slow. STUB_REPLY **Action needed: checkout team.** It is the database.
 request to claude-sonnet-5-5:
+  special instructions:
+    ## The answer to an alert
+
+    An app posted this message and nobody asked, so people want to see at a glance whether somebody must act. The first line of your answer begins with exactly one of these three heads, in bold and in English as they stand here, also when the rest is in another language:
+
+    - **No action needed.** when the evidence shows that nobody has to do anything.
+    - **Keep an eye on it.** when the evidence does not settle whether somebody has to act. Name the signal to watch.
+    - **Action needed: <team or role>.** when somebody has to do something. Put who that is in place of <team or role>.
+
+    Give the reason in one sentence right after the head, then the evidence. Write at most 200 words altogether; this replaces the length and the opening named under "Your reply".
   user:
     Slack channel: #new-messages. Current time: TIME.
     This Slack channel currently has no topic.
@@ -113,7 +133,7 @@ decision by claude-sonnet-5-5 with the effort low:
   The channel has no instructions.
 
   <message>
-  Checkout is slow. STUB_REPLY it is the database
+  Checkout is slow. STUB_REPLY **Action needed: checkout team.** It is the database.
   </message>
 decision by claude-sonnet-5-5 with the effort low:
   Channel: #new-messages

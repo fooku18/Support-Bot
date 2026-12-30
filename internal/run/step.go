@@ -104,11 +104,11 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 	if err != nil {
 		return llm.Request{}, err
 	}
-	limits := j.stage.Limits
+	limits, again := j.stage.Limits, j.secondTry()
 	r := llm.Request{
 		System:   append(j.instructions(), offered.System...),
 		Messages: withCurrentSkills(j.messages(), j.skills),
-		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2),
+		NoTools:  j.Steps == limits.Steps-1 || left < min(LastStepNeeds, limits.Work/2) || again,
 		Effort:   j.Effort,
 		For:      j.caller(),
 	}
@@ -122,10 +122,13 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 			r.Searches = offered.Searches
 		}
 	}
+	if again {
+		r.Searches = 0
+	}
 	for _, t := range offered.Tools {
 		r.Tools = append(r.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
 	}
-	if j.last().Role == llm.User {
+	if j.last().Role == llm.User && !again {
 		r.Messages = append(r.Messages, j.notes(r.NoTools)...)
 	}
 	return r, nil
@@ -143,10 +146,10 @@ func (e *Engine) take(ctx context.Context, j *job, t turn, took time.Duration) e
 		}
 	}
 	switch {
-	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < limits.Steps:
+	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < limits.Steps && !j.secondTry():
 		j.cut++
 		return nil
-	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && t.stop != llm.StopCalls:
+	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && (t.stop != llm.StopCalls || j.secondTry()):
 		return e.conclude(ctx, j, t)
 	}
 	if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
@@ -242,7 +245,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 }
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
-	text := strings.ReplaceAll(llm.JoinText(last.Blocks), "\x00", "\uFFFD")
+	text := answerText(last)
 	if j.silent(last) {
 		ended, err := e.store.endSilently(ctx, j.Run)
 		if err != nil {
@@ -259,8 +262,13 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	case last.stop == llm.StopRefuse:
 		j.declined = true
 		return e.stop(ctx, j, noticeRefused)
+	case j.secondTry() && len(calls(last)) > 0:
+		return e.stop(ctx, j, noticeEmpty)
 	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
 		return e.stop(ctx, j, noticeEmpty)
+	}
+	if sent, err := e.sendBack(ctx, j, last, text); sent || err != nil {
+		return err
 	}
 	return e.finish(ctx, j, outcomeAnswer, text)
 }

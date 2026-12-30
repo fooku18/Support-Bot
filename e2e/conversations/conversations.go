@@ -69,7 +69,7 @@ var talk = map[string]func(p *Play){
 		p.New()
 		p.Send("ada", fakeslack.Draft{Files: []fakeslack.File{{Name: "build.log", MIME: "text/plain", Data: []byte("exit 1\n")}}})
 		p.New()
-		p.Send(Alerts, fakeslack.Draft{Text: "Checkout is slow. STUB_REPLY it is the database"})
+		p.Send(Alerts, fakeslack.Draft{Text: "Checkout is slow. STUB_REPLY **Action needed: checkout team.** It is the database."})
 		p.New()
 		p.Send(Alerts, fakeslack.Draft{Text: "Search is slow. STUB_FAIL 400"})
 		p.New()

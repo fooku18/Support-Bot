@@ -245,8 +245,12 @@ func TestLinksOfATrustedBot(t *testing.T) {
 	h.Idle()
 
 	h.Must(rig.Choose(t.Context(), h.Settings, rig.Channel, func(c *settings.Choices) { c.NewThreads = true }))
-	h.then(fetch("https://example.com/runbook"))
-	h.Posted(says("", "Checkout fails, see https://example.com/runbook"), "END 1 Retrieved: https://example.com/runbook")
+	h.then(fetch("https://example.com/runbook"), fakemodel.Text("**No action needed.** The runbook says so."))
+	h.Posted(says("", "Checkout fails, see https://example.com/runbook"), "The runbook says so.")
+	requests := h.Model.Requests()
+	if text := requests[len(requests)-1].AllText(); !strings.Contains(text, "Retrieved: https://example.com/runbook") {
+		t.Errorf("the model reads:\n%s", text)
+	}
 }
 
 func TestPrivateDataEndsWebLookups(t *testing.T) {
