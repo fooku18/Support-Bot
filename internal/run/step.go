@@ -262,6 +262,8 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	case last.stop == llm.StopRefuse:
 		j.declined = true
 		return e.stop(ctx, j, noticeRefused)
+	case j.secondTry() && len(calls(last)) > 0:
+		return e.stop(ctx, j, noticeEmpty)
 	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
 		return e.stop(ctx, j, noticeEmpty)
 	}

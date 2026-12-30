@@ -527,8 +527,11 @@ hour. They are a constant and no setting, because nobody has asked for another n
 
 Ten measured answers to alerts were all longer than the prompt allows, and those that said
 that nobody has to act said so in the middle. Better wording had been tried twice. A fixed
-head and a number of words can be checked in code, so a miss costs one more request to the
-model, which reads the investigation from the cache and calls no tool.
+head and a number of words can be checked in code, so only a miss costs one more request to
+the model. That request calls no tool, but it is not cheap: with Claude, a request that
+forbids tools does not find the messages in the cache, and one that turns web search off
+does not find the instructions either. It reads the whole investigation again at the full
+price. That is accepted, because only answers that miss pay it, and each of them once.
 
 Once and not until it holds: an answer that says the right thing in the wrong form is worth
 more than a third request, and nobody waits for a run that argues with itself. So the first

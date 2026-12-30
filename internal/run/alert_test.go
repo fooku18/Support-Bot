@@ -105,6 +105,7 @@ func TestWhichAnswersToAlertsHold(t *testing.T) {
 		"another language after":   {"**No action needed.** Die Warteschlange wird wieder gelesen.", true},
 		"250 words":                {"**No action needed.** " + words(247), true},
 		"a link is its label":      {"**No action needed.** " + words(245) + " " + link, true},
+		"a link with parentheses":  {"**No action needed.** " + words(245) + ` [the board](https://example.com/a_(b) "a title of five words")`, true},
 		"signs are no words":       {"**No action needed.** " + words(247) + " – | - ->", true},
 		"251 words":                {"**No action needed.** " + words(248), false},
 		"the label counts":         {"**No action needed.** " + words(246) + " " + link, false},
@@ -191,6 +192,7 @@ func TestASecondTryWithoutAnAnswerPostsTheFirst(t *testing.T) {
 		"output limit":      stops(llm.StopLength, half),
 		"empty":             stops(llm.StopEnd),
 		"nothing but space": stops(llm.StopEnd, llm.Block{Kind: llm.Text, Text: " \n"}),
+		"answers and calls": stops(llm.StopEnd, half, llm.Block{Kind: llm.Call, ID: "c1", Name: "lookup", Input: json.RawMessage("{}")}),
 		"calls a tool":      stops(llm.StopCalls, half, llm.Block{Kind: llm.Call, ID: "c1", Name: "lookup", Input: json.RawMessage("{}")}),
 	} {
 		for _, restart := range []bool{false, true} {
@@ -433,40 +435,61 @@ func TestLaterRequestsReadThePostedAnswer(t *testing.T) {
 func TestAMentionTakesThePlaceOfTheSecondTry(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-51", "REP-15")
-	held := make(chan struct{})
-	b := newBench(t, func(ctx context.Context, n int, _ llm.Request) (llm.Reply, error) {
-		switch n {
-		case 1:
-			return text(headless)
-		case 2:
-			close(held)
-			<-ctx.Done()
-			return llm.Reply{}, ctx.Err()
-		}
-		return text("fine")
-	})
-	e, _ := b.engine()
-	s := b.alert(e)
-	<-held
-	next := b.Ask(rig.Requester, s.Thread, "only the orders")
-	var replaced []run.Run
-	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
-		thread, err := run.Lock(t.Context(), tx, s)
-		if err == nil {
-			replaced, err = thread.GiveWay(t.Context())
-		}
-		return err
-	}))
-	b.accept(next, "only the orders")
-	for _, r := range replaced {
-		e.Interrupt(t.Context(), r)
-	}
-	if got := b.answers(s, 1); len(got) != 1 || !strings.HasPrefix(got[0], "fine") {
-		t.Fatalf("posts %q", got)
-	}
-	want := "user: the queue is not read\nassistant: " + headless + "\nuser: only the orders"
-	if got := said(b.model.seen()[2]); !strings.HasPrefix(got, want) || !strings.Contains(got, "nothing you wrote for it was posted") || strings.Contains(got, goesBack) {
-		t.Errorf("the mention reads:\n%s", got)
+	for name, c := range map[string]struct {
+		stored bool
+		reads  string
+	}{
+		"while the model writes":         {false, headless},
+		"when the second answer is here": {true, headed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := make(chan struct{})
+			hold := func(ctx context.Context) error {
+				close(held)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			b := newBench(t, func(ctx context.Context, n int, _ llm.Request) (llm.Reply, error) {
+				switch {
+				case n == 1:
+					return text(headless)
+				case n == 2 && c.stored:
+					return text(headed)
+				case n == 2:
+					return llm.Reply{}, hold(ctx)
+				}
+				return text("fine")
+			})
+			b.stage = func(ctx context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
+				if r.Steps == 2 {
+					return run.Stage{}, hold(ctx)
+				}
+				return run.Stage{Limits: run.Standard}, nil
+			}
+			e, _ := b.engine()
+			s := b.alert(e)
+			<-held
+			next := b.Ask(rig.Requester, s.Thread, "only the orders")
+			var replaced []run.Run
+			b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+				thread, err := run.Lock(t.Context(), tx, s)
+				if err == nil {
+					replaced, err = thread.GiveWay(t.Context())
+				}
+				return err
+			}))
+			b.accept(next, "only the orders")
+			for _, r := range replaced {
+				e.Interrupt(t.Context(), r)
+			}
+			if got := b.answers(s, 1); len(got) != 1 || !strings.HasPrefix(got[0], "fine") {
+				t.Fatalf("posts %q", got)
+			}
+			want := "user: the queue is not read\nassistant: " + c.reads + "\nuser: only the orders"
+			if got := said(b.model.seen()[2]); !strings.HasPrefix(got, want) || !strings.Contains(got, "nothing you wrote for it was posted") || strings.Contains(got, goesBack) {
+				t.Errorf("the mention reads:\n%s", got)
+			}
+		})
 	}
 }
 

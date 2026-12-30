@@ -30,7 +30,7 @@ const (
 var (
 	plainHead    = regexp.MustCompile(`^` + fmt.Sprintf(alertHeads, `[^.]`) + `\.`)
 	boldHead     = regexp.MustCompile(`^` + emphasis + fmt.Sprintf(alertHeads, `[^*]`) + `(\.` + emphasis + `|` + emphasis + `\.)`)
-	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)`)
 )
 
 func missing(answer string) (reasons []string) {

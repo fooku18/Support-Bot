@@ -51,7 +51,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-48** An answer goes back once, also when the bot restarts meanwhile. It needs a step that is left and 45 seconds (RUN-18); without them the first answer is posted.
 - **REP-49** The second try offers neither tools nor web search and asks for one answer: a reply over the output limit is not asked for again. A provider that is busy or out of order is still tried as in MDL-21, a pause goes on (MDL-10), and a request that a restart cut off is sent again (RUN-9).
 - **REP-50** When the second try brings no answer, because it ran out of time, failed, was refused, hit the output limit, came back empty or called a tool, the first answer is posted like any other, also after a restart in between. What belongs to the run stays with whichever answer is posted, such as **Create MR** (PLN-22).
-- **REP-51** Later requests of the thread read the answer that was posted, and neither the other one nor the note to the model. A mention that takes the place of the run during the second try (REP-15) reads the first answer as something that was not posted.
+- **REP-51** Later requests of the thread read the answer that was posted, and neither the other one nor the note to the model. A mention that takes the place of the run during the second try (REP-15) reads the answer the run had by then as something that was not posted.
 - **REP-52** This holds for the run that a new message of a trusted bot started, also when that run stopped and is tried again (CTL-6). Answers to mentions, replies, new messages of people, schedules, webhooks and follow-ups are never sent back, and neither is one to an alert that somebody has answered again after a vote (FBK-7).
 
 ## While it decides
