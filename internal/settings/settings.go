@@ -51,7 +51,15 @@ type Change struct {
 }
 
 func (s *Store) Changes(ctx context.Context, most int) ([]Change, error) {
-	return db.All[Change](ctx, s.db, "select id, at, actor, action, target, detail from audit order by id desc limit $1", most)
+	return s.changes(ctx, most, "")
+}
+
+func (s *Store) ChangesForMembers(ctx context.Context, most int) ([]Change, error) {
+	return s.changes(ctx, most, "/"+DirectID)
+}
+
+func (s *Store) changes(ctx context.Context, most int, hidden string) ([]Change, error) {
+	return db.All[Change](ctx, s.db, "select id, at, actor, action, target, detail from audit where $2 = '' or target !~ ('^[A-Z0-9]+' || $2 || '$') order by id desc limit $1", most, hidden)
 }
 
 func Record(ctx context.Context, tx pgx.Tx, actor, action, target string, detail map[string]any) error {

@@ -138,9 +138,7 @@ func (u *UI) showSkill(v *visit, k settings.Skill, locked string) error {
 		data.Channel = known.of(k.ChannelID)
 		out.Back = &link{Title: "Tools of " + data.Channel, Path: v.channelBase() + "/tools"}
 	}
-	for _, id := range k.ChosenBy {
-		data.Used = append(data.Used, link{Title: known.of(id), Path: tabOf(v.base(), id, "tools")})
-	}
+	data.Used = v.users(known, k.ChosenBy)
 	if edited := v.PostFormValue("instructions"); v.Problem != "" && v.PostFormValue("revision") == strconv.Itoa(k.Revision) {
 		v.readSkill(&k.SkillDraft)
 	} else if plain(edited) != plain(v.PostFormValue("was_instructions")) {

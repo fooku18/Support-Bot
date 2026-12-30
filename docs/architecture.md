@@ -644,7 +644,8 @@ pages only read and write the database.
 - **Direct messages** use the parts of a channel's pages with the ID `direct`. The list
   `servesDirect` in `direct.go` names the addresses that take it, and `visit.enterPlace`
   refuses all others, members, and the ID of a single chat. An address that direct
-  messages need goes into that list.
+  messages need goes into that list. A page for everybody that shows changes, budgets or where
+  something is used leaves these settings out for members (`ChangesForMembers`, `users`).
 - **Changes** go through `settings` or `accounts`, which check and record them. What
   two people may edit at once carries a fingerprint of what the page showed, and
   the write compares it under the lock of the row.

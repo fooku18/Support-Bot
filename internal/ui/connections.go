@@ -204,9 +204,7 @@ func (u *UI) connection(v *visit) error {
 	label := c.Label
 	c.Label, c.Note = v.Typed("label", c.Label), v.Typed("note", c.Note)
 	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), Checked: c.CheckedAt}
-	for _, id := range c.Channels {
-		data.Used = append(data.Used, link{Title: names.of(id), Path: tabOf(v.base(), id, "tools")})
-	}
+	data.Used = v.users(names, c.Channels)
 	if data.Server, err = u.serverPage(v, c); err != nil {
 		return err
 	}

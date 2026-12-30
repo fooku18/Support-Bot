@@ -54,6 +54,18 @@ func tabOf(base, channel, tab string) string {
 	return base + "/channels/" + channel + "/" + tab
 }
 
+func (v *visit) users(known names, channels []string) []link {
+	var out []link
+	for _, id := range channels {
+		one := link{Title: known.of(id), Path: tabOf(v.base(), id, "tools")}
+		if id == settings.DirectID && !v.Session.Admin {
+			one.Path = ""
+		}
+		out = append(out, one)
+	}
+	return out
+}
+
 type directData struct {
 	channelPage
 	Missing []string

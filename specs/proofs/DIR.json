@@ -151,7 +151,7 @@
   },
   "DIR-26": {
     "break": "a connection links to the page of a channel",
-    "file": "internal/ui/connections.go",
+    "file": "internal/ui/direct.go",
     "old": "Path: tabOf(v.base(), id, \"tools\")",
     "new": "Path: v.base() + \"/channels/\" + id + \"/tools\""
   },
@@ -184,5 +184,11 @@
     "file": "internal/ui/install.go",
     "old": "\"im:history\", ",
     "new": ""
+  },
+  "DIR-32": {
+    "break": "members read the changes of the shared settings",
+    "file": "internal/ui/audit.go",
+    "old": "\tif v.Session.Admin {\n",
+    "new": "\tif v.Session.Admin || most > 0 {\n"
   }
 }

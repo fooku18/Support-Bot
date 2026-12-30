@@ -15,7 +15,7 @@ What the other specs say holds there too, except where this one says something e
 - **DIR-5** When Slack does not say that the chat is a DM or whose it is, or names somebody else, nothing is called and nothing posted there, not even a private notice, also after a click.
 - **DIR-6** Edits, messages of apps and bots, and messages in a group DM start nothing. Deleting a request withdraws it (ACC-4).
 - **DIR-7** The words that control, `retry`, corrections, files, votes, **Try again** and **Think harder** work as after a mention in a channel.
-- **DIR-8** While a question of the bot is open in the thread, a message with text is its answer and no request of its own. One without text changes nothing, and its writer is told that a question waits.
+- **DIR-8** While a question of the bot is open in the thread, a message that is only text is its answer and no request of its own. One with a file, with or without text, changes nothing, and its writer is told that a question waits, as in a channel (CTL-34).
 - **DIR-9** The first answer in a DM says below it who can read the chat: "Only you and I see this chat. The people who run me can look up your questions and my answers until they are deleted, 90 days after the last question in a thread. If an answer could help others, ask in a channel." Later answers do not, in other threads neither.
 
 ## Commands
@@ -39,7 +39,8 @@ What the other specs say holds there too, except where this one says something e
 - **DIR-23** The page names the scopes that the Slack app lacks for DMs. Without them no message arrives.
 - **DIR-24** The API reads and sets the same with `direct` as the ID of the channel. A reset is refused.
 - **DIR-25** Direct messages are no channel: no list and no count of channels has them, no warning says that the bot is missing there, and `lumi ask` does not take them as a channel.
-- **DIR-26** Where a connection or a skill says where it is used, "Direct messages" stands with a link to the page. A connection that DMs still use is not deleted.
+- **DIR-26** Where a connection or a skill says where it is used, "Direct messages" stands with a link to the page; somebody who is no administrator reads the name without the link. A connection that DMs still use is not deleted.
+- **DIR-32** Somebody who is no administrator reads nothing about these settings elsewhere either. The audit log and the recent changes on the first page leave out every change of them and show as many others instead, and the budget of DMs is missing on the first page and in Analytics. What such a person may see is that DMs use a connection or a skill (DIR-26), and their usage (DIR-27).
 - **DIR-31** **Add to Slack** and the definition of the app ask for the scopes `im:history` and `im:read`. The definition has the event `message.im` and lets people write in the Messages tab.
 
 ## Analytics
@@ -50,7 +51,7 @@ What the other specs say holds there too, except where this one says something e
 - **DIR-29** A message that cannot be handled in all its attempts is answered with the notice that a mention gets.
 
 ## Limits
-- **DIR-30** 90 days after its last request a conversation in a DM is deleted entirely: requests, corrections, questions, answers and votes, also one that was refused or never got an answer. One with a newer request or one that still works stays whole. Only the usage records stay, for 400 days, with who, when and cost and without text. A later message in the thread begins a new conversation, which reads the thread in Slack again.
+- **DIR-30** 90 days after its last request a conversation in a DM is deleted entirely: requests, corrections, questions, answers and votes, also one that was refused or never got an answer. One with a newer request or one that still works stays whole. Only the usage records stay, for 400 days, with who, when and cost and without text. A later message in the thread begins a new conversation, which reads the thread in Slack again. Who presses a button under a deleted answer is told that it cannot be used any more, also when the deletion runs at that moment.
 
 ## Dropped
 - Group DMs. Everybody in one reads the answers, so neither the rule of a channel nor the one of a DM fits.

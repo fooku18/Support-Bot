@@ -6,9 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/run"
 	"lumi/internal/schema"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -204,7 +208,7 @@ func TestVotesAndAnotherAnswerInADirectMessage(t *testing.T) {
 	noop := func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 		return tool.Result{Text: "done"}, nil
 	}
-	b := newBench(t, tool.New(tool.Spec{Name: "write_there", Description: "Write there.", Writes: true, Input: schema.Object()}, noop), tool.New(tool.Spec{Name: "read_there", Description: "Read there.", Input: schema.Object()}, noop))
+	b := newBench(t, tool.New(tool.Spec{Name: "write_there", Description: "Write there.", Writes: true, Input: schema.Object()}, noop), tool.New(tool.Spec{Name: "change_there", Description: "Change there.", Changes: true, Input: schema.Object()}, noop), tool.New(tool.Spec{Name: "read_there", Description: "Read there.", Input: schema.Object()}, noop))
 	own, _ := b.chats()
 	b.Must(rig.Choose(t.Context(), b.Settings, settings.DirectID, func(c *settings.Choices) { c.Effort = "medium" }))
 	root := own.Say("", "STUB_REPLY an answer")
@@ -227,8 +231,8 @@ func TestVotesAndAnotherAnswerInADirectMessage(t *testing.T) {
 	b.Posted(thread, "in a channel")
 	seen := b.model.Requests()
 	for i, asked := range seen {
-		if last := i == len(seen)-1; !asked.HasTool("read_there") || asked.HasTool("write_there") != last {
-			t.Errorf("request %d of %d has the tool that writes: %v", i, len(seen), asked.HasTool("write_there"))
+		if last := i == len(seen)-1; !asked.HasTool("read_there") || asked.HasTool("write_there") != last || asked.HasTool("change_there") != last {
+			t.Errorf("request %d of %d has the tool that writes: %v, the one that changes: %v", i, len(seen), asked.HasTool("write_there"), asked.HasTool("change_there"))
 		}
 	}
 }
@@ -242,8 +246,13 @@ func TestAReplyAnswersAQuestionInADirectMessage(t *testing.T) {
 	root := own.Say("", "deploy?")
 	own.Posted(root, "Which environment?")
 	b.until(root, "waiting")
-	b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: ownChat, Thread: root, Files: []fakeslack.File{{Name: "notes.txt", MIME: "text/plain", Data: []byte("x")}}})
-	b.Told(rig.Requester, "A question is waiting in this thread. Answer it or reply `stop`.")
+	for i, text := range []string{"", "staging"} {
+		b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: ownChat, Thread: root, Text: text, Files: []fakeslack.File{{Name: "notes.txt", MIME: "text/plain", Data: []byte("x")}}})
+		rig.Eventually(t, "the word that a question waits", func() bool { return b.toldTimes(rig.Requester, run.OpenQuestion) == i+1 })
+	}
+	b.never("a file answered the question", func() bool {
+		return b.Count("select count(*) from runs where state = 'waiting'") != 1 || len(b.model.Requests()) != 1
+	})
 	own.Say(root, "the one in Berlin")
 	own.Posted(root, "RESULT", "User answered: the one in Berlin")
 	b.never("the answer became a request", func() bool { return b.runs() != 1 })
@@ -379,5 +388,68 @@ func TestADirectMessageThatCannotBeHandledIsAnswered(t *testing.T) {
 	})
 	if n := b.runs(); n != 0 {
 		t.Errorf("%d runs", n)
+	}
+}
+
+func (b *bench) old() {
+	b.T.Helper()
+	for _, table := range []string{"runs", "conversations"} {
+		_, err := b.DB.Exec(b.T.Context(), "update "+table+" set created_at = now() - interval '91 days'")
+		b.Must(err)
+	}
+}
+
+func TestADeletedConversationReadsTheThreadAgain(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "DIR-30")
+	b := newBench(t)
+	own, _ := b.chats()
+	root := own.Say("", "STUB_REPLY about the queue")
+	own.Posted(root, "about the queue")
+	b.until(root, "done")
+	conversation := func() (id string) {
+		t.Helper()
+		b.Must(b.DB.QueryRow(t.Context(), "select id::text from conversations where thread_ts = $1", root).Scan(&id))
+		return id
+	}
+	before := conversation()
+	b.old()
+	b.Must(run.Forget(t.Context(), b.DB, time.Now()))
+	own.Say(root, "STUB_REPLY and later")
+	own.Posted(root, "and later")
+	if conversation() == before {
+		t.Error("the old conversation goes on")
+	}
+	seen := b.model.Requests()
+	last := seen[len(seen)-1]
+	if text := last.AllText(); len(last.Messages) != 1 || !strings.Contains(text, "The request was made in a Slack thread.") || !strings.Contains(text, `STUB_REPLY about the queue`) {
+		t.Errorf("the later request has %d messages: %s", len(last.Messages), text)
+	}
+}
+
+func TestAClickWhileTheConversationIsDeleted(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "DIR-30")
+	b := newBench(t)
+	own, _ := b.chats()
+	root := own.Say("", "STUB_REPLY an answer")
+	answer := own.Posted(root, "an answer")
+	b.until(root, "done")
+	b.unhelpful(rig.Requester, answer)
+	offer := b.because(rig.Requester, "wrong", "")
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "delete from conversations where thread_ts = $1", root); err != nil {
+			return err
+		}
+		b.Slack.Click(rig.Requester, ownChat, offer.TS, offer.Buttons()[0])
+		rig.Eventually(t, "the click to wait", func() bool {
+			return b.Count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%from conversations%'") > 0
+		})
+		return nil
+	}))
+	b.Told(rig.Requester, "This answer can’t be answered again any more.")
+	b.handled()
+	if b.Errors() != "" {
+		t.Errorf("the log has %s", b.Errors())
 	}
 }

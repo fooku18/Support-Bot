@@ -61,6 +61,8 @@ func TestOldDirectMessagesAreDeleted(t *testing.T) {
 		}
 		return settings.SaveVote(t.Context(), tx, id, rig.Requester, "up", "")
 	}))
+	_, err := b.DB.Exec(t.Context(), "insert into corrections (run_id, source_ts, text, read) select id, '1700000000.000001', 'also this', true from runs where source_ts = $1", source)
+	b.Must(err)
 	aged(source, 91)
 	asked, source := begin("", "which one", "waiting")
 	aged(source, 91)
@@ -88,8 +90,8 @@ func TestOldDirectMessagesAreDeleted(t *testing.T) {
 			t.Errorf("of %s are left %d conversations and %d requests, want %d", thread, conversations, runs, want)
 		}
 	}
-	if n := b.Count("select count(*) from votes") + b.Count("select count(*) from questions"); n != 0 {
-		t.Errorf("%d votes and questions are left", n)
+	if n := b.Count("select count(*) from votes") + b.Count("select count(*) from questions") + b.Count("select count(*) from corrections"); n != 0 {
+		t.Errorf("%d votes, questions and corrections are left", n)
 	}
 	if n := b.Count("select count(*) from model_requests where user_id <> '' and usd = 1"); n != 1 {
 		t.Errorf("%d usage records are left", n)

@@ -36,7 +36,7 @@
 {{- if .Data.ID}}
 <section class="card">
 <h2>Used by {{$used}}</h2>
-<p>{{range $i, $c := .Data.Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it under the tools of a channel.{{end}}</p>
+<p>{{range $i, $c := .Data.Used}}{{if $i}}, {{end}}{{if $c.Path}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}{{$c.Title}}{{end}}{{else}}Choose it under the tools of a channel.{{end}}</p>
 {{- with .Data.Server}}
 <form method="post" action="{{$path}}/new-channels">
 <fieldset{{if not $.Admin}} disabled{{end}}>

@@ -14,7 +14,7 @@ import (
 
 	"lumi/e2e/fakemcp"
 	"lumi/e2e/fakeslack"
-
+	"lumi/e2e/rig"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
@@ -165,6 +165,52 @@ func TestOnlyAnAdministratorSeesDirectMessages(t *testing.T) {
 	}
 }
 
+func TestMembersReadNothingOfTheSettingsOfDirectMessages(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "DIR-21", "DIR-26", "DIR-27", "DIR-32")
+	s := open(t)
+	forge := s.forge("Our forge")
+	server := s.remote("docs", fakemcp.Tool{Name: "read_page", InputSchema: json.RawMessage(object), Annotations: map[string]any{"readOnlyHint": true}})
+	skill := s.skill("", "on-call")
+	for range shownChanges {
+		s.Must(s.Settings.MarkTest(t.Context(), "somebody", team, rig.Channel, true))
+		s.Must(s.Settings.MarkTest(t.Context(), "somebody", team, rig.Channel, false))
+	}
+	c := s.script()
+	const place = api + "/channels/direct"
+	mark := func(path string) string {
+		found, _ := at(c.must(http.MethodGet, place+path, ""), "fingerprint").(string)
+		return found
+	}
+	c.must(http.MethodPut, place, `{"enabled":true}`)
+	c.must(http.MethodPut, place+"/tools/forge", `{"instanceId":"`+forge.ID+`"}`)
+	c.must(http.MethodPut, place+"/model", `{"key":"opus","fingerprint":"`+mark("/tools")+`"}`)
+	c.must(http.MethodPut, place+"/prompt", `{"text":"Nobody else reads this.","fingerprint":"`+mark("/tools")+`"}`)
+	c.must(http.MethodPut, place+"/budget", `{"monthlyUsd":"2.13"}`)
+	c.must(http.MethodPut, place+"/mcp-servers", `{"serverIds":["`+server.ID+`"],"fingerprint":"`+mark("/mcp-servers")+`"}`)
+	c.must(http.MethodPut, place+"/mcp-servers/"+server.ID+"/limits", `{"tool":"read_page","dailyCalls":3}`)
+	c.must(http.MethodPut, place+"/skills", `{"skillIds":["`+skill.ID+`"],"fingerprint":"`+mark("/skills")+`"}`)
+	s.usedDirectly()
+
+	chief, b := s.signedIn(boss), s.signedIn(worker)
+	has(t, "the audit log of an administrator", chief.shown("/audit"), "Direct messages in E2E", "Nobody else reads this.", "2.13", "channel.mcpLimit", "skill.assign", "tool.assignments")
+	has(t, "the first page of an administrator", chief.shown("/"), "Direct messages have used their monthly budget", "$2.13", "Direct messages in E2E")
+	has(t, "Analytics of an administrator", chief.shown("/analytics"), "of $2.13 spent")
+	if n, m := len(b.rows("/audit")), strings.Count(b.open("/").Body, `<span class="tag">`); n != shownChanges || m != recentChanges {
+		t.Errorf("a member reads %d changes and %d recent ones", n, m)
+	}
+	lacks(t, "the first page of a member", b.shown("/"), "Direct messages")
+	lacks(t, "the audit log of a member", b.shown("/audit"), "Direct messages", "direct", "mcpLimit", "skill.assign", "tool.assignments")
+	has(t, "Analytics of a member", b.shown("/analytics"), "Direct messages")
+	for _, path := range []string{base + "/tools/" + forge.ID, base + "/tools/" + server.ID, library + "/" + skill.ID} {
+		has(t, path, b.shown(path), "Used by direct messages Direct messages")
+		has(t, path+" of an administrator", chief.open(path).Body, `<a href="`+directly+`">Direct messages</a>`)
+	}
+	b.crawl(func(p page_) {
+		lacks(t, p.Path+" of a member", p.Body, directly, directBase, "Nobody else reads this.", "2.13")
+	})
+}
+
 func TestWhichScopesDirectMessagesLack(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "DIR-23")
@@ -254,6 +300,12 @@ func TestDirectMessagesInAnalytics(t *testing.T) {
 	export := b.open("/costs.csv?group=channel").Body
 	if !strings.Contains(export, "Direct messages") || strings.Contains(export, "#Direct") {
 		t.Errorf("the export: %s", export)
+	}
+	s.spent(asked{s.Clock.Now(), 8, rig.Channel, "one", 1.0})
+	_, expensive, found := strings.Cut(b.open("/analytics?tab=models").Body, "<h2>Most expensive threads</h2>")
+	expensive, _, _ = strings.Cut(expensive, "</section>")
+	if !found || strings.Contains(expensive, "Direct messages") || !strings.Contains(expensive, "https://slack.com/archives/"+rig.Channel+"/") || strings.Count(expensive, "https://slack.com/") != 1 {
+		t.Errorf("the most expensive threads: %s", expensive)
 	}
 	hidden := []string{someChat, secretive, "hidden-person"}
 	b.crawl(func(p page_) { lacks(t, p.Path, p.Body, hidden...) })

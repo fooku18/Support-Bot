@@ -272,7 +272,7 @@ func Find(ctx context.Context, q db.Querier, team, channel, id string) (*Run, er
 
 func (t *Thread) Improvable(id string) bool {
 	r := t.Newest()
-	return r.ID == id && r.State == stateDone && r.Outcome == outcomeAnswer && r.kind().Again
+	return r != nil && r.ID == id && r.State == stateDone && r.Outcome == outcomeAnswer && r.kind().Again
 }
 
 func (t *Thread) Improve(ctx context.Context, r *Run, by string, s Start) (kind string, err error) {
