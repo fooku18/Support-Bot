@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
+	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -533,5 +536,485 @@ func TestOnlyTheAnswerToAnAlertGoesBack(t *testing.T) {
 		if got := b.answers(s, 2)[1]; !strings.HasPrefix(got, "**No action needed.**") || len(b.model.seen()) != 3 {
 			t.Errorf("%d requests, posted %q", len(b.model.seen()), got)
 		}
+	})
+}
+
+type hookLog struct {
+	slog.Handler
+	match string
+	on    func()
+}
+
+func (h hookLog) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == h.match {
+		h.on()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h hookLog) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return hookLog{Handler: h.Handler.WithAttrs(attrs), match: h.match, on: h.on}
+}
+
+func (h hookLog) WithGroup(name string) slog.Handler {
+	return hookLog{Handler: h.Handler.WithGroup(name), match: h.match, on: h.on}
+}
+
+func (b *bench) secondTryWithThreeDeaths(pause bool, recurring bool) (access.Subject, string) {
+	b.T.Helper()
+	held := make(chan struct{})
+	holdAt := 2
+	if pause {
+		holdAt = 3
+	}
+	b.model.answer = func(ctx context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		switch {
+		case n == 1:
+			return text(headless)
+		case pause && n == 2:
+			return llm.Reply{Stop: llm.StopPause, Blocks: []llm.Block{{Kind: llm.Text, Text: "Looking"}}}, nil
+		case n == holdAt:
+			close(held)
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		case n <= holdAt+3:
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		}
+		return text("fine")
+	}
+	e, stop := b.engine()
+	var s access.Subject
+	if recurring {
+		s = b.recurring(e, 7, "2026-01-02 03:04Z")
+	} else {
+		s = b.alert(e)
+	}
+	rig.Eventually(b.T, "the second try", func() bool {
+		select {
+		case <-held:
+			return true
+		default:
+		}
+		if b.Count("select count(*) from runs where source_ts = $1 and state = 'done'", s.Source) == 1 {
+			b.T.Fatal("the run ended before the second try")
+		}
+		return false
+	})
+	stop()
+	var conversation string
+	b.Must(b.DB.QueryRow(context.Background(), "select conversation_id from runs where source_ts = $1", s.Source).Scan(&conversation))
+	for range 3 {
+		b.dies(conversation)
+	}
+	if n := b.deaths(s); n != 3 {
+		b.T.Fatalf("%d deaths counted, want 3", n)
+	}
+	return s, conversation
+}
+
+func (b *bench) waitForRecovery(s access.Subject, reached <-chan struct{}, asked int) {
+	b.T.Helper()
+	rig.Eventually(b.T, "alert recovery", func() bool {
+		select {
+		case <-reached:
+			return true
+		default:
+		}
+		if b.Count("select count(*) from runs where source_ts = $1 and state = 'done'", s.Source) == 1 {
+			b.T.Fatal("the run ended without entering alert recovery")
+		}
+		if len(b.model.seen()) > asked {
+			b.T.Fatal("the model was called again instead of entering alert recovery")
+		}
+		return false
+	})
+}
+
+func TestASecondTryGivenUpAfterCrashesPostsTheAnswerInHand(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-65", "REP-50", "REP-51", "OPS-12")
+	for _, pause := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pause=%v", pause), func(t *testing.T) {
+			b := newBench(t, nil)
+			s, _ := b.secondTryWithThreeDeaths(pause, false)
+			asked := len(b.model.seen())
+			e := b.recovered()
+			if got := b.ended(s); got != "answer" {
+				t.Fatalf("outcome %q", got)
+			}
+			got := b.answers(s, 1)
+			if len(got) != 1 || !strings.HasPrefix(got[0], headless) || !strings.Contains(got[0], "✅ Done") || strings.Contains(got[0], "Try again") {
+				t.Fatalf("posts %q", got)
+			}
+			if n := len(b.model.seen()); n != asked {
+				t.Fatalf("%d model requests after recovery, want 0", n-asked)
+			}
+			b.follow(e, s, "and now?")
+			b.answers(s, 2)
+			seen := b.model.seen()
+			if later := said(seen[len(seen)-1]); later != "user: the queue is not read\nassistant: "+headless+"\nuser: and now?" {
+				t.Errorf("a later request reads:\n%s", later)
+			}
+		})
+	}
+}
+
+func TestARecurringAlertGivenUpInItsSecondTryKeepsItsCount(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-65", "REP-53", "REP-59")
+	t.Run("three deaths", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, _ := b.secondTryWithThreeDeaths(false, true)
+		e := b.recovered()
+		if got := b.onlyPost(s); got != headless+cameSeven {
+			t.Fatalf("posted:\n%s", got)
+		}
+		b.follow(e, s, "and now?")
+		b.answers(s, 2)
+		seen := b.model.seen()
+		if later := said(seen[len(seen)-1]); later != "user: the queue is not read\nassistant: "+headless+"\nuser: and now?" {
+			t.Errorf("a later request reads:\n%s", later)
+		}
+	})
+	t.Run("panic", func(t *testing.T) {
+		b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			if n == 1 {
+				return text(headless)
+			}
+			if n == 2 {
+				panic("a bug in the second try")
+			}
+			return text("fine")
+		})
+		e, _ := b.engine()
+		s := b.recurring(e, 7, "2026-01-02 03:04Z")
+		if got := b.onlyPost(s); got != headless+cameSeven {
+			t.Fatalf("posted:\n%s", got)
+		}
+	})
+}
+
+func TestASecondTryWithSecondAnswerStoredPostsTheSecond(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-65", "REP-47", "REP-51", "OPS-9", "OPS-12")
+	for name, panics := range map[string]bool{
+		"panic":               true,
+		"three interruptions": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, inTurn(headless, headed, "fine"))
+			log := b.journal()
+			var hits atomic.Int32
+			b.stage = func(_ context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
+				if r.Steps == 2 {
+					n := hits.Add(1)
+					if panics {
+						if n == 1 {
+							panic("a bug before finish")
+						}
+						t.Errorf("stage retried %d times after a panic", n)
+						return run.Stage{Limits: run.Standard}, nil
+					}
+					if n <= 4 {
+						return run.Stage{}, errors.New("stage broke")
+					}
+					t.Errorf("stage retried %d times past crash limit", n)
+				}
+				return run.Stage{Limits: run.Standard}, nil
+			}
+			e, _ := b.engine()
+			s := b.alert(e)
+			if got := b.ended(s); got != "answer" {
+				t.Fatalf("outcome %q", got)
+			}
+			got := b.answers(s, 1)
+			if len(got) != 1 || !strings.HasPrefix(got[0], "**No action needed.**") || strings.Contains(got[0], "Try again") {
+				t.Fatalf("posts %q", got)
+			}
+			if panics && len(log.lines("run crashed")) != 1 {
+				t.Errorf("%d crashes logged, want 1", len(log.lines("run crashed")))
+			}
+			b.follow(e, s, "and now?")
+			b.answers(s, 2)
+			if later := said(b.model.seen()[2]); later != "user: the queue is not read\nassistant: "+headed+"\nuser: and now?" {
+				t.Errorf("a later request reads:\n%s", later)
+			}
+		})
+	}
+}
+
+func TestASecondTryThatPanicsPostsTheAnswerInHand(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-65", "REP-50", "REP-51", "OPS-9")
+	b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		switch n {
+		case 1:
+			return text(headless)
+		case 2:
+			panic("a bug in the second try")
+		}
+		return text("fine")
+	})
+	log := b.journal()
+	e, _ := b.engine()
+	s := b.alert(e)
+	if got := b.ended(s); got != "answer" {
+		t.Fatalf("outcome %q", got)
+	}
+	got := b.answers(s, 1)
+	if len(got) != 1 || !strings.HasPrefix(got[0], headless) || !strings.Contains(got[0], "✅ Done") || strings.Contains(got[0], "Try again") {
+		t.Fatalf("posts %q", got)
+	}
+	if n := len(log.lines("run crashed")); n != 1 {
+		t.Errorf("%d crashes logged, want 1", n)
+	}
+	if n := len(log.lines("alert run given up during second try; posting the answer in hand")); n != 1 {
+		t.Errorf("%d recovery warnings logged, want 1", n)
+	}
+	b.follow(e, s, "and now?")
+	b.answers(s, 2)
+	if later := said(b.model.seen()[2]); later != "user: the queue is not read\nassistant: "+headless+"\nuser: and now?" {
+		t.Errorf("a later request reads:\n%s", later)
+	}
+}
+
+func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-65", "OPS-9", "OPS-12")
+	t.Run("process death during recovery", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, conversation := b.secondTryWithThreeDeaths(false, false)
+		asked := len(b.model.seen())
+		log := b.journal()
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once atomic.Bool
+		b.Log = slog.New(hookLog{
+			Handler: b.Log.Handler(),
+			match:   "alert run given up during second try; posting the answer in hand",
+			on: func() {
+				if once.CompareAndSwap(false, true) {
+					close(reached)
+					<-release
+				}
+			},
+		})
+		own, err := db.Open(t.Context(), b.DB.Config().ConnString())
+		b.Must(err)
+		shared := b.DB
+		b.DB = own
+		e, stop := b.engine()
+		b.DB = shared
+		e.Wake(conversation)
+		b.waitForRecovery(s, reached, asked)
+		if n := b.Count("select count(*) from runs where source_ts = $1 and at_work", s.Source); n != 1 {
+			t.Fatalf("at_work count %d, want 1", n)
+		}
+		own.Close()
+		close(release)
+		stop()
+		b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error { return run.CountCrash(t.Context(), tx) }))
+		if n := b.deaths(s); n != 4 {
+			t.Fatalf("%d deaths counted after recovery died, want 4", n)
+		}
+		b.recovered()
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
+		if n := len(log.lines("alert run given up during second try; posting the answer in hand")); n != 1 {
+			t.Errorf("%d recovery attempts logged, want 1", n)
+		}
+	})
+	t.Run("database outage during recovery", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, conversation := b.secondTryWithThreeDeaths(false, false)
+		asked := len(b.model.seen())
+		log := b.journal()
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once atomic.Bool
+		b.Log = slog.New(hookLog{
+			Handler: b.Log.Handler(),
+			match:   "alert run given up during second try; posting the answer in hand",
+			on: func() {
+				if once.CompareAndSwap(false, true) {
+					close(reached)
+					<-release
+				}
+			},
+		})
+		own, err := db.Open(t.Context(), b.DB.Config().ConnString())
+		b.Must(err)
+		shared := b.DB
+		b.DB = own
+		e, stop := b.engine()
+		b.DB = shared
+		e.Wake(conversation)
+		b.waitForRecovery(s, reached, asked)
+		own.Close()
+		close(release)
+		rig.Eventually(t, "serve noticing the outage", func() bool {
+			return len(log.lines("run interrupted; it continues from its last step")) >= 1
+		})
+		stop()
+		if n := b.deaths(s); n != 3 {
+			t.Fatalf("%d deaths after outage, want 3", n)
+		}
+		b.recovered()
+		if got := b.ended(s); got != "answer" {
+			t.Fatalf("outcome %q", got)
+		}
+		got := b.answers(s, 1)
+		if len(got) != 1 || !strings.HasPrefix(got[0], headless) || strings.Contains(got[0], "Try again") {
+			t.Fatalf("posts %q", got)
+		}
+	})
+	t.Run("counted database error during recovery", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, conversation := b.secondTryWithThreeDeaths(false, false)
+		asked := len(b.model.seen())
+		log := b.journal()
+		own, err := db.Open(t.Context(), b.DB.Config().ConnString())
+		b.Must(err)
+		t.Cleanup(own.Close)
+		shared := b.DB
+		b.DB = own
+		e, _ := b.engine()
+		b.DB = shared
+		b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "select 1 from conversations where id = $1 for update", conversation); err != nil {
+				return err
+			}
+			e.Wake(conversation)
+			var pid int
+			var failed error
+			rig.Eventually(t, "recovery waiting on the conversation lock", func() bool {
+				if len(b.model.seen()) > asked {
+					failed = errors.New("the model was called again instead of entering alert recovery")
+					return true
+				}
+				if b.DB.QueryRow(t.Context(), "select pid from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock' and query like '%from conversations%' limit 1").Scan(&pid) != nil {
+					return false
+				}
+				if len(log.lines("alert run given up during second try; posting the answer in hand")) == 0 {
+					failed = errors.New("the run wrote an outcome without entering alert recovery")
+					return true
+				}
+				return true
+			})
+			if failed != nil {
+				return failed
+			}
+			_, err := b.DB.Exec(t.Context(), "select pg_terminate_backend($1)", pid)
+			return err
+		}))
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		if n := b.deaths(s); n != 4 {
+			t.Fatalf("%d deaths counted, want 4", n)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
+	})
+	t.Run("corrupt history during recovery", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, conversation := b.secondTryWithThreeDeaths(false, false)
+		log := b.journal()
+		_, err := b.DB.Exec(t.Context(), "update messages set blocks = '{}' where conversation_id = $1", conversation)
+		b.Must(err)
+		b.recovered()
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		if n := b.deaths(s); n != 4 {
+			t.Fatalf("%d deaths counted, want 4", n)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
+		if n := len(log.lines("run interrupted; it continues from its last step")); n != 1 {
+			t.Errorf("%d interruptions logged, want 1", n)
+		}
+	})
+	t.Run("panic during recovery", func(t *testing.T) {
+		b := newBench(t, nil)
+		s, _ := b.secondTryWithThreeDeaths(false, false)
+		log := b.journal()
+		var tripped atomic.Bool
+		b.Log = slog.New(hookLog{
+			Handler: b.Log.Handler(),
+			match:   "alert run given up during second try; posting the answer in hand",
+			on: func() {
+				if tripped.CompareAndSwap(false, true) {
+					panic("a bug during alert recovery")
+				}
+			},
+		})
+		b.recovered()
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
+		if n := len(log.lines("alert recovery crashed")); n != 1 {
+			t.Errorf("%d recovery crash logs, want 1", n)
+		}
+		if n := b.deaths(s); n != 3 {
+			t.Errorf("%d deaths counted, want 3", n)
+		}
+	})
+	t.Run("delivery panic falls back to failed", func(t *testing.T) {
+		b := newBench(t, inTurn(headless, headed))
+		var panics atomic.Int32
+		b.part.Buttons = func(_ context.Context, r run.Run, _ bool) []any {
+			if r.Outcome == "answer" {
+				if panics.Add(1) == 1 {
+					panic("a bug in the buttons")
+				}
+				t.Error("delivery retried after a panic")
+			}
+			return nil
+		}
+		e, _ := b.engine()
+		s := b.alert(e)
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
+	})
+	t.Run("repeated delivery panic withholds", func(t *testing.T) {
+		b := newBench(t, inTurn(headless, headed))
+		var panics atomic.Int32
+		b.part.Buttons = func(_ context.Context, _ run.Run, _ bool) []any {
+			if panics.Add(1) <= 2 {
+				panic("a bug in the buttons")
+			}
+			t.Error("delivery retried after two panics")
+			return nil
+		}
+		e, _ := b.engine()
+		s := b.alert(e)
+		if got := b.ended(s); got != "withheld" || len(b.Own(s.Thread)) != 0 {
+			t.Fatalf("outcome %q with %d posts", got, len(b.Own(s.Thread)))
+		}
+	})
+	t.Run("first try given up posts failure notice", func(t *testing.T) {
+		var deadly atomic.Bool
+		deadly.Store(true)
+		b := newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
+			if deadly.Load() {
+				<-ctx.Done()
+				return llm.Reply{}, ctx.Err()
+			}
+			return text("fine")
+		})
+		s := b.Ask(rig.Requester, "", "the queue is not read")
+		conversation := b.start(run.Start{Subject: s, EventKey: s.Source, Kind: run.Alert, Text: "the queue is not read"})
+		for range 3 {
+			b.dies(conversation)
+		}
+		deadly.Store(false)
+		b.recovered()
+		if got := b.ended(s); got != "failed" {
+			t.Fatalf("outcome %q", got)
+		}
+		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
 	})
 }

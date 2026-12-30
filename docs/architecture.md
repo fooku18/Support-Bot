@@ -324,10 +324,13 @@ stateDiagram-v2
 - **The answer to an alert** is checked in `conclude` (`internal/run/alert.go`). One that
   misses its form is followed by a note, a turn of the user right behind an answer of the
   same run. Nothing else stores such a pair, so the pair itself says that the run is in its
-  second try, also after a restart, and no column does. `Engine.unanswered` posts the first
-  answer when the second try ends without one. `asPosted` leaves the note and the answer
-  that was not posted out of what later runs read; the stored conversation keeps both. The
-  note must stay the only user turn behind an answer of its own run.
+  second try, also after a restart, and no column does. `Engine.unanswered` and
+  `Engine.crashed` (while `working`, bounded by `mostCrashes` so a crash or unreadable
+  history during recovery cannot loop) post the answer in hand — the second answer if
+  already stored, otherwise the first — when the second try fails or is given up. `asPosted`
+  leaves the note and the answer that was not posted out of what later runs read; the stored
+  conversation keeps both. The note must stay the only user turn behind an answer of its own
+  run.
 - **An alert that keeps coming back** has its count in its row of `alerts`. `Run.Recurs`
   reads it for the three that need it: `Compose` for the request, `sendBack` to ask for a
   proposal, and `finish`, through which every answer goes, to add the line. `finish` stores
