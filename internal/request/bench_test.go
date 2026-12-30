@@ -2,6 +2,7 @@ package request_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,6 +39,7 @@ type bench struct {
 	mu       sync.Mutex
 	requests []llm.Request
 	refuses  string
+	says     string
 }
 
 func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, error) {
@@ -47,7 +49,7 @@ func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, 
 	if last := r.Messages[len(r.Messages)-1].Blocks[0].Text; b.refuses != "" && strings.Contains(last, b.refuses) {
 		return llm.Reply{Stop: llm.StopRefuse}, nil
 	}
-	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: fmt.Sprintf("answer %d", len(b.requests))}}, Stop: llm.StopEnd}, nil
+	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: cmp.Or(b.says, fmt.Sprintf("answer %d", len(b.requests)))}}, Stop: llm.StopEnd}, nil
 }
 
 func newBench(t *testing.T) *bench {

@@ -74,7 +74,11 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if !r.Narrow() {
 		text += "\n" + c.topic(r)
 	}
-	text += "\n\n" + r.Request
+	again, err := c.recurring(ctx, slack, r)
+	if err != nil {
+		return nil, err
+	}
+	text += again + "\n\n" + r.Request
 	t, err := read.thread(ctx, r, after)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

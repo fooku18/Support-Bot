@@ -166,4 +166,18 @@ var content = map[string]func(p *Play){
 			p.Send(Alerts, fakeslack.Draft{Attachments: json.RawMessage(`[{"pretext":"New alert","title":"#` + one + `: [P4] [Triggered on {queue:mails,partition:` + one + `}] Queue is not read","title_link":"https://alerts.example.com/` + one + `","text":"Mails wait\nSTUB_REPLY **Keep an eye on it.** Watch the length of the queue.","footer":"Alerting"}]`)})
 		}
 	},
+	"recurring-alerts": func(p *Play) {
+		p.Set("answers to new messages", func() error { return p.Admin.Replies(p.Channel, true, true) })
+		const title = "[P3] [Triggered on {job:cleanup}] Job did not finish"
+		p.Send(Alerts, fakeslack.Draft{Text: "#201: " + title + "\nSTUB_REPLY **Keep an eye on it.** Watch the next start."})
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#202: " + title})
+		p.AnHourPasses()
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#203: " + title + "\nSTUB_REPLY **Keep an eye on it.** It ended late again.\nSTUB_AGAIN **Keep an eye on it.** It ended late once more."})
+		p.Mention("ada", "How often? STUB_RECALL [Cc]ame \\d+ times")
+		p.AnHourPasses()
+		p.New()
+		p.Send(Alerts, fakeslack.Draft{Text: "#204: " + title + "\nSTUB_REPLY **Action needed: platform team.** The job has too little time.\nSTUB_REPLY **Proposal: fix the cause.** It gets more data every week."})
+	},
 }

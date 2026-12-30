@@ -541,3 +541,22 @@ because an answer that is a little too long is not worth the request.
 The three heads are the same in every language. They are signs to look for, and a check in
 code needs text that does not change. "Keep an eye on it" is there because without it the
 doubtful cases would become a false "No action needed".
+
+## D68: Code counts an alert, the model proposes what to do about it
+
+Some alerts fire for months, and every analysis treated them as new. The model cannot count
+them: it would have to search the channel each time, and be wrong when the search is. The
+rows that recognise a repeat (D66) are there already, so code counts them, tells the model
+and writes the number itself. It counts when it accepts the alert, because a number that is
+read later would change with every repeat, restart and other try.
+
+Three times in 30 days is a constant and no setting, as the 60 minutes are. 30 days is as
+long as the rows are kept.
+
+There are three proposals, because these are the ways to stop an alert from coming back for
+nothing, and "accept it" is an honest one. They are fixed English text, so that code can ask
+for one in the note it may send anyway (D67). The number is there without a proposal too:
+it is a fact and does not depend on how the model writes.
+
+The model gets links and no text of the earlier answers. An analysis that reads the last
+one first tends to repeat it, and a wrong cause would then look better confirmed each time.

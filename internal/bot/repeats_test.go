@@ -39,6 +39,8 @@ func (b *bench) passes(d time.Duration) {
 		_, err := b.DB.Exec(context.Background(), "update "+table+" set created_at = created_at - $1::interval", d.String())
 		b.Must(err)
 	}
+	_, err := b.DB.Exec(context.Background(), "update alerts set since = since - $1::interval", d.String())
+	b.Must(err)
 }
 
 func (b *bench) analysed(text string) string {

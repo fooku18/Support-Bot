@@ -124,11 +124,14 @@ func (b *Bot) repeats(ctx context.Context, q db.Querier, m message) (first strin
 }
 
 func (b *Bot) keepAlert(ctx context.Context, tx pgx.Tx, m message, key []byte, event string) error {
-	if _, err := tx.Exec(ctx, "delete from alerts where team_id = $1 and channel_id = $2 and created_at < $3", m.Team, m.Channel, b.Now().Add(-alertsKept)); err != nil {
+	now := b.Now()
+	if _, err := tx.Exec(ctx, "delete from alerts where team_id = $1 and channel_id = $2 and created_at < $3", m.Team, m.Channel, now.Add(-alertsKept)); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, "insert into alerts (team_id, channel_id, source_ts, key, event_key, created_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing",
-		m.Team, m.Channel, m.Source, key, event, b.Now())
+	_, err := tx.Exec(ctx, `insert into alerts (team_id, channel_id, source_ts, key, event_key, created_at, times, since)
+		select $1::text, $2::text, $3::text, $4::bytea, $5::text, $6::timestamptz, count(*) + 1, least(min(created_at), $6::timestamptz)
+			from alerts where team_id = $1 and channel_id = $2 and key = $4 and source_ts <> $3
+		on conflict do nothing`, m.Team, m.Channel, m.Source, key, event, now)
 	return err
 }
 
