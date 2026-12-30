@@ -87,7 +87,7 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 	j.Steps++
 	line := []any{"run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds()}
 	if reply.Sent.Known() {
-		line = append(line, "tools_hash", reply.Sent.Tools, "system_hash", reply.Sent.System, "tool_choice", reply.Sent.Choice)
+		line = append(line, "tools_hash", reply.Sent.Tools, "system_hash", reply.Sent.System, "messages_hash", reply.Sent.Messages(), "tool_choice", reply.Sent.Choice)
 		if j.sent.Known() {
 			line = append(line, "prefix_same", reply.Sent.Extends(j.sent))
 		}

@@ -27,6 +27,9 @@ type antMessage struct {
 var ephemeral = map[string]string{"type": "ephemeral"}
 
 func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error) {
+	if !m.defers() {
+		r.Findable = nil
+	}
 	tools, deferred := antTools(r)
 	seen, sent := &seal{sha256.New()}, Sent{}
 	seen.system(r.System, tools)
@@ -77,14 +80,22 @@ func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error)
 
 var antModel = regexp.MustCompile(`claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:$|[-@])`)
 
-func antEffort(id, effort string) (level string, think bool) {
+func antVersion(id string) (family string, version int) {
 	in := antModel.FindStringSubmatch(id)
-	if effort == "" || in == nil {
-		return effort, false
+	if in == nil {
+		return "", 0
 	}
 	major, _ := strconv.Atoi(in[2])
 	minor, _ := strconv.Atoi(in[3])
-	switch version := major*100 + minor; {
+	return in[1], major*100 + minor
+}
+
+func antEffort(id, effort string) (level string, think bool) {
+	family, version := antVersion(id)
+	if effort == "" || version == 0 {
+		return effort, false
+	}
+	switch {
 	case version >= 500:
 		return effort, false
 	case version >= 407:
@@ -93,7 +104,7 @@ func antEffort(id, effort string) (level string, think bool) {
 		return "high", true
 	case version == 406:
 		return effort, true
-	case version == 405 && in[1] == "opus":
+	case version == 405 && family == "opus":
 		return atMost(effort, "high"), false
 	}
 	return "", false

@@ -208,5 +208,11 @@
     "file": "internal/llm/sent.go",
     "old": "\trand.Read(key)\n",
     "new": "\trand.Text()\n"
+  },
+  "OPS-36": {
+    "break": "a request to another model is compared with the one before",
+    "file": "internal/run/stage.go",
+    "old": "\t\tj.sent = llm.Sent{}\n",
+    "new": ""
   }
 }

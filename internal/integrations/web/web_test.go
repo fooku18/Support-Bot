@@ -49,7 +49,7 @@ func newHome(t *testing.T) *home {
 		web.Searching(true),
 	}
 	h.Tools = func(run.Run) []tool.Tool {
-		return []tool.Tool{run.AskUser(h.Clock.Now), tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+		return []tool.Tool{tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
 			return tool.Result{Text: "a private number and " + docs}, nil
 		})}
 	}

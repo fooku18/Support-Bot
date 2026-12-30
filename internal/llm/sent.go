@@ -37,6 +37,8 @@ func (s *Sent) follow(parts ...[]byte) {
 	s.trail = append(s.trail, mark(parts...))
 }
 
+func (s Sent) Messages() string { return s.trail[len(s.trail)-1] }
+
 func (s Sent) Known() bool { return len(s.trail) > 0 }
 
 func (s Sent) Extends(before Sent) bool {

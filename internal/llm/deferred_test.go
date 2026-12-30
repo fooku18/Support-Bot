@@ -175,7 +175,7 @@ func TestAShortenedSearchKeepsItsTools(t *testing.T) {
 
 func TestARefusedDeferralCostsNoAnswer(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-41", "MDL-44")
+	spec.Covers(t, "MDL-41", "MDL-44", "OPS-33")
 	for _, key := range claudes {
 		b := newBench(t, fourRoutes)
 		r := b.searching()
@@ -189,12 +189,17 @@ func TestARefusedDeferralCostsNoAnswer(t *testing.T) {
 			return fakemodel.Text("without")
 		})
 		before := len(b.fake.Requests())
-		if got := b.send(key, r).Text(); got != "without" {
+		reply := b.send(key, r)
+		if got := reply.Text(); got != "without" {
 			t.Fatalf("%s: %s", key, got)
 		}
 		last := b.last()
 		if n := len(b.fake.Requests()) - before; n != 3 || !last.HasTool("read_a") || last.HasTool("read_b") || !strings.Contains(outcomes(last)[0], "Found and loaded.") {
 			t.Errorf("%s: %d requests, the last: %s", key, n, last.Raw)
+		}
+		r.Findable = nil
+		if whole := b.send(key, r); reply.Sent.Tools != whole.Sent.Tools {
+			t.Errorf("%s: the marks are those of a refused request", key)
 		}
 	}
 	b := newBench(t, fourRoutes)
@@ -241,6 +246,25 @@ func TestOnlyClaudeGetsDeferredTools(t *testing.T) {
 		b.send(key, without)
 		if other := string(b.last().Raw); (one == other) == claude || strings.Contains(other, "defer") || strings.Contains(other, "read_b") {
 			t.Errorf("%s:\nwith tools to find %s\nwithout %s", key, one, other)
+		}
+	}
+}
+
+func TestClaudeBefore45GetsWhatIsLoaded(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "MDL-46")
+	for id, want := range map[string]bool{
+		"claude-opus-4-1@20250805":   false,
+		"claude-sonnet-4-20250514":   false,
+		"claude-haiku-4-5-20251001":  true,
+		"claude-sonnet-5-6":          true,
+		"claude-5.5-opus":            true,
+		"a-name-of-some-gateway-1-0": true,
+	} {
+		b := newBench(t, `[{"key":"m","route":"anthropic","model":"`+id+`"}]`)
+		b.send("m", b.searching())
+		if got := strings.Contains(string(b.last().Raw), "defer_loading"); got != want {
+			t.Errorf("%s gets deferred tools: %t", id, got)
 		}
 	}
 }
@@ -296,6 +320,7 @@ func TestTheLogTellsWhoLostTheCache(t *testing.T) {
 			t.Errorf("%s: a search breaks the beginning: %+v %+v", key, first.Sent, second.Sent)
 		}
 		b.keep(&r, "1", second)
+		equal := b.send(key, r).Sent
 		for what, change := range map[string]func(r *llm.Request){
 			"tools":    func(r *llm.Request) { r.Tools = tools("search_tools", "always", "read_c") },
 			"system":   func(r *llm.Request) { r.System = []string{"be kind"} },
@@ -320,8 +345,11 @@ func TestTheLogTellsWhoLostTheCache(t *testing.T) {
 			if want := map[bool]string{true: "none", false: "auto"}[what == "choice"]; sent.Choice != want {
 				t.Errorf("%s: tool_choice is %q", key, sent.Choice)
 			}
-			if len(sent.Tools) != 12 || len(sent.System) != 12 {
-				t.Errorf("marks of %q and %q", sent.Tools, sent.System)
+			if (sent.Messages() == equal.Messages()) != (what == "choice" || what == "nothing") {
+				t.Errorf("%s: after a change of %s the messages are marked %s, before %s", key, what, sent.Messages(), equal.Messages())
+			}
+			if len(sent.Tools) != 12 || len(sent.System) != 12 || len(sent.Messages()) != 12 {
+				t.Errorf("marks of %q, %q and %q", sent.Tools, sent.System, sent.Messages())
 			}
 		}
 	}

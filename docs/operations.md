@@ -193,8 +193,9 @@ With Claude a line `model step` also says whether the request could be read from
 
 | Field | Says |
 | --- | --- |
-| `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request and at the first one after a restart |
+| `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request, after a restart and after a change of model |
 | `tools_hash`, `system_hash` | marks of the tools Claude reads from the start and of the instructions. A tool that a search finds is in neither |
+| `messages_hash` | a mark of the whole conversation with model and effort. It is another one at every step; two requests have the same one only when they are the same |
 | `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an alert |
 
 - `prefix_same` is `true` and `cache_read` is 0: the provider or the gateway lost it, or more
@@ -202,9 +203,9 @@ With Claude a line `model step` also says whether the request could be read from
 - `prefix_same` is `false`: compare with the line before. Another `tools_hash`: a tool was
   declared in full, a connection changed, or web search ended because private data came in.
   Another `system_hash`: settings, skills or the list of tools changed. Another
-  `tool_choice`: only the messages are read again. All three alike: the messages changed,
+  `tool_choice`: only the messages are read again. All of these alike: the messages changed,
   most likely because a long conversation was shortened. A changed skill, a note of the bot
-  about a reply that was cut off, another model and another effort do it too.
+  about a reply that was cut off and another effort do it too.
 
 The marks are made with a key that the process draws at its start. Compare them only
 between two starts, and do not look for the same one after a deploy.

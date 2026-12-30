@@ -189,7 +189,7 @@ func TestTheOperatorSeesWhatTheBotDoes(t *testing.T) {
 		if one["tools_hash"] != stepped[0]["tools_hash"] || one["system_hash"] != stepped[0]["system_hash"] || one["tool_choice"] != "auto" || compared != (i > 0) || compared && same != true {
 			t.Errorf("step %d does not begin like the one before: %v", i+1, one)
 		}
-		for _, name := range []string{"tools_hash", "system_hash"} {
+		for _, name := range []string{"tools_hash", "system_hash", "messages_hash"} {
 			if hash, _ := one[name].(string); len(hash) != 12 {
 				t.Errorf("%s is %v", name, one[name])
 			}

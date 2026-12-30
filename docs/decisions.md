@@ -592,7 +592,8 @@ gateway knows deferred tools, and one wrong description would otherwise stop eve
 of a channel. The bot does not remember the refusal: each step tries again, so the log keeps
 showing it and it ends by itself once the cause is gone.
 
-The other providers keep the growing list. What they offer instead was not examined.
+Claude before 4.5 and the other providers keep the growing list. What other
+providers offer instead was not examined.
 
 The marks in the log are made with a key of the process, because the instructions hold
 notes and memories of a channel, and a plain hash would let anybody who reads the log

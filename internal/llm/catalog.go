@@ -24,7 +24,10 @@ type Model struct {
 
 func (m Model) Name() string { return cmp.Or(m.Label, m.Key) }
 
-func (m Model) defers() bool { return m.Route == routeAnthropic || m.Route == routeVertexClaude }
+func (m Model) defers() bool {
+	_, version := antVersion(m.ID)
+	return (m.Route == routeAnthropic || m.Route == routeVertexClaude) && (version == 0 || version >= 405)
+}
 
 const (
 	routeAnthropic    = "anthropic"

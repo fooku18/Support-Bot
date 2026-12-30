@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
@@ -332,6 +334,47 @@ func TestOneLineForEachRequest(t *testing.T) {
 	line(last.Source)
 	if n := len(log.lines("request finished")); n != 5 {
 		t.Errorf("%d lines for 5 requests", n)
+	}
+}
+
+func TestAnotherModelHasItsOwnCache(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-36")
+	server := httptest.NewTLSServer(fakemodel.New().Handler())
+	t.Cleanup(server.Close)
+	claude, err := llm.Open(`[{"key":"claude","route":"anthropic","model":"claude-opus-5-6"}]`, "claude", llm.Connections{Anthropic: llm.Connection{URL: server.URL + "/v1", Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var steps atomic.Int32
+	b := newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
+		real, err := claude.Send(ctx, claude.Model("claude"), llm.Request{System: []string{"be brief"}, Messages: []llm.Message{{Role: llm.User, Blocks: []llm.Block{{Kind: llm.Text, Text: "go"}}}}})
+		if err != nil {
+			return llm.Reply{}, err
+		}
+		reply, _ := text("done")
+		if n := steps.Add(1); n < 4 {
+			reply, _ = call(string('a'+n), "lookup", "{}")
+		}
+		reply.Sent = real.Sent
+		return reply, nil
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+	b.stage = func(_ context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
+		stage := run.Stage{Limits: run.Standard}
+		if r.Steps >= 2 {
+			stage.Model = "opus"
+		}
+		return stage, nil
+	}
+	log := b.journal()
+	e, _ := b.engine()
+	b.ended(b.ask(e, "go"))
+	var got []any
+	for _, one := range log.lines("model step") {
+		got = append(got, one["model"], one["prefix_same"])
+	}
+	if want := []any{"sonnet", nil, "sonnet", true, "opus", nil, "opus", true}; !slices.Equal(got, want) {
+		t.Errorf("the steps compare as %v, want %v", got, want)
 	}
 }
 

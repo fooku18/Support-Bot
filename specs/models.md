@@ -20,6 +20,7 @@ valid, affordable and counted whichever model reads it.
 - **MDL-43** The result of a search without such a tool goes to Claude as its text: nothing found, a failure, or tools that are all gone.
 - **MDL-45** A search whose result was shortened to save room keeps its references, so shortening takes no tool away and changes no declaration.
 - **MDL-40** A loaded tool that no result in the request refers to, because the model called it without a search or the search was left out of a shortened conversation, is declared to Claude in full. So it stays usable (TOL-7), and only such a request costs the cache.
+- **MDL-46** Claude models before 4.5 do not know deferred tools and get the tools that are loaded. A name without a version that the bot can read counts as a newer one.
 - **MDL-42** The other routes, and a request in which nothing can be found, declare no deferred tool: they have the tools that are loaded.
 - **MDL-9** A tool call is run only when the model ended its reply to make it. A reply that was refused, cut off or broken off runs nothing, and a call whose input is not valid JSON is answered with an error.
 - **MDL-10** When a provider pauses a long reply, the bot lets it continue.

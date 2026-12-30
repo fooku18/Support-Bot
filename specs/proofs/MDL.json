@@ -262,5 +262,11 @@
     "file": "internal/llm/prepare.go",
     "old": "short.Text, short.Tokens = fmt.Sprintf(note, n), 0",
     "new": "short.Text, short.Tokens, short.Loads = fmt.Sprintf(note, n), 0, nil"
+  },
+  "MDL-46": {
+    "break": "an old Claude model gets deferred tools",
+    "file": "internal/llm/catalog.go",
+    "old": "version == 0 || version >= 405",
+    "new": "version >= 0"
   }
 }
