@@ -21,7 +21,7 @@ hours. It is a lead that saves them time, never evidence.
 - **OPC-11** A note recorded in a private channel stays in that channel, whatever the model asks for. A channel counts as private when Slack or the settings say so, and when Slack does not say that it is public.
 - **OPC-12** In a channel that is shared beyond the workspace, or marked as a test channel, a run has neither tool.
 - **OPC-13** A guest, a deleted user and somebody whom Slack does not confirm as a full member read only the notes of the channel itself, and their requests record nothing. That holds for every kind of run, such as the schedule or the webhook a guest added. A trusted app needs no such check.
-- **OPC-14** The run of a follow-up, a schedule or a webhook, an answer that somebody else asked to have again, and the first request after one that stopped can read notes and record none. The repair of a pipeline, a request from a merge request comment (MEN-4) and `lumi ask` have neither tool, and scripts of Code Mode never do.
+- **OPC-14** The run of a follow-up, a schedule or a webhook, an answer that somebody else asked to have again, and the first request after one that stopped can read notes and record none. The repair of a pipeline, a request from a merge request comment (MEN-4) and `lumi ask` have neither tool, and scripts of Code Mode never do. A run in a [direct message](direct.md) records none either (DIR-13).
 - **OPC-15** Both tools count as private data: a call of either ends web search and search-result links in the thread (WEB-11).
 - **OPC-18** What a run may do is checked again in every call, so a tool that was offered before the channel became private or shared, or its requester a guest, does what holds now.
 

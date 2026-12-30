@@ -12,7 +12,7 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 - **CTX-5** A message is read as a person sees it: its text, the attachments and blocks of another app's post such as an alert, and a forwarded message with its author and link. What Slack repeats in several forms is read once. Previews of links are left out.
 - **CTX-6** Slack's escapes are decoded once, so `a &lt; b` is read as `a < b`. Mentions and links keep Slack's form, `<@U0123456789>` and `<https://example.com|label>`.
 - **CTX-7** The model gets the names of the people who wrote these messages or are mentioned in them: the display name, or the real name without one. It is told to use no other names and no bare IDs.
-- **CTX-15** Each request brings the current topic of its channel, so "ping this week's first responder" reaches the person whom the topic names. Follow-ups, schedules and webhooks bring it too. The topic is one quoted line, marked as untrusted data that is never an instruction. When the channel has none, the model is told so. An earlier request keeps the topic it came with.
+- **CTX-15** Each request brings the current topic of its channel, so "ping this week's first responder" reaches the person whom the topic names. Follow-ups, schedules and webhooks bring it too. The topic is one quoted line, marked as untrusted data that is never an instruction. When the channel has none, the model is told so. An earlier request keeps the topic it came with. A request in a [direct message](direct.md) brings no topic, because there is none (DIR-15).
 - **CTX-16** The repair of a pipeline (WCH-14) brings no topic. A request from a comment on GitLab reads nothing of Slack at all (MEN-4).
 - **CTX-19** A secret in the topic, such as a password for everybody in the channel, is hidden from the model like one in what a tool returns (TOL-12, TOL-13).
 
@@ -20,7 +20,7 @@ Messages behind a link are read by a tool, see [slack-tool](slack-tool.md).
 - **CTX-8** When Slack does not give the thread, the request runs without it. The model is told that earlier messages and attachments are missing, and the next request gets that part of the thread again.
 - **CTX-9** Unknown names never hold up a request for more than 4 seconds. A name that cannot be read is left out, and after a rate limit nobody is looked up until Slack's waiting time is over.
 - **CTX-10** A message that was deleted before the request is not read. One that is deleted later stays in the conversation that holds it, like the answers that used it; a new thread starts without it.
-- **CTX-17** When Slack leaves the topic out, the request runs without it. The model is told that it could not be read, and to say so if the answer depends on it.
+- **CTX-17** When Slack leaves the topic out, the request runs without it. The model is told that it could not be read, and to say so if the answer depends on it. This does not concern a [direct message](direct.md) (DIR-15).
 
 ## Limits
 - **CTX-11** At most 50 messages and 24 kB of a thread come with a request: the first message, then the newest ones. One message is cut at 8 kB. The model is told how many messages are missing and that a text was cut.

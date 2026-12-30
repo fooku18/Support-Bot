@@ -48,7 +48,7 @@ the run.
 - **PLN-21** While a run works on a confirmed plan, the status message shows how far it is: the change with its number of files, the checks, the merge request. The model's own checklist does not replace this one.
 
 ## Create MR
-- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a message without a mention started and in the answer to an alert (PLN-30). When GitLab says that the access token lacks the scope `api`, no answer offers it.
+- **PLN-22** An answer that names a concrete fix in code can carry the button **Create MR**. The model decides that with `offer_change`, also in a run that a message without a mention started and in the answer to an alert (PLN-30). When GitLab says that the access token lacks the scope `api`, no answer offers it. No answer in a [direct message](direct.md) has it (DIR-14).
 - **PLN-23** Everybody who may use the bot in the channel can press it. That person becomes the requester of a new run, which plans the change the answer describes and knows what was written in the thread since. The press confirms no plan.
 - **PLN-24** After a colleague's press, the plan begins with a line that names the person who can confirm it. The one who asked the question cannot.
 - **PLN-25** An answer starts one run, however often and by however many people the button is pressed. Later presses get a private note.

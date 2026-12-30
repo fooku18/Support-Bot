@@ -8,7 +8,7 @@ goes on with a thread in a new one, has its own spec: [fork](fork.md).
 paired workspace who is no guest, no bot and not deactivated.
 
 ## Calling
-- **CMD-1** A mention followed by `!` and the name of a command, in any case, runs that command. It starts no request, corrects none and answers no question, also while the bot works or a question is open. `help` and `what can you do here?` after a mention mean `!help`.
+- **CMD-1** A mention followed by `!` and the name of a command, in any case, runs that command. It starts no request, corrects none and answers no question, also while the bot works or a question is open. `help` and `what can you do here?` after a mention mean `!help`. In a [direct message](direct.md) no mention is needed, and only two commands work (DIR-10, DIR-11).
 - **CMD-2** `!` inside a sentence, in a quoted line, or after the mention of another app calls nothing. Neither does a reply without a mention that begins with `!`; it starts no request either.
 - **CMD-3** An unknown command, and one whose text does not fit, changes nothing. Only its sender is told, and gets the list of all commands with their syntax.
 - **CMD-4** The text of a command counts as typed, with its spaces and line breaks. Only the one space or line break in front of it, and the "Sent using" line that an app adds at the very end, do not belong to it.

@@ -11,7 +11,7 @@ is about the settings themselves; pages, API and accounts build on it.
 - **SET-42** An answer of Slack to a token that was replaced meanwhile does not change the known scopes.
 - **SET-2** Removing a workspace removes its channels, connections and credentials.
 - **SET-3** A workspace has defaults: instructions, model, planning model, coding model and effort. A channel uses each of them until it sets its own.
-- **SET-4** The model reads the workspace's instructions and then the channel's own, both with every request.
+- **SET-4** The model reads the workspace's instructions and then the channel's own, both with every request. For [direct messages](direct.md) their shared instructions take the place of those of the channel (DIR-16).
 - **SET-5** A trusted bot counts as a sender in the channels listed for it, or in all channels of the workspace. The bot itself cannot be one.
 - **SET-6** Cross-posting is off until an administrator turns it on for the workspace, and never holds for a private channel.
 

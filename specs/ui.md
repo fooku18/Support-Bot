@@ -23,7 +23,7 @@ show.
 - **UIX-12** Everybody with a password changes it with the current one. A password is stored only as a scrypt hash.
 
 ## Workspaces
-- **UIX-13** **Add to Slack** leads an administrator to Slack and pairs the workspace on return, with the installer or the administrator in the record. The link works once, in any browser, so a colleague who may install apps can use it; whoever gets it can add a workspace of their own, which the page says. It is offered when `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` are set.
+- **UIX-13** **Add to Slack** leads an administrator to Slack and pairs the workspace on return, with the installer or the administrator in the record. The link works once, in any browser, so a colleague who may install apps can use it; whoever gets it can add a workspace of their own, which the page says. It is offered when `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` are set. It asks for the scopes of [direct messages](direct.md) too (DIR-31).
 - **UIX-14** A canceled or refused installation, one for a whole organization and one whose token does not belong to the workspace and the bot Slack names store nothing, and the page says why.
 - **UIX-15** The channels of a workspace are the ones the bot is in and the ones with settings, the answering ones first. Each shows what it changes from the defaults, or that it is off, waits for an administrator or lost the bot.
 - **UIX-16** When Slack does not list the channels, the page shows the last list with its age, or the channels with settings, and says so.
@@ -33,7 +33,7 @@ show.
 - **UIX-58** That question takes at most 2 seconds, with storing the answer. When Slack answers later, the page comes with what is known.
 
 ## Channels
-- **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart.
+- **UIX-19** The page of a channel says in one sentence when the bot answers there, with how many tools, which model and whose instructions. Its settings and its tools are saved apart. [Direct messages](direct.md) have one page for both (DIR-20).
 - **UIX-20** A save that a colleague's change overtook changes nothing. The page then shows the current settings and keeps the instructions the person had edited.
 - **UIX-21** Each kind with a connection is one choice, except MCP servers, which have a list of their own (MCP-34). A save writes only the tools the person changed, so one that somebody assigned meanwhile stays, and so does one whose connection is off.
 - **UIX-22** A stored model that the deployment no longer offers is shown as such and stays until somebody chooses another.
