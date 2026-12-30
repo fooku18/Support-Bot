@@ -31,7 +31,7 @@
 {{- if .ID}}
 {{- if .Selectable}}
 <section class="card">
-<h2>Used by {{count (len .Used) "channel"}}</h2>
+<h2>Used by {{usedIn .ChosenBy}}</h2>
 <p>{{range $i, $c := .Used}}{{if $i}}, {{end}}<a href="{{$c.Path}}">{{$c.Title}}</a>{{else}}Choose it on the tools page of a channel.{{end}}</p>
 </section>
 {{- end}}

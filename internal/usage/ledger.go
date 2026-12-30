@@ -12,6 +12,8 @@ import (
 	"lumi/internal/db"
 )
 
+const direct = "direct"
+
 type Group struct {
 	Name string
 	Keys []string
@@ -52,6 +54,9 @@ type Entry struct {
 }
 
 func (e Entry) Label() string {
+	if e.Key[len(e.Key)-1] == direct {
+		return "Direct messages"
+	}
 	if e.Name != "" {
 		return "#" + e.Name
 	}

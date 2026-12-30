@@ -120,7 +120,7 @@ func (r Run) underWay() bool { return r.State == stateQueued || r.State == state
 
 func (t *Thread) Correctable(user string, mentioned bool) *Run {
 	return t.last(func(r Run) bool {
-		return r.UserID == user && r.kind().Correct && r.underWay() && (r.kind().Changes || !mentioned)
+		return r.UserID == user && r.kind().Correct && r.underWay() && (r.kind().Changes || !mentioned || r.Direct())
 	})
 }
 

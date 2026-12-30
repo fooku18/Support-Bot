@@ -66,7 +66,7 @@ func (c Cache) rights(ctx context.Context, r run.Run) (rights, error) {
 	}
 	trusted := who.IsBot() || c.Guard.FullMember(ctx, who) == nil
 	return rights{
-		read: true, write: trusted && !r.Unattended() && !r.Borrowed() && !r.AfterStop(),
+		read: true, write: trusted && !r.Unattended() && !r.Borrowed() && !r.AfterStop() && !r.Direct(),
 		everywhere: trusted, person: !who.IsBot(), private: seen.Private, channel: channel.Name,
 	}, nil
 }

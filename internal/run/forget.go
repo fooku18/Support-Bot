@@ -23,6 +23,16 @@ func Forget(ctx context.Context, d *db.DB, now time.Time) error {
 		return err
 	}
 	const unused = ` not exists (select 1 from runs r where r.conversation_id = c.id and (r.state not in ('waiting', 'done') or r.created_at >= $1))`
+	if err := d.Tx(ctx, func(tx pgx.Tx) error {
+		ids, err := db.Strings(ctx, tx, "select id::text from conversations c where created_at < $1 and channel_id like 'D%' and"+unused+" for update skip locked", old)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, "delete from conversations c where id = any($2::uuid[]) and"+unused, old, ids)
+		return err
+	}); err != nil {
+		return err
+	}
 	return d.Tx(ctx, func(tx pgx.Tx) error {
 		ids, err := db.Strings(ctx, tx, "select id::text from conversations c where created_at < $1 and exists (select 1 from messages m where m.conversation_id = c.id) and"+unused+" for update skip locked", old)
 		if err != nil || len(ids) == 0 {

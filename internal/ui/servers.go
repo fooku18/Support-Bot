@@ -258,7 +258,7 @@ func (u *UI) saveChannelLimit(v *visit) error {
 	if err != nil {
 		return v.again(err, u.channelTools)
 	}
-	return v.done(v.channelBase()+"/tools", notice)
+	return v.done(v.channelTab("tools"), notice)
 }
 
 type channelServers struct {
@@ -339,5 +339,5 @@ func (u *UI) saveChannelServers(v *visit) error {
 	if err != nil {
 		return v.again(err, u.channelTools)
 	}
-	return v.done(v.channelBase()+"/tools", savedOr(true))
+	return v.done(v.channelTab("tools"), savedOr(true))
 }

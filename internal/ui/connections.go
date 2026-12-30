@@ -82,7 +82,7 @@ func (u *UI) connections(v *visit) error {
 	rows := make([]connectionRow, 0, len(all))
 	for _, c := range all {
 		k, _ := u.kind(c.Kind)
-		rows = append(rows, connectionRow{c, stateOf(c), k.Title, count(len(c.Channels), "channel")})
+		rows = append(rows, connectionRow{c, stateOf(c), k.Title, usedIn(c.Channels)})
 	}
 	slices.SortStableFunc(rows, func(a, b connectionRow) int {
 		return cmp.Or(cmp.Compare(slices.Index(order, a.State.Tone), slices.Index(order, b.State.Tone)), strings.Compare(a.Label, b.Label))
@@ -205,7 +205,7 @@ func (u *UI) connection(v *visit) error {
 	c.Label, c.Note = v.Typed("label", c.Label), v.Typed("note", c.Note)
 	data := connectionPage{Connection: c, Kind: kind, Known: known, Fields: v.fields(kind, stored, held), Checked: c.CheckedAt}
 	for _, id := range c.Channels {
-		data.Used = append(data.Used, link{Title: names.of(id), Path: v.base() + "/channels/" + id + "/tools"})
+		data.Used = append(data.Used, link{Title: names.of(id), Path: tabOf(v.base(), id, "tools")})
 	}
 	if data.Server, err = u.serverPage(v, c); err != nil {
 		return err

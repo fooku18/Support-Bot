@@ -108,6 +108,9 @@ func (u *UI) readBack(c channelPage, own bool, tools int) string {
 }
 
 func (u *UI) channelSettings(v *visit) error {
+	if v.isDirect() {
+		return u.direct(v)
+	}
 	return u.showChannel(v, "settings", func(p *channelPage) (err error) {
 		p.Bots, err = u.channelBots(v, p.TeamID, p.ChannelID)
 		return err
@@ -117,13 +120,15 @@ func (u *UI) channelSettings(v *visit) error {
 func (u *UI) saveChannelSettings(v *visit) error {
 	saved, err := u.Settings.SaveChoices(v.Context(), v.Actor(), v.Workspace.TeamID, v.PathValue("channel"), v.PostFormValue("fingerprint"), func(c *settings.Choices) {
 		v.readDefaults(&c.Defaults)
-		c.AutoReplies = v.PostFormValue("auto_replies") == "true"
-		c.NewThreads = v.PostFormValue("new_threads") == "true"
+		if !v.isDirect() {
+			c.AutoReplies = v.PostFormValue("auto_replies") == "true"
+			c.NewThreads = v.PostFormValue("new_threads") == "true"
+		}
 	})
 	if err != nil {
 		return v.again(err, u.channelSettings)
 	}
-	return v.done(v.channelBase()+"/settings", savedOr(saved))
+	return v.done(v.channelTab("settings"), savedOr(saved))
 }
 
 func savedOr(changed bool) string {
@@ -143,19 +148,24 @@ type toolChoice struct {
 func (v *visit) MayChooseTools(c settings.Channel) bool { return v.Session.Admin || !c.Shared }
 
 func (u *UI) channelTools(v *visit) error {
-	return u.showChannel(v, "tools", func(p *channelPage) error {
-		servers, err := u.channelServersNow(v, p.ChannelID)
-		if err != nil {
-			return err
-		}
-		all, err := u.Settings.Connections(v.Context(), v.Workspace.TeamID)
-		if err != nil {
-			return err
-		}
-		p.Choices = u.toolChoices(v, all, p.ChannelID)
-		p.Servers, err = u.channelServers(v, servers, all, p.ChannelID)
+	if v.isDirect() {
+		return u.direct(v)
+	}
+	return u.showChannel(v, "tools", func(p *channelPage) error { return u.fillTools(v, p) })
+}
+
+func (u *UI) fillTools(v *visit, p *channelPage) error {
+	servers, err := u.channelServersNow(v, p.ChannelID)
+	if err != nil {
 		return err
-	})
+	}
+	all, err := u.Settings.Connections(v.Context(), v.Workspace.TeamID)
+	if err != nil {
+		return err
+	}
+	p.Choices = u.toolChoices(v, all, p.ChannelID)
+	p.Servers, err = u.channelServers(v, servers, all, p.ChannelID)
+	return err
 }
 
 func (u *UI) troubleOf(c settings.Connection) string {
@@ -213,7 +223,7 @@ func (u *UI) saveChannelTools(v *visit) error {
 	if err != nil {
 		return v.again(err, u.channelTools)
 	}
-	return v.done(v.channelBase()+"/tools", savedOr(saved))
+	return v.done(v.channelTab("tools"), savedOr(saved))
 }
 
 func (u *UI) markTest(v *visit) error {

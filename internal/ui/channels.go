@@ -120,6 +120,9 @@ func (u *UI) refreshChannels(v *visit) error {
 
 func (u *UI) turnChannel(v *visit) error {
 	on := v.PostFormValue("enabled") == "true"
+	if v.isDirect() {
+		return u.turnedDirect(v, on)
+	}
 	back := v.PostFormValue("back")
 	if err := u.turn(v.Context(), v.Actor(), v.Session.Admin, v.Workspace.TeamID, v.PathValue("channel"), on); err != nil {
 		if back != "" {

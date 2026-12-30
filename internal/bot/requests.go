@@ -17,6 +17,7 @@ import (
 
 const (
 	noticeRefused   = "I can’t take this request right now."
+	noticeDirect    = "I can’t answer direct messages from you at the moment. Mention me in a channel instead."
 	noticeMention   = "Mention me to continue: at this point I act in this thread only on messages that mention me."
 	noticeActive    = "A run is active in this thread. Mention me to add to it, or reply `stop` to stop it."
 	noticeNotToStop = "There’s nothing here to stop."
@@ -29,6 +30,13 @@ const (
 	textStoppedBy   = "Stopped by %s."
 	textCanceledBy  = "%s canceled the scheduled follow-ups in this thread."
 )
+
+func refusedDirect(s access.Subject, why error) string {
+	if s.Direct() && (access.NotEnabled(why) || access.NotFullMember(why)) {
+		return noticeDirect
+	}
+	return ""
+}
 
 func says(notice string) (Then, error) { return Then{Tell: notice}, nil }
 
@@ -54,7 +62,7 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 			if access.SharedUnconfirmed(unsure) {
 				return says(sharedNote)
 			}
-			return says(noticeRefused)
+			return says(cmp.Or(refusedDirect(m.Subject, unsure), noticeRefused))
 		}, nil
 	}
 	if unsure != nil {
@@ -98,6 +106,12 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 					then.Tell = textStopped
 				}
 				return then, err
+			}
+			if m.Direct() && t.Asked() != nil {
+				if m.files > 0 || m.text == "" {
+					return says(run.OpenQuestion)
+				}
+				return b.answer(ctx, t, m, m.text)
 			}
 			if holds, err := t.Held(ctx); err != nil {
 				return Then{}, err

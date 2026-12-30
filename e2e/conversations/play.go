@@ -53,6 +53,7 @@ type Play struct {
 	Prompts  bool
 	Statuses bool
 	Quietly  bool
+	asks     string
 	thread   string
 	sent     []string
 	waiting  []string
@@ -73,6 +74,11 @@ func (s *Stage) cast(t testing.TB, n int, name string) *Play {
 	s.Slack.AddChannel(fakeslack.Channel{ID: p.Channel, Name: name, Members: members})
 	s.Slack.AddChannel(fakeslack.Channel{ID: p.Other, Name: name + "-other", Members: members})
 	return p
+}
+
+func (p *Play) Directly(who string) {
+	p.Channel, p.asks = "D"+p.people[who][1:], p.people[who]
+	p.Slack.OpenDirect(p.Channel, p.people[who])
 }
 
 func (p *Play) must(err error) {
@@ -118,6 +124,9 @@ func (p *Play) Send(who string, d fakeslack.Draft) {
 	does := "says"
 	if p.thread == "" {
 		does = "says in the channel"
+		if p.asks != "" {
+			does = "says in the direct message"
+		}
 	}
 	p.remark(who, does, what)
 	for line := range strings.Lines(d.Text) {

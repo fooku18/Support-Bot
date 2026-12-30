@@ -22,6 +22,10 @@ func userView(u *User) reply {
 	return view
 }
 
+func directView(c *Channel) reply {
+	return reply{"id": c.ID, "created": 1700000000, "is_archived": false, "is_im": true, "user": c.Members[0], "context_team_id": TeamID, "is_open": true, "priority": 0}
+}
+
 func channelView(c *Channel) reply {
 	member := slices.Contains(c.Members, BotUser)
 	view := reply{
@@ -29,6 +33,9 @@ func channelView(c *Channel) reply {
 		"is_private": c.Private, "is_archived": c.Archived, "is_member": member, "is_general": false, "is_shared": c.Shared, "is_ext_shared": c.Shared,
 		"is_org_shared": false, "is_pending_ext_shared": false, "is_read_only": false, "context_team_id": TeamID, "shared_team_ids": []string{TeamID},
 		"num_members": len(c.Members), "topic": reply{"value": c.Topic}, "purpose": reply{"value": ""},
+	}
+	if c.Direct {
+		view = directView(c)
 	}
 	maps.Copy(view, c.Flags)
 	maps.DeleteFunc(view, func(_ string, v any) bool { return v == nil })

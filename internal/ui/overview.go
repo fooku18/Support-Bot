@@ -58,7 +58,11 @@ func (u *UI) overview(v *visit) error {
 	}
 	for _, b := range budgets {
 		if b.UsedUp {
-			data.Attention = append(data.Attention, attention{b.Place + " has used its monthly budget", b.Says() + " · the assistant starts nothing new there until " + day(b.Ends()), b.Path})
+			used := " has used its monthly budget"
+			if b.ChannelID == settings.DirectID {
+				used = " have used their monthly budget"
+			}
+			data.Attention = append(data.Attention, attention{b.Place + used, b.Says() + " · the assistant starts nothing new there until " + day(b.Ends()), b.Path})
 		}
 	}
 	if data.Lately, err = u.lately(v); err != nil {

@@ -65,6 +65,9 @@ func (s *Service) inForce(ctx context.Context, conversation string) (*planRow, e
 
 func (s *Service) stands(ctx context.Context, r run.Run, channel settings.Channel) (now standing, err error) {
 	now.asked, now.person = !r.Unprompted(), !r.Subject().IsBot()
+	if r.Direct() {
+		return now, nil
+	}
 	if now.reach, err = s.Publisher.Reach(ctx, Caller{Team: r.TeamID, Channel: r.ChannelID, Run: r.ID}); err != nil {
 		return now, err
 	}

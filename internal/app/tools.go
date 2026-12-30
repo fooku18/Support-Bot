@@ -61,10 +61,13 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 			return tool.Offered{Tools: []tool.Tool{board.Tool()}}, nil
 		}
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool {
-			return r.Without(t) || t.Name == slacktool.Search && !searches.Allow(r.Subject())
+			return r.Without(t) || r.Direct() && t.Name == slacktool.Threads || t.Name == slacktool.Search && !searches.Allow(r.Subject())
 		})
 		if err != nil {
 			return tool.Offered{}, err
+		}
+		if r.Direct() {
+			return offered, nil
 		}
 		if r.InChannel() {
 			offered.Searches = 0

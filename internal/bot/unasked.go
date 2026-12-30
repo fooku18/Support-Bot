@@ -212,7 +212,7 @@ func (b *Bot) before(ctx context.Context, m message) ([]decide.Said, error) {
 		own := one.BotID != "" && one.BotID == self.BotID
 		kind := one.Metadata.EventType
 		switch {
-		case one.Deleted(), one.TS < from, one.TS >= m.Source, own && (kind == request.ReplyEvent || kind == run.StatusEvent), !own && request.Command(one.Text, m.bot) != "":
+		case one.Deleted(), one.TS < from, one.TS >= m.Source, own && (kind == request.ReplyEvent || kind == run.StatusEvent), !own && request.Command(one.Text, m.bot, false) != "":
 		case own:
 			out = append(out, decide.Said{Own: true, Text: one.Answer()})
 		case one.User == m.User:

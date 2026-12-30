@@ -93,7 +93,7 @@ func (s *Store) EnabledConnections(ctx context.Context) ([]Connection, error) {
 
 func (s *Store) Assigned(ctx context.Context, team, channel string) ([]Connection, error) {
 	return connections(ctx, s.db, "select "+connectionColumns+` from connections c join channel_connections used on used.connection_id = c.id
-		where used.team_id = $1 and used.channel_id = $2 order by c.kind, c.label, c.id`, team, channel)
+		where used.team_id = $1 and used.channel_id = $2 order by c.kind, c.label, c.id`, team, Profile(channel))
 }
 
 func (s *Store) UsableIn(ctx context.Context, team, channel, run string) ([]Connection, error) {
@@ -104,7 +104,7 @@ func (s *Store) UsableIn(ctx context.Context, team, channel, run string) ([]Conn
 			insert into run_connections (run_id, kind, connection_id, settings) select $3::uuid, kind, id, settings from usable on conflict do nothing
 		)
 		select `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.slot = c.slot
-		where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings order by c.kind, c.id`, team, channel, run)
+		where r.connection_id is null or r.connection_id = c.id and r.settings = c.settings order by c.kind, c.id`, team, Profile(channel), run)
 }
 
 func (s *Store) Open(c Connection) (Credential, error) {
@@ -336,6 +336,9 @@ func (s *Store) DeleteConnection(ctx context.Context, actor, team, id string) er
 			if err != nil {
 				return err
 			}
+			if slices.Equal(c.Channels, []string{DirectID}) {
+				return conflict("Direct messages still use this connection. Take it out of their tools first.")
+			}
 			return conflict("%s still use%s this connection. Take it out of the channel's tools first.", names, map[bool]string{true: "s"}[len(c.Channels) == 1])
 		}
 		if _, err := tx.Exec(ctx, "delete from connections where id = $1", id); err != nil {
@@ -347,7 +350,7 @@ func (s *Store) DeleteConnection(ctx context.Context, actor, team, id string) er
 }
 
 func channelNames(ctx context.Context, tx pgx.Tx, team string, ids []string) (string, error) {
-	names, err := db.Strings(ctx, tx, "select coalesce('#' || nullif(name, ''), channel_id) from channels where team_id = $1 and channel_id = any($2) order by name, channel_id", team, ids)
+	names, err := db.Strings(ctx, tx, "select case when channel_id = '"+DirectID+"' then name else coalesce('#' || nullif(name, ''), channel_id) end from channels where team_id = $1 and channel_id = any($2) order by name, channel_id", team, ids)
 	return strings.Join(names, ", "), err
 }
 

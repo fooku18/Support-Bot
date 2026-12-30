@@ -42,10 +42,13 @@ func (m *mover) takeWorkspaces(ctx context.Context) error {
 		m.workspaces[w.TeamID] = shown
 		names = append(names, shown)
 		m.look(shown, w.Defaults)
-		return m.put(ctx, `insert into workspaces (team_id, name, bot_user_id, bot_id, bot_token, scopes, installed_by, installed_at, cross_post, instructions, model, planning_model, coding_model, effort)
+		if err := m.put(ctx, `insert into workspaces (team_id, name, bot_user_id, bot_id, bot_token, scopes, installed_by, installed_at, cross_post, instructions, model, planning_model, coding_model, effort)
 			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 			w.TeamID, w.Name, w.BotUserID, w.BotID, m.Box.Seal(token, w.TeamID), w.Scopes, w.InstalledBy, moment(installed), w.CrossPost,
-			w.Instructions, w.Model, w.PlanningModel, w.CodingModel, w.Effort)
+			w.Instructions, w.Model, w.PlanningModel, w.CodingModel, w.Effort); err != nil {
+			return err
+		}
+		return m.put(ctx, settings.AddDirect, w.TeamID)
 	})
 	if len(names) > 0 {
 		m.comes("%s with bot token and defaults: %s. Cross-posting is on in %d.", count(len(names), "workspace", "workspaces"), strings.Join(names, ", "), crossPosts)

@@ -26,7 +26,7 @@ type Beginning struct {
 
 type Staging func(ctx context.Context, r Run, channel settings.Channel) (Stage, error)
 
-func (r Run) MayChange() bool { return r.kind().Changes && r.before == "" }
+func (r Run) MayChange() bool { return r.kind().Changes && r.before == "" && !r.Direct() }
 
 func (e *Engine) enter(ctx context.Context, j *job) (err error) {
 	j.stage = Stage{Limits: e.Limits}

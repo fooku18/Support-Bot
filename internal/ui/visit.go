@@ -83,6 +83,9 @@ func (v *visit) enterPlace() error {
 	}
 	var err error
 	v.Workspace, err = v.Settings.Workspace(v.Context(), team)
+	if err == nil && !v.knowsChannel() {
+		return db.ErrNotFound
+	}
 	return err
 }
 

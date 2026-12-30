@@ -43,13 +43,16 @@ func TestATrustedBotThatMeansNothingHere(t *testing.T) {
 
 func TestChannels(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "IMP-7")
+	spec.Covers(t, "DIR-17", "IMP-7")
 	both(t, func(b *bench) {
 		b.run()
 		b.same("channels", b.rows("select team_id, channel_id, name, private, enabled, test, auto_replies, new_threads, model, planning_model, coding_model, effort, instructions from channels order by team_id, channel_id"),
 			"T0000000002|C0000000004|general|false|true|false|true|false|||||\n"+
+				"T0000000002|direct|Direct messages|true|false|false|false|false|||||\n"+
+				"T0000000003|direct|Direct messages|true|false|false|false|false|||||\n"+
 				"T0123456789|C0000000003|quiet|false|false|false|true|false|||||\n"+
 				"T0123456789|C0123456789|alerts|false|true|false|false|true|opus|sonnet|retired|high|Look at Datadog first. ✓\n"+
+				"T0123456789|direct|Direct messages|true|false|false|false|false|||||\n"+
 				"T0123456789|G0123456789|private-team|true|true|true|true|false|||||")
 	})
 }

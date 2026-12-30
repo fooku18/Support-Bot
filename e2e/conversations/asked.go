@@ -13,6 +13,9 @@ import (
 )
 
 func (w *writer) mine(r fakemodel.Request) bool {
+	if w.play.asks != "" {
+		return strings.Contains(r.AllText(), w.play.asks)
+	}
 	return strings.Contains(r.AllText(), "#"+w.play.Name+".") || strings.Contains(r.SystemText(), "["+w.play.Name+"]")
 }
 

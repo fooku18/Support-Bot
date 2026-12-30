@@ -1,6 +1,6 @@
 {{define "body"}}
 {{- $base := printf "/workspaces/%s/tools" .Workspace.TeamID}}{{$path := printf "%s/%s" $base .Data.ID}}
-{{- $used := count (len .Data.Used) "channel"}}
+{{- $used := usedIn .Data.Channels}}
 {{- with .Data.Trouble}}
 <div class="notice {{.Tone}}"><p><strong>{{.Word}}:</strong> {{.Detail}}</p>
 {{- if and (eq .Tone "bad") $.Data.Used}}<p>Until it works, the assistant answers without it in {{$used}}.</p>{{end}}</div>

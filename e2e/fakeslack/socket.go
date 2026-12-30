@@ -1,6 +1,7 @@
 package fakeslack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -287,11 +288,11 @@ func (h *socketHub) message(c *Channel, m *Message, subtype string) {
 		return
 	}
 	view := h.slack.messageView(m, true)
-	kind := "channel"
-	if c.Private {
-		kind = "group"
+	view["channel"], view["channel_type"], view["event_ts"] = c.ID, c.kind(), m.TS
+	if c.Direct && m.User != "" && subtype == "" {
+		view["action_token"] = h.slack.action(m.User)
+		view["assistant_thread"] = reply{"action_token": view["action_token"]}
 	}
-	view["channel"], view["channel_type"], view["event_ts"] = c.ID, kind, m.TS
 	if subtype == "" && len(m.Files) > 0 {
 		subtype = "file_share"
 	}
@@ -299,7 +300,7 @@ func (h *socketHub) message(c *Channel, m *Message, subtype string) {
 		view["subtype"] = subtype
 	}
 	h.event(c.ID, view)
-	if m.BotID != BotID && strings.Contains(m.Text, "<@"+BotUser) {
+	if m.BotID != BotID && !c.Direct && strings.Contains(m.Text, "<@"+BotUser) {
 		mention := reply{}
 		for k, v := range view {
 			mention[k] = v
@@ -353,7 +354,7 @@ func (s *Slack) Edit(channel, ts, text string) {
 	previous := s.messageView(m, true)
 	m.Text, m.Edited = text, true
 	s.touched()
-	s.sockets.event(channel, reply{"type": "message", "subtype": "message_changed", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "message": s.messageView(m, true), "previous_message": previous})
+	s.sockets.event(channel, reply{"type": "message", "subtype": "message_changed", "hidden": true, "channel": c.ID, "channel_type": c.changeKind(), "ts": s.nextTS(), "event_ts": s.nextTS(), "message": s.messageView(m, true), "previous_message": previous})
 }
 
 func (s *Slack) Delete(channel, ts string) {
@@ -363,7 +364,7 @@ func (s *Slack) Delete(channel, ts string) {
 	previous := s.messageView(m, true)
 	m.Deleted, m.DeletedAt = true, time.Now()
 	s.touched()
-	event := reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous}
+	event := reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": c.changeKind(), "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous}
 	if slices.ContainsFunc(c.messages, func(m *Message) bool { return m.ThreadTS == ts && !m.Deleted }) {
 		delete(event, "deleted_ts")
 		event["subtype"] = "message_changed"
@@ -403,7 +404,7 @@ func (s *Slack) Click(user, channel, ts string, b Button) string {
 	defer s.mu.Unlock()
 	m := s.find(channel, ts)
 	container := reply{"type": "message", "message_ts": ts, "channel_id": channel, "is_ephemeral": m == nil}
-	payload := reply{"type": "block_actions", "container": container, "channel": reply{"id": channel, "name": s.channels[channel].Name},
+	payload := reply{"type": "block_actions", "container": container, "channel": reply{"id": channel, "name": cmp.Or(s.channels[channel].Name, "directmessage")},
 		"response_url": fmt.Sprintf("https://hooks.slack.com/actions/%s/%d", TeamID, s.sequence+1),
 		"action_token": s.action(user),
 		"actions":      []reply{{"action_id": b.ActionID, "block_id": b.BlockID, "value": b.Value, "type": "button", "action_ts": s.nextTS(), "text": reply{"type": "plain_text", "text": b.Text}}}}

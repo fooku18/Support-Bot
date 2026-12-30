@@ -152,8 +152,8 @@
   "CTL-27": {
     "break": "a refused mention gets no note",
     "file": "internal/bot/requests.go",
-    "old": "return says(noticeRefused)",
-    "new": "return says(\"\")"
+    "old": "return says(cmp.Or(refusedDirect(m.Subject, unsure), noticeRefused))",
+    "new": "return says(refusedDirect(m.Subject, unsure))"
   },
   "CTL-28": {
     "break": "somebody who left counts as a member",
@@ -224,7 +224,7 @@
   "CTL-40": {
     "break": "a private note is sent once and not kept",
     "file": "internal/bot/bot.go",
-    "old": "then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Text: then.Tell})",
+    "old": "then.Say = append(then.Say, Reply{Subject: s, Private: true, Notice: true, Once: then.Tell == noticeDirect, Text: then.Tell})",
     "new": "go b.Guard.Tell(ctx, s, then.Tell)"
   },
   "CTL-41": {

@@ -1,0 +1,10 @@
+cleo says in the direct message #1:
+    May I ask you something? STUB_REPLY never
+  lumi tells cleo alone in the channel:
+    text: I can’t answer direct messages from you at the moment. Mention me in a channel instead.
+  signs: none
+cleo says #2:
+    !help
+  lumi tells cleo alone in the thread of #1:
+    text: I can’t answer direct messages from you at the moment. Mention me in a channel instead.
+  signs: none

@@ -9,6 +9,7 @@ import (
 
 	"lumi/internal/access"
 	"lumi/internal/crash"
+	"lumi/internal/settings"
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 )
@@ -40,7 +41,7 @@ func (u *UI) names(v *visit, team string) (names, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := names{}
+	out := names{settings.DirectID: settings.DirectName}
 	for _, c := range connections {
 		out[c.ID] = c.Label
 	}

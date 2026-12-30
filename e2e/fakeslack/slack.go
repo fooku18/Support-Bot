@@ -37,6 +37,7 @@ type User struct {
 type Channel struct {
 	ID, Name string
 	Private  bool
+	Direct   bool
 	Shared   bool
 	Archived bool
 	Members  []string
@@ -183,6 +184,27 @@ func (s *Slack) AddChannel(c Channel) {
 		c.messages = old.messages
 	}
 	s.channels[c.ID] = &c
+}
+
+func (s *Slack) OpenDirect(id, user string) {
+	s.AddChannel(Channel{ID: id, Direct: true, Members: []string{user, BotUser}})
+}
+
+func (c *Channel) kind() string {
+	switch {
+	case c.Direct:
+		return "im"
+	case c.Private:
+		return "group"
+	}
+	return "channel"
+}
+
+func (c *Channel) changeKind() string {
+	if c.Direct {
+		return "im"
+	}
+	return "channel"
 }
 
 func (s *Slack) Lack(scopes ...string) {

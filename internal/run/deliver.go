@@ -23,6 +23,7 @@ const (
 	retryHint     = "Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."
 	OpenQuestion  = "A question is waiting in this thread. Answer it or reply `stop`."
 
+	whoReads       = "Only you and I see this chat. The people who run me can look up your questions and my answers until they are deleted, 90 days after the last question in a thread. If an answer could help others, ask in a channel."
 	NoticeWithheld = "I can’t show the result here, because access to this thread changed. Ask again in a new thread."
 )
 
@@ -159,6 +160,13 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	}
 	footer := render.Footer(e.Models.Model(r.Model).Name(), r.Effort, r.Outcome != outcomeAnswer)
 	below := []any{render.Context(footer)}
+	first, err := e.store.firstInDirect(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if first {
+		below, footer = append(below, render.Context(whoReads)), footer+"\n"+whoReads
+	}
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}

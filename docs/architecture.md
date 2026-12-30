@@ -417,9 +417,9 @@ things with the row `installation`:
 
 **What is old** goes once an hour through `forget`: handled events, rows of the ledger
 with `run.Forget`, the messages, files, results and links of a conversation 90 days
-after its last request, with `opcache.Forget` the operational notes that have expired, and
+after its last request, or the whole conversation when it was a direct message, with `opcache.Forget` the operational notes that have expired, and
 with `settings.ForgetIgnoredBots` the ignored bots not seen for 30 days.
-The rows that say who asked what stay.
+The rows that say who asked what in a channel stay.
 
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
 plus one. All new ones run in one transaction before the new version starts, while the
@@ -518,6 +518,13 @@ reply, work for afterwards. A handler that fails is tried five times, then `give
 closes the event. When only Slack is in the way there are more tries: 15 for a handler
 that could not post and for a private reply, and six hours for a reply to the thread.
 
+**A direct message** is a channel whose ID begins with `D` (`access.Subject.Direct`,
+`run.Run.Direct`). `event.asks` makes each message there a mention, and `Guard.check` asks
+whose chat it is instead of who is a member. What a run may not do there follows from the
+same question: writing tools go with `Run.MayChange`, the others where they are offered. A
+tool that starts something later or shows other people's threads must ask `Run.Direct`
+too. Settings are found through `settings.Profile`, which leads every such ID to one row.
+
 **A decision** takes seconds and holds up nothing, so it has a lane of its own,
 named like its event. A new message of a channel starts there. A reply without a
 mention passes through its thread first, where `reply` settles what needs no
@@ -610,7 +617,7 @@ registered commands.
 
 **To add a command,** write one file in `internal/bot` with a function that calls
 `Bot.OnCommand`, and call it in `addCommands` in `commands.go`; `threads.go` is the
-smallest example. `Name` may have two words, `Args` is what the list of commands shows
+smallest example. `Direct: true` lets it work in a direct message. `Name` may have two words, `Args` is what the list of commands shows
 behind it, and without `Args` the command takes no text. `Members: true` when only full
 members may use it, which every change of settings needs. `errUsage` answers with the
 syntax. Confirm a change with `confirmation`, tell the sender alone with `tells`. Text
@@ -634,6 +641,10 @@ pages only read and write the database.
   `visit.editor` does the same for what runs as the person who changes it, and also
   says who that is in Slack. `visit.lockedOut` gives the reason to a page that hides its
   buttons. A password account is nobody in Slack.
+- **Direct messages** use the parts of a channel's pages with the ID `direct`. The list
+  `servesDirect` in `direct.go` names the addresses that take it, and `visit.enterPlace`
+  refuses all others, members, and the ID of a single chat. An address that direct
+  messages need goes into that list.
 - **Changes** go through `settings` or `accounts`, which check and record them. What
   two people may edit at once carries a fingerprint of what the page showed, and
   the write compares it under the lock of the row.

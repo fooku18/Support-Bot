@@ -55,7 +55,7 @@ func (u *UI) skills(v *visit) error {
 	}
 	rows := make([]skillRow, 0, len(all))
 	for _, k := range all {
-		where := count(len(k.ChosenBy), "channel")
+		where := usedIn(k.ChosenBy)
 		if k.ChannelID != "" {
 			where = known.of(k.ChannelID) + " only"
 		} else if k.Everywhere {
@@ -139,7 +139,7 @@ func (u *UI) showSkill(v *visit, k settings.Skill, locked string) error {
 		out.Back = &link{Title: "Tools of " + data.Channel, Path: v.channelBase() + "/tools"}
 	}
 	for _, id := range k.ChosenBy {
-		data.Used = append(data.Used, link{Title: known.of(id), Path: v.base() + "/channels/" + id + "/tools"})
+		data.Used = append(data.Used, link{Title: known.of(id), Path: tabOf(v.base(), id, "tools")})
 	}
 	if edited := v.PostFormValue("instructions"); v.Problem != "" && v.PostFormValue("revision") == strconv.Itoa(k.Revision) {
 		v.readSkill(&k.SkillDraft)

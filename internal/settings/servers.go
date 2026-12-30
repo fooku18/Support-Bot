@@ -470,13 +470,17 @@ func (s *Store) SetLimit(ctx context.Context, actor, team, id, channel, tool str
 
 type LimitReached struct {
 	Channel bool
+	Direct  bool
 	Most    int
 	Ends    string
 }
 
 func (l *LimitReached) Error() string {
 	where := "the workspace"
-	if l.Channel {
+	switch {
+	case l.Direct:
+		where = "direct messages"
+	case l.Channel:
 		where = "this channel"
 	}
 	if l.Most == 0 {
@@ -486,6 +490,7 @@ func (l *LimitReached) Error() string {
 }
 
 func (s *Store) CountCall(ctx context.Context, connection, channel, tool string) (undo func(ctx context.Context) error, err error) {
+	channel = Profile(channel)
 	day, ends := Day(s.Now())
 	err = s.db.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "select 1 from connections where id = $1 for no key update", connection); err != nil {
@@ -503,7 +508,7 @@ func (s *Store) CountCall(ctx context.Context, connection, channel, tool string)
 		}
 		for _, l := range rows {
 			if l.Used >= l.Most {
-				return &LimitReached{l.Channel, l.Most, ends}
+				return &LimitReached{l.Channel, l.Channel && channel == DirectID, l.Most, ends}
 			}
 		}
 		_, err = tx.Exec(ctx, `insert into mcp_calls as c (connection_id, tool, day, channel_id, calls) values ($1, $2, $3::date, $4, 1)

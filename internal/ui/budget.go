@@ -45,7 +45,7 @@ func budgetPage(team, channel string) string {
 	if channel == "" {
 		return workspaces + "/" + team + "/defaults#budget"
 	}
-	return workspaces + "/" + team + "/channels/" + channel + "/settings#budget"
+	return tabOf(workspaces+"/"+team, channel, "settings") + "#budget"
 }
 
 func (u *UI) budgets(v *visit, p places) ([]budgetRow, error) {

@@ -7,7 +7,13 @@
       "display_name": "support-agent",
       "always_online": true
     },
+    "app_home": {
+      "home_tab_enabled": false,
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": false
+    },
     "agent_view": {
+      "agent_description": "Answers questions with the tools of your team, in channels and in direct messages.",
       "suggested_prompts": []
     }
   },
@@ -26,6 +32,8 @@
         "users:read",
         "channels:read",
         "groups:read",
+        "im:history",
+        "im:read",
         "users:read.email",
         "assistant:write",
         "search:read.public"
@@ -34,7 +42,7 @@
   },
   "settings": {
     "event_subscriptions": {
-      "bot_events": ["app_mention", "member_joined_channel", "message.channels", "message.groups"]
+      "bot_events": ["app_mention", "member_joined_channel", "message.channels", "message.groups", "message.im"]
     },
     "interactivity": {
       "is_enabled": true

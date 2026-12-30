@@ -3,6 +3,7 @@ package bot
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"lumi/internal/access"
@@ -35,6 +36,15 @@ func (e event) gone() string {
 	return e.DeletedTS
 }
 
+func (e event) direct() bool { return settings.IsDirect(e.Channel) }
+
+func (e event) asks() bool {
+	if !e.direct() {
+		return e.Type == "app_mention"
+	}
+	return e.Type == "message" && e.BotID == "" && slices.Contains([]string{"", "file_share", "thread_broadcast"}, e.Subtype)
+}
+
 func sender(m slackapi.Message) string { return cmp.Or(m.BotID, m.User) }
 
 const (
@@ -55,6 +65,11 @@ func (d delivery) kind(self settings.Workspace) string {
 	case e.Type == "member_joined_channel" && e.User == self.BotUserID && e.EventTS != "":
 		return kindJoined
 	case e.TS == "" || sender(e.Message) == "" || e.User == self.BotUserID || sender(e.Message) == self.BotID:
+		return ""
+	case e.direct():
+		if e.asks() {
+			return kindMention
+		}
 		return ""
 	case e.Type == "app_mention":
 		return kindMention
@@ -123,10 +138,10 @@ const (
 
 func read(d delivery, event, botUser string) message {
 	_, place, _ := strings.Cut(event, ":")
-	m := message{Subject: d.subject(), event: event, key: "message:" + place, bot: botUser, mentioned: d.Event.Type == "app_mention", raw: d.Event.Content(), typed: d.Event.Text, files: len(d.Event.Files)}
+	m := message{Subject: d.subject(), event: event, key: "message:" + place, bot: botUser, mentioned: d.Event.asks(), raw: d.Event.Content(), typed: d.Event.Text, files: len(d.Event.Files)}
 	m.text = slackapi.WithoutAttribution(request.Mention(botUser).ReplaceAllString(m.raw, ""))
 	if m.mentioned {
-		m.command = request.Command(d.Event.Text, botUser)
+		m.command = request.Command(d.Event.Text, botUser, m.Direct())
 	}
 	if m.files > 0 || m.command != "" {
 		return m

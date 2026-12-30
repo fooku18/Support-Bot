@@ -51,7 +51,7 @@ const (
 )
 
 func ActiveSkills(ctx context.Context, q db.Querier, team, channel string) ([]Skill, error) {
-	return db.All[Skill](ctx, q, selectSkills+" join channels c on "+counts+" where c.team_id = $1 and c.channel_id = $2"+bySlug, team, channel)
+	return db.All[Skill](ctx, q, selectSkills+" join channels c on "+counts+" where c.team_id = $1 and c.channel_id = $2"+bySlug, team, Profile(channel))
 }
 
 func skills(ctx context.Context, q db.Querier, team string) ([]Skill, error) {
@@ -138,7 +138,7 @@ type crowd struct {
 func crowded(ctx context.Context, tx pgx.Tx, team string) ([]crowd, error) {
 	return db.All[crowd](ctx, tx, `select c.channel_id, c.place, count(*) as skills
 		from (select $1::text as team_id, '' as channel_id, 'Every channel' as place
-			union all select team_id, channel_id, '#' || coalesce(nullif(name, ''), channel_id) from channels where team_id = $1) c
+			union all select team_id, channel_id, case when channel_id = '`+DirectID+`' then name else '#' || coalesce(nullif(name, ''), channel_id) end from channels where team_id = $1) c
 		join skills s on `+counts+` group by c.channel_id, c.place having count(*) > $2 order by c.channel_id`, team, mostSkills)
 }
 
@@ -160,6 +160,9 @@ func (s *Store) AddSkill(ctx context.Context, actor, team, channel string, d Ski
 	_, err := s.changeSkills(ctx, team, func(tx pgx.Tx) error {
 		if err := d.check(channel); err != nil {
 			return err
+		}
+		if channel == DirectID {
+			return unknown("channel")
 		}
 		if channel != "" {
 			if _, err := lockChoices(ctx, tx, team, channel); err != nil {

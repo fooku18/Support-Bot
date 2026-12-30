@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const scopes = "app_mentions:read,channels:history,channels:read,chat:write,chat:write.public,files:read,files:write,groups:history,groups:read,reactions:write,search:read.public,users:read,users:read.email"
+const scopes = "app_mentions:read,channels:history,channels:read,chat:write,chat:write.public,files:read,files:write,groups:history,groups:read,im:history,im:read,reactions:write,search:read.public,users:read,users:read.email"
 
 type reply map[string]any
 
@@ -505,6 +505,9 @@ func (s *Slack) ownChannels(p url.Values) reply {
 		kind := "public_channel"
 		if c.Private {
 			kind = "private_channel"
+		}
+		if c.Direct {
+			kind = "im"
 		}
 		if slices.Contains(c.Members, BotUser) && slices.Contains(types, kind) && !(c.Archived && p.Get("exclude_archived") == "true") {
 			views = append(views, channelView(c))
