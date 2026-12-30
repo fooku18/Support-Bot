@@ -85,7 +85,25 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 		return err
 	}
 	j.Steps++
-	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds())
+	attrs := []any{
+		"run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop,
+		"input", reply.Usage.Input, "output", reply.Usage.Output,
+		"cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite,
+		"ms", took.Milliseconds(),
+	}
+	if reply.Prefix != nil {
+		attrs = append(attrs,
+			"tools_hash", reply.Prefix.Tools,
+			"system_hash", reply.Prefix.System,
+			"tool_choice", reply.Prefix.ToolChoice,
+			"messages_hash", reply.Prefix.MessagesHash,
+		)
+		if j.lastPrefix != nil && j.lastModel == j.model.Key {
+			attrs = append(attrs, "prefix_same", reply.Prefix.Extends(j.lastPrefix))
+		}
+	}
+	e.Log.Info("model step", attrs...)
+	j.lastPrefix, j.lastModel = reply.Prefix, j.model.Key
 	return e.take(ctx, j, turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks, Run: j.ID}, stop: reply.Stop}, took)
 }
 

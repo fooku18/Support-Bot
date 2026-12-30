@@ -525,3 +525,203 @@ func TestEveryTableOfAConversationIsForgottenOrKept(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeModelStepLogsPrefixHashes(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-33", "OPS-27", "OPS-8")
+	prefixFields := []string{"tools_hash", "system_hash", "tool_choice", "messages_hash", "prefix_same"}
+	hasKey := func(m map[string]any, key string) bool {
+		_, ok := m[key]
+		return ok
+	}
+	stepsFor := func(log *journal, b *bench, source string) []map[string]any {
+		t.Helper()
+		var id string
+		b.Must(b.DB.QueryRow(t.Context(), "select id::text from runs where source_ts = $1", source).Scan(&id))
+		var out []map[string]any
+		for _, one := range log.lines("model step") {
+			if one["run"] == id {
+				out = append(out, one)
+			}
+		}
+		return out
+	}
+
+	t.Run("consecutive steps and follow-up", func(t *testing.T) {
+		p1 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "111111111111", Messages: []string{"m0"}}
+		p2 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "222222222222", Messages: []string{"m0", "m1", "m2"}}
+		p3 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "none", MessagesHash: "333333333333", Messages: []string{"m0", "m1", "m2", "m3", "m4"}}
+		p4 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "444444444444", Messages: []string{"m0", "m1", "m2", "m3", "m4", "m5"}}
+		b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			switch n {
+			case 1:
+				r, err := call("c1", "lookup", "{}")
+				r.Prefix = p1
+				return r, err
+			case 2:
+				r, err := call("c2", "lookup", "{}")
+				r.Prefix = p2
+				return r, err
+			case 3:
+				r, err := text("done secret-answer")
+				r.Prefix = p3
+				return r, err
+			default:
+				r, err := text("followup")
+				r.Prefix = p4
+				return r, err
+			}
+		}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "secret-tool-output"}, nil }))
+		log := b.journal()
+		e, _ := b.engine()
+		first := b.ask(e, "secret-question")
+		b.ended(first)
+		steps := stepsFor(log, b, first.Source)
+		if len(steps) != 3 {
+			t.Fatalf("got %d steps, want 3", len(steps))
+		}
+		if steps[0]["tools_hash"] != p1.Tools || steps[0]["system_hash"] != p1.System || steps[0]["tool_choice"] != "auto" || steps[0]["messages_hash"] != p1.MessagesHash || hasKey(steps[0], "prefix_same") {
+			t.Errorf("step 1: %v", steps[0])
+		}
+		if steps[1]["tools_hash"] != p2.Tools || steps[1]["messages_hash"] != p2.MessagesHash || steps[1]["prefix_same"] != true {
+			t.Errorf("step 2: %v", steps[1])
+		}
+		if steps[2]["tool_choice"] != "none" || steps[2]["messages_hash"] != p3.MessagesHash || steps[2]["prefix_same"] != false {
+			t.Errorf("step 3: %v", steps[2])
+		}
+		if strings.Contains(log.String(), "secret-") {
+			t.Errorf("log leaked content:\n%s", log.String())
+		}
+		follow := b.follow(e, first, "next question")
+		b.ended(follow)
+		fSteps := stepsFor(log, b, follow.Source)
+		if len(fSteps) != 1 || fSteps[0]["messages_hash"] != p4.MessagesHash || hasKey(fSteps[0], "prefix_same") {
+			t.Errorf("follow-up step 1 should omit prefix_same: %v", fSteps)
+		}
+	})
+
+	t.Run("restart omits prefix_same", func(t *testing.T) {
+		p1 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "111111111111", Messages: []string{"m0"}}
+		p2 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "222222222222", Messages: []string{"m0", "m1", "m2"}}
+		started := make(chan struct{}, 1)
+		var calls atomic.Int32
+		b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			if n == 1 {
+				r, err := call("c1", "lookup", "{}")
+				r.Prefix = p1
+				return r, err
+			}
+			r, err := text("after restart")
+			r.Prefix = p2
+			return r, err
+		}, lookup(func(ctx context.Context) (tool.Result, error) {
+			if calls.Add(1) == 1 {
+				started <- struct{}{}
+				<-ctx.Done()
+				return tool.Result{}, ctx.Err()
+			}
+			return tool.Result{Text: "ok"}, nil
+		}))
+		log := b.journal()
+		e, stop := b.engine()
+		s := b.ask(e, "restart me")
+		<-started
+		stop()
+		e, _ = b.engine()
+		if _, err := e.Recover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		b.ended(s)
+		steps := stepsFor(log, b, s.Source)
+		if len(steps) != 2 {
+			t.Fatalf("got %d steps, want 2", len(steps))
+		}
+		if hasKey(steps[0], "prefix_same") || hasKey(steps[1], "prefix_same") {
+			t.Errorf("restart must omit prefix_same: %v", steps)
+		}
+		if steps[1]["messages_hash"] != p2.MessagesHash {
+			t.Errorf("step 2 after restart: %v", steps[1])
+		}
+	})
+
+	t.Run("model change and non-Claude omit appropriately", func(t *testing.T) {
+		p1 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "111111111111", Messages: []string{"m0"}}
+		p2 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "222222222222", Messages: []string{"m0", "m1", "m2"}}
+		p3 := &llm.Prefix{Tools: "aaaaaaaaaaaa", System: "bbbbbbbbbbbb", ToolChoice: "auto", MessagesHash: "333333333333", Messages: []string{"m0", "m1", "m2", "m3", "m4"}}
+		var switched atomic.Int32
+		b := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			switch n {
+			case 1:
+				r, err := call("c1", "lookup", "{}")
+				r.Prefix = p1
+				return r, err
+			case 2:
+				r, err := call("c2", "lookup", "{}")
+				r.Prefix = p2
+				return r, err
+			default:
+				r, err := text("done")
+				r.Prefix = p3
+				return r, err
+			}
+		}, lookup(func(context.Context) (tool.Result, error) {
+			switched.Add(1)
+			return tool.Result{Text: "ok"}, nil
+		}))
+		b.stage = func(_ context.Context, _ run.Run, _ settings.Channel) (run.Stage, error) {
+			model := "sonnet"
+			if switched.Load() >= 1 {
+				model = "opus"
+			}
+			return run.Stage{Limits: b.limits, Model: model}, nil
+		}
+		log := b.journal()
+		e, _ := b.engine()
+		s := b.ask(e, "switch model")
+		b.ended(s)
+		steps := stepsFor(log, b, s.Source)
+		if len(steps) != 3 {
+			t.Fatalf("got %d steps, want 3", len(steps))
+		}
+		if steps[0]["model"] != "sonnet" || hasKey(steps[0], "prefix_same") {
+			t.Errorf("step 1: %v", steps[0])
+		}
+		if steps[1]["model"] != "opus" || hasKey(steps[1], "prefix_same") || steps[1]["messages_hash"] != p2.MessagesHash {
+			t.Errorf("step 2 after model change must omit prefix_same: %v", steps[1])
+		}
+		if steps[2]["model"] != "opus" || steps[2]["prefix_same"] != true {
+			t.Errorf("step 3 on same model must report prefix_same=true: %v", steps[2])
+		}
+
+		nonClaude := newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+			switch n {
+			case 1:
+				r, err := call("c1", "lookup", "{}")
+				r.Prefix = p1
+				return r, err
+			case 2:
+				return call("c2", "lookup", "{}")
+			default:
+				r, err := text("back to claude")
+				r.Prefix = p3
+				return r, err
+			}
+		}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "ok"}, nil }))
+		ncLog := nonClaude.journal()
+		ncEngine, _ := nonClaude.engine()
+		ncRun := nonClaude.ask(ncEngine, "claude then non-claude then claude")
+		nonClaude.ended(ncRun)
+		ncSteps := stepsFor(ncLog, nonClaude, ncRun.Source)
+		if len(ncSteps) != 3 {
+			t.Fatalf("got %d steps, want 3", len(ncSteps))
+		}
+		for _, field := range prefixFields {
+			if hasKey(ncSteps[1], field) {
+				t.Errorf("non-Claude step 2 must omit %s: %v", field, ncSteps[1])
+			}
+		}
+		if hasKey(ncSteps[2], "prefix_same") || ncSteps[2]["messages_hash"] != p3.MessagesHash {
+			t.Errorf("step 3 after non-Claude step must omit prefix_same: %v", ncSteps[2])
+		}
+	})
+}

@@ -187,7 +187,12 @@ read that something went wrong, that the result cannot be shown, or nothing at a
 To see what a request in Slack did, look for its `thread`: the digits at the end of a
 link to the first message of the thread, with a dot before the last six. The lines
 `model step` and `tool call` with the same `run` have what happened before, with the time,
-the tokens and the size of each.
+the tokens and the size of each. On Claude routes, `model step` also logs content-free
+12-hex SHA-256 hashes of the prefix Claude reads (`tools_hash`, `system_hash`,
+`messages_hash`) plus `tool_choice` (`auto`, `none`, or empty when no tools are sent), and
+from the second step of a run on the same model in the same process, `prefix_same` telling
+whether the request began with the previous step's prefix (omitted on step 1, after a
+restart, or after a model change).
 
 | Message | What to do |
 | --- | --- |

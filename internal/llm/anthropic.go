@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,18 +31,21 @@ func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error)
 	tools := antTools(r)
 	seen := &seal{sha256.New()}
 	seen.system(r.System, tools)
+	msgs := antMessages(r.Messages, seen)
+	system := antSystem(r.System)
 	body := map[string]any{
 		"model":         m.ID,
 		"max_tokens":    m.MaxOutput,
 		"stream":        true,
 		"cache_control": ephemeral,
-		"messages":      antMessages(r.Messages, seen),
+		"messages":      msgs,
 	}
-	if system := antSystem(r.System); len(system) > 0 {
+	if len(system) > 0 {
 		body["system"] = system
 	}
+	choice := ""
 	if len(tools) > 0 {
-		choice := "auto"
+		choice = "auto"
 		if r.NoTools {
 			choice = "none"
 		}
@@ -66,9 +70,46 @@ func (a *anthropic) Send(ctx context.Context, m Model, r Request) (Reply, error)
 		body["anthropic_version"] = "vertex-2023-10-16"
 		path, header = "/anthropic/models/"+m.ID+":streamRawPredict", nil
 	}
-	read := antReader{route: m.Route, seen: seen}
+	read := antReader{route: m.Route, seen: seen, reply: Reply{Prefix: antPrefix(tools, system, choice, msgs)}}
 	err := a.stream(ctx, path, header, body, read.event)
 	return read.reply, err
+}
+
+func antPrefix(tools, system []any, choice string, msgs []antMessage) *Prefix {
+	hashes := make([]string, len(msgs))
+	for i, msg := range msgs {
+		hashes[i] = prefixHash(msg)
+	}
+	return &Prefix{
+		Tools:        prefixHash(tools),
+		System:       prefixHash(system),
+		ToolChoice:   choice,
+		MessagesHash: prefixHash(hashes),
+		Messages:     hashes,
+	}
+}
+
+func prefixHash(v any) string {
+	sum := sha256.Sum256(canonicalJSON(v))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func canonicalJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var plain any
+	if err := dec.Decode(&plain); err != nil {
+		return raw
+	}
+	out, err := json.Marshal(plain)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 var antModel = regexp.MustCompile(`claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:$|[-@])`)

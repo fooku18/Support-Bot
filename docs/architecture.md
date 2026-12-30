@@ -730,7 +730,8 @@ same for every route:
 
 `llm.Catalog.Ask` is the same for one short JSON answer. A caller names itself in
 `Request.For`; that is what a row is counted for. Changing `System`, `Tools` or
-`Searches` within a conversation costs the cache and Claude's earlier thinking.
+`Searches` within a conversation costs the cache and Claude's earlier thinking, and
+setting `NoTools` (`tool_choice: none`) invalidates Claude's message cache.
 
 ## Coding
 

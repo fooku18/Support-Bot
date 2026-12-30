@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -356,4 +357,165 @@ func TestSilentConnectionCountsAsBroken(t *testing.T) {
 			t.Fatalf("answered after %s: %v", waited, b.reported)
 		}
 	})
+}
+
+func isHex12(s string) bool {
+	if len(s) != 12 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func TestClaudePrefixHashes(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-33")
+	const catalog = `[
+		{"key":"claude","route":"anthropic","model":"claude-opus-5-6","webSearch":true},
+		{"key":"vertex","route":"vertex-claude","model":"claude-sonnet-5-6","webSearch":true},
+		{"key":"gpt","route":"openai","model":"gpt-6.2-sol"},
+		{"key":"gemini","route":"vertex-gemini","model":"gemini-3.8-flash"},
+		{"key":"short","route":"anthropic","model":"claude-opus-5-6","contextTokens":8000}]`
+	for _, key := range []string{"gpt", "gemini"} {
+		b := newBench(t, catalog)
+		reply := b.send(key, llm.Request{System: []string{"be brief"}, Tools: tools("lookup"), Messages: []llm.Message{said("1", "go")}})
+		if reply.Prefix != nil {
+			t.Errorf("%s: got prefix %+v, want nil", key, reply.Prefix)
+		}
+	}
+	for _, key := range []string{"claude", "vertex"} {
+		t.Run(key, func(t *testing.T) {
+			b := newBench(t, catalog)
+			b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+				return fakemodel.Tool("lookup", map[string]int{"q": len(r.Messages)})
+			})
+			req1 := llm.Request{
+				System:   []string{"be brief", "secret-system"},
+				Tools:    tools("lookup"),
+				Searches: 1,
+				Messages: []llm.Message{said("1", "secret-question")},
+			}
+			r1 := b.send(key, req1)
+			p1 := r1.Prefix
+			if p1 == nil {
+				t.Fatalf("%s: step 1 has nil prefix", key)
+			}
+			for name, hash := range map[string]string{"tools": p1.Tools, "system": p1.System, "messages": p1.MessagesHash} {
+				if !isHex12(hash) {
+					t.Errorf("%s: %s hash %q is not 12 lowercase hex", key, name, hash)
+				}
+			}
+			if p1.ToolChoice != "auto" || len(p1.Messages) != 1 || !isHex12(p1.Messages[0]) {
+				t.Fatalf("%s: step 1 prefix %+v", key, p1)
+			}
+			sameReq := llm.Request{
+				System:   []string{"be brief", "secret-system"},
+				Tools:    []llm.ToolDef{{Name: "lookup", Description: "does lookup", Input: json.RawMessage(`{ "properties": { "q": { "type": "string" } }, "type": "object" }`)}},
+				Searches: 1,
+				Messages: []llm.Message{said("2", "secret-question")},
+			}
+			p1Copy := b.send(key, sameReq).Prefix
+			if p1Copy.Tools != p1.Tools || p1Copy.System != p1.System || p1Copy.ToolChoice != p1.ToolChoice || p1Copy.MessagesHash != p1.MessagesHash || !slices.Equal(p1Copy.Messages, p1.Messages) {
+				t.Fatalf("%s: identical step-1 request across runs differed: %+v vs %+v", key, p1Copy, p1)
+			}
+			req2 := req1
+			b.keep(&req2, "1", r1)
+			r2 := b.send(key, req2)
+			p2 := r2.Prefix
+			if p2.Tools != p1.Tools || p2.System != p1.System || p2.ToolChoice != "auto" || len(p2.Messages) != 3 || p2.MessagesHash == p1.MessagesHash || !p2.Extends(p1) {
+				t.Fatalf("%s: unchanged step 2 should extend step 1: %+v vs %+v", key, p2, p1)
+			}
+			if count(string(b.last().Raw), "bound.") != 1 {
+				t.Fatalf("%s: step 2 did not send thinking block", key)
+			}
+			noToolsReq := req2
+			noToolsReq.NoTools = true
+			pNoTools := b.send(key, noToolsReq).Prefix
+			if pNoTools.ToolChoice != "none" || pNoTools.Tools != p2.Tools || pNoTools.System != p2.System || pNoTools.Extends(p2) {
+				t.Fatalf("%s: NoTools prefix %+v vs %+v", key, pNoTools, p2)
+			}
+			emptyToolsReq := req2
+			emptyToolsReq.Tools, emptyToolsReq.Searches = nil, 0
+			pEmpty := b.send(key, emptyToolsReq).Prefix
+			if pEmpty.ToolChoice != "" || pEmpty.Tools == p2.Tools || pEmpty.Extends(p2) {
+				t.Fatalf("%s: empty tools prefix %+v vs %+v", key, pEmpty, p2)
+			}
+			noSearchReq := req2
+			noSearchReq.Searches = 0
+			pNoSearch := b.send(key, noSearchReq).Prefix
+			if pNoSearch.Tools == p2.Tools || pNoSearch.Extends(p2) {
+				t.Fatalf("%s: web_search removal did not change tools_hash: %+v vs %+v", key, pNoSearch, p2)
+			}
+			sysReq := req2
+			sysReq.System = []string{"be thorough"}
+			pSys := b.send(key, sysReq).Prefix
+			if pSys.System == p2.System || pSys.Extends(p2) {
+				t.Fatalf("%s: system change did not change system_hash: %+v vs %+v", key, pSys, p2)
+			}
+			dropReq := req2
+			dropReq.Messages = slices.Clone(req2.Messages)
+			dropReq.Messages[0] = said("1", "edited-question")
+			pDropped := b.send(key, dropReq).Prefix
+			if count(string(b.last().Raw), "bound.") != 0 {
+				t.Fatalf("%s: edited prefix did not drop thinking block", key)
+			}
+			if pDropped.Messages[1] == p2.Messages[1] || pDropped.Extends(p2) {
+				t.Fatalf("%s: thinking drop did not change message hash: %+v vs %+v", key, pDropped, p2)
+			}
+			b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+				if strings.Contains(string(r.Raw), "bound.") {
+					return &fakemodel.Reply{Status: 400}
+				}
+				return fakemodel.Text("recovered")
+			})
+			beforeCount := len(b.fake.Requests())
+			pRetried := b.send(key, req2).Prefix
+			if got := len(b.fake.Requests()) - beforeCount; got != 2 {
+				t.Fatalf("%s: expected 2 attempts on 400 retry, got %d", key, got)
+			}
+			if pRetried.Messages[1] == p2.Messages[1] || pRetried.Extends(p2) {
+				t.Fatalf("%s: neutral 400 retry kept thinking prefix: %+v vs %+v", key, pRetried, p2)
+			}
+			neutralReq := req2
+			neutralReq.Messages = make([]llm.Message, len(req2.Messages))
+			for i, msg := range req2.Messages {
+				var blocks []llm.Block
+				for _, blk := range msg.Blocks {
+					if blk.Kind == llm.Reasoning {
+						continue
+					}
+					blk.Native = nil
+					blocks = append(blocks, blk)
+				}
+				neutralReq.Messages[i] = llm.Message{Role: msg.Role, Run: msg.Run, Blocks: blocks}
+			}
+			pNeutral := b.send(key, neutralReq).Prefix
+			if pRetried.MessagesHash != pNeutral.MessagesHash || !slices.Equal(pRetried.Messages, pNeutral.Messages) {
+				t.Fatalf("%s: neutral retry prefix %+v did not match clean neutral %+v", key, pRetried, pNeutral)
+			}
+		})
+	}
+	b := newBench(t, catalog)
+	b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		return fakemodel.Tool("lookup", map[string]int{"q": len(r.Messages)})
+	})
+	shortReq := llm.Request{Tools: tools("lookup"), Messages: []llm.Message{said("1", "short question")}}
+	r1 := b.send("short", shortReq)
+	shortReq.Messages = append(shortReq.Messages,
+		stored(t, llm.Message{Role: llm.Assistant, Run: "1", Blocks: r1.Blocks}),
+		llm.Message{Role: llm.User, Run: "1", Blocks: []llm.Block{{Kind: llm.Result, ID: r1.Blocks[len(r1.Blocks)-1].ID, Name: "lookup", Text: strings.Repeat("older ", 2500)}}},
+	)
+	pBefore := b.send("short", shortReq).Prefix
+	shortReq.Messages = append(shortReq.Messages,
+		stored(t, llm.Message{Role: llm.Assistant, Run: "1", Blocks: []llm.Block{{Kind: llm.Call, ID: "c2", Name: "lookup", Input: json.RawMessage(`{"q":2}`)}}}),
+		llm.Message{Role: llm.User, Run: "1", Blocks: []llm.Block{{Kind: llm.Result, ID: "c2", Name: "lookup", Text: strings.Repeat("newer ", 2500)}}},
+	)
+	pAfter := b.send("short", shortReq).Prefix
+	if !strings.Contains(string(b.last().Raw), "left out") || pAfter.Extends(pBefore) {
+		t.Fatalf("shortening should invalidate prefix: %+v vs %+v", pAfter, pBefore)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -94,10 +95,30 @@ type Usage struct {
 	Searches   int `json:"searches"`
 }
 
+type Prefix struct {
+	Tools        string
+	System       string
+	ToolChoice   string
+	MessagesHash string
+	Messages     []string
+}
+
+func (p *Prefix) Extends(prev *Prefix) bool {
+	if p == nil || prev == nil {
+		return false
+	}
+	return p.Tools == prev.Tools &&
+		p.System == prev.System &&
+		p.ToolChoice == prev.ToolChoice &&
+		len(p.Messages) >= len(prev.Messages) &&
+		slices.Equal(p.Messages[:len(prev.Messages)], prev.Messages)
+}
+
 type Reply struct {
 	Blocks []Block
 	Stop   Stop
 	Usage  Usage
+	Prefix *Prefix
 }
 
 func (r Reply) Text() string { return JoinText(r.Blocks) }

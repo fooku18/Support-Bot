@@ -171,13 +171,15 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 
 type job struct {
 	Run
-	channel settings.Channel
-	stage   Stage
-	model   llm.Model
-	turns   []turn
-	cut     int
-	skills  []settings.Skill
-	memory  string
+	channel    settings.Channel
+	stage      Stage
+	model      llm.Model
+	turns      []turn
+	cut        int
+	skills     []settings.Skill
+	memory     string
+	lastPrefix *llm.Prefix
+	lastModel  string
 }
 
 func (e *Engine) work(ctx context.Context, r Run) error {

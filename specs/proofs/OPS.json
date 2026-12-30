@@ -190,5 +190,11 @@
     "file": "internal/app/app.go",
     "old": "t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second}",
     "new": "t.HTTP2 = &http.HTTP2Config{}"
+  },
+  "OPS-33": {
+    "break": "the line of a Claude step lacks the prefix hashes and prefix_same",
+    "file": "internal/run/step.go",
+    "old": "if reply.Prefix != nil {",
+    "new": "if false && reply.Prefix != nil {"
   }
 }
