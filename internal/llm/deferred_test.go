@@ -354,7 +354,9 @@ func TestTheLogTellsWhoLostTheCache(t *testing.T) {
 		}
 	}
 	b := newBench(t, fourRoutes)
-	if b.send("gpt", b.searching()).Sent.Known() {
-		t.Error("another route has marks")
+	for _, key := range []string{"gpt", "gemini"} {
+		if b.send(key, b.searching()).Sent.Known() {
+			t.Errorf("%s has marks", key)
+		}
 	}
 }

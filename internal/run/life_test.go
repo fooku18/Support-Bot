@@ -337,26 +337,39 @@ func TestOneLineForEachRequest(t *testing.T) {
 	}
 }
 
-func TestAnotherModelHasItsOwnCache(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "OPS-36")
+func claudeSends(t *testing.T) llm.Sent {
+	t.Helper()
 	server := httptest.NewTLSServer(fakemodel.New().Handler())
 	t.Cleanup(server.Close)
-	claude, err := llm.Open(`[{"key":"claude","route":"anthropic","model":"claude-opus-5-6"}]`, "claude", llm.Connections{Anthropic: llm.Connection{URL: server.URL + "/v1", Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
+	models, err := llm.Open(`[{"key":"claude","route":"anthropic","model":"claude-opus-5-6"}]`, "claude", llm.Connections{Anthropic: llm.Connection{URL: server.URL + "/v1", Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var steps atomic.Int32
-	b := newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
-		real, err := claude.Send(ctx, claude.Model("claude"), llm.Request{System: []string{"be brief"}, Messages: []llm.Message{{Role: llm.User, Blocks: []llm.Block{{Kind: llm.Text, Text: "go"}}}}})
-		if err != nil {
-			return llm.Reply{}, err
-		}
+	reply, err := models.Send(t.Context(), models.Model("claude"), llm.Request{Messages: []llm.Message{{Role: llm.User, Blocks: []llm.Block{{Kind: llm.Text, Text: "go"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply.Sent
+}
+
+func (j *journal) compared() []any {
+	var out []any
+	for _, one := range j.lines("model step") {
+		out = append(out, one["model"], one["prefix_same"])
+	}
+	return out
+}
+
+func TestAnotherModelHasItsOwnCache(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-36")
+	sent, steps := claudeSends(t), atomic.Int32{}
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		reply, _ := text("done")
 		if n := steps.Add(1); n < 4 {
 			reply, _ = call(string('a'+n), "lookup", "{}")
 		}
-		reply.Sent = real.Sent
+		reply.Sent = sent
 		return reply, nil
 	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
 	b.stage = func(_ context.Context, r run.Run, _ settings.Channel) (run.Stage, error) {
@@ -369,12 +382,40 @@ func TestAnotherModelHasItsOwnCache(t *testing.T) {
 	log := b.journal()
 	e, _ := b.engine()
 	b.ended(b.ask(e, "go"))
-	var got []any
-	for _, one := range log.lines("model step") {
-		got = append(got, one["model"], one["prefix_same"])
-	}
-	if want := []any{"sonnet", nil, "sonnet", true, "opus", nil, "opus", true}; !slices.Equal(got, want) {
+	if got, want := log.compared(), []any{"sonnet", nil, "sonnet", true, "opus", nil, "opus", true}; !slices.Equal(got, want) {
 		t.Errorf("the steps compare as %v, want %v", got, want)
+	}
+}
+
+func TestTheFirstStepHasNothingToCompareWith(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-34")
+	sent, steps, held := claudeSends(t), atomic.Int32{}, make(chan struct{})
+	b := newBench(t, func(ctx context.Context, _ int, _ llm.Request) (llm.Reply, error) {
+		reply, _ := text("done")
+		switch n := steps.Add(1); n {
+		case 3:
+			close(held)
+			<-ctx.Done()
+			return llm.Reply{}, ctx.Err()
+		case 1, 2, 4:
+			reply, _ = call(string('a'+n), "lookup", "{}")
+		}
+		reply.Sent = sent
+		return reply, nil
+	}, lookup(func(context.Context) (tool.Result, error) { return tool.Result{Text: "x"}, nil }))
+	log := b.journal()
+	e, stop := b.engine()
+	s := b.ask(e, "go")
+	<-held
+	stop()
+	e, _ = b.engine()
+	_, err := e.Recover(t.Context())
+	b.Must(err)
+	b.ended(s)
+	b.ended(b.follow(e, s, "and now"))
+	if got, want := log.compared(), []any{"sonnet", nil, "sonnet", true, "sonnet", nil, "sonnet", true, "sonnet", nil}; !slices.Equal(got, want) {
+		t.Errorf("before and after a restart and in the next request the steps compare as %v, want %v", got, want)
 	}
 }
 

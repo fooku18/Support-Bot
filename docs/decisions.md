@@ -102,8 +102,9 @@ Newer Claude models refuse thinking whose preceding instructions, tools or
 messages changed. The beta setting that lets the API drop such thinking is not
 passed on by every gateway, and it hides mistakes. So each thinking block is
 stored with a hash of what was in front of it, and is sent only while that hash
-still matches. The hash covers every reason for a change: new instructions, a
-tool found later, a shortened history, a deleted file.
+still matches. The hash covers every reason for a change: new instructions,
+another list of tools, a shortened history, a deleted file. A tool that a search finds is no
+such change where Claude takes deferred tools ([D69](#d69-claude-gets-every-tool-at-once-most-of-them-deferred)).
 
 ## D9: Messages are stored as `json`, not `jsonb`
 
