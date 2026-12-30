@@ -214,5 +214,11 @@
     "file": "internal/run/stage.go",
     "old": "\t\tj.sent = llm.Sent{}\n",
     "new": ""
+  },
+  "OPS-37": {
+    "break": "after a pause the step is compared with the one before it",
+    "file": "internal/run/engine.go",
+    "old": "\tfor wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {\n\t\tj := &job{Run: r}\n",
+    "new": "\tj := &job{}\n\tfor wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {\n\t\tj.Run = r\n"
   }
 }

@@ -193,7 +193,7 @@ With Claude a line `model step` also says whether the request could be read from
 
 | Field | Says |
 | --- | --- |
-| `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request, after a restart and after a change of model |
+| `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request and at the first one after a restart, after a change of model and after a pause: the request waited for the answer of a person, or until Slack said who may use the bot |
 | `tools_hash`, `system_hash` | marks of the tools Claude reads from the start and of the instructions. A tool that a search finds is in neither |
 | `messages_hash` | a mark of the whole conversation with model and effort. It is another one at every step; two requests have the same one only when they are the same |
 | `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an alert |

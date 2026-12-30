@@ -419,6 +419,38 @@ func TestTheFirstStepHasNothingToCompareWith(t *testing.T) {
 	}
 }
 
+func TestAStepAfterAPauseHasNothingToCompareWith(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-37")
+	sent, looked := claudeSends(t), atomic.Int32{}
+	var b *bench
+	silent := func(time.Duration) {}
+	b = newBench(t, func(_ context.Context, n int, _ llm.Request) (llm.Reply, error) {
+		reply, _ := text("done")
+		if n < 4 {
+			reply, _ = call(string(rune('a'+n)), "lookup", "{}")
+		}
+		reply.Sent = sent
+		return reply, nil
+	}, lookup(func(context.Context) (tool.Result, error) {
+		if looked.Add(1) == 2 {
+			b.Clock.Advance(61 * time.Second)
+			silent(time.Minute)
+		}
+		return tool.Result{Text: "x"}, nil
+	}))
+	silent = b.unsaid(fakeslack.Fault{Status: 503})
+	log := b.journal()
+	e, _ := b.engine()
+	b.ended(b.ask(e, "go"))
+	if n := len(log.lines("run waits: slack does not say who may use the bot")); n == 0 {
+		t.Fatal("the request did not pause")
+	}
+	if got, want := log.compared(), []any{"sonnet", nil, "sonnet", true, "sonnet", nil, "sonnet", true}; !slices.Equal(got, want) {
+		t.Errorf("before and after a pause the steps compare as %v, want %v", got, want)
+	}
+}
+
 func TestOldConversationsAreForgotten(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-15")
