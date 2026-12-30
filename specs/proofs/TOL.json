@@ -38,7 +38,7 @@
   "TOL-7": {
     "break": "a found tool is forgotten",
     "file": "internal/tool/search.go",
-    "old": "add(f.Loaded...)",
+    "old": "add(loads(b)...)",
     "new": "add()"
   },
   "TOL-8": {
@@ -136,5 +136,17 @@
     "file": "internal/run/step.go",
     "old": "keyOf(len(j.turns)-1, call.ID)",
     "new": "keyOf(0, call.ID)"
+  },
+  "TOL-24": {
+    "break": "two tools have the same name",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "Name: \"opsgenie_alert_status\",",
+    "new": "Name: \"opsgenie_routing\","
+  },
+  "TOL-25": {
+    "break": "the name of a tool has a space",
+    "file": "internal/integrations/opsgenie/integration.go",
+    "old": "Name: \"opsgenie_alert_status\",",
+    "new": "Name: \"opsgenie alert status\","
   }
 }

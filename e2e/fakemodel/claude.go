@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -49,6 +51,9 @@ func claudeProblem(w http.ResponseWriter, status int, kind, text string) {
 
 func invalid(req Request) string {
 	if text := looseShape(req.Raw, "output_config", "format"); text != "" {
+		return text
+	}
+	if text := misdeclared(req); text != "" {
 		return text
 	}
 	open, searches := map[string]bool{}, map[string]bool{}
@@ -105,6 +110,63 @@ func invalid(req Request) string {
 	return ""
 }
 
+var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
+func misdeclared(req Request) string {
+	declared, read := map[string]bool{}, 0
+	var raw struct {
+		Tools []struct {
+			Name  string                     `json:"name"`
+			Type  string                     `json:"type"`
+			Input map[string]json.RawMessage `json:"input_schema"`
+		} `json:"tools"`
+	}
+	json.Unmarshal(req.Raw, &raw)
+	for i, t := range raw.Tools {
+		if !toolName.MatchString(t.Name) {
+			return fmt.Sprintf("tools.%d.custom.name: String should match pattern '%s'", i, toolName)
+		}
+		if t.Type != "" {
+			continue
+		}
+		if string(t.Input["type"]) != `"object"` {
+			return fmt.Sprintf("tools.%d.custom.input_schema.type: Input should be 'object'", i)
+		}
+		if t.Input["anyOf"] != nil || t.Input["oneOf"] != nil || t.Input["allOf"] != nil {
+			return fmt.Sprintf("tools.%d.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level", i)
+		}
+	}
+	for _, t := range req.Tools {
+		if declared[t.Name] {
+			return "tools: Tool names must be unique."
+		}
+		declared[t.Name] = true
+		if !t.Deferred {
+			read++
+		}
+	}
+	if len(req.Tools) > 0 && read == 0 {
+		return "At least one tool must have defer_loading=false. All tools cannot be deferred."
+	}
+	for i := range req.Messages {
+		for _, b := range req.Blocks(i) {
+			if b.Type != "tool_result" {
+				continue
+			}
+			names := references(b)
+			if len(names) > 0 && len(names) < len(blocks(b.Content)) {
+				return "Tool definitions/code execution functions cannot be mixed with other content"
+			}
+			for _, name := range names {
+				if !declared[name] {
+					return "Tool reference '" + name + "' not found in available tools"
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func looseShape(raw json.RawMessage, path ...string) string {
 	for _, name := range append(path, "schema") {
 		var fields map[string]json.RawMessage
@@ -140,6 +202,7 @@ type prefix struct {
 	hash     string
 	previous string
 	broken   string
+	deferred map[string]map[string]any
 }
 
 type bond struct{ Before, Previous string }
@@ -152,8 +215,15 @@ func newPrefix(req Request) *prefix {
 	json.Unmarshal(req.System, &system)
 	json.Unmarshal(req.Raw, &raw)
 	slices.SortFunc(raw.Tools, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
+	deferred := map[string]map[string]any{}
+	raw.Tools = slices.DeleteFunc(raw.Tools, func(t map[string]any) bool {
+		if t["defer_loading"] == true {
+			deferred[t["name"].(string)] = t
+		}
+		return t["defer_loading"] == true
+	})
 	tools = raw.Tools
-	p := &prefix{hash: digest(content(system) + content(tools))}
+	p := &prefix{hash: digest(content(system) + content(tools)), deferred: deferred}
 	for _, msg := range req.Messages {
 		var list []map[string]any
 		if json.Unmarshal(msg.Content, &list) != nil {
@@ -198,6 +268,13 @@ func content(v any) string {
 
 func (p *prefix) add(role string, block map[string]any) {
 	p.hash = digest(p.hash + role + content(block))
+	parts, _ := block["content"].([]any)
+	for _, part := range parts {
+		if one, _ := part.(map[string]any); one["type"] == "tool_reference" {
+			name, _ := one["tool_name"].(string)
+			p.hash = digest(p.hash + content(p.deferred[name]))
+		}
+	}
 }
 
 func (p *prefix) sign(previous string) string {

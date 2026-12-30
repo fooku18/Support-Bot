@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -54,6 +55,8 @@ func NewCatalog(raw, fallback string, providers map[string]Provider, report func
 	return &Catalog{models: models, fallback: fallback, providers: providers, report: report}, nil
 }
 
+var aboutTool = regexp.MustCompile(`(?i)\btools?\b|tool_reference|defer`)
+
 var waits = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 const (
@@ -62,8 +65,8 @@ const (
 )
 
 func (c *Catalog) Send(ctx context.Context, m Model, r Request) (Reply, error) {
-	start, whole := time.Now(), r
-	r, own, err := prepare(m, whole, false)
+	start, whole, neutral := time.Now(), r, false
+	r, own, err := prepare(m, whole, neutral)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -83,9 +86,13 @@ func (c *Catalog) Send(ctx context.Context, m Model, r Request) (Reply, error) {
 				wait = -1
 			}
 		}
-		if f.Status == http.StatusBadRequest && own {
-			wait = 0
-			if r, own, err = prepare(m, whole, true); err != nil {
+		if deferred := m.defers() && len(whole.Findable) > 0; f.Status == http.StatusBadRequest && (own || deferred) {
+			if wait = 0; deferred && (!own || aboutTool.MatchString(f.Reason)) {
+				whole.Findable = nil
+			} else {
+				neutral = true
+			}
+			if r, own, err = prepare(m, whole, neutral); err != nil {
 				return Reply{}, err
 			}
 		}

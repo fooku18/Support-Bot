@@ -121,6 +121,65 @@ func TestWhichRunHasWhichTool(t *testing.T) {
 	}
 }
 
+func TestEveryToolIsDeclaredInAFormProvidersTake(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "TOL-24", "TOL-25")
+	h := house.New(t)
+	slack := slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now}
+	given := map[string]string{
+		"gitlab":     `{"host":"gitlab.example.com"}`,
+		"atlassian":  `{"site":"example.atlassian.net","cloudId":"01234567-89ab-cdef-0123-456789abcdef","email":"bot@example.com"}`,
+		"datadog":    `{"site":"datadoghq.eu"}`,
+		"cloudflare": `{"zones":["0123456789abcdef0123456789abcdef"]}`,
+	}
+	reading := web.Reading(web.Pages{Reader: &pagereader.Reader{}, DB: h.DB})
+	kinds := append(slices.DeleteFunc(integrations(Config{}, h.DB, &llm.Catalog{}, slack), func(k tool.Integration) bool { return k.Name == reading.Name }), reading)
+	all := slices.Concat(own(progress.New(t.Context(), h.DB, h.Guard, h.Log)), h.Timer.Tools(), crosspost.Poster{}.Tools(), []tool.Tool{run.AskUser(h.Clock.Now)})
+	for _, k := range kinds {
+		credential := settings.Credential{}
+		for _, f := range k.Fields {
+			if f.Secret {
+				credential[f.Name] = "synthetic"
+			}
+		}
+		if k.Tools != nil {
+			its, err := k.Tools(t.Context(), settings.Connection{TeamID: fakeslack.TeamID, Kind: k.Name, Settings: json.RawMessage(given[k.Name])}, credential)
+			if err != nil || len(its) == 0 && !k.Searches {
+				t.Fatalf("%s has %d tools: %v", k.Name, len(its), err)
+			}
+			all = append(all, its...)
+		}
+		if k.Together != nil {
+			shared, err := k.Together(t.Context(), nil)
+			h.Must(err)
+			all = append(all, shared.Tools...)
+		}
+	}
+	for _, k := range kinds {
+		if k.Combine != nil {
+			all = append(all, k.Combine(tool.Reads{Tools: all}))
+		}
+	}
+	offered := tool.Discover(all, nil)
+	request := llm.Request{Messages: []llm.Message{{Role: llm.User, Blocks: []llm.Block{{Kind: llm.Text, Text: "Hello."}}}}}
+	for _, one := range offered.Tools {
+		request.Tools = append(request.Tools, llm.ToolDef{Name: one.Name, Description: one.Description, Input: one.Input})
+	}
+	for _, one := range offered.Findable {
+		request.Findable = append(request.Findable, llm.ToolDef{Name: one.Name, Description: one.Description, Input: one.Input})
+	}
+	fake := fakemodel.New()
+	server := httptest.NewTLSServer(fake.Handler())
+	t.Cleanup(server.Close)
+	models, err := llm.Open(`[{"key":"claude","route":"anthropic","model":"claude-opus-5-6"}]`, "claude", llm.Connections{Anthropic: llm.Connection{URL: server.URL + "/v1", Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
+	h.Must(err)
+	_, err = models.Send(t.Context(), models.Model("claude"), request)
+	h.Must(err)
+	if refused := fake.Violations(); len(refused) > 0 || len(offered.Findable) < 25 {
+		t.Errorf("%d tools can be found, refused: %v", len(offered.Findable), refused)
+	}
+}
+
 func TestTheModelReadsWhichServersAreOffHere(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MCP-46", "MCP-47", "MCP-48")

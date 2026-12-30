@@ -178,6 +178,7 @@ type job struct {
 	cut     int
 	skills  []settings.Skill
 	memory  string
+	sent    llm.Sent
 }
 
 func (e *Engine) work(ctx context.Context, r Run) error {

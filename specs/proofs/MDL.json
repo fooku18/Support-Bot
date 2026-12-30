@@ -158,8 +158,8 @@
   "MDL-23": {
     "break": "refused reasoning ends the run",
     "file": "internal/llm/send.go",
-    "old": "if f.Status == http.StatusBadRequest && own {",
-    "new": "if f.Status == http.StatusTeapot && own {"
+    "old": "f.Status == http.StatusBadRequest && (own || deferred) {",
+    "new": "f.Status == http.StatusBadRequest && deferred {"
   },
   "MDL-24": {
     "break": "a refused request stays in the conversation",
@@ -214,5 +214,59 @@
     "file": "internal/integrations/web/web.go",
     "old": "text, err := p.Reader.Page(ctx, address, in.Question)",
     "new": "text, err := p.Reader.Page(ctx, address, in.Question)\n\t\tp.DB.Exec(ctx, `insert into model_requests (at, purpose, team_id, channel_id, thread_ts, user_id, model_key, route, model, effort, outcome, status, duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, searches)\n\t\t\tvalues (now(), 'page', $1, $2, $3, $4, '', '', '', '', 'completed', 200, 0, 0, 0, 0, 0, 0)`, r.Team, r.Channel, r.Thread, r.User)"
+  },
+  "MDL-38": {
+    "break": "a found tool is no longer declared as deferred",
+    "file": "internal/llm/anthropic.go",
+    "old": "if !referred[t.Name] || !findable(t.Name) {",
+    "new": "if !referred[t.Name] || findable(t.Name) {"
+  },
+  "MDL-39": {
+    "break": "a search refers to a tool that is gone",
+    "file": "internal/llm/anthropic.go",
+    "old": "\t\tif d.byName[name] != nil {\n\t\t\tout = append(out, map[string]string{",
+    "new": "\t\tif name != \"\" {\n\t\t\tout = append(out, map[string]string{"
+  },
+  "MDL-40": {
+    "break": "a loaded tool that nothing refers to stays deferred",
+    "file": "internal/llm/anthropic.go",
+    "old": "if !referred[t.Name] || !findable(t.Name) {",
+    "new": "if !findable(t.Name) {"
+  },
+  "MDL-41": {
+    "break": "a refused request keeps its deferred tools",
+    "file": "internal/llm/send.go",
+    "old": "\t\t\t\twhole.Findable = nil\n",
+    "new": "\t\t\t\twhole.Findable = r.Findable\n\t\t\t\treturn Reply{}, f\n"
+  },
+  "MDL-42": {
+    "break": "OpenAI gets the tools nobody has found",
+    "file": "internal/llm/openai.go",
+    "old": "for _, t := range r.Tools {",
+    "new": "for _, t := range append(r.Tools, r.Findable...) {"
+  },
+  "MDL-43": {
+    "break": "a search whose tools are all gone has an empty result",
+    "file": "internal/llm/anthropic.go",
+    "old": "if loaded := deferred.in(b); len(loaded) > 0 {",
+    "new": "if loaded := deferred.in(b); len(loaded) > 0 || len(b.Loads) > 0 {"
+  },
+  "MDL-44": {
+    "break": "the reasoning goes first also when the refusal speaks of tools",
+    "file": "internal/llm/send.go",
+    "old": "deferred && (!own || aboutTool.MatchString(f.Reason))",
+    "new": "deferred && (!own || aboutTool == nil)"
+  },
+  "MDL-45": {
+    "break": "a shortened search loses its references",
+    "file": "internal/llm/prepare.go",
+    "old": "short.Text, short.Tokens = fmt.Sprintf(note, n), 0",
+    "new": "short.Text, short.Tokens, short.Loads = fmt.Sprintf(note, n), 0, nil"
+  },
+  "MDL-46": {
+    "break": "an old Claude model gets deferred tools",
+    "file": "internal/llm/catalog.go",
+    "old": "version == 0 || version >= 405",
+    "new": "version >= 0"
   }
 }

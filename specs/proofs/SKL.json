@@ -44,8 +44,8 @@
   "SKL-8": {
     "break": "the old text of a changed skill still counts",
     "file": "internal/run/step.go",
-    "old": "withCurrentSkills(j.messages(), j.skills)",
-    "new": "j.messages()"
+    "old": "withCurrentSkills(tool.WithLoads(j.messages()), j.skills)",
+    "new": "tool.WithLoads(j.messages())"
   },
   "SKL-9": {
     "break": "loading a skill does not count as reading private data",

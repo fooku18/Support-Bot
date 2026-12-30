@@ -40,6 +40,7 @@ func (e *Engine) enter(ctx context.Context, j *job) (err error) {
 	}
 	j.model = e.Models.Model(cmp.Or(j.stage.Model, j.Model, j.channel.Model))
 	if j.Model != "" && j.Model != j.model.Key {
+		j.sent = llm.Sent{}
 		e.Log.Info("another model goes on", "run", j.ID, "from", j.Model, "to", j.model.Key)
 	}
 	j.Model = j.model.Key

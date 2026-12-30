@@ -190,5 +190,35 @@
     "file": "internal/app/app.go",
     "old": "t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second}",
     "new": "t.HTTP2 = &http.HTTP2Config{}"
+  },
+  "OPS-33": {
+    "break": "the declared tools have the mark of the instructions",
+    "file": "internal/llm/anthropic.go",
+    "old": "mark(evenly(tools)), mark(evenly(system))",
+    "new": "mark(evenly(system)), mark(evenly(system))"
+  },
+  "OPS-34": {
+    "break": "changed messages count as the same beginning",
+    "file": "internal/llm/sent.go",
+    "old": "len(s.trail) >= n && s.trail[n-1] == before.trail[n-1]",
+    "new": "len(s.trail) >= n"
+  },
+  "OPS-35": {
+    "break": "every process makes the marks with the same key",
+    "file": "internal/llm/sent.go",
+    "old": "\trand.Read(key)\n",
+    "new": "\trand.Text()\n"
+  },
+  "OPS-36": {
+    "break": "a request to another model is compared with the one before",
+    "file": "internal/run/stage.go",
+    "old": "\t\tj.sent = llm.Sent{}\n",
+    "new": ""
+  },
+  "OPS-37": {
+    "break": "after a pause the step is compared with the one before it",
+    "file": "internal/run/engine.go",
+    "old": "\tfor wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {\n\t\tj := &job{Run: r}\n",
+    "new": "\tj := &job{}\n\tfor wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {\n\t\tj.Run = r\n"
   }
 }

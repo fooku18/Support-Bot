@@ -64,6 +64,8 @@ request to claude-sonnet-5-5:
     <@lumi> STUB_FAIL 400
 request to claude-sonnet-5-5:
   the conversation before, then
+request to claude-sonnet-5-5:
+  the conversation before, then
   user:
     Slack channel: #trouble. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
@@ -71,6 +73,8 @@ request to claude-sonnet-5-5:
     Retry the stopped request as a fresh run. Use the thread for context.
 
     <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
 request to claude-sonnet-5-5:
   special instructions:
     The previous request stopped without a final answer. Its notice in the thread: “Something went wrong and I couldn’t finish this.” This turn is read-only.
@@ -96,6 +100,8 @@ request to claude-sonnet-5-5:
     Retry the stopped request as a fresh run. Use the thread for context.
 
     <@lumi> STUB_FAIL 400
+request to claude-sonnet-5-5:
+  the conversation before, then
 request to claude-sonnet-5-5:
   the conversation before, then
 decision by claude-sonnet-5-5 with the effort low:

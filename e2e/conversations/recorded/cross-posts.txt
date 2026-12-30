@@ -397,4 +397,6 @@ request to claude-sonnet-5-5:
   assistant:
     [calls search_tools {"query":"slack_cross_post"}]
   user:
-    [gets {"loaded":["slack_search_messages","slack_lookup_user_by_email","slack_get_user"],"message":"Found and loaded 3 tool(s): slack_search_messages, slack_lookup_user_by_email, slack_get_user. Call them now.","results":[{"description":"Search messages in this workspace's public channels with the asking user's permissions (Slack's Real (and so on)","name":"slack_search_messages"},{"description":"Find the Slack user of this workspace with an e-mail address: returns the same profile as slack_get_ (and so on)","name":"slack_lookup_user_by_email"},{"description":"Look up one Slack user of this workspace by user ID (e.g. U0123456789) or raw mention (e.g. <@U01234 (and so on)","name":"slack_get_user"}]}]
+    [gets [the tool slack_search_messages]
+    [the tool slack_lookup_user_by_email]
+    [the tool slack_get_user]]

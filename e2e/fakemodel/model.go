@@ -32,6 +32,7 @@ type Block struct {
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
+	ToolName  string          `json:"tool_name,omitempty"`
 	Source    *Source         `json:"source,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`
 	Signature string          `json:"signature,omitempty"`
@@ -55,8 +56,9 @@ type Message struct {
 }
 
 type ToolName struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Deferred bool   `json:"defer_loading"`
 }
 
 type Request struct {

@@ -112,7 +112,9 @@ func (w *writer) everything(r fakemodel.Request, first bool, described map[strin
 func toolNames(r fakemodel.Request) string {
 	var names []string
 	for _, t := range r.Tools {
-		names = append(names, t.Name)
+		if r.HasTool(t.Name) {
+			names = append(names, t.Name)
+		}
 	}
 	for _, line := range strings.Split(r.SystemText(), "\n- `")[1:] {
 		name, _, _ := strings.Cut(line, "`")
@@ -132,6 +134,8 @@ func spoken(b fakemodel.Block) string {
 		return "[calls " + b.Name + " " + compact(input) + "]"
 	case "tool_result":
 		return "[gets " + result(b.Content) + "]"
+	case "tool_reference":
+		return "[the tool " + b.ToolName + "]"
 	case "thinking", "redacted_thinking":
 		return ""
 	case "document", "image":

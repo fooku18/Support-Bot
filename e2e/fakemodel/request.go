@@ -3,6 +3,7 @@ package fakemodel
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -27,12 +28,31 @@ func (r Request) SystemText() string {
 }
 
 func (r Request) HasTool(name string) bool {
-	for _, t := range r.Tools {
-		if t.Name == name {
-			return true
+	return slices.ContainsFunc(r.Tools, func(t ToolName) bool {
+		return t.Name == name && (!t.Deferred || slices.Contains(r.referred(), name))
+	})
+}
+
+func (r Request) referred() []string {
+	var out []string
+	for i := range r.Messages {
+		for _, b := range r.Blocks(i) {
+			if b.Type == "tool_result" {
+				out = append(out, references(b)...)
+			}
 		}
 	}
-	return false
+	return out
+}
+
+func references(result Block) []string {
+	var out []string
+	for _, b := range blocks(result.Content) {
+		if b.Type == "tool_reference" {
+			out = append(out, b.ToolName)
+		}
+	}
+	return out
 }
 
 func (r Request) AllText() string {
@@ -51,6 +71,8 @@ func blockText(b Block) string {
 		return b.Text
 	case "tool_use":
 		return string(b.Input)
+	case "tool_reference":
+		return "loaded " + b.ToolName
 	case "tool_result":
 		var parts []string
 		for _, c := range blocks(b.Content) {
