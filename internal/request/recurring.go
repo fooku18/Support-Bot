@@ -27,7 +27,7 @@ func (c *Composer) recurring(ctx context.Context, slack *slackapi.Client, r run.
 			join conversations t on t.team_id = a.team_id and t.channel_id = a.channel_id and t.thread_ts = a.source_ts
 			join runs r on r.conversation_id = t.id and r.kind = $4 and r.outcome = 'answer' and r.answer_ts <> ''
 		where own.team_id = $1 and own.channel_id = $2 and own.source_ts = $3
-		order by a.created_at desc, a.source_ts desc limit $5`, r.TeamID, r.ChannelID, r.SourceTS, run.Alert, mostEarlier)
+		order by r.answer_ts desc limit $5`, r.TeamID, r.ChannelID, r.SourceTS, run.Alert, mostEarlier)
 	if err != nil {
 		return "", err
 	}

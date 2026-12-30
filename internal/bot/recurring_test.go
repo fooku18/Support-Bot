@@ -54,7 +54,7 @@ func (b *bench) lastRequest() string {
 
 func TestAnAlertThatKeepsComingSaysHowOften(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-53", "REP-54", "REP-56")
+	spec.Covers(t, "REP-53", "REP-54", "REP-56", "REP-62")
 	b := newAlertBench(t)
 	first := b.app(alerts, "", lagTold)
 	b.saysHowOften(b.answerTo(first), 0)
@@ -80,7 +80,7 @@ func TestAnAlertThatKeepsComingSaysHowOften(t *testing.T) {
 
 func TestTheThirdAlertInADayHasCountAndProposal(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-53", "REP-57", "REP-58")
+	spec.Covers(t, "REP-53", "REP-58")
 	b := newAlertBench(t)
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
 		if strings.Contains(r.AllText(), "This alert came 3 times in this channel since ") {
@@ -225,7 +225,7 @@ func TestTwoEqualAlertsAtOnceAreCountedOneAfterTheOther(t *testing.T) {
 
 func TestWhatFollowsBelowARecurringAlertHasNoCount(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-58")
+	spec.Covers(t, "REP-58", "REP-59")
 	b := newAlertBench(t)
 	for range 2 {
 		b.analysed(lagTold)

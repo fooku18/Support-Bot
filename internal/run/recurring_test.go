@@ -48,7 +48,7 @@ func (b *bench) onlyPost(s access.Subject) string {
 
 func TestWhichAnswersToRecurringAlertsHold(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-46", "REP-57")
+	spec.Covers(t, "REP-46", "REP-63")
 	const cause = "**Proposal: fix the cause.**"
 	for name, c := range map[string]struct {
 		answer string
@@ -90,7 +90,7 @@ func TestWhichAnswersToRecurringAlertsHold(t *testing.T) {
 
 func TestOneNoteNamesAllThatIsMissing(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-47", "REP-53", "REP-57")
+	spec.Covers(t, "REP-47", "REP-53", "REP-57", "REP-63")
 	b := newBench(t, inTurn(words(251), headless))
 	log := b.journal()
 	e, _ := b.engine()
@@ -103,7 +103,7 @@ func TestOneNoteNamesAllThatIsMissing(t *testing.T) {
 		t.Fatalf("%d requests", len(seen))
 	}
 	contains(t, said(seen[1]), lacksHead, "It has 251 words. Write at most 200.", lacksProposal)
-	contains(t, strings.Join(seen[0].System, "\n"), "**Proposal: adjust the alert.**", "**Proposal: fix the cause.**", "**Proposal: accept it.**", "one sentence why")
+	contains(t, strings.Join(seen[0].System, "\n"), "**Proposal: adjust the alert.**", "**Proposal: fix the cause.**", "**Proposal: accept it.**", "one sentence why", "Do not write how often it came")
 	if lines := log.lines("the answer to an alert misses its form and is posted"); len(lines) != 1 || !strings.Contains(fmt.Sprint(lines), "proposal_missing") {
 		t.Errorf("the log: %v", lines)
 	}
@@ -230,7 +230,7 @@ func TestARestartAddsTheCountOnce(t *testing.T) {
 
 func TestTheCountOfALongAnswerIsInItsFile(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-59")
+	spec.Covers(t, "REP-64")
 	long := headed + strings.Repeat("\n\nA paragraph of the evidence.", 600)
 	b := newBench(t, inTurn(long, long))
 	e, _ := b.engine()

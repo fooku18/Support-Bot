@@ -218,7 +218,7 @@
   "REP-37": {
     "break": "every message of an app can be a repeat",
     "file": "internal/bot/repeats.go",
-    "old": "return alarming.MatchString(line) && wordsOutsideBrackets(line) >= wordsOfATitle",
+    "old": "return (alarming.MatchString(line) || stated.MatchString(line)) && wordsOutsideBrackets(stated.ReplaceAllString(line, \"\")) >= wordsOfATitle",
     "new": "return line != \"\""
   },
   "REP-38": {
@@ -330,16 +330,16 @@
     "new": "select (select count(*) from alerts n where n.team_id = $1 and n.channel_id = $2 and n.key = alerts.key)::int as times, since from alerts where"
   },
   "REP-56": {
-    "break": "the request brings links to all earlier answers",
-    "file": "internal/request/recurring.go",
-    "old": "mostEarlier  = 3",
-    "new": "mostEarlier  = 30"
+    "break": "the request does not say how often the alert came",
+    "file": "internal/request/request.go",
+    "old": "text += again + \"\\n\\n\" + r.Request",
+    "new": "text += again[:0] + \"\\n\\n\" + r.Request"
   },
   "REP-57": {
-    "break": "nobody asks for the proposal that is missing",
-    "file": "internal/run/alert.go",
-    "old": "if recurs && !proposes(answer) {",
-    "new": "if recurs && !proposes(answer) && false {"
+    "break": "the model is not told one of the proposals",
+    "file": "internal/run/prompts/alert.md",
+    "old": "- **Proposal: accept it.** when neither is worth the work.\n",
+    "new": ""
   },
   "REP-58": {
     "break": "every answer in the thread of the alert has the count",
@@ -348,6 +348,36 @@
     "new": "\tif r.Kind == \"\" {"
   },
   "REP-59": {
+    "break": "later requests read the line that code added",
+    "file": "internal/run/engine.go",
+    "old": "\tj.Outcome, j.Answer = outcome, answer\n",
+    "new": "\tj.Outcome, j.Answer = outcome, answer\n\te.DB.Exec(ctx, \"update messages set blocks = jsonb_set(blocks::jsonb, '{0,text}', to_jsonb($2::text))::json where run_id = $1 and role = 'assistant'\", j.ID, answer)\n"
+  },
+  "REP-60": {
+    "break": "a state at the beginning makes no title",
+    "file": "internal/bot/repeats.go",
+    "old": "(alarming.MatchString(line) || stated.MatchString(line))",
+    "new": "alarming.MatchString(line)"
+  },
+  "REP-61": {
+    "break": "an alert that another try answers is not found",
+    "file": "internal/bot/repeats.go",
+    "old": "\t\tjoin runs r on r.conversation_id = t.id and r.kind =",
+    "new": "\t\tjoin runs r on r.event_key = a.event_key and r.conversation_id = t.id and r.kind ="
+  },
+  "REP-62": {
+    "break": "the request brings links to all earlier answers",
+    "file": "internal/request/recurring.go",
+    "old": "mostEarlier  = 3",
+    "new": "mostEarlier  = 30"
+  },
+  "REP-63": {
+    "break": "nobody asks for the proposal that is missing",
+    "file": "internal/run/alert.go",
+    "old": "if recurs && !proposes(answer) {",
+    "new": "if recurs && !proposes(answer) && false {"
+  },
+  "REP-64": {
     "break": "the line stands before the answer, also in the preview",
     "file": "internal/run/alert.go",
     "old": "return strings.TrimRightFunc(answer, unicode.IsSpace) + \"\\n\\n\" + fmt.Sprintf(cameOften, often.Times), nil",

@@ -63,7 +63,7 @@ func (b *bench) nextAlert(times int) string {
 
 func TestARecurringAlertBringsLinksToItsEarlierAnswers(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-56", "RUN-4")
+	spec.Covers(t, "REP-56", "REP-62", "RUN-4")
 	b := newBench(t)
 	b.says = "**No action needed.** It is over.\n**Proposal: accept it.** It is rare."
 	b.Slack.AddChannel(fakeslack.Channel{ID: another, Name: "another", Members: []string{fakeslack.BotUser}})
@@ -81,8 +81,10 @@ func TestARecurringAlertBringsLinksToItsEarlierAnswers(t *testing.T) {
 	third, gone := b.analysed(rig.Channel, "key", 30*time.Hour, "answer")
 	second, _ := b.analysed(rig.Channel, "key", 20*time.Hour, "answer")
 	check(t, "with four answers", b.nextAlert(7), came+" Earlier analyses: "+second+", "+third+", "+fourth+". Leads to test, not findings to repeat.")
+	sixth, _ := b.analysed(rig.Channel, "key", 60*time.Hour, "answer")
+	check(t, "with a late answer to the oldest alert", b.nextAlert(7), came+" Earlier analyses: "+sixth+", "+second+", "+third+". Leads to test, not findings to repeat.")
 	b.Slack.Delete(rig.Channel, gone)
-	check(t, "without a deleted answer", b.nextAlert(7), came+" Earlier analyses: "+second+", "+fourth+". Leads to test, not findings to repeat.")
+	check(t, "without a deleted answer", b.nextAlert(7), came+" Earlier analyses: "+sixth+", "+second+". Leads to test, not findings to repeat.")
 	check(t, "less often", b.nextAlert(2), "")
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
 		if method == "chat.getPermalink" {

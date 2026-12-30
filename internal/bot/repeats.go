@@ -31,8 +31,13 @@ const (
 	thatThread   = "in that thread"
 )
 
+const itsRuns = `
+		join conversations t on t.team_id = a.team_id and t.channel_id = a.channel_id and t.thread_ts = a.source_ts
+		join runs r on r.conversation_id = t.id and r.kind = '` + run.Alert + "'"
+
 var (
 	alarming    = regexp.MustCompile(`\[(?:P[1-5]\]|Triggered|Re-Triggered|Warn|No data)`)
+	stated      = regexp.MustCompile(`^[\s*_~]*(?:Triggered|Re-Triggered|Warn|No [dD]ata):`)
 	links       = regexp.MustCompile(`\(https?://\S+\)|<?https?://[^\s<>|]+[|>]?`)
 	uuids       = regexp.MustCompile(`(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
 	alertNumber = regexp.MustCompile(`^[\s*_~]*#\d+:`)
@@ -71,7 +76,7 @@ func withoutItsEnd(line string) string {
 }
 
 func isTitle(line string) bool {
-	return alarming.MatchString(line) && wordsOutsideBrackets(line) >= wordsOfATitle
+	return (alarming.MatchString(line) || stated.MatchString(line)) && wordsOutsideBrackets(stated.ReplaceAllString(line, "")) >= wordsOfATitle
 }
 
 func wordsOutsideBrackets(title string) (n int) {
@@ -113,7 +118,7 @@ func (b *Bot) repeats(ctx context.Context, q db.Querier, m message) (first strin
 	if key = alertKey(m.User, m.text); key == nil {
 		return "", nil, nil
 	}
-	err = q.QueryRow(ctx, `select a.source_ts from alerts a join runs r on r.event_key = a.event_key
+	err = q.QueryRow(ctx, `select a.source_ts from alerts a`+itsRuns+`
 		where a.team_id = $1 and a.channel_id = $2 and a.key = $3 and r.created_at > $4
 			and (r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer')
 		order by r.created_at desc limit 1`, m.Team, m.Channel, key, b.Now().Add(-repeatsWithin)).Scan(&first)
@@ -161,7 +166,7 @@ func (b *Bot) repeated(ctx context.Context, r Reply) (string, error) {
 	}
 	var going, answered bool
 	err = b.DB.QueryRow(ctx, `select r.state in ('queued', 'working', 'asking', 'waiting') or r.outcome = 'answer', r.outcome = 'answer' and r.answer_ts <> ''
-		from alerts a join runs r on r.event_key = a.event_key where a.team_id = $1 and a.channel_id = $2 and a.source_ts = $3`, r.Team, r.Channel, r.Repeats).Scan(&going, &answered)
+		from alerts a`+itsRuns+` where a.team_id = $1 and a.channel_id = $2 and a.source_ts = $3 order by r.created_at desc limit 1`, r.Team, r.Channel, r.Repeats).Scan(&going, &answered)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return "", err
 	}
