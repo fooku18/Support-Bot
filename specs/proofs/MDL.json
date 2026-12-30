@@ -158,8 +158,8 @@
   "MDL-23": {
     "break": "refused reasoning ends the run",
     "file": "internal/llm/send.go",
-    "old": "if f.Status == http.StatusBadRequest && own {",
-    "new": "if f.Status == http.StatusTeapot && own {"
+    "old": "f.Status == http.StatusBadRequest && (own || deferred) {",
+    "new": "f.Status == http.StatusBadRequest && deferred {"
   },
   "MDL-24": {
     "break": "a refused request stays in the conversation",

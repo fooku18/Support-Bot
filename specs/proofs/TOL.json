@@ -38,7 +38,7 @@
   "TOL-7": {
     "break": "a found tool is forgotten",
     "file": "internal/tool/search.go",
-    "old": "add(f.Loaded...)",
+    "old": "add(loads(b)...)",
     "new": "add()"
   },
   "TOL-8": {
