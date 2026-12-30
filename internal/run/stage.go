@@ -54,7 +54,7 @@ func (j *job) messages() []llm.Message {
 			turns = turns[at+1:]
 		}
 	}
-	for _, t := range turns {
+	for _, t := range asPosted(turns, j.ID) {
 		if !j.Apart() || t.Run == j.ID {
 			out = append(out, t.Message)
 		}

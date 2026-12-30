@@ -47,6 +47,9 @@ func (j *job) instructions() []string {
 	if j.before != "" {
 		out = append(out, "The previous request stopped without a final answer. Its notice in the thread: “"+j.before+"” This turn is read-only.")
 	}
+	if j.Kind == Alert {
+		out = append(out, fill(promptValues{}, Alert))
+	}
 	if j.InChannel() {
 		out = append(out, fill(promptValues{Name: j.OriginName, Instructions: j.Instructions}, j.Kind))
 	}

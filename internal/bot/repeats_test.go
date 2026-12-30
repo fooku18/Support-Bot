@@ -78,7 +78,7 @@ func TestARepeatedAlertGetsOneLine(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-30", "REP-35")
 	b := newAlertBench(t)
-	first := b.analysed("#101: " + lag + "\nSTUB_REPLY look at the consumer")
+	first := b.analysed("#101: " + lag + "\nSTUB_REPLY **Action needed: orders team.** Look at the consumer.")
 	repeat := b.app(alerts, "", "#102: "+lagAgain+"\nsecret details")
 	b.getsLine(repeat, analysisOf(first))
 	if decisions, requests := len(b.model.Decisions()), len(b.model.Requests()); decisions != 2 || requests != 1 {

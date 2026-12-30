@@ -522,3 +522,19 @@ A different consumer group, country or service in the title is a different alert
 cause may be behind both: an analysis too many costs money, one too few hides an incident.
 The 60 minutes count from the last full analysis, so an alert that lasts gets a new one every
 hour. They are a constant and no setting, because nobody has asked for another number yet.
+
+## D67: Code sends the answer to an alert back once
+
+Ten measured answers to alerts were all longer than the prompt allows, and those that said
+that nobody has to act said so in the middle. Better wording had been tried twice. A fixed
+head and a number of words can be checked in code, so a miss costs one more request to the
+model, which reads the investigation from the cache and calls no tool.
+
+Once and not until it holds: an answer that says the right thing in the wrong form is worth
+more than a third request, and nobody waits for a run that argues with itself. So the first
+answer is kept until a second one is there. The model is told 200 words and may write 250,
+because an answer that is a little too long is not worth the request.
+
+The three heads are the same in every language. They are signs to look for, and a check in
+code needs text that does not change. "Keep an eye on it" is there because without it the
+doubtful cases would become a false "No action needed".

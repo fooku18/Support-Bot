@@ -262,5 +262,53 @@
     "file": "internal/bot/unasked.go",
     "old": "if first == \"\" || err != nil {",
     "new": "if first == \"\" || first != \"\" || err != nil {"
+  },
+  "REP-45": {
+    "break": "the model is not told how the answer to an alert begins",
+    "file": "internal/run/prompt.go",
+    "old": "\tif j.Kind == Alert {\n\t\tout",
+    "new": "\tif j.Kind == Alert && false {\n\t\tout"
+  },
+  "REP-46": {
+    "break": "the title of a link counts as words",
+    "file": "internal/run/alert.go",
+    "old": "markdownLink.ReplaceAllString(text, \"$1\")",
+    "new": "markdownLink.ReplaceAllString(text, \"$0\")"
+  },
+  "REP-47": {
+    "break": "an answer that misses is posted at once",
+    "file": "internal/run/alert.go",
+    "old": "\tif len(reasons) == 0 {",
+    "new": "\tif len(reasons) >= 0 {"
+  },
+  "REP-48": {
+    "break": "the second try begins without the time for it",
+    "file": "internal/run/alert.go",
+    "old": "limits.Work-j.worked < LastStepNeeds {",
+    "new": "limits.Work-j.worked < 0 {"
+  },
+  "REP-49": {
+    "break": "a second reply over the output limit is asked for again",
+    "file": "internal/run/step.go",
+    "old": "j.Steps < limits.Steps && !j.secondTry():",
+    "new": "j.Steps < limits.Steps:"
+  },
+  "REP-50": {
+    "break": "a second try without an answer loses the first",
+    "file": "internal/run/engine.go",
+    "old": "\tif found {\n\t\tj.declined",
+    "new": "\tif found && false {\n\t\tj.declined"
+  },
+  "REP-51": {
+    "break": "later requests read the note and the answer that was not posted",
+    "file": "internal/run/stage.go",
+    "old": "asPosted(turns, j.ID)",
+    "new": "turns"
+  },
+  "REP-52": {
+    "break": "the answer to a mention goes back too",
+    "file": "internal/run/alert.go",
+    "old": "\tif j.Kind != Alert {\n\t\treturn false, nil",
+    "new": "\tif j.Kind == \"\" {\n\t\treturn false, nil"
   }
 }

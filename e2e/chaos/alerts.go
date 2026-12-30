@@ -16,6 +16,7 @@ const (
 	monitor    = "B0E2EALERT"
 	mostAlerts = 28
 	repeated   = "Same alert as at "
+	head       = "**No action needed.** "
 )
 
 func (s *Storm) watch(ctx context.Context) {
@@ -36,7 +37,10 @@ func (s *Storm) alarm(ctx context.Context) {
 		title := fmt.Sprintf("[P2] [Triggered on {queue:%d}] Queue is not read", roll.IntN(3))
 		for range min(1+roll.IntN(3), mostAlerts-len(sent)) {
 			token := fmt.Sprintf("tok-alarm-%d.", len(sent))
-			text := fmt.Sprintf("#%d: %s\nSTUB_HOLD %.2f\nSTUB_REPLY %s", len(sent), title, roll.Float64()*2, token)
+			text := fmt.Sprintf("#%d: %s\nSTUB_HOLD %.2f\nSTUB_REPLY %s\nSTUB_AGAIN %s", len(sent), title, roll.Float64()*2, token, head+token)
+			if len(sent)%2 == 1 {
+				text = fmt.Sprintf("#%d: %s\nSTUB_REPLY %s", len(sent), title, head+token)
+			}
 			one := &said{token: token, channel: s.alarms, user: monitor, text: title, at: time.Now()}
 			one.ts = s.w.Slack.Send(fakeslack.Draft{BotID: monitor, BotName: "Monitor", Channel: s.alarms, Text: text})
 			one.thread = one.ts
@@ -65,6 +69,9 @@ func (v *verdict) ofAlerts() {
 				continue
 			}
 			runs++
+			if want := strings.Count(r.Request, "STUB_AGAIN"); r.Notes > want || r.Outcome == "answer" && r.Notes != want {
+				v.wrong(one.ts, "the answer of run %s went back to the model %d times, want %d", r.ID, r.Notes, want)
+			}
 			analysed[one.text] = append(analysed[one.text], r)
 		}
 		for _, p := range v.posts {

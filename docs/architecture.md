@@ -319,6 +319,13 @@ stateDiagram-v2
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.
+- **The answer to an alert** is checked in `conclude` (`internal/run/alert.go`). One that
+  misses its form is followed by a note, a turn of the user right behind an answer of the
+  same run. Nothing else stores such a pair, so the pair itself says that the run is in its
+  second try, also after a restart, and no column does. `Engine.unanswered` posts the first
+  answer when the second try ends without one. `asPosted` leaves the note and the answer
+  that was not posted out of what later runs read; the stored conversation keeps both. The
+  note must stay the only user turn behind an answer of its own run.
 - **Which tools it has.** A tool says in its `tool.Spec` what it needs of the run, and
   `Run.Without` leaves it out where that is missing, before the model, `search_tools` or
   a script sees it. `InThread` needs a thread, `InThreadOrSchedule` a thread or

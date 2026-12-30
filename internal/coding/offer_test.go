@@ -13,6 +13,7 @@ import (
 	"lumi/e2e/fakegit"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -95,6 +96,40 @@ func TestAReplyIsOfferedAChangeToo(t *testing.T) {
 	f.Press(rig.Requester, answer, "Create MR")
 	if plan := f.Posted(root, "**Goal:** Show prices with two decimals."); strings.Contains(plan.Text, "pressed Create MR") {
 		t.Errorf("the requester's own plan begins with %q", plan.Text)
+	}
+}
+
+func TestAnAnswerToAnAlertThatWentBackKeepsItsButton(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-22", "REP-50")
+	const app = "B0E2EALERT"
+	for name, second := range map[string]string{"the second answer": "**Action needed: shop team.** " + fix, "the first answer": ""} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlow(t, func(q asked) move {
+				if q.step == 2 {
+					return says(second)
+				}
+				return suggests(q)
+			})
+			_, err := f.Settings.SaveTrustedBots(context.Background(), rig.Actor, fakeslack.TeamID, []settings.TrustedBot{{BotID: app, Channels: []string{rig.Channel}}})
+			f.Must(err)
+			f.Must(rig.Choose(context.Background(), f.Settings, rig.Channel, func(c *settings.Choices) { c.NewThreads = true }))
+			root := f.Slack.Send(fakeslack.Draft{BotID: app, BotName: "Alerts", Channel: rig.Channel, Text: "The price is wrong"})
+			answer := f.Posted(root, "Price rounds down")
+			f.quiet(root)
+			n := 0
+			for _, q := range f.requests() {
+				if strings.Contains(llm.JoinText(q.Messages[0].Blocks), "The price is wrong") {
+					n++
+				}
+			}
+			if n != 3 || !offers(answer) || strings.Contains(answer.Plain(), "Action needed") != (second != "") {
+				t.Fatalf("%d requests, Create MR is offered: %v, posted %q", n, offers(answer), answer.Plain())
+			}
+			f.says(planner(written))
+			f.Press(rig.Colleague, answer, "Create MR")
+			f.Posted(root, "**Goal:** Show prices with two decimals.")
+		})
 	}
 }
 

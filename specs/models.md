@@ -46,8 +46,8 @@ valid, affordable and counted whichever model reads it.
 - **MDL-21** A request is sent again up to three times, after 2, 5 and 15 seconds, when it found no connection, when its answer broke off, or when the provider is busy or failed: HTTP 429, every status from 500 on, or a 404 that is no JSON. A provider that asks for more time gets it, up to 30 seconds; when it asks for more, or still refuses two minutes after the first try, the bot gives up.
 - **MDL-22** Any other refusal by a provider ends the run at once (RUN-13). The log has the status and a short reason without secrets, also when there was no connection.
 - **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
-- **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable.
-- **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests.
+- **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable. When it declines the second try of an answer to an alert, the first answer is posted instead and stays (REP-50).
+- **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests. The second try of an answer to an alert has no such repetition (REP-49).
 - **MDL-26** A conversation in which a tool call never got its result goes on. The model is told that the result is unknown.
 - **MDL-27** A connection that stays silent for five minutes counts as broken off.
 - **MDL-29** A key goes only to the configured host. Redirects are not followed.
