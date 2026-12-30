@@ -326,6 +326,11 @@ stateDiagram-v2
   answer when the second try ends without one. `asPosted` leaves the note and the answer
   that was not posted out of what later runs read; the stored conversation keeps both. The
   note must stay the only user turn behind an answer of its own run.
+- **An alert that keeps coming back** has its count in its row of `alerts`. `Run.Recurs`
+  reads it for the three that need it: `Compose` for the request, `sendBack` to ask for a
+  proposal, and `finish`, through which every answer goes, to add the line. `finish` stores
+  the answer with the line and the state in one transaction, so a restart either finds both
+  or adds it for the first time. The conversation holds the answer without it.
 - **Which tools it has.** A tool says in its `tool.Spec` what it needs of the run, and
   `Run.Without` leaves it out where that is missing, before the model, `search_tools` or
   a script sees it. `InThread` needs a thread, `InThreadOrSchedule` a thread or
@@ -523,10 +528,14 @@ tells somebody something. A follow-up is no request: what it read still gets its
 **A repeated alert** is found in `repeats.go`, after the decision and in the same
 transaction. `alertKey` makes the hash of a title and, when the title is
 the second line, of the line above it, and `alerts` has a row for each alert
-with one: with the event key of its run, or without when it was a repeat. The lock on the
-channel, which `judge` holds, lets only one of two equal alerts start a run. `unwanted` asks the same
-`repeats` before the decision, so that a limit on runs does not hold back a repeat; `accept`
-checks the limits again when it is none after all. A repeat has
+with one: with the event key of its run, or without when it was a repeat, and with how
+often that alert came in 30 days and since when. Its runs are those of the kind `alert`
+in its thread (`itsRuns`), because another try has an event key of its own; the column
+`event_key` is written for the version before. `keepAlert` deletes what is older and
+counts what is left by the same clock. The lock on the channel, which `judge` holds,
+lets only one of two equal alerts start a run. `unwanted` asks the same `repeats` before
+the decision, so that a limit on runs does not hold back a repeat; `accept` checks the
+limits again when it is none after all. A repeat has
 no conversation, so `concerns` looks into `alerts` too when a message is deleted. The link
 needs a call to Slack and the first run may end meanwhile, so the stored reply only names
 the first alert (`Reply.Repeats`), and `post` writes the line when it is posted. Its `Text`

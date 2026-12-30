@@ -89,7 +89,7 @@ func effort(r fakemodel.Request) string {
 	return " with the effort " + raw.Output.Effort
 }
 
-var extra = regexp.MustCompile(`(?s)<(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>.*?</(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>|The previous request stopped without[^\n]*|## The answer to an alert.*?Your reply"\.|## (?:Scheduled|Webhook) run.*?</(?:schedule|webhook)_instructions>`)
+var extra = regexp.MustCompile(`(?s)<(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>.*?</(?:workspace_instructions|channel_instructions|available_skills|channel_memory)>|The previous request stopped without[^\n]*|## The answer to an alert.*?no proposal of this kind\.|## (?:Scheduled|Webhook) run.*?</(?:schedule|webhook)_instructions>`)
 
 func (w *writer) everything(r fakemodel.Request, first bool, described map[string]bool) {
 	if first {

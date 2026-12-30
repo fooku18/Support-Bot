@@ -58,6 +58,11 @@ func TestConversations(t *testing.T) {
 			_, err := w.DB.Exec(t.Context(), "update triggers set next_run = $2 where channel_id = $1 and next_run is not null", channel, inASecondOfItsOwn)
 			return err
 		},
+		Ago: func(channel string) error {
+			_, err := w.DB.Exec(t.Context(), `with r as (update runs set created_at = created_at - interval '61 minutes' where channel_id = $1)
+				update alerts set created_at = created_at - interval '61 minutes', since = since - interval '61 minutes' where channel_id = $1`, channel)
+			return err
+		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,
 	}
 	w.Slack.SetFault(stage.Fault)

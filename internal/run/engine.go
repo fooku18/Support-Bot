@@ -391,7 +391,12 @@ func (r Run) goesOn(notice string) string {
 	return notice
 }
 
-func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) error {
+func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) (err error) {
+	if outcome == outcomeAnswer {
+		if answer, err = e.withCount(ctx, j.Run, answer); err != nil {
+			return err
+		}
+	}
 	j.Outcome, j.Answer = outcome, answer
 	if err := e.store.answered(ctx, j.Run); err != nil {
 		return err

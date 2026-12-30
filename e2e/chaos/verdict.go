@@ -28,12 +28,14 @@ type outcome struct {
 	Retry     bool      `db:"retry"`
 	Corrected bool      `db:"corrected"`
 	Notes     int       `db:"notes"`
+	Times     int       `db:"times"`
 	CreatedAt time.Time `db:"created_at"`
 }
 
 const selectOutcomes = `select id::text, event_key, kind, channel_id, thread_ts, user_id, source_ts, state, outcome, request, answer, origin, retry,
 	exists (select 1 from corrections c where c.run_id = runs.id) as corrected,
-	(select count(*) from messages m where m.run_id = runs.id and m.role = 'user' and m.blocks::text like '%This answer was not posted%') as notes, created_at from runs order by created_at`
+	(select count(*) from messages m where m.run_id = runs.id and m.role = 'user' and m.blocks::text like '%This answer was not posted%') as notes,
+	coalesce((select times from alerts a where a.team_id = runs.team_id and a.channel_id = runs.channel_id and a.source_ts = runs.source_ts), 0) as times, created_at from runs order by created_at`
 
 type post struct {
 	fakeslack.Message

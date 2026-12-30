@@ -35,6 +35,7 @@ type Stage struct {
 	Idle     func(channel string) bool
 	Held     func(channel string) bool
 	Due      func(channel string) error
+	Ago      func(channel string) error
 	Ignored  func(channel, bot string) bool
 	Deliver  func(path, body string) (int, error)
 	Silence  time.Duration
@@ -252,6 +253,12 @@ func (p *Play) ComesDue() {
 	p.must(p.Due(p.Channel))
 	p.until("what is due", func() bool { return len(p.Slack.Journal(p.Channel)) > posts || p.requests() > requests })
 	p.settle()
+}
+
+func (p *Play) AnHourPasses() {
+	p.Helper()
+	p.remark("time", "passes", "61 minutes")
+	p.must(p.Ago(p.Channel))
 }
 
 func (p *Play) Hook(body string) {

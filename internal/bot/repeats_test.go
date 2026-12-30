@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
@@ -39,6 +40,8 @@ func (b *bench) passes(d time.Duration) {
 		_, err := b.DB.Exec(context.Background(), "update "+table+" set created_at = created_at - $1::interval", d.String())
 		b.Must(err)
 	}
+	_, err := b.DB.Exec(context.Background(), "update alerts set since = since - $1::interval", d.String())
+	b.Must(err)
 }
 
 func (b *bench) analysed(text string) string {
@@ -125,7 +128,7 @@ func TestTheLineOfARepeatSurvivesARestart(t *testing.T) {
 
 func TestWhichAlertsAreTheSame(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REP-36", "REP-37", "REP-43")
+	spec.Covers(t, "REP-36", "REP-37", "REP-43", "REP-60")
 	b := newAlertBench(t)
 	const id = "3f2b8c1e-5a4d-4e6f-9b7a-0c1d2e3f4a5b"
 	for name, c := range map[string]struct {
@@ -159,6 +162,21 @@ func TestWhichAlertsAreTheSame(t *testing.T) {
 		"a priority in the third line":   {"New alert\nCheckout is down\n" + lag, "New alert\nCheckout is down\n" + lag, false},
 		"two requests of an app":         {"Review 123", "Review 124", false},
 		"a priority that does not exist": {"[P7] Disk is full", "[P7] Disk is full", false},
+		"a state at the beginning":       {"Triggered: prod | shop.app | Queue is slow", "Triggered: prod | shop.app | Queue is slow", true},
+		"triggered again":                {"Re-Triggered: prod | Queue is slow", "Re-Triggered: prod | Queue is slow", true},
+		"a warning at the beginning":     {"Warn: prod | Start page | p75 is near its target", "Warn: prod | Start page | p75 is near its target", true},
+		"no data at the beginning":       {"No data: Disk is full", "No data: Disk is full", true},
+		"no data in capitals":            {"No Data: Disk is full", "No Data: Disk is full", true},
+		"a bold state":                   {"*Warn: Disk is full*", "*Warn: Disk is full*", true},
+		"a state below a line":           {"New alert\nWarn: Disk is full", "New alert\nWarn: Disk is full", true},
+		"a state around a link":          {"<https://alerts.example.com/a/1|Warn: prod | Disk is full>", "<https://alerts.example.com/a/2|Warn: prod | Disk is full>", true},
+		"another state":                  {"Triggered: prod | Disk is full", "Warn: prod | Disk is full", false},
+		"another part behind a bar":      {"Warn: prod | shop.app | Queue is slow", "Warn: prod | mail.app | Queue is slow", false},
+		"the end of an alert":            {"Recovered: prod | Disk is full", "Recovered: prod | Disk is full", false},
+		"a state within the line":        {"The state is Warn: Disk is full", "The state is Warn: Disk is full", false},
+		"a state without a colon":        {"Triggered by a new disk", "Triggered by a new disk", false},
+		"a longer word than the state":   {"Warning: Disk is full", "Warning: Disk is full", false},
+		"one word behind the state":      {"Triggered: prod | 7", "Triggered: prod | 7", false},
 	} {
 		first := b.app(alerts, "", c.one)
 		b.handled()
@@ -198,6 +216,63 @@ func TestAnAlertInAnAttachment(t *testing.T) {
 			b.until(send("shop-ca"), "done")
 		})
 	}
+}
+
+func TestAnAlertWithItsStateAtTheBeginning(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-35", "REP-36", "REP-53", "REP-60")
+	b := newAlertBench(t)
+	n := 0
+	send := func(title string) string {
+		n++
+		attachment, err := json.Marshal([]map[string]any{{
+			"fallback": title, "color": "danger", "title": title,
+			"title_link": fmt.Sprintf("https://monitor.example.com/monitors/42?group=total&from_ts=%d&to_ts=%d&event_id=%d&link_source=slack", 1700000000000+n, 1700000900000+n, 8000000+n),
+			"text":       fmt.Sprintf("%d messages wait\nSTUB_REPLY **No action needed.** It is over.\nSTUB_REPLY %s", 1000*n, proposal),
+		}})
+		b.Must(err)
+		return b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Monitor", Channel: rig.Channel, Attachments: attachment})
+	}
+	const shop, mails = "Triggered: prod | shop.backend.app | Queue is read too slowly", "Triggered: prod | mails.backend.app | Queue is read too slowly"
+	first := send(shop)
+	b.saysHowOften(b.answerTo(first), 0)
+	b.getsLine(send(shop), analysisOf(first))
+	b.saysHowOften(b.answerTo(send(mails)), 0)
+	b.passes(61 * time.Minute)
+	b.saysHowOften(b.answerTo(send(shop)), 3)
+	for range 2 {
+		recovered := send("Recovered: prod | shop.backend.app | Queue is read too slowly")
+		b.saysHowOften(b.answerTo(recovered), 0)
+		if b.Count("select count(*) from alerts where source_ts = $1", recovered) != 0 {
+			t.Error("the end of an alert has a key")
+		}
+	}
+}
+
+func TestAnAlertThatAnotherTryAnsweredIsRepeated(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-38", "REP-61")
+	b := newAlertBench(t)
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
+	first := b.app(alerts, "", lagTold)
+	notice := b.Posted(first, "Press Try again")
+	b.until(first, "done")
+	b.model.SetScript(nil)
+	b.passes(50 * time.Minute)
+	resume := b.model.Pause()
+	b.Press(rig.Colleague, notice, "Try again")
+	b.until(first, "working")
+	b.getsLine(b.app(alerts, "", lagTold), sameAs(first)+"I’m looking into it "+thatThread(first)+".")
+	resume()
+	b.Posted(first, "It is read again.")
+	rig.Eventually(t, "the end of the other try", func() bool {
+		return b.Count("select count(*) from runs where source_ts = $1 and outcome = 'answer' and state = 'done'", first) == 1
+	})
+	b.getsLine(b.app(alerts, "", lagTold), analysisOf(first))
+	b.passes(59 * time.Minute)
+	b.getsLine(b.app(alerts, "", lagTold), analysisOf(first))
+	b.passes(2 * time.Minute)
+	b.analysed(lagTold)
 }
 
 func TestOtherSendersAndChannelsHaveTheirOwnAlerts(t *testing.T) {
