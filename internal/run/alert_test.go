@@ -516,6 +516,7 @@ func TestOnlyTheAnswerToAnAlertGoesBack(t *testing.T) {
 		s := b.alert(e)
 		contains(t, b.answers(s, 1)[0], "Press Try again")
 		b.ended(s)
+		var conversation string
 		b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
 			thread, err := run.Lock(t.Context(), tx, s)
 			if err != nil {
@@ -525,9 +526,10 @@ func TestOnlyTheAnswerToAnAlertGoesBack(t *testing.T) {
 			if i < 0 {
 				return errors.New("nothing to try again")
 			}
+			conversation = thread.Runs[i].ConversationID
 			return thread.Again(t.Context(), &thread.Runs[i])
 		}))
-		b.recovered()
+		e.Wake(conversation)
 		if got := b.answers(s, 2)[1]; !strings.HasPrefix(got, "**No action needed.**") || len(b.model.seen()) != 3 {
 			t.Errorf("%d requests, posted %q", len(b.model.seen()), got)
 		}
