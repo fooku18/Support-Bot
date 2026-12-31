@@ -248,6 +248,32 @@ are missing. Its cost is in the usage records under `ask` and counts for the bud
 channel, and its calls of MCP servers count for their daily limits. Where a budget is used
 up it is refused.
 
+`lumi decide` asks the real model whether it would answer messages nobody addressed to
+the bot. Run it after a change of a text in `internal/decide/prompts` and before
+another model decides (`THREAD_REPLY_MODEL`). The cases are made up and their right verdict is
+known; [cases.json](../internal/decide/cases.json) has some for each prompt. It reads
+them from the standard input, so it runs where the settings of the models are, also beside
+the server:
+
+```sh
+kubectl -n lumi exec -i deploy/lumi -c lumi -- lumi decide < internal/decide/cases.json
+docker compose exec -T lumi lumi decide -n 5 < internal/decide/cases.json # five times each instead of three
+```
+
+It prints the model, each case with a wrong verdict or a failed call, and a total for each
+prompt, and ends with status 1 when a single verdict is wrong. To try a new text against
+the version that runs, put it into the file; it is then sent in place of the text of the
+program for the cases of that prompt, `thread`, `message` or `alert`:
+
+```sh
+jq --rawfile text internal/decide/prompts/alert.md '.prompts.alert = $text' internal/decide/cases.json |
+  kubectl -n lumi exec -i deploy/lumi -c lumi -- lumi decide
+```
+
+It needs no database and posts nothing. The provider bills the calls, three for each case,
+but the usage records do not have them. A new case needs one right answer by the text of the
+prompt; one that people would argue about makes every run fail.
+
 ## Deploying and going back
 
 1. Make a [backup](#backup-and-restore).

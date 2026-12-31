@@ -1,6 +1,7 @@
 package decide
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -25,19 +26,20 @@ var (
 var verdict = schema.Object(schema.Need("verdict", schema.String("").OneOf("reply", "silent")))
 
 type Decider struct {
-	Models *llm.Catalog
-	Model  string
+	Models  *llm.Catalog
+	Model   string
+	Prompts map[string]string
 }
 
 func (d *Decider) InThread(ctx context.Context, who llm.Caller, t Thread) (bool, error) {
-	return d.ask(ctx, who, inThread, t.text())
+	return d.ask(ctx, who, cmp.Or(d.Prompts[forThread], inThread), t.text())
 }
 
 func (d *Decider) NewMessage(ctx context.Context, who llm.Caller, n New) (bool, error) {
 	if n.App {
-		return d.ask(ctx, who, ofApp, n.text())
+		return d.ask(ctx, who, cmp.Or(d.Prompts[forAlert], ofApp), n.text())
 	}
-	return d.ask(ctx, who, ofPerson, n.text())
+	return d.ask(ctx, who, cmp.Or(d.Prompts[forMessage], ofPerson), n.text())
 }
 
 func (d *Decider) ask(ctx context.Context, who llm.Caller, instructions, text string) (bool, error) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,24 +51,11 @@ type variable struct {
 }
 
 func (c *Config) variables() []variable {
-	return []variable{
+	return slices.Concat([]variable{
 		{name: "DATABASE_URL", into: &c.DatabaseURL, required: true, secret: true},
 		{name: "ENCRYPTION_KEY", into: &c.EncryptionKey, required: true, secret: true},
 		{name: "SLACK_APP_TOKEN", into: &c.SlackAppToken, secret: true},
-		{name: "MODEL_CATALOG", into: &c.Models, required: true},
-		{name: "MODEL_DEFAULT_KEY", into: &c.DefaultModel, required: true},
-		{name: "NATIVE_ANTHROPIC_BASE_URL", into: &c.Connections.Anthropic.URL},
-		{name: "NATIVE_ANTHROPIC_AUTH_MODE", into: &c.Connections.Anthropic.Auth},
-		{name: "NATIVE_ANTHROPIC_API_KEY", into: &c.Connections.Anthropic.Key, secret: true},
-		{name: "NATIVE_OPENAI_BASE_URL", into: &c.Connections.OpenAI.URL},
-		{name: "NATIVE_OPENAI_API_KEY", into: &c.Connections.OpenAI.Key, secret: true},
-		{name: "NATIVE_VERTEX_BASE_URL", into: &c.Connections.Vertex.URL},
-		{name: "NATIVE_VERTEX_AUTH_MODE", into: &c.Connections.Vertex.Auth},
-		{name: "NATIVE_VERTEX_API_KEY", into: &c.Connections.Vertex.Key, secret: true},
-		{name: "NATIVE_VERTEX_CREDENTIALS", into: &c.Connections.Credentials, secret: true},
-		{name: "NATIVE_VERTEX_PROJECT", into: &c.Connections.Project},
-		{name: "NATIVE_VERTEX_LOCATION", into: &c.Connections.Location},
-		{name: "THREAD_REPLY_MODEL", into: &c.ReplyModel},
+	}, c.modelVariables(), []variable{
 		{name: "REANSWER_LADDER", into: &c.Ladder},
 		{name: "PAGE_READER_MODEL", into: &c.ReaderModel},
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
@@ -91,13 +79,30 @@ func (c *Config) variables() []variable {
 		{name: "ADMIN_DATABASE_URL", into: &c.Old.DatabaseURL, secret: true},
 		{name: "ADMIN_DB", into: &c.Old.File},
 		{name: "ADMIN_STORE_KEY", into: &c.Old.Key, secret: true},
+	})
+}
+
+func (c *Config) modelVariables() []variable {
+	return []variable{
+		{name: "MODEL_CATALOG", into: &c.Models, required: true},
+		{name: "MODEL_DEFAULT_KEY", into: &c.DefaultModel, required: true},
+		{name: "NATIVE_ANTHROPIC_BASE_URL", into: &c.Connections.Anthropic.URL},
+		{name: "NATIVE_ANTHROPIC_AUTH_MODE", into: &c.Connections.Anthropic.Auth},
+		{name: "NATIVE_ANTHROPIC_API_KEY", into: &c.Connections.Anthropic.Key, secret: true},
+		{name: "NATIVE_OPENAI_BASE_URL", into: &c.Connections.OpenAI.URL},
+		{name: "NATIVE_OPENAI_API_KEY", into: &c.Connections.OpenAI.Key, secret: true},
+		{name: "NATIVE_VERTEX_BASE_URL", into: &c.Connections.Vertex.URL},
+		{name: "NATIVE_VERTEX_AUTH_MODE", into: &c.Connections.Vertex.Auth},
+		{name: "NATIVE_VERTEX_API_KEY", into: &c.Connections.Vertex.Key, secret: true},
+		{name: "NATIVE_VERTEX_CREDENTIALS", into: &c.Connections.Credentials, secret: true},
+		{name: "NATIVE_VERTEX_PROJECT", into: &c.Connections.Project},
+		{name: "NATIVE_VERTEX_LOCATION", into: &c.Connections.Location},
+		{name: "THREAD_REPLY_MODEL", into: &c.ReplyModel},
 	}
 }
 
-func readConfig(env func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
-	var c Config
-	var problems []error
-	for _, v := range c.variables() {
+func read(variables []variable, env func(string) string, readFile func(string) ([]byte, error)) (problems []error) {
+	for _, v := range variables {
 		value := strings.TrimSpace(env(v.name))
 		if path := env(v.name + "_FILE"); path != "" {
 			raw, err := readFile(path)
@@ -115,14 +120,20 @@ func readConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 		}
 		*v.into = value
 	}
+	if proxy := env("HTTPS_PROXY"); proxy != "" && !names(proxy) && (strings.Contains(proxy, "://") || !names("http://"+proxy)) {
+		problems = append(problems, errors.New("HTTPS_PROXY must be an address such as http://proxy.example.com:3128"))
+	}
+	return problems
+}
+
+func readConfig(env func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
+	var c Config
+	problems := read(c.variables(), env, readFile)
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
 	if !strings.HasPrefix(c.ReaderURL, "https://") || !names(c.ReaderURL) {
 		problems = append(problems, errors.New("PAGE_READER_BASE_URL must be an https address"))
-	}
-	if proxy := env("HTTPS_PROXY"); proxy != "" && !names(proxy) && (strings.Contains(proxy, "://") || !names("http://"+proxy)) {
-		problems = append(problems, errors.New("HTTPS_PROXY must be an address such as http://proxy.example.com:3128"))
 	}
 	problems = append(problems, c.Pages.problems()...)
 	refused, err := netguard.ParseDestinations(c.Internal)
@@ -149,6 +160,13 @@ func FromEnvironment() (Config, error) {
 	c, err := readConfig(os.Getenv, os.ReadFile)
 	c.holdSecrets()
 	return c, errors.Join(err, c.check())
+}
+
+func modelsFromEnvironment() (Config, error) {
+	var c Config
+	problems := read(c.modelVariables(), os.Getenv, os.ReadFile)
+	c.holdSecrets()
+	return c, errors.Join(problems...)
 }
 
 func (c Config) check() error {

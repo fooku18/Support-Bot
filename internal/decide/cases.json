@@ -1,0 +1,410 @@
+{
+  "cases": {
+    "thread": [
+      {
+        "name": "a short question that continues the exchange",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "and yesterday?"
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "a short order after a finished analysis",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> why does the export write the wrong date?"
+          },
+          {
+            "own": true,
+            "text": "The export uses the local time instead of UTC. I can prepare a merge request that changes it."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "go ahead, create the MR"
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "an answer to a question of the assistant",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> how many orders failed?"
+          },
+          {
+            "own": true,
+            "text": "For which environment do you want the number: staging or production?"
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "production"
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "a doubt about the answer",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "That can't be right, the dashboard shows 4% for today."
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "a colleague reports a problem with the work of the assistant",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the export writes the wrong date, please fix it"
+          },
+          {
+            "own": true,
+            "text": "I found the cause: the export uses the local time. The merge request that switches it to UTC is ready for review."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "The lint job of your merge request fails, please fix that too."
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "the assistant addressed by its name after talk between people",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          },
+          {
+            "by": "U2",
+            "text": "I saw the same number this morning."
+          },
+          {
+            "by": "U1",
+            "text": "Good, then we both read it the same way."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "Lumi, can you also check the error rate of the payment service?"
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "thanks that come with a new order",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "Thanks! Now give me the same number for the payment service."
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "thanks and nothing else",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "Perfect, thank you!"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a question to a colleague by mention",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          },
+          {
+            "by": "U2",
+            "text": "I looked at the logs as well."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "<@U2> did you see anything unusual in them?"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a question in a conversation between people",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          },
+          {
+            "by": "U1",
+            "text": "I will show the number in the meeting with the team at noon."
+          },
+          {
+            "by": "U2",
+            "text": "I can't join today, my train is late."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "Oh no, when will you arrive?"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "talk about the assistant to others",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> what is the error rate of the shop today?"
+          },
+          {
+            "own": true,
+            "text": "The error rate of the shop is 0.4% today, 12 errors in 3,000 requests."
+          },
+          {
+            "by": "U2",
+            "text": "I wonder where it reads those numbers."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "No idea. I guess the bot simply needs access to more dashboards."
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a status update for the team",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the export writes the wrong date, please fix it"
+          },
+          {
+            "own": true,
+            "text": "I found the cause: the export uses the local time. The merge request that switches it to UTC is ready for review."
+          }
+        ],
+        "newest": {
+          "by": "U1",
+          "text": "FYI for everybody: I merged it, it goes out with the release tomorrow."
+        },
+        "expected": "silent"
+      }
+    ],
+    "message": [
+      {
+        "name": "a question to the team",
+        "channel": "shop-support",
+        "text": "Hi team, does anyone know how long we keep the export files?",
+        "expected": "reply"
+      },
+      {
+        "name": "a bug report",
+        "channel": "shop-support",
+        "text": "The search in the shop returns no results for words with an umlaut since this morning.",
+        "expected": "reply"
+      },
+      {
+        "name": "a request for a review",
+        "channel": "shop-support",
+        "text": "Could somebody please review this merge request? <https://gitlab.example.com/group/project/-/merge_requests/7>",
+        "expected": "reply"
+      },
+      {
+        "name": "a request for an investigation",
+        "channel": "shop-support",
+        "text": "The nightly import took four hours instead of one. Please find out why.",
+        "expected": "reply"
+      },
+      {
+        "name": "a question in an alert channel whose instructions want people answered",
+        "channel": "shop-alerts",
+        "instructions": "Monitoring alerts arrive here. Answer the alerts, and also answer every message that people write here.",
+        "text": "Why does the disk alert of the database come every night?",
+        "expected": "reply"
+      },
+      {
+        "name": "a problem with a greeting in front",
+        "channel": "shop-support",
+        "text": "Good morning! The login page of the test system shows an error 500, does anybody know what is wrong?",
+        "expected": "reply"
+      },
+      {
+        "name": "an announcement",
+        "channel": "shop-support",
+        "text": "FYI: the new version of the shop goes live tomorrow at 10. There is nothing you need to do.",
+        "expected": "silent"
+      },
+      {
+        "name": "a note about a problem that is solved already",
+        "channel": "shop-support",
+        "text": "Heads-up: the import was broken this morning. We have already fixed it and are only letting you know.",
+        "expected": "silent"
+      },
+      {
+        "name": "a question to one colleague by name",
+        "channel": "shop-support",
+        "text": "Ana, is this fine for you, as we discussed in our call yesterday?",
+        "expected": "silent"
+      },
+      {
+        "name": "a request for an approval",
+        "channel": "shop-support",
+        "text": "We need the approval of two team leads for the budget of the next quarter. Please approve it in the form by Friday.",
+        "expected": "silent"
+      },
+      {
+        "name": "a note with a question in an alert channel",
+        "channel": "shop-alerts",
+        "instructions": "Monitoring alerts of the shop arrive here. Help with the alerts.",
+        "text": "The disk of the database is full again. Is that the same as last week?",
+        "expected": "silent"
+      },
+      {
+        "name": "thanks",
+        "channel": "shop-support",
+        "text": "Thanks everybody for the great support this week, have a nice weekend!",
+        "expected": "silent"
+      }
+    ],
+    "alert": [
+      {
+        "name": "a new alert",
+        "channel": "shop-alerts",
+        "text": "Triggered: [P2] Error rate of the checkout is above 5%\nThe checkout answered 7.2% of the requests of the last 10 minutes with an error.\n<https://monitoring.example.com/alerts/1|Open the monitor>",
+        "expected": "reply"
+      },
+      {
+        "name": "an alert that triggers again",
+        "channel": "shop-alerts",
+        "text": "[Re-Triggered] Queue of the mail service has more than 10,000 messages\nThe queue has been growing for 30 minutes.",
+        "expected": "reply"
+      },
+      {
+        "name": "a failed job reported by an app",
+        "channel": "shop-alerts",
+        "text": "The nightly backup of the database failed: no space left on device.",
+        "expected": "reply"
+      },
+      {
+        "name": "a new alert that mentions a recovery further down",
+        "channel": "shop-alerts",
+        "text": "Triggered: [P1] The payment service does not answer\nAll health checks have failed for 5 minutes.\nHistory: the last alert of this monitor recovered yesterday at 14:10.",
+        "expected": "reply"
+      },
+      {
+        "name": "a new alert with recovered in the middle of its title",
+        "channel": "shop-alerts",
+        "text": "Triggered: [P3] Workers that have not recovered after a restart: 4\nFour workers of the import are still down.",
+        "expected": "reply"
+      },
+      {
+        "name": "the end of an alert where the channel wants it answered",
+        "channel": "shop-alerts",
+        "instructions": "Also answer messages that an alert has recovered: say what caused it.",
+        "text": "Recovered: [P2] Error rate of the checkout is above 5%\nThe value is 0.3% again.",
+        "expected": "reply"
+      },
+      {
+        "name": "the end of an alert that repeats the problem",
+        "channel": "shop-alerts",
+        "text": "Recovered: [P2] Error rate of the checkout is above 5%\nThe checkout answered 7.2% of the requests with an error. The value is 0.3% again.",
+        "expected": "silent"
+      },
+      {
+        "name": "the end of an alert in square brackets",
+        "channel": "shop-alerts",
+        "text": "[Recovered] Free disk space of db-1 is below 15%\nCurrent value: 41%",
+        "expected": "silent"
+      },
+      {
+        "name": "a resolved incident",
+        "channel": "shop-alerts",
+        "text": "Resolved: The payment service does not answer\nAll health checks pass again.",
+        "expected": "silent"
+      },
+      {
+        "name": "an acknowledged alert that repeats the problem",
+        "channel": "shop-alerts",
+        "text": "Ana acknowledged alert #12: [P1] The payment service does not answer\nAll health checks have failed for 5 minutes.",
+        "expected": "silent"
+      },
+      {
+        "name": "an announcement of an app",
+        "channel": "shop-alerts",
+        "text": "Version 2.4.0 of the shop was released. Thanks to everybody who contributed!",
+        "expected": "silent"
+      },
+      {
+        "name": "a new alert the channel wants left alone",
+        "channel": "shop-alerts",
+        "instructions": "Leave every alert with the priority P5 alone. Answer all other alerts.",
+        "text": "Triggered: [P5] The certificate of the test system expires in 30 days",
+        "expected": "silent"
+      }
+    ]
+  }
+}

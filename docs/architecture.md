@@ -21,6 +21,7 @@ flowchart LR
 | `lumi migrate`, `lumi import` | schema changes, settings of the TypeScript version | yes |
 | `lumi admin <name>`, `lumi token <name>` | the first administrator, a token for the API | yes |
 | `lumi ask` | one request on the terminal, with its trace | yes |
+| `lumi decide` | known cases against the model that decides whether to answer unasked | yes, of the models only |
 | `lumi sandbox-check` | makes a sandbox and proves that it is shut in | yes |
 | `lumi sandbox` | daemon in the coding sandbox container | no |
 | `lumi egress` | allowlist proxy of the sandboxes | registry login only |
@@ -437,8 +438,9 @@ server passes over the kind `Ask`, and `run.Forget` deletes after a day what a k
 `lumi ask` left. `trace.go` is a `run.Part` of that engine and its `Trace`; it collects
 the requests to the model and the calls, and prints them.
 
-**A setting of the server** is one line in `variables` in `internal/app/config.go` or, for
-the proxy, `egress.go`, with its check, so that `lumi check` finds a wrong one. Name it in
+**A setting of the server** is one line in `variables` in `internal/app/config.go`, for the
+models in `modelVariables` there, which `lumi decide` reads alone, or, for the proxy,
+`egress.go`, with its check, so that `lumi check` finds a wrong one. Name it in
 `docs/operations.md` and in `deploy/.env.example`; `internal/app/deploy_test.go` insists on
 both, and that every setting the files in `deploy/` name exists.
 
