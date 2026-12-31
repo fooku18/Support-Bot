@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -44,6 +45,29 @@ func TestWordsThatControl(t *testing.T) {
 			}
 		})
 	}
+	t.Run("through an app, the word again in a block", func(t *testing.T) {
+		b := newBench(t)
+		root := b.Mention(rig.Requester, "", held)
+		b.requests(1)
+		b.throughApp(root, "cancel", "")
+		b.Posted(root, "Stopped.")
+		b.never("the word reached the model", func() bool { return len(b.model.Requests()) != 1 })
+	})
+	t.Run("more than the word through an app", func(t *testing.T) {
+		b := newBench(t)
+		root := b.Mention(rig.Requester, "", "status")
+		b.Posted(root, "STUB_OK")
+		for i, c := range []struct{ words, attachments, want string }{
+			{"cancel the second point", "", "cancel the second point"},
+			{"cancel", `[{"is_share":true,"author_name":"A colleague","text":"The build is red"}]`, "The build is red"},
+		} {
+			source := b.throughApp(root, "<@"+fakeslack.BotUser+"> "+c.words, c.attachments)
+			if got := b.requests(i + 2)[i+1].AllText(); !strings.Contains(got, c.want) {
+				t.Fatalf("the model read %s", got)
+			}
+			b.until(source, "done")
+		}
+	})
 	t.Run("ordinary words elsewhere", func(t *testing.T) {
 		b := newBench(t)
 		root := b.Mention(rig.Requester, "", "status")
@@ -55,6 +79,11 @@ func TestWordsThatControl(t *testing.T) {
 			t.Fatalf("%d private notes for ordinary messages", n)
 		}
 	})
+}
+
+func (b *bench) throughApp(thread, words, attachments string) string {
+	block := `[{"type":"section","text":{"type":"mrkdwn","text":"` + words + `"}}]`
+	return b.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: thread, Text: words + " *Sent using* <@U0E2EAPP01|App>", Blocks: json.RawMessage(block), Attachments: json.RawMessage(attachments)})
 }
 
 func TestCancelEndsALookup(t *testing.T) {

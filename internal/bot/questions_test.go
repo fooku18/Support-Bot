@@ -317,6 +317,19 @@ func TestFileIsNoAnswer(t *testing.T) {
 	b.Posted(root, "User answered: staging")
 }
 
+func TestAnswerThroughAnAppArrivesOnce(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-11")
+	for _, words := range []string{"teal", "continue teal"} {
+		b := newBench(t)
+		b.model.SetScript(ask())
+		root := b.Mention(rig.Requester, "", "go")
+		b.until(root, "waiting")
+		b.throughApp(root, words, "")
+		b.Posted(root, "User answered: teal\nCurrent time: ")
+	}
+}
+
 func TestBareWordOfAColleagueIsNoAnswer(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "CTL-11")

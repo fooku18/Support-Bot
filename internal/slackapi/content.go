@@ -1,9 +1,11 @@
 package slackapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,7 +18,14 @@ const (
 	deepest     = 8
 )
 
-func (m Message) Content() string {
+func (m Message) Content() string { return bounded(once(m.parts()), maxContent) }
+
+func (m Message) ContentWithoutAttribution(mention *regexp.Regexp) string {
+	said := func(text string) string { return WithoutAttribution(mention.ReplaceAllString(text, "")) }
+	return WithoutAttribution(bounded(onceSaid(m.parts(), said), maxContent))
+}
+
+func (m Message) parts() []part {
 	parts := []part{mrkdwn(m.Text)}
 	for _, a := range objects(decoded(m.Attachments)) {
 		if a["is_share"] == true {
@@ -25,7 +34,7 @@ func (m Message) Content() string {
 			parts = append(parts, attachment(a)...)
 		}
 	}
-	return bounded(once(append(parts, blocks(decoded(m.Blocks))...)), maxContent)
+	return append(parts, blocks(decoded(m.Blocks))...)
 }
 
 func (m Message) Answer() string {
@@ -84,14 +93,16 @@ func number(o object, key string) int {
 	return int(max(0, min(n, 1000)))
 }
 
-type part struct{ text, key string }
+type part struct{ text, comparable string }
 
 func plain(text string) part { return same(text, text) }
 
 func mrkdwn(text string) part { return same(Unescape(text), readable(text)) }
 
-func same(text, comparable string) part {
-	return part{strings.TrimSpace(text), notLetters.ReplaceAllString(strings.ToLower(Unescape(comparable)), "")}
+func same(text, comparable string) part { return part{strings.TrimSpace(text), comparable} }
+
+func (p part) key() string {
+	return notLetters.ReplaceAllString(strings.ToLower(Unescape(p.comparable)), "")
 }
 
 var (
@@ -119,22 +130,28 @@ func link(url, label string) string {
 	return url
 }
 
-func once(parts []part) string {
-	var kept []part
-	var text []string
-next:
+func once(parts []part) string { return onceSaid(parts, func(text string) string { return text }) }
+
+func onceSaid(parts []part, said func(string) string) string {
+	var whole, bare, text []string
 	for _, p := range parts {
-		if p.text == "" || p.key == "" {
+		if p.text == "" || p.key() == "" {
 			continue
 		}
-		for _, k := range kept {
-			if k.key == p.key || (len(p.key) >= containedIn && strings.Contains(k.key, p.key)) {
-				continue next
-			}
+		rest := same(said(p.text), said(p.comparable))
+		key, restKey := p.key(), cmp.Or(rest.key(), rest.text)
+		if rest.text != "" && !repeats(whole, key) && !repeats(bare, restKey) {
+			text = append(text, rest.text)
 		}
-		kept, text = append(kept, p), append(text, p.text)
+		whole, bare = append(whole, key), append(bare, restKey)
 	}
 	return strings.Join(text, "\n")
+}
+
+func repeats(earlier []string, key string) bool {
+	return slices.ContainsFunc(earlier, func(e string) bool {
+		return e == key || len(key) >= containedIn && strings.Contains(e, key)
+	})
 }
 
 func Bounded(text string) string { return bounded(text, maxContent) }
