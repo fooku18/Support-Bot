@@ -201,6 +201,7 @@ func (s Set) Try(ctx context.Context, d *Decider, times int) (results []Result, 
 		results = append(results, Result{Case: c, NotMade: times})
 	}
 	next := time.NewTimer(0)
+	defer next.Stop()
 	places := make(chan struct{}, atOnce)
 	var lock sync.Mutex
 	var wait sync.WaitGroup
@@ -229,6 +230,8 @@ calls:
 				switch {
 				case err != nil:
 					r.Failed, r.Err = r.Failed+1, err
+					f, ok := errors.AsType[*llm.Failure](err)
+					limited = limited || ok && f.Status == http.StatusTooManyRequests
 				case reply == (c.Expected == "reply"):
 					r.Right++
 				default:
@@ -238,5 +241,6 @@ calls:
 		}
 	}
 	wait.Wait()
-	return results, refused.Load()
+	leftOut := slices.ContainsFunc(results, func(r Result) bool { return r.NotMade > 0 })
+	return results, limited || refused.Load() && leftOut
 }

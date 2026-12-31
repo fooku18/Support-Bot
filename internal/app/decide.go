@@ -61,8 +61,8 @@ func Decide(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if _, err := io.WriteString(out, redact.Secrets(text)); err != nil {
 		return err
 	}
-	if notMade, open := left(results); limited && open > 0 {
-		return fmt.Errorf("the provider's limit of requests was reached (HTTP 429), %d of %s not made; repeat the run in a few minutes", notMade, count(len(results)*times, "call"))
+	if limited {
+		return errors.New("the provider's limit of requests was reached (HTTP 429)" + leftOut(results, times) + "; repeat the run in a few minutes")
 	}
 	if missed > 0 {
 		return fmt.Errorf("%d of %s missed their verdict", missed, count(len(results), "case"))
@@ -70,11 +70,15 @@ func Decide(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	return nil
 }
 
-func left(results []decide.Result) (notMade, open int) {
+func leftOut(results []decide.Result, times int) string {
+	n := 0
 	for _, r := range results {
-		notMade, open = notMade+r.NotMade, open+r.NotMade+r.Failed
+		n += r.NotMade
 	}
-	return notMade, open
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d of %s not made", n, count(len(results)*times, "call"))
 }
 
 func decided(m llm.Model, set decide.Set, results []decide.Result, times int) (text string, missed int) {

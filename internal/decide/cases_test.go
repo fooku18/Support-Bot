@@ -17,6 +17,7 @@ import (
 type provider struct {
 	sync.Mutex
 	takes     time.Duration
+	held      time.Time
 	refuses   func(request int) bool
 	now, most int
 	starts    []time.Time
@@ -29,7 +30,7 @@ func (p *provider) Send(context.Context, llm.Model, llm.Request) (llm.Reply, err
 	p.now++
 	p.most = max(p.most, p.now)
 	p.Unlock()
-	time.Sleep(p.takes)
+	time.Sleep(max(p.takes, time.Until(p.held)))
 	p.Lock()
 	defer p.Unlock()
 	p.now--
@@ -55,16 +56,21 @@ func (p *provider) try(ctx context.Context, t *testing.T, times int) ([]Result, 
 func TestACallStartsEveryTwoSeconds(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-67", "REP-70")
-	for takes, most := range map[time.Duration]int{100 * time.Millisecond: 1, time.Minute: 8} {
+	for held, most := range map[time.Duration]int{0: 1, time.Minute: 8} {
 		synctest.Test(t, func(t *testing.T) {
-			p := &provider{takes: takes}
+			start := time.Now()
+			p := &provider{takes: 100 * time.Millisecond, held: start.Add(held)}
 			results, limited := p.try(t.Context(), t, 10)
 			if len(p.starts) != 20 || p.most != most || results[0].Right != 10 || results[1].Wrong != 10 || limited {
-				t.Errorf("calls of %s: %d calls, %d at once, limited %v, results %+v", takes, len(p.starts), p.most, limited, results)
+				t.Fatalf("held for %s: %d calls, %d at once, limited %v, results %+v", held, len(p.starts), p.most, limited, results)
 			}
-			for i := range p.starts[1:] {
-				if gap := p.starts[i+1].Sub(p.starts[i]); gap < 2*time.Second || most == 1 && gap != 2*time.Second {
-					t.Errorf("calls of %s: call %d starts %s after the one before", takes, i+2, gap)
+			for i, at := range p.starts {
+				want := time.Duration(i) * 2 * time.Second
+				if held > 0 && i >= most {
+					want = held + time.Duration(i-most)*2*time.Second
+				}
+				if got := at.Sub(start); got != want {
+					t.Errorf("held for %s: call %d starts after %s, want %s", held, i+1, got, want)
 				}
 			}
 		})

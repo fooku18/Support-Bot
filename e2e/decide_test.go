@@ -100,21 +100,33 @@ func TestARunThatMeetsTheLimitSaysWhatItLeftOut(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-71")
 	w := deciding(t, func(r fakemodel.Request, before int) *fakemodel.Reply {
-		if text := r.AllText(); strings.Contains(text, "FYI") && (before == 0 || !strings.Contains(text, "later")) {
+		switch text := r.AllText(); {
+		case strings.Contains(text, "always refused"), before == 0 && strings.Contains(text, "refused once"):
 			return &fakemodel.Reply{Status: http.StatusTooManyRequests}
+		case strings.Contains(text, "broken"):
+			return &fakemodel.Reply{Status: http.StatusBadRequest}
 		}
 		return nil
 	})
-	got := w.Run("{"+threeCases+"}", "decide", "-n", "1")
-	const want = "\nmessage \"an FYI\": expected silent; 0 right, 0 wrong, 1 failed: the model answered HTTP 429: overloaded_error: synthetic failure\n\n" +
-		"thread: 1 case, 1 call: 1 right, 0 wrong, 0 failed\nmessage: 1 case, 1 call: 0 right, 0 wrong, 1 failed\nalert: 1 case, 1 call: 0 right, 0 wrong, 0 failed, 1 not made\n"
-	const line = "lumi: the provider's limit of requests was reached (HTTP 429), 1 of 3 calls not made; repeat the run in a few minutes\n"
-	if got.Code != 1 || !strings.HasSuffix(got.Out, want) || got.Err != line {
-		t.Errorf("at the limit: %+v", got)
-	}
-	const last = `{"cases": {"message": [{"name": "an FYI", "channel": "support", "text": "FYI: later", "expected": "silent"}]}}`
-	if got := w.Run(last, "decide", "-n", "1"); got.Code != 0 || got.Err != "" || !strings.HasSuffix(got.Out, "1 right, 0 wrong, 0 failed\n") {
-		t.Errorf("the last call has its verdict in the second try: %+v", got)
+	const (
+		right   = "message: 1 case, 1 call: 1 right, 0 wrong, 0 failed\n"
+		failed  = "message: 1 case, 1 call: 0 right, 0 wrong, 1 failed\n"
+		notMade = "alert: 1 case, 1 call: 0 right, 0 wrong, 0 failed, 1 not made\n"
+		limit   = "lumi: the provider's limit of requests was reached (HTTP 429)"
+		again   = "; repeat the run in a few minutes\n"
+	)
+	for _, c := range []struct{ message, alert, out, err string }{
+		{"always refused 1", "disk full 1", failed + notMade, limit + ", 1 of 2 calls not made" + again},
+		{"refused once 2", "disk full 2", right + notMade, limit + ", 1 of 2 calls not made" + again},
+		{"disk full 3", "always refused 3", right + strings.Replace(failed, "message", "alert", 1), limit + again},
+		{"broken 4", "refused once 4", failed + strings.Replace(right, "message", "alert", 1), "lumi: 1 of 2 cases missed their verdict\n"},
+		{"disk full 5", "refused once 5", right + strings.Replace(right, "message", "alert", 1), ""},
+	} {
+		got := w.Run(fmt.Sprintf(`{"cases": {"message": [{"name": "one", "channel": "support", "text": %q, "expected": "reply"}],
+			"alert": [{"name": "two", "channel": "alerts", "text": %q, "expected": "reply"}]}}`, c.message, c.alert), "decide", "-n", "1")
+		if (got.Code == 0) != (c.err == "") || !strings.HasSuffix(got.Out, "\n\n"+c.out) || got.Err != c.err {
+			t.Errorf("%s, then %s: %+v", c.message, c.alert, got)
+		}
 	}
 }
 
