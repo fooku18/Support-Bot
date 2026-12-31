@@ -82,5 +82,11 @@
     "file": "internal/integrations/opsgenie/routing.go",
     "old": "if amount == nil || !known {\n\t\treturn nil",
     "new": "if amount == nil || !known {\n\t\treturn new(float64)"
+  },
+  "OPG-15": {
+    "break": "the ID is not read from the short link",
+    "file": "internal/integrations/opsgenie/alert.go",
+    "old": "given = found[1]",
+    "new": "_ = found[1]"
   }
 }

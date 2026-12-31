@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"lumi/internal/integrations/opsgenie"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 const (
@@ -309,6 +311,60 @@ func TestTheStateOfAnAlert(t *testing.T) {
 	for _, ref := range []string{"https://app.opsgenie.com.example.com/alert/detail/4242", "http://app.opsgenie.com/alert/detail/4242", "https://app.opsgenie.com/alert/detail/../teams", "https://u:p@app.opsgenie.com/alert/detail/4242", "../teams", `x" OR status:open`, "4242?x=1"} {
 		if got := desk.Call("opsgenie_alert_status", fmt.Sprintf(`{"alert":%q}`, ref)); !got.Error || !strings.HasPrefix(got.Text, "alert must be an Opsgenie alert link") || len(log.Take()) > 0 {
 			t.Errorf("%s gives %s", ref, got.Text)
+		}
+	}
+}
+
+func TestTheShortLinkOfAnAlert(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPG-15")
+	desk, log := use(t, fakehost.Answers{
+		host + "alerts/" + alertID:           data(`{"id":"` + alertID + `","tinyId":"4242","status":"open"}`),
+		host + "alerts/" + alertID + "/logs": data(`[]`),
+	})
+	ask := func(ref string) tool.Result {
+		return desk.Call("opsgenie_alert_status", fmt.Sprintf(`{"alert":%q}`, ref))
+	}
+	direct := ask(alertID)
+	asked := log.Take()
+	if !strings.HasPrefix(direct.Text, `{"alert":"4242","status":"open"`) || len(asked) != 3 {
+		t.Fatalf("the ID gives %s with %d requests", direct.Text, len(asked))
+	}
+	for _, ref := range []string{"https://opsg.in/a/i/exampleorg/" + alertID, " https://opsg.in/a/i/example-org-2/" + alertID + "\n"} {
+		if got := ask(ref); got.Error || got.Text != direct.Text {
+			t.Errorf("%q gives %s", ref, got.Text)
+		}
+		if seen := log.Take(); !reflect.DeepEqual(seen, asked) {
+			t.Errorf("%q asks %+v, the ID asks %+v", ref, seen, asked)
+		}
+	}
+	for _, ref := range []string{
+		"http://opsg.in/a/i/exampleorg/" + alertID,
+		"https://opsg.in.example.com/a/i/exampleorg/" + alertID,
+		"https://evil.opsg.in/a/i/exampleorg/" + alertID,
+		"https://u:p@opsg.in/a/i/exampleorg/" + alertID,
+		"https://opsg.in:444/a/i/exampleorg/" + alertID,
+		"https://example.app.opsgenie.com/a/i/exampleorg/" + alertID,
+		"https://opsg.in/alert/detail/" + alertID,
+		"https://opsg.in/a/i/../" + alertID,
+		"https://opsg.in/a/i/exampleorg%2F" + alertID,
+		"https://opsg.in/a/i/exampleorg/" + alertID + "/../teams",
+		"https://opsg.in/a/i/exampleorg/" + alertID + "?x=1",
+		"https://opsg.in/a/i/exampleorg/" + alertID + "#x",
+		"https://opsg.in/a/i/exampleorg/" + strings.TrimSuffix(alertID, "-1700000000000"),
+		"https://opsg.in/a/abc123",
+	} {
+		got := ask(ref)
+		if seen := log.Take(); !got.Error || len(seen) > 0 {
+			t.Errorf("%s gives %s with %d requests", ref, got.Text, len(seen))
+		}
+		if !strings.HasPrefix(got.Text, "alert must be an Opsgenie alert link") {
+			t.Errorf("%s is refused with %s", ref, got.Text)
+		}
+		for _, way := range []string{"https://<account>.app.opsgenie.com/alert/detail/<id>", "https://opsg.in/a/i/<account>/<id>", "pass the alert's number"} {
+			if !strings.Contains(got.Text, way) {
+				t.Errorf("the refusal of %s does not name %s: %s", ref, way, got.Text)
+			}
 		}
 	}
 }

@@ -21,10 +21,14 @@ var (
 	alias    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 	linkHost = regexp.MustCompile(`^([a-z0-9-]{1,63}\.)?app(\.eu)?\.opsgenie\.com$`)
 	linkPath = regexp.MustCompile(`^/alert/detail/([^/]+)(/|$)`)
+	postLink = regexp.MustCompile(`^https://opsg\.in/a/i/[a-z0-9-]{1,63}/([0-9a-f-]{36}-[0-9]{13})$`)
 )
 
 func reference(given string) (id, kind string, err error) {
 	given = strings.TrimSpace(given)
+	if found := postLink.FindStringSubmatch(given); found != nil {
+		given = found[1]
+	}
 	link := strings.Contains(given, "://")
 	if link {
 		u, err := url.Parse(given)
@@ -40,7 +44,7 @@ func reference(given string) (id, kind string, err error) {
 	case longID.MatchString(given):
 		return given, "id", nil
 	case link:
-		return "", "", errors.New("alert must be an Opsgenie alert link (https://<account>.app.opsgenie.com/alert/detail/<id>)")
+		return "", "", errors.New("alert must be an Opsgenie alert link (https://<account>.app.opsgenie.com/alert/detail/<id> or https://opsg.in/a/i/<account>/<id>); if the link looks different, pass the alert's number instead, digits only")
 	case alias.MatchString(given):
 		return given, "alias", nil
 	}
