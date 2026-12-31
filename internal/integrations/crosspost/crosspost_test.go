@@ -438,6 +438,25 @@ func TestAChannelNamedInWords(t *testing.T) {
 	}
 }
 
+func TestTheNameOfATeamIsNoChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "XPO-34")
+	h := newHouse(t)
+	h.Posted(h.Mention(rig.Requester, "", "Tell the data science team. STUB_REPLY noted"), "noted")
+	var sent struct {
+		Tools []struct{ Name, Description string }
+	}
+	h.Must(json.Unmarshal(h.Model.Requests()[0].Raw, &sent))
+	at := slices.IndexFunc(sent.Tools, func(one struct{ Name, Description string }) bool { return one.Name == "slack_cross_post" })
+	if at < 0 {
+		t.Fatal("the model has no slack_cross_post")
+	}
+	const want = `The name of a team is such words too ("tell the data science team"), even when you named a channel for it earlier in this thread: pass the words, not your channel. A channel that only you named is a destination when the request refers to it ("post it there").`
+	if got := sent.Tools[at].Description; !strings.Contains(got, want) {
+		t.Errorf("the model is not told that the name of a team is words: %s", got)
+	}
+}
+
 func TestWhichChannelsAreOffered(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "XPO-18", "XPO-20")
