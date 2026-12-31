@@ -1,0 +1,174 @@
+{
+  "ACC": {
+    "highest": 14,
+    "retired": []
+  },
+  "ANA": {
+    "highest": 17,
+    "retired": []
+  },
+  "ATL": {
+    "highest": 19,
+    "retired": []
+  },
+  "BUD": {
+    "highest": 17,
+    "retired": []
+  },
+  "CFL": {
+    "highest": 14,
+    "retired": []
+  },
+  "CMD": {
+    "highest": 49,
+    "retired": [18]
+  },
+  "CTL": {
+    "highest": 49,
+    "retired": [20, 21, 36]
+  },
+  "CTX": {
+    "highest": 19,
+    "retired": []
+  },
+  "DDG": {
+    "highest": 21,
+    "retired": []
+  },
+  "DIR": {
+    "highest": 32,
+    "retired": []
+  },
+  "EGR": {
+    "highest": 25,
+    "retired": []
+  },
+  "FBK": {
+    "highest": 20,
+    "retired": [16]
+  },
+  "FIL": {
+    "highest": 25,
+    "retired": []
+  },
+  "FRK": {
+    "highest": 16,
+    "retired": []
+  },
+  "FUP": {
+    "highest": 19,
+    "retired": []
+  },
+  "GLB": {
+    "highest": 24,
+    "retired": [3, 18, 19]
+  },
+  "HOK": {
+    "highest": 19,
+    "retired": []
+  },
+  "IMP": {
+    "highest": 32,
+    "retired": []
+  },
+  "JSM": {
+    "highest": 26,
+    "retired": []
+  },
+  "MCP": {
+    "highest": 52,
+    "retired": []
+  },
+  "MDL": {
+    "highest": 46,
+    "retired": [28]
+  },
+  "MEN": {
+    "highest": 23,
+    "retired": []
+  },
+  "OPC": {
+    "highest": 19,
+    "retired": []
+  },
+  "OPG": {
+    "highest": 14,
+    "retired": []
+  },
+  "OPS": {
+    "highest": 37,
+    "retired": []
+  },
+  "OPT": {
+    "highest": 15,
+    "retired": []
+  },
+  "PLN": {
+    "highest": 37,
+    "retired": [20]
+  },
+  "PUB": {
+    "highest": 31,
+    "retired": []
+  },
+  "REP": {
+    "highest": 66,
+    "retired": []
+  },
+  "REV": {
+    "highest": 21,
+    "retired": []
+  },
+  "RUN": {
+    "highest": 24,
+    "retired": []
+  },
+  "SBX": {
+    "highest": 45,
+    "retired": [28]
+  },
+  "SCH": {
+    "highest": 20,
+    "retired": []
+  },
+  "SET": {
+    "highest": 42,
+    "retired": [28, 29, 30, 31, 32]
+  },
+  "SKL": {
+    "highest": 18,
+    "retired": [16]
+  },
+  "SLK": {
+    "highest": 34,
+    "retired": []
+  },
+  "SLT": {
+    "highest": 22,
+    "retired": [20]
+  },
+  "SVC": {
+    "highest": 8,
+    "retired": []
+  },
+  "TOL": {
+    "highest": 25,
+    "retired": []
+  },
+  "UIX": {
+    "highest": 58,
+    "retired": [37, 48, 53]
+  },
+  "WCH": {
+    "highest": 41,
+    "retired": [23, 24, 25, 26, 27, 28]
+  },
+  "WEB": {
+    "highest": 21,
+    "retired": []
+  },
+  "XPO": {
+    "highest": 33,
+    "retired": []
+  }
+}
