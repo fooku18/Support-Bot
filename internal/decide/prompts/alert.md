@@ -6,6 +6,7 @@ Answer "reply" when it is a new alert, a problem report or a question: the start
 
 Answer "silent" when it is not:
 - it is a status update on an alert: the start names who acted on an alert, such as "X acknowledged alert", "System closed alert", "System added note" or "Escalation added responder", also when the update repeats the problem;
+- it only reports the end of an alert: the start says that an alert or monitor has recovered or is resolved, such as "Recovered: ...", "[Recovered] ..." or "Resolved: ...", also when the message repeats the problem. A recovery that is only mentioned further down does not count;
 - it is an announcement, a greeting or thanks;
 - the channel instructions say the assistant leaves this kind of message alone.
 

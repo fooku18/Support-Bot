@@ -314,6 +314,31 @@ func TestAlerts(t *testing.T) {
 	b.Posted(held, "Stopped by <@"+rig.Requester+">.")
 }
 
+func TestTheEndOfAnAlert(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-66")
+	const over = "Recovered: prod | shop.app | Queue is slow"
+	b := newBench(t, lookup())
+	b.answersNewMessages("")
+	b.trust(alerts)
+	b.silentOn("Recovered: ", 0)
+	b.startsNothing(b.app(alerts, "", over), "the end of an alert")
+	told := b.decisions(1)[0].SystemText()
+	_, silent, _ := strings.Cut(told, "Answer \"silent\" when it is not:\n")
+	silent, after, _ := strings.Cut(silent, "\n\n")
+	if !slices.ContainsFunc(strings.Split(silent, "\n"), func(entry string) bool {
+		return strings.HasPrefix(entry, "- it only reports the end of an alert: ") && strings.Contains(entry, "has recovered or is resolved") &&
+			strings.Contains(entry, "also when the message repeats the problem") && strings.Contains(entry, "only mentioned further down does not count")
+	}) {
+		t.Errorf("the end of an alert is not among what gets no answer:\n%s", silent)
+	}
+	if !strings.Contains(after, "they outweigh the lists above") {
+		t.Errorf("the instructions of the channel do not come first:\n%s", after)
+	}
+	b.model.Judge(nil)
+	b.Posted(b.app(alerts, "", over+"\nSTUB_REPLY it was the importer"), "it was the importer")
+}
+
 func TestWhatIsNoMessage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-10", "REP-11")
