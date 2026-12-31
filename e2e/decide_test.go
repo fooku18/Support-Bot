@@ -100,19 +100,23 @@ func TestAReplacedPromptIsSentForItsCasesOnly(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-68")
 	w := deciding(t, func(fakemodel.Request, int) *fakemodel.Reply { return nil })
-	got := w.Run(`{"prompts": {"alert": "Judge like a night watch."}, `+threeCases+"}", "decide", "-n", "1")
-	if got.Code != 0 || !strings.Contains(got.Out, "\nReplaced prompts: alert\n") {
-		t.Errorf("got %+v", got)
-	}
-	seen := w.Model.Decisions()
-	if len(seen) != 3 {
-		t.Fatalf("%d calls, want 3", len(seen))
-	}
-	for _, r := range seen {
-		own := strings.HasPrefix(r.SystemText(), "You decide whether an AI assistant should answer")
-		replaced := strings.Contains(r.SystemText(), "Judge like a night watch.")
-		if alert := strings.Contains(r.AllText(), "disk full"); replaced != alert || own == alert {
-			t.Errorf("the instructions for\n%s\nare\n%s", r.AllText(), r.SystemText())
+	texts := map[string]string{"thread": "and in May?", "message": "FYI: we deploy", "alert": "Triggered: disk full"}
+	for prompt, text := range texts {
+		before := len(w.Model.Decisions())
+		got := w.Run(fmt.Sprintf(`{"prompts": {%q: "Judge like a night watch."}, %s}`, prompt, threeCases), "decide", "-n", "1")
+		if got.Code != 0 || !strings.Contains(got.Out, "\nReplaced prompts: "+prompt+"\n") {
+			t.Errorf("%s: got %+v", prompt, got)
+		}
+		seen := w.Model.Decisions()[before:]
+		if len(seen) != len(texts) {
+			t.Fatalf("%s: %d calls, want %d", prompt, len(seen), len(texts))
+		}
+		for _, r := range seen {
+			own := strings.HasPrefix(r.SystemText(), "You decide whether an AI assistant should answer")
+			replaced := strings.Contains(r.SystemText(), "Judge like a night watch.")
+			if about := strings.Contains(r.AllText(), text); replaced != about || own == about {
+				t.Errorf("with another text for %s the instructions for\n%s\nare\n%s", prompt, r.AllText(), r.SystemText())
+			}
 		}
 	}
 }
@@ -182,5 +186,31 @@ func TestLumiDecideNeedsOnlyTheModelsAndShowsNoSecret(t *testing.T) {
 		if strings.Contains(got.Out+got.Err, name) {
 			t.Errorf("%s is named: %+v", name, got)
 		}
+	}
+}
+
+func TestLumiDecideLeavesNothingBesideTheServer(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-69")
+	w := world.New(t)
+	for _, name := range []string{"DATABASE_URL", "ENCRYPTION_KEY", "SLACK_APP_TOKEN"} {
+		if w.Env[name] == "" {
+			t.Fatalf("%s is not set", name)
+		}
+	}
+	w.Env["LISTEN"] = "nowhere"
+	if got := w.Run("", "check"); got.Code != 1 || !strings.Contains(got.Err, "LISTEN must be an address") {
+		t.Fatalf("the setting is not wrong for the server: %+v", got)
+	}
+	got := w.Run(`{"cases": {"alert": [{"name": "disk full", "channel": "alerts", "text": "Triggered: disk full", "expected": "reply"}]}}`, "decide")
+	if got.Code != 0 || len(w.Model.Decisions()) != 3 {
+		t.Errorf("%d calls, got %+v", len(w.Model.Decisions()), got)
+	}
+	var requests, runs int
+	if err := w.DB.QueryRow(t.Context(), "select (select count(*) from model_requests), (select count(*) from runs)").Scan(&requests, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if calls := w.Slack.Calls(""); requests != 0 || runs != 0 || len(calls) != 0 {
+		t.Errorf("%d usage records, %d runs, calls to Slack: %v", requests, runs, calls)
 	}
 }

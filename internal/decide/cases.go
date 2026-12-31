@@ -188,10 +188,17 @@ func (s Set) Try(ctx context.Context, d *Decider, times int) []Result {
 	places := make(chan struct{}, atOnce)
 	var lock sync.Mutex
 	var wait sync.WaitGroup
+	defer wait.Wait()
 	for i, c := range s.Cases {
 		results[i].Case = c
 		for range times {
-			places <- struct{}{}
+			select {
+			case <-ctx.Done():
+			case places <- struct{}{}:
+			}
+			if ctx.Err() != nil {
+				return results
+			}
 			wait.Go(func() {
 				defer func() { <-places }()
 				reply, err := c.ask(ctx, &replaced)
@@ -208,6 +215,5 @@ func (s Set) Try(ctx context.Context, d *Decider, times int) []Result {
 			})
 		}
 	}
-	wait.Wait()
 	return results
 }

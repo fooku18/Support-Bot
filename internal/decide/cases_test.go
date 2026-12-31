@@ -52,6 +52,27 @@ func TestAtMostEightCallsAtOnce(t *testing.T) {
 	})
 }
 
+func TestNoCallStartsOnceTheContextEnded(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-67")
+	synctest.Test(t, func(t *testing.T) {
+		b := &busy{}
+		models, err := llm.NewCatalog(`[{"key":"opus","route":"anthropic","model":"m"}]`, "opus", map[string]llm.Provider{"anthropic": b}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set, err := ReadCases(strings.NewReader(`{"cases": {"alert": [{"name": "a", "channel": "alerts", "text": "x", "expected": "reply"}, {"name": "b", "channel": "alerts", "text": "y", "expected": "reply"}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		if set.Try(ctx, &Decider{Models: models}, 20); b.all != 16 {
+			t.Errorf("%d calls, want the 16 that started before the end", b.all)
+		}
+	})
+}
+
 func TestTheCasesOfTheRepositoryAreValid(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-67")
