@@ -50,7 +50,7 @@
   "REP-9": {
     "break": "everything a trusted app posts starts a run",
     "file": "internal/decide/decide.go",
-    "old": "return d.ask(ctx, who, ofApp, n.text())",
+    "old": "return d.ask(ctx, who, cmp.Or(d.Prompts[forAlert], ofApp), n.text())",
     "new": "return true, nil"
   },
   "REP-10": {
