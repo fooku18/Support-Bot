@@ -53,7 +53,7 @@ func Decide(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if err != nil {
 		return err
 	}
-	results := set.Try(ctx, d, times)
+	results, limited := set.Try(ctx, d, times)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -61,10 +61,24 @@ func Decide(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if _, err := io.WriteString(out, redact.Secrets(text)); err != nil {
 		return err
 	}
+	if limited {
+		return errors.New("the provider's limit of requests was reached (HTTP 429)" + leftOut(results, times) + "; repeat the run in a few minutes")
+	}
 	if missed > 0 {
 		return fmt.Errorf("%d of %s missed their verdict", missed, count(len(results), "case"))
 	}
 	return nil
+}
+
+func leftOut(results []decide.Result, times int) string {
+	n := 0
+	for _, r := range results {
+		n += r.NotMade
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d of %s not made", n, count(len(results)*times, "call"))
 }
 
 func decided(m llm.Model, set decide.Set, results []decide.Result, times int) (text string, missed int) {
@@ -80,7 +94,7 @@ func decided(m llm.Model, set decide.Set, results []decide.Result, times int) (t
 				continue
 			}
 			asked++
-			all.Right, all.Wrong, all.Failed = all.Right+r.Right, all.Wrong+r.Wrong, all.Failed+r.Failed
+			all.Right, all.Wrong, all.Failed, all.NotMade = all.Right+r.Right, all.Wrong+r.Wrong, all.Failed+r.Failed, all.NotMade+r.NotMade
 			if r.Wrong+r.Failed == 0 {
 				continue
 			}
@@ -106,7 +120,11 @@ func decided(m llm.Model, set decide.Set, results []decide.Result, times int) (t
 }
 
 func counts(r decide.Result) string {
-	return fmt.Sprintf("%d right, %d wrong, %d failed", r.Right, r.Wrong, r.Failed)
+	text := fmt.Sprintf("%d right, %d wrong, %d failed", r.Right, r.Wrong, r.Failed)
+	if r.NotMade > 0 {
+		text += fmt.Sprintf(", %d not made", r.NotMade)
+	}
+	return text
 }
 
 func count(n int, of string) string {

@@ -96,6 +96,40 @@ func TestASingleWrongVerdictOrFailedCallFails(t *testing.T) {
 	}
 }
 
+func TestARunThatMeetsTheLimitSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-71")
+	w := deciding(t, func(r fakemodel.Request, before int) *fakemodel.Reply {
+		switch text := r.AllText(); {
+		case strings.Contains(text, "always refused"), before == 0 && strings.Contains(text, "refused once"):
+			return &fakemodel.Reply{Status: http.StatusTooManyRequests}
+		case strings.Contains(text, "broken"):
+			return &fakemodel.Reply{Status: http.StatusBadRequest}
+		}
+		return nil
+	})
+	const (
+		right   = "message: 1 case, 1 call: 1 right, 0 wrong, 0 failed\n"
+		failed  = "message: 1 case, 1 call: 0 right, 0 wrong, 1 failed\n"
+		notMade = "alert: 1 case, 1 call: 0 right, 0 wrong, 0 failed, 1 not made\n"
+		limit   = "lumi: the provider's limit of requests was reached (HTTP 429)"
+		again   = "; repeat the run in a few minutes\n"
+	)
+	for _, c := range []struct{ message, alert, out, err string }{
+		{"always refused 1", "disk full 1", failed + notMade, limit + ", 1 of 2 calls not made" + again},
+		{"refused once 2", "disk full 2", right + notMade, limit + ", 1 of 2 calls not made" + again},
+		{"disk full 3", "always refused 3", right + strings.Replace(failed, "message", "alert", 1), limit + again},
+		{"broken 4", "refused once 4", failed + strings.Replace(right, "message", "alert", 1), "lumi: 1 of 2 cases missed their verdict\n"},
+		{"disk full 5", "refused once 5", right + strings.Replace(right, "message", "alert", 1), ""},
+	} {
+		got := w.Run(fmt.Sprintf(`{"cases": {"message": [{"name": "one", "channel": "support", "text": %q, "expected": "reply"}],
+			"alert": [{"name": "two", "channel": "alerts", "text": %q, "expected": "reply"}]}}`, c.message, c.alert), "decide", "-n", "1")
+		if (got.Code == 0) != (c.err == "") || !strings.HasSuffix(got.Out, "\n\n"+c.out) || got.Err != c.err {
+			t.Errorf("%s, then %s: %+v", c.message, c.alert, got)
+		}
+	}
+}
+
 func TestAReplacedPromptIsSentForItsCasesOnly(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-68")
@@ -173,7 +207,7 @@ func TestLumiDecideNeedsOnlyTheModelsAndShowsNoSecret(t *testing.T) {
 		rw.WriteHeader(http.StatusBadRequest)
 		io.WriteString(rw, `{"error": {"type": "refused", "message": `+string(text)+`}}`)
 	}))
-	if got := w.Run("{"+threeCases+"}", "decide"); got.Code != 1 || !strings.Contains(got.Out, "no access for [redacted]") || strings.Contains(got.Out+got.Err, secret) {
+	if got := w.Run("{"+threeCases+"}", "decide", "-n", "1"); got.Code != 1 || !strings.Contains(got.Out, "no access for [redacted]") || strings.Contains(got.Out+got.Err, secret) {
 		t.Errorf("a provider that repeats the key: %+v", got)
 	}
 	w.Env["HTTPS_PROXY"] = "http://lumi:" + secret + "@"

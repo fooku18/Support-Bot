@@ -412,5 +412,17 @@
     "file": "internal/app/config.go",
     "old": "\tproblems := read(c.modelVariables(), os.Getenv, os.ReadFile)\n\tc.holdSecrets()",
     "new": "\tproblems := read(c.modelVariables(), os.Getenv, os.ReadFile)"
+  },
+  "REP-70": {
+    "break": "the calls start one right after the other",
+    "file": "internal/decide/cases.go",
+    "old": "next.Reset(pace)",
+    "new": "next.Reset(0)"
+  },
+  "REP-71": {
+    "break": "a run goes on after the provider refused a request because of its limit",
+    "file": "internal/decide/cases.go",
+    "old": "\t\t\trefused.Store(true)\n\t\t\tstop()",
+    "new": "\t\t\trefused.Store(true)"
   }
 }
