@@ -363,6 +363,23 @@ func TestCallersAreFoundAtTheBase(t *testing.T) {
 	b.contains(b.use("find_references", object{"search": "get.otal"}), "No file of the cloned checkouts contains get.otal.")
 }
 
+func TestReferencesAreFoundWithoutTheBrackets(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-39")
+	b := newBench(t)
+	b.project("group/app", map[string]string{"greet.sh": "greet() {\n", "hello.sh": "greet world\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	for _, text := range []string{"greet", "greet()", " greet() "} {
+		if got := b.use("find_references", object{"search": text}); got != "2 files contain greet:\napp/greet.sh\napp/hello.sh" {
+			t.Errorf("%q: got %s", text, got)
+		}
+	}
+	if got := b.use("find_references", object{"search": "greet("}); got != "1 files contain greet(:\napp/greet.sh" {
+		t.Errorf("got %s", got)
+	}
+	b.refused("find_references", object{"search": "()"}, "search for one line of text as it stands in the files")
+}
+
 func TestAnotherRepositoryIsProvided(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-10")

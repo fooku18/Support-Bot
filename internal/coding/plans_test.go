@@ -416,6 +416,27 @@ func TestAnUnchangedPlanIsCheckedAgain(t *testing.T) {
 	f.Posted(root, "I start again.")
 }
 
+func TestAnUnchangedPlanIsSearchedWithoutTheBrackets(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-39")
+	f := newFlow(t, nil)
+	f.project("group/api", map[string]string{"price.sh": "Price 2\n"})
+	f.hears(map[string]move{
+		"Does the API use it?": {tool: "clone_repository", in: object{"project": "group/api"}},
+		"cloned group/api":     keeps("It does not."),
+		"Caller check":         says("It does."),
+	})
+	root := f.Mention(rig.Requester, "", "Please round the prices.")
+	f.waits(root)
+	if f.count("plans where plan::text like '%Price()%'") != 1 {
+		t.Fatal("the stored plan does not hold the search as the model wrote it")
+	}
+	f.Say(rig.Requester, root, "Does the API use it?")
+	f.Posted(root, "It does.")
+	seen := f.requests()
+	f.contains(seen[len(seen)-1].last, "its search `Price` also matches `api/price.sh`")
+}
+
 func TestWhatThePlannerIsTold(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-33", "PLN-34", "PLN-35", "PLN-37", "PLN-38")

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"lumi/internal/coding/depot"
+	"lumi/internal/coding/plan"
 	"lumi/internal/coding/publish"
 	"lumi/internal/db"
 	"lumi/internal/sandbox"
@@ -212,19 +213,20 @@ func (one *session) references(ctx context.Context, text string) (sandbox.Referr
 }
 
 func (s *Service) findReferences(ctx context.Context, _ tool.Request, one *session, in searchInput) (string, error) {
-	if marker.MatchString(in.Search) || strings.TrimSpace(in.Search) == "" || strings.ContainsAny(in.Search, "\r\n") {
+	text := plan.Needle(in.Search)
+	if marker.MatchString(in.Search) || text == "" || strings.ContainsAny(in.Search, "\r\n") {
 		return "", errors.New("search for one line of text as it stands in the files")
 	}
-	found, err := one.references(ctx, in.Search)
+	found, err := one.references(ctx, text)
 	if err != nil {
 		return "", err
 	}
 	if found.Count == 0 {
-		return fmt.Sprintf("No file of the cloned checkouts contains %s.", in.Search), nil
+		return fmt.Sprintf("No file of the cloned checkouts contains %s.", text), nil
 	}
 	first := ""
 	if found.Count > len(found.Files) {
 		first = fmt.Sprintf(" (the first %d)", len(found.Files))
 	}
-	return fmt.Sprintf("%d files contain %s%s:\n%s", found.Count, in.Search, first, strings.Join(found.Files, "\n")), nil
+	return fmt.Sprintf("%d files contain %s%s:\n%s", found.Count, text, first, strings.Join(found.Files, "\n")), nil
 }
