@@ -19,6 +19,7 @@ Datadog. It never acknowledges, closes or pages.
 
 ## Is somebody on it
 - **OPG-10** `opsgenie_alert_status` takes the link of an alert, its short number, its ID or the alias Datadog gave it, and returns its state, owner, responders and last ten log entries with who did what and when. A link to another site is refused.
+- **OPG-15** It also takes the short link in Opsgenie's Slack posts, `https://opsg.in/a/i/<account>/<alert-id>`, when it holds the full ID with its 13 digits at the end. The ID is read from the link; the link is never opened.
 - **OPG-11** It never returns what the alert says. Notes, comments and details in the log are left out, and a notification is told without the name of the person's device.
 - **OPG-14** What Opsgenie leaves out is unknown in the answer, never a no: whether an alert is acknowledged, whether a schedule is on, how long a step waits.
 
