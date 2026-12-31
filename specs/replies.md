@@ -94,6 +94,11 @@ app an administrator listed for the channel or the workspace (SET-5).
 ## Settings
 - **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does.
 
+## `lumi decide`
+- **REP-67** `lumi decide` asks the model that decides (REP-31) about made-up cases whose right verdict is known, given as one JSON document on the standard input. The model reads each case as it reads a real message, within the same time (REP-23). Each is asked `-n` times, 3 without it, at most 8 at a time. It prints the model, the replaced prompts (REP-68), every case with a wrong verdict or a failed call with its counts, and one total for each prompt that has cases. It ends with status 1 when a single verdict is wrong, a call fails or the document is not valid, and names the case. A field it does not know makes the document invalid, so no case can say that the message of an app is one of a person or the other way round.
+- **REP-68** A text the document gives for one of the three prompts (`thread`, `message`, `alert`) is sent in place of the one the program has, for the cases of that prompt only. An empty one, and one for a prompt without a case, is refused, because the result would say nothing about it.
+- **REP-69** It needs the settings of the models and no others, neither database nor encryption key. It stores nothing, not even its usage, and posts nothing. No error shows a secret.
+
 ## Dropped
 - A tool that ends the run with the head as a field. The loop has no such tools, so it would need rules for mixed calls, for the last step without tools and for restarts.
 - The heads in the language of the answer. Code could not check them, and a channel would show several words for the same thing.
