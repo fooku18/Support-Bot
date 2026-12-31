@@ -3,6 +3,7 @@ package plan_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,49 @@ func TestEveryCallerIsNamed(t *testing.T) {
 	lacks(t, "a broken search", price().Check([]string{"app"}, func(string) (sandbox.Referring, error) { return sandbox.Referring{}, errors.New("no") }).Gaps, "could not run, so its callers are not checked")
 	if text := p.Show(got); !strings.Contains(text, "**Not checked:** 2 caller gaps") || !strings.Contains(p.Brief(got, "r"), "- Not checked: symbol `formatPrice`") {
 		t.Errorf("the gaps are not told: %s", text)
+	}
+}
+
+func greeting(search string, callers ...plan.Caller) plan.Plan {
+	p := price()
+	p.Changes = []plan.Change{{File: "app/lib/greet.sh", What: "greet says the name", Symbols: []plan.Symbol{{Name: "greet", Search: search, Callers: callers}}}}
+	return p
+}
+
+func TestBracketsAtTheEndOfASearchHideNoCaller(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-39")
+	files := map[string]string{"app/bin/hello.sh": "greet \"$1\"\n", "app/lib/greet.sh": "greet() {\n"}
+	var searched string
+	search := func(text string) (sandbox.Referring, error) {
+		searched = text
+		var found []string
+		for _, file := range slices.Sorted(maps.Keys(files)) {
+			if strings.Contains(files[file], text) {
+				found = append(found, file)
+			}
+		}
+		return sandbox.Referring{Files: found, Count: len(found)}, nil
+	}
+	caller := plan.Caller{Path: "app/bin/hello.sh", Why: "greets the user"}
+	for _, text := range []string{"greet", "greet()", " greet() ", "greet ()"} {
+		got := greeting(text).Check([]string{"app"}, search)
+		lacks(t, text+" without its caller", got.Gaps, "its search `greet` also matches `app/bin/hello.sh`. Read each")
+		if got := greeting(text, caller).Check([]string{"app"}, search); len(got.Problems)+len(got.Gaps) > 0 || got.Callers != 1 || got.Searched != 1 {
+			t.Errorf("%q with its caller gives %+v", text, got)
+		}
+	}
+	for _, text := range []string{"()", " () "} {
+		searched = "nothing"
+		lacks(t, text, greeting(text).Check([]string{"app"}, search).Problems, "exists already, so give its search")
+		if searched != "nothing" {
+			t.Errorf("%q is searched as %q", text, searched)
+		}
+	}
+	for text, want := range map[string]string{"greet(": "greet(", "greet()()": "greet()", "greet().then": "greet().then", "/api/greet": "/api/greet", "greet.sent": "greet.sent", "on()": "on"} {
+		if greeting(text).Check([]string{"app"}, search); searched != want {
+			t.Errorf("%q is searched as %q, want %q", text, searched, want)
+		}
 	}
 }
 

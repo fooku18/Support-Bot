@@ -91,6 +91,10 @@ type Asked struct {
 
 type Search func(text string) (sandbox.Referring, error)
 
+func Needle(search string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(search), "()"))
+}
+
 func Path(file string) string {
 	file = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(file), sandbox.Root), "/")
 	return strings.TrimPrefix(path.Clean("/"+file), "/")
@@ -192,6 +196,7 @@ func (p Plan) Check(checkouts []string, search Search) Checked {
 			if s.New {
 				continue
 			}
+			s.Search = Needle(s.Search)
 			if s.Search == "" {
 				wrong("%s exists already, so give its search: the fixed string its callers write (a qualified name, a route path, an event or config key).", label)
 				continue

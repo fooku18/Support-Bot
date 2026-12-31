@@ -214,5 +214,11 @@
     "file": "internal/coding/prompts/plan.md",
     "old": " The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.",
     "new": ""
+  },
+  "PLN-39": {
+    "break": "the brackets at the end of a search are searched too",
+    "file": "internal/coding/plan/plan.go",
+    "old": "strings.TrimSuffix(strings.TrimSpace(search), \"()\")",
+    "new": "strings.TrimSpace(search)"
   }
 }
