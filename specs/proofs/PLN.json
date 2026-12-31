@@ -226,5 +226,11 @@
     "file": "internal/coding/plan/plan.go",
     "old": "strings.TrimSuffix(strings.TrimSpace(search), \"()\")",
     "new": "strings.TrimSpace(search)"
+  },
+  "PLN-40": {
+    "break": "the model is not told that the missing mention is why it cannot change code",
+    "file": "internal/coding/tools.go",
+    "old": "parts = append(parts, unmentioned)",
+    "new": "parts = append(parts, \"\")"
   }
 }

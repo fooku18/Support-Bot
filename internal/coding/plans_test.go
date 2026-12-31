@@ -695,6 +695,107 @@ func TestWhoCannotPlan(t *testing.T) {
 	}
 }
 
+const unmentioned = "## No code changes in this run"
+
+func TestWhichRunsAreToldThatAMentionIsEnough(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-40")
+	b := newBench(t)
+	told := []string{run.Reply, run.NewMessage, run.AgainReads}
+	others := []string{run.Mention, run.BotMention, run.Alert, run.Again, run.AgainOther, run.AgainApp, run.Change, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook, run.Ask}
+	person := b.run.UserID
+	check := func(where string, in settings.Channel, reachable bool) {
+		t.Helper()
+		for _, user := range []string{person, "B0E2EALERT"} {
+			for _, kind := range slices.Concat(told, others) {
+				b.run.Kind, b.run.UserID = kind, user
+				offered, err := b.svc.Offer(t.Context(), b.run, in)
+				b.Must(err)
+				want := reachable && user == person && slices.Contains(told, kind)
+				if got := strings.Contains(strings.Join(offered.System, "\n"), unmentioned); got != want {
+					t.Errorf("%s: a run of kind %s for %s is told %v, want %v", where, kind, user, got, want)
+				}
+			}
+		}
+	}
+	one := settings.Channel{}
+	two := settings.Channel{Model: "sonnet", PlanningModel: "opus", CodingModel: "haiku"}
+	check("a confirmed plan and one model", one, true)
+	check("a confirmed plan and two models", two, true)
+	b.exec("update plans set confirmed_at = null")
+	check("no plan", one, true)
+	check("no plan and a planning model", two, true)
+	b.exec("insert into routes (run_id) values ($1)", b.run.ID)
+	check("handed to the planning model", two, true)
+	thread := b.run.ChannelID
+	b.run.ChannelID = "D0E2EP0001"
+	check("a direct message", one, false)
+	b.run.ChannelID = thread
+	b.connect("")
+	check("a channel without GitLab", one, false)
+}
+
+func TestAMessageWithoutAMentionIsToldThatAMentionIsEnough(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-40", "PLN-3")
+	for name, models := range map[string][3]string{"one model": {"sonnet", "", ""}, "two models": {"sonnet", "sonnet", "haiku"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlow(t, func(asked) move { return says("read") })
+			f.models(models[0], models[1], models[2])
+			f.Must(rig.Choose(context.Background(), f.Settings, rig.Channel, func(c *settings.Choices) { c.NewThreads = true }))
+			is := func(words string, told bool, start func()) {
+				t.Helper()
+				before := len(f.requests())
+				start()
+				rig.Eventually(t, "the request of "+words, func() bool { return len(f.requests()) > before })
+				q := f.requests()[before]
+				if strings.Contains(q.system(), unmentioned) != told {
+					t.Errorf("%s is told %v, want %v", words, !told, told)
+				} else if told {
+					f.contains(q.system(), "The message that started this run didn't mention you", "it overrides every earlier instruction to plan or carry out a change, also that of a confirmed plan",
+						"call offer_change if you have it and its conditions hold",
+						"If you don't have it, its conditions don't hold or it gives no button, say in one sentence that mentioning you here in this thread with the request lets you go on.",
+						"Don't send anyone to a new thread")
+					if q.has("propose_plan") || q.has("route_to_coding") || q.has("write_file") || q.has("publish") {
+						t.Errorf("%s has%s", words, q.names())
+					}
+				}
+			}
+			stops := func(root string, start func()) {
+				t.Helper()
+				f.says(func(asked) move { return says("") })
+				start()
+				f.Posted(root, "I stopped before writing an answer.")
+				f.quiet(root)
+				f.says(func(asked) move { return says("read") })
+			}
+			var root string
+			is("a new message", true, func() { root = f.Say(rig.Requester, "", "Why is the price wrong?") })
+			answer := f.Posted(root, "read")
+			f.quiet(root)
+			offer := f.unhelpful(rig.Requester, answer)
+			is("an answer tried again", true, func() { f.Slack.Click(rig.Requester, rig.Channel, offer.TS, offer.Buttons()[0]) })
+			f.quiet(root)
+			stops(root, func() { f.Say(rig.Requester, root, "and this?") })
+			is("a reply that stopped and is tried again", true, func() { f.Say(rig.Requester, root, "retry") })
+			f.quiet(root)
+			stops(root, func() { f.Mention(rig.Requester, root, "go") })
+			is("a mention after a stopped run", false, func() { f.Mention(rig.Requester, root, "next") })
+			f.quiet(root)
+			f.says(planner(written))
+			f.Mention(rig.Requester, root, "Please round the prices.")
+			f.waits(root)
+			f.Say(rig.Requester, root, "Confirm plan")
+			f.Posted(root, "changed")
+			f.quiet(root)
+			f.says(func(asked) move { return says("read") })
+			is("a reply after a confirmed plan", true, func() { f.Say(rig.Requester, root, "and the tax") })
+			f.quiet(root)
+			is("a mention after a confirmed plan", false, func() { f.Mention(rig.Requester, root, "go on") })
+		})
+	}
+}
+
 func TestWhatHoldsAPlanBack(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-13", "PLN-15", "PLN-28")

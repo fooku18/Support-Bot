@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,11 @@ var (
 	thenPublish string
 	//go:embed prompts/comment.md
 	forComment string
+	//go:embed prompts/unmentioned.md
+	unmentioned string
 )
+
+var withoutMention = []string{run.Reply, run.NewMessage, run.AgainReads}
 
 const longestOpen = 20 * time.Minute
 
@@ -37,6 +42,9 @@ func prompt(r run.Run, stage stage, mayChange bool) string {
 	parts = append(parts, checkouts)
 	if mayChange && !r.Apart() {
 		parts = append(parts, planFirst)
+	}
+	if !mayChange && slices.Contains(withoutMention, r.Kind) && !r.Subject().IsBot() {
+		parts = append(parts, unmentioned)
 	}
 	if mayChange && stage == changing {
 		parts = append(parts, work, thenPublish)
