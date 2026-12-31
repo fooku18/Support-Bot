@@ -145,32 +145,35 @@ func checkNumbers(specs, prefixes map[string]string) ([]string, error) {
 	}
 	var bad []string
 	highest := map[string]int{}
+	for id := range specs {
+		highest[id[:3]] = max(highest[id[:3]], number(id))
+	}
 	for _, id := range slices.SortedFunc(maps.Keys(specs), byNumber) {
 		prefix, n := id[:3], number(id)
-		highest[prefix] = n
 		record, ok := records[prefix]
 		switch {
 		case !ok:
 		case slices.Contains(record.Retired, n):
-			bad = append(bad, fmt.Sprintf("%s: %s is retired; take the next free number, %s-%d", specs[id], id, prefix, record.Highest+1))
+			free := max(record.Highest, highest[prefix], slices.Max(record.Retired)) + 1
+			bad = append(bad, fmt.Sprintf("%s: %s is retired; take the next free number, %s-%d", specs[id], id, prefix, free))
 		case n > record.Highest:
 			bad = append(bad, fmt.Sprintf("%s: %s is above the highest number %d of %s; raise it to %d", specs[id], id, record.Highest, numbersFile, n))
 		}
 	}
 	for _, prefix := range slices.Sorted(maps.Keys(prefixes)) {
 		if _, ok := records[prefix]; !ok {
-			bad = append(bad, fmt.Sprintf("%s: no record of %s, the prefix of %s; add %q: {\"highest\": %d, \"retired\": []}", numbersFile, prefix, prefixes[prefix], prefix, highest[prefix]))
+			gaps := listed(numbers{Highest: highest[prefix]}.open(prefix, specs))
+			bad = append(bad, fmt.Sprintf("%s: no record of %s, the prefix of %s; add %q: {\"highest\": %d, \"retired\": [%s]}", numbersFile, prefix, prefixes[prefix], prefix, highest[prefix], gaps))
 		}
 	}
 	for _, prefix := range slices.Sorted(maps.Keys(records)) {
-		if prefixes[prefix] == "" {
-			bad = append(bad, fmt.Sprintf("%s: no spec has the prefix %s; restore the spec or delete the record", numbersFile, prefix))
-			continue
-		}
 		record := records[prefix]
-		for n := 1; n <= record.Highest; n++ {
-			if id := fmt.Sprintf("%s-%d", prefix, n); specs[id] == "" && !slices.Contains(record.Retired, n) {
-				bad = append(bad, fmt.Sprintf("%s: %s is in no spec; record it as retired", numbersFile, id))
+		open := record.open(prefix, specs)
+		if prefixes[prefix] == "" && len(open) > 0 {
+			bad = append(bad, fmt.Sprintf("%s: no spec has the prefix %s; retire its numbers %s too or restore the spec", numbersFile, prefix, listed(open)))
+		} else {
+			for _, n := range open {
+				bad = append(bad, fmt.Sprintf("%s: %s-%d is in no spec; record it as retired", numbersFile, prefix, n))
 			}
 		}
 		for _, n := range record.Retired {
@@ -180,6 +183,19 @@ func checkNumbers(specs, prefixes map[string]string) ([]string, error) {
 		}
 	}
 	return bad, nil
+}
+
+func (r numbers) open(prefix string, specs map[string]string) (out []int) {
+	for n := 1; n <= r.Highest; n++ {
+		if specs[fmt.Sprintf("%s-%d", prefix, n)] == "" && !slices.Contains(r.Retired, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func listed(all []int) string {
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(all), " ", ", "), "[]")
 }
 
 func number(id string) int {

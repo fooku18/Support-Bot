@@ -30,6 +30,7 @@ One or two sentences: who uses it and for what.
   [numbers.json](numbers.json) records for each prefix the highest number ever used
   and the retired ones. Raise the highest with a new requirement, and add the number
   to the retired ones when you delete a requirement; `cmd/check` fails until you do.
+  The record of a capability that is removed stays, with every number retired.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
 - A test proves something only if somebody saw it fail. `specs/proofs/ABC.json`
