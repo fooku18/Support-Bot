@@ -270,6 +270,14 @@ jq --rawfile text internal/decide/prompts/alert.md '.prompts.alert = $text' inte
   kubectl -n lumi exec -i deploy/lumi -c lumi -- lumi decide
 ```
 
+A call starts every 2 seconds, so the 108 calls of the file take a little under four minutes
+and print nothing until the end. The server uses the same key and shares the provider's limit
+per minute with them: never start two runs at once. When the provider refuses a request
+because of the limit (HTTP 429), the run starts no further call, names the calls that were not made
+and ends with status 1. Wait a few minutes and repeat it. Ctrl-C at the commands above ends
+only `kubectl` or `docker`, because they have no terminal; the run in the container may go on
+until its end, so wait four minutes before the next one.
+
 It needs no database and posts nothing. The provider bills the calls, three for each case,
 but the usage records do not have them. A new case needs one right answer by the text of the
 prompt; one that people would argue about makes every run fail.

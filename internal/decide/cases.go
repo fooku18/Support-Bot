@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"lumi/internal/llm"
 )
@@ -20,6 +23,7 @@ const (
 	forMessage = "message"
 	forAlert   = "alert"
 	atOnce     = 8
+	pace       = 2 * time.Second
 )
 
 var Prompts = []string{forThread, forMessage, forAlert}
@@ -177,34 +181,52 @@ func readNew(raw json.RawMessage, app bool) (known, func(context.Context, *Decid
 
 type Result struct {
 	Case
-	Right, Wrong, Failed int
-	Err                  error
+	Right, Wrong, Failed, NotMade int
+	Err                           error
 }
 
-func (s Set) Try(ctx context.Context, d *Decider, times int) []Result {
-	replaced := *d
-	replaced.Prompts = s.Prompts
-	results := make([]Result, len(s.Cases))
+func (s Set) Try(ctx context.Context, d *Decider, times int) (results []Result, limited bool) {
+	starting, stop := context.WithCancel(ctx)
+	defer stop()
+	var refused atomic.Bool
+	models := *d.Models
+	models.Record = func(_ context.Context, a llm.Attempt) {
+		if a.Status == http.StatusTooManyRequests {
+			refused.Store(true)
+			stop()
+		}
+	}
+	asked := &Decider{Models: &models, Model: d.Model, Prompts: s.Prompts}
+	for _, c := range s.Cases {
+		results = append(results, Result{Case: c, NotMade: times})
+	}
+	next := time.NewTimer(0)
 	places := make(chan struct{}, atOnce)
 	var lock sync.Mutex
 	var wait sync.WaitGroup
-	defer wait.Wait()
+calls:
 	for i, c := range s.Cases {
-		results[i].Case = c
 		for range times {
 			select {
-			case <-ctx.Done():
+			case <-starting.Done():
 			case places <- struct{}{}:
 			}
-			if ctx.Err() != nil {
-				return results
+			select {
+			case <-starting.Done():
+			case <-next.C:
 			}
+			if starting.Err() != nil {
+				break calls
+			}
+			next.Reset(pace)
 			wait.Go(func() {
 				defer func() { <-places }()
-				reply, err := c.ask(ctx, &replaced)
+				reply, err := c.ask(ctx, asked)
 				lock.Lock()
 				defer lock.Unlock()
-				switch r := &results[i]; {
+				r := &results[i]
+				r.NotMade--
+				switch {
 				case err != nil:
 					r.Failed, r.Err = r.Failed+1, err
 				case reply == (c.Expected == "reply"):
@@ -215,5 +237,6 @@ func (s Set) Try(ctx context.Context, d *Decider, times int) []Result {
 			})
 		}
 	}
-	return results
+	wait.Wait()
+	return results, refused.Load()
 }

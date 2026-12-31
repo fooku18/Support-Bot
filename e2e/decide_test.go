@@ -96,6 +96,28 @@ func TestASingleWrongVerdictOrFailedCallFails(t *testing.T) {
 	}
 }
 
+func TestARunThatMeetsTheLimitSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-71")
+	w := deciding(t, func(r fakemodel.Request, before int) *fakemodel.Reply {
+		if text := r.AllText(); strings.Contains(text, "FYI") && (before == 0 || !strings.Contains(text, "later")) {
+			return &fakemodel.Reply{Status: http.StatusTooManyRequests}
+		}
+		return nil
+	})
+	got := w.Run("{"+threeCases+"}", "decide", "-n", "1")
+	const want = "\nmessage \"an FYI\": expected silent; 0 right, 0 wrong, 1 failed: the model answered HTTP 429: overloaded_error: synthetic failure\n\n" +
+		"thread: 1 case, 1 call: 1 right, 0 wrong, 0 failed\nmessage: 1 case, 1 call: 0 right, 0 wrong, 1 failed\nalert: 1 case, 1 call: 0 right, 0 wrong, 0 failed, 1 not made\n"
+	const line = "lumi: the provider's limit of requests was reached (HTTP 429), 1 of 3 calls not made; repeat the run in a few minutes\n"
+	if got.Code != 1 || !strings.HasSuffix(got.Out, want) || got.Err != line {
+		t.Errorf("at the limit: %+v", got)
+	}
+	const last = `{"cases": {"message": [{"name": "an FYI", "channel": "support", "text": "FYI: later", "expected": "silent"}]}}`
+	if got := w.Run(last, "decide", "-n", "1"); got.Code != 0 || got.Err != "" || !strings.HasSuffix(got.Out, "1 right, 0 wrong, 0 failed\n") {
+		t.Errorf("the last call has its verdict in the second try: %+v", got)
+	}
+}
+
 func TestAReplacedPromptIsSentForItsCasesOnly(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "REP-68")
@@ -173,7 +195,7 @@ func TestLumiDecideNeedsOnlyTheModelsAndShowsNoSecret(t *testing.T) {
 		rw.WriteHeader(http.StatusBadRequest)
 		io.WriteString(rw, `{"error": {"type": "refused", "message": `+string(text)+`}}`)
 	}))
-	if got := w.Run("{"+threeCases+"}", "decide"); got.Code != 1 || !strings.Contains(got.Out, "no access for [redacted]") || strings.Contains(got.Out+got.Err, secret) {
+	if got := w.Run("{"+threeCases+"}", "decide", "-n", "1"); got.Code != 1 || !strings.Contains(got.Out, "no access for [redacted]") || strings.Contains(got.Out+got.Err, secret) {
 		t.Errorf("a provider that repeats the key: %+v", got)
 	}
 	w.Env["HTTPS_PROXY"] = "http://lumi:" + secret + "@"
