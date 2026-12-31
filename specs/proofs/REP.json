@@ -50,7 +50,7 @@
   "REP-9": {
     "break": "everything a trusted app posts starts a run",
     "file": "internal/decide/decide.go",
-    "old": "return d.ask(ctx, who, ofApp, n.text())",
+    "old": "return d.ask(ctx, who, cmp.Or(d.Prompts[forAlert], ofApp), n.text())",
     "new": "return true, nil"
   },
   "REP-10": {
@@ -394,5 +394,23 @@
     "file": "internal/decide/prompts/alert.md",
     "old": "- it only reports the end of an alert: the start says that an alert or monitor has recovered or is resolved, such as \"Recovered: ...\", \"[Recovered] ...\" or \"Resolved: ...\", also when the message repeats the problem. A recovery that is only mentioned further down does not count;\n",
     "new": ""
+  },
+  "REP-67": {
+    "break": "a wrong verdict counts as a right one",
+    "file": "internal/decide/cases.go",
+    "old": "\t\t\t\tdefault:\n\t\t\t\t\tr.Wrong++",
+    "new": "\t\t\t\tdefault:\n\t\t\t\t\tr.Right++"
+  },
+  "REP-68": {
+    "break": "the replacement for the prompt of an app's message is not sent",
+    "file": "internal/decide/decide.go",
+    "old": "cmp.Or(d.Prompts[forAlert], ofApp)",
+    "new": "cmp.Or(\"\", ofApp)"
+  },
+  "REP-69": {
+    "break": "the keys of the models are not hidden in what lumi decide prints",
+    "file": "internal/app/config.go",
+    "old": "\tproblems := read(c.modelVariables(), os.Getenv, os.ReadFile)\n\tc.holdSecrets()",
+    "new": "\tproblems := read(c.modelVariables(), os.Getenv, os.ReadFile)"
   }
 }

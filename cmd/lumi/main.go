@@ -22,6 +22,7 @@ lumi import         take over the settings of the TypeScript version into an emp
 lumi admin <name>   create an administrator, or let one in again, and print a new password
 lumi token <name>   create an API token and print it
 lumi ask            answer one question on the terminal and show how; posts nothing to Slack
+lumi decide         ask the model that decides on unasked replies about known cases from the standard input
 lumi egress         the way out of the sandboxes: a proxy to the allowed hosts
 lumi sandbox        the daemon inside a sandbox container
 lumi sandbox-check  make a sandbox and prove that it works and is shut in`
@@ -49,6 +50,9 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return configured(func(ctx context.Context, c app.Config, _ *slog.Logger) error {
 			return app.Ask(ctx, c, args[1:], os.Stdin, os.Stdout, app.NewQuietLog(os.Stderr))
 		})(ctx, log)
+	}
+	if len(args) > 0 && args[0] == "decide" {
+		return app.Decide(ctx, args[1:], os.Stdin, os.Stdout)
 	}
 	if len(args) > 0 && args[0] == "sandbox-check" {
 		return configured(func(ctx context.Context, c app.Config, _ *slog.Logger) error {

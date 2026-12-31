@@ -32,3 +32,12 @@ func TestWhatDiffersFromARecord(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", diff, want)
 	}
 }
+
+func TestWhichMessageADecisionIsAbout(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{"May": true, "May\n[file one.txt]": true, "May I ask you something?": false, "Maybe": false, "In May": false} {
+		if got := isAbout("May", said); got != want {
+			t.Errorf("a decision about \"May\" is about %q: %v, want %v", said, got, want)
+		}
+	}
+}

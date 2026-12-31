@@ -58,7 +58,7 @@ Most used first.
 | SET | [settings](settings.md) | workspaces, channels, connections and the record of changes |
 | UIX | [ui](ui.md) | the settings pages: what they show and take; signing in, accounts, installation, API |
 | IMP | [import](import.md) | settings of the TypeScript version |
-| REP | [replies](replies.md) | messages without a mention, trusted bots |
+| REP | [replies](replies.md) | messages without a mention, trusted bots, `lumi decide` |
 | GLB | [gitlab](gitlab.md) | GitLab reads |
 | ATL | [atlassian](atlassian.md) | Jira and Confluence reads |
 | DDG | [datadog](datadog.md) | Datadog reads |
