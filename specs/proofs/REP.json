@@ -388,5 +388,11 @@
     "file": "internal/run/attempt.go",
     "old": "if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes {",
     "new": "if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes && false {"
+  },
+  "REP-66": {
+    "break": "the model is not told that the end of an alert needs no answer",
+    "file": "internal/decide/prompts/alert.md",
+    "old": "- it only reports the end of an alert: the start says that an alert or monitor has recovered or is resolved, such as \"Recovered: ...\", \"[Recovered] ...\" or \"Resolved: ...\", also when the message repeats the problem. A recovery that is only mentioned further down does not count;\n",
+    "new": ""
   }
 }

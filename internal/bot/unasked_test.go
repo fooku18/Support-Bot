@@ -282,9 +282,7 @@ func TestAlerts(t *testing.T) {
 	b := newBench(t, lookup())
 	b.answersNewMessages("")
 	b.trust(alerts)
-	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
-		return fakemodel.Verdict(!strings.Contains(newest(r), "acknowledged") && !strings.Contains(newest(r), "Recovered: "))
-	})
+	b.silentOn("acknowledged", 0)
 	alert := b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Text: "<!subteam^S0E2E00001|@team> alert", Attachments: json.RawMessage(`[{"text":"Checkout is down\nSTUB_REPLY look at the queue"}]`)})
 	b.Posted(alert, "look at the queue")
 	if got := b.startedBy(alert); len(got) != 1 || got[0].User != alerts || got[0].Kind != run.Alert {
@@ -293,11 +291,6 @@ func TestAlerts(t *testing.T) {
 	if !strings.Contains(b.decisions(1)[0].SystemText(), "that an app posted") {
 		t.Error("the model is not told that an app wrote the message")
 	}
-	for _, end := range []string{"recovered", "resolved"} {
-		if !strings.Contains(b.decisions(1)[0].SystemText(), end) {
-			t.Errorf("the model is not told what a message is that an alert is %s", end)
-		}
-	}
 	if !strings.Contains(newest(b.decisions(1)[0]), "Checkout is down") {
 		t.Error("the model does not read the alert itself")
 	}
@@ -305,7 +298,6 @@ func TestAlerts(t *testing.T) {
 		t.Error("the run can ask, and nobody could answer")
 	}
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
-	b.startsNothing(b.app(alerts, "", "Recovered: prod | shop.app | Queue is slow"), "the end of an alert")
 	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish.", "STUB_SILENT": "I stopped before writing an answer."} {
 		root := b.app(alerts, "", text)
 		notice := b.Posted(root, want)
@@ -320,6 +312,31 @@ func TestAlerts(t *testing.T) {
 	b.until(held, "working")
 	b.Mention(rig.Requester, held, "stop")
 	b.Posted(held, "Stopped by <@"+rig.Requester+">.")
+}
+
+func TestTheEndOfAnAlert(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "REP-66")
+	const over = "Recovered: prod | shop.app | Queue is slow"
+	b := newBench(t, lookup())
+	b.answersNewMessages("")
+	b.trust(alerts)
+	b.silentOn("Recovered: ", 0)
+	b.startsNothing(b.app(alerts, "", over), "the end of an alert")
+	told := b.decisions(1)[0].SystemText()
+	_, silent, _ := strings.Cut(told, "Answer \"silent\" when it is not:\n")
+	silent, after, _ := strings.Cut(silent, "\n\n")
+	if !slices.ContainsFunc(strings.Split(silent, "\n"), func(entry string) bool {
+		return strings.HasPrefix(entry, "- it only reports the end of an alert: ") && strings.Contains(entry, "has recovered or is resolved") &&
+			strings.Contains(entry, "also when the message repeats the problem") && strings.Contains(entry, "only mentioned further down does not count")
+	}) {
+		t.Errorf("the end of an alert is not among what gets no answer:\n%s", silent)
+	}
+	if !strings.Contains(after, "they outweigh the lists above") {
+		t.Errorf("the instructions of the channel do not come first:\n%s", after)
+	}
+	b.model.Judge(nil)
+	b.Posted(b.app(alerts, "", over+"\nSTUB_REPLY it was the importer"), "it was the importer")
 }
 
 func TestWhatIsNoMessage(t *testing.T) {
