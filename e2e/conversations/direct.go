@@ -5,9 +5,9 @@ import "lumi/e2e/fakeslack"
 var direct = map[string]func(p *Play){
 	"direct": func(p *Play) {
 		p.Directly("ada")
-		p.Say("ada", "How many parcels are late? STUB_REPLY 42")
-		p.Say("ada", "And in the north? STUB_REPLY 41")
-		p.Mention("ada", "Both once more? STUB_RECALL 42|41")
+		p.Say("ada", "How many parcels are late? STUB_REPLY forty-two")
+		p.Say("ada", "And in the north? STUB_REPLY forty-one")
+		p.Mention("ada", "Both once more? STUB_RECALL forty-two|forty-one")
 		p.Say("ada", "STUB_ASK Which shop?")
 		p.Say("ada", "The one in Berlin")
 		p.Say("ada", "!memory remember a secret")
