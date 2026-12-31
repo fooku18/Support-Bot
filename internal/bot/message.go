@@ -139,7 +139,7 @@ const (
 func read(d delivery, event, botUser string) message {
 	_, place, _ := strings.Cut(event, ":")
 	m := message{Subject: d.subject(), event: event, key: "message:" + place, bot: botUser, mentioned: d.Event.asks(), raw: d.Event.Content(), typed: d.Event.Text, files: len(d.Event.Files)}
-	m.text = slackapi.WithoutAttribution(request.Mention(botUser).ReplaceAllString(d.Event.ContentWithoutAttribution(), ""))
+	m.text = d.Event.ContentWithoutAttribution(request.Mention(botUser))
 	if m.mentioned {
 		m.command = request.Command(d.Event.Text, botUser, m.Direct())
 	}

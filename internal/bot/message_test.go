@@ -47,6 +47,7 @@ func TestWordsPostedThroughAnApp(t *testing.T) {
 				layouts[kind] = [2]string{said + " " + appLine, blockOf(kind, said)}
 				layouts[kind+" below a line break"] = [2]string{said + "\n" + appLine, blockOf(kind, said)}
 				layouts[kind+" and a context"] = [2]string{said + " " + appLine, blockOf(kind, said, line)}
+				layouts[kind+" without the mention"] = [2]string{said + " " + appLine, blockOf(kind, word)}
 				layouts[kind+" with the line"] = [2]string{said + " " + appLine, blockOf(kind, said+"\n*Sent using* <@U0E2EAPP01>")}
 			}
 			for name, l := range layouts {
@@ -57,15 +58,22 @@ func TestWordsPostedThroughAnApp(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct{ said, attachments, text, control, argument string }{
-		"more than the word":    {"cancel the second point", "", "cancel the second point", "", ""},
-		"a forwarded message":   {"cancel", forwarded, "cancel\nForwarded message from A colleague:\nThe build is red", "", ""},
-		"an attachment":         {"cancel", attached, "cancel\nThe build is red", "", ""},
-		"an answer":             {"continue staging", "", "continue staging", controlAnswer, "staging"},
-		"an answer or addition": {"staging", "", "staging", "", ""},
+		"more than the word":              {"cancel the second point", "", "cancel the second point", "", ""},
+		"a forwarded message":             {"cancel", forwarded, "cancel\nForwarded message from A colleague:\nThe build is red", "", ""},
+		"an attachment":                   {"cancel", attached, "cancel\nThe build is red", "", ""},
+		"an answer":                       {"continue staging", "", "continue staging", controlAnswer, "staging"},
+		"an answer or addition":           {"staging", "", "staging", "", ""},
+		"a word and the bot":              {"stop sent using <@U0E2EBOT01>", "", "stop sent using", "", ""},
+		"a correction that names the bot": {"count the messages sent using <@U0E2EBOT01>", "", "count the messages sent using", "", ""},
+		"an answer that names the bot":    {"sent using <@U0E2EBOT01>", "", "sent using", "", ""},
 	} {
-		m := readReply(c.said+" "+appLine, blockOf("rich_text", c.said), c.attachments)
-		if m.text != c.text || m.control != c.control || m.argument != c.argument {
-			t.Errorf("%s: control %q with %q of the text %q", name, m.control, m.argument, m.text)
+		for by, m := range map[string]message{
+			"a person": readReply(c.said, blockOf("markdown", c.said), c.attachments),
+			"an app":   readReply(c.said+" "+appLine, blockOf("markdown", c.said), c.attachments),
+		} {
+			if m.text != c.text || m.control != c.control || m.argument != c.argument {
+				t.Errorf("%s by %s: control %q with %q of the text %q", name, by, m.control, m.argument, m.text)
+			}
 		}
 	}
 }

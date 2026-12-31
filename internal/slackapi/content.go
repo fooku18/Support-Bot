@@ -18,10 +18,11 @@ const (
 
 func (m Message) Content() string { return bounded(once(m.parts()), maxContent) }
 
-func (m Message) ContentWithoutAttribution() string {
+func (m Message) ContentWithoutAttribution(mention *regexp.Regexp) string {
+	said := func(text string) string { return WithoutAttribution(mention.ReplaceAllString(text, "")) }
 	parts := m.parts()
 	for i, p := range parts {
-		parts[i] = same(WithoutAttribution(p.text), WithoutAttribution(p.comparable))
+		parts[i] = same(said(p.text), said(p.comparable))
 	}
 	return bounded(once(parts), maxContent)
 }
