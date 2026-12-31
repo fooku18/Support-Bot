@@ -66,15 +66,24 @@ func TestWordsPostedThroughAnApp(t *testing.T) {
 		"a word and the bot":              {"stop sent using <@U0E2EBOT01>", "", "stop sent using", "", ""},
 		"a correction that names the bot": {"count the messages sent using <@U0E2EBOT01>", "", "count the messages sent using", "", ""},
 		"an answer that names the bot":    {"sent using <@U0E2EBOT01>", "", "sent using", "", ""},
+		"only a sign":                     {"<@U0E2EBOT01> ?", "", "?", "", ""},
+		"only an emoji":                   {"<@U0E2EBOT01> 👍", "", "👍", "", ""},
+		"signs that Slack escapes":        {"<@U0E2EBOT01> &gt;=", "", ">=", "", ""},
+		"a sign above a forward":          {"<@U0E2EBOT01> ?", forwarded, "?\nForwarded message from A colleague:\nThe build is red", "", ""},
+		"only the mention":                {"<@U0E2EBOT01>", "", "", "", ""},
+		"a short repeated part":           {"<@U0E2EBOT01> stop the job now", `[{"text":"<@U0E2EBOT01> stop the job"}]`, "stop the job now", "", ""},
 	} {
 		for by, m := range map[string]message{
-			"a person": readReply(c.said, blockOf("markdown", c.said), c.attachments),
-			"an app":   readReply(c.said+" "+appLine, blockOf("markdown", c.said), c.attachments),
+			"a person": readReply(c.said, blockOf("section", c.said), c.attachments),
+			"an app":   readReply(c.said+" "+appLine, blockOf("section", c.said), c.attachments),
 		} {
 			if m.text != c.text || m.control != c.control || m.argument != c.argument {
 				t.Errorf("%s by %s: control %q with %q of the text %q", name, by, m.control, m.argument, m.text)
 			}
 		}
+	}
+	if m := readReply("? "+appLine, "", ""); m.text != "?" {
+		t.Errorf("a sign through an app: %q", m.text)
 	}
 }
 

@@ -1,9 +1,11 @@
 package slackapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -20,11 +22,7 @@ func (m Message) Content() string { return bounded(once(m.parts()), maxContent) 
 
 func (m Message) ContentWithoutAttribution(mention *regexp.Regexp) string {
 	said := func(text string) string { return WithoutAttribution(mention.ReplaceAllString(text, "")) }
-	parts := m.parts()
-	for i, p := range parts {
-		parts[i] = same(said(p.text), said(p.comparable))
-	}
-	return bounded(once(parts), maxContent)
+	return WithoutAttribution(bounded(onceSaid(m.parts(), said), maxContent))
 }
 
 func (m Message) parts() []part {
@@ -132,22 +130,28 @@ func link(url, label string) string {
 	return url
 }
 
-func once(parts []part) string {
-	var kept, text []string
-next:
+func once(parts []part) string { return onceSaid(parts, func(text string) string { return text }) }
+
+func onceSaid(parts []part, said func(string) string) string {
+	var whole, bare, text []string
 	for _, p := range parts {
-		key := p.key()
-		if p.text == "" || key == "" {
+		if p.text == "" || p.key() == "" {
 			continue
 		}
-		for _, k := range kept {
-			if k == key || (len(key) >= containedIn && strings.Contains(k, key)) {
-				continue next
-			}
+		rest := same(said(p.text), said(p.comparable))
+		key, restKey := p.key(), cmp.Or(rest.key(), rest.text)
+		if rest.text != "" && !repeats(whole, key) && !repeats(bare, restKey) {
+			text = append(text, rest.text)
 		}
-		kept, text = append(kept, key), append(text, p.text)
+		whole, bare = append(whole, key), append(bare, restKey)
 	}
 	return strings.Join(text, "\n")
+}
+
+func repeats(earlier []string, key string) bool {
+	return slices.ContainsFunc(earlier, func(e string) bool {
+		return e == key || len(key) >= containedIn && strings.Contains(e, key)
+	})
 }
 
 func Bounded(text string) string { return bounded(text, maxContent) }
