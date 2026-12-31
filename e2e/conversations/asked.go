@@ -171,6 +171,11 @@ func result(raw json.RawMessage) string {
 	return strings.Join(out, "\n")
 }
 
+func isAbout(newest, said string) bool {
+	rest, ok := strings.CutPrefix(compact(said), compact(newest))
+	return ok && (rest == "" || strings.HasPrefix(rest, " ["))
+}
+
 func (w *writer) decisions(all []fakemodel.Request) {
 	journal := w.play.Slack.Journal(w.play.Channel)
 	first := true
@@ -179,7 +184,7 @@ func (w *writer) decisions(all []fakemodel.Request) {
 		_, newest, _ := strings.Cut(text, "Newest message, from Writer:\n")
 		if !strings.Contains(text, "Channel: #"+w.play.Name+"\n") && !slices.ContainsFunc(journal, func(h fakeslack.Happening) bool {
 			a, ok := h.Remark.(act)
-			return ok && newest != "" && strings.HasPrefix(a.does, "says") && strings.HasPrefix(compact(a.text), compact(newest))
+			return ok && newest != "" && strings.HasPrefix(a.does, "says") && isAbout(newest, a.text)
 		}) {
 			continue
 		}
