@@ -282,7 +282,9 @@ func TestAlerts(t *testing.T) {
 	b := newBench(t, lookup())
 	b.answersNewMessages("")
 	b.trust(alerts)
-	b.silentOn("acknowledged", 0)
+	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
+		return fakemodel.Verdict(!strings.Contains(newest(r), "acknowledged") && !strings.Contains(newest(r), "Recovered: "))
+	})
 	alert := b.Slack.Send(fakeslack.Draft{BotID: alerts, BotName: "Alerts", Channel: rig.Channel, Text: "<!subteam^S0E2E00001|@team> alert", Attachments: json.RawMessage(`[{"text":"Checkout is down\nSTUB_REPLY look at the queue"}]`)})
 	b.Posted(alert, "look at the queue")
 	if got := b.startedBy(alert); len(got) != 1 || got[0].User != alerts || got[0].Kind != run.Alert {
@@ -291,6 +293,11 @@ func TestAlerts(t *testing.T) {
 	if !strings.Contains(b.decisions(1)[0].SystemText(), "that an app posted") {
 		t.Error("the model is not told that an app wrote the message")
 	}
+	for _, end := range []string{"recovered", "resolved"} {
+		if !strings.Contains(b.decisions(1)[0].SystemText(), end) {
+			t.Errorf("the model is not told what a message is that an alert is %s", end)
+		}
+	}
 	if !strings.Contains(newest(b.decisions(1)[0]), "Checkout is down") {
 		t.Error("the model does not read the alert itself")
 	}
@@ -298,6 +305,7 @@ func TestAlerts(t *testing.T) {
 		t.Error("the run can ask, and nobody could answer")
 	}
 	b.startsNothing(b.app(alerts, "", "Somebody acknowledged alert: Checkout is down"), "a status update")
+	b.startsNothing(b.app(alerts, "", "Recovered: prod | shop.app | Queue is slow"), "the end of an alert")
 	for text, want := range map[string]string{"STUB_LENGTH": "output limit before I could finish.", "STUB_SILENT": "I stopped before writing an answer."} {
 		root := b.app(alerts, "", text)
 		notice := b.Posted(root, want)
