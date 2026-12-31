@@ -196,5 +196,11 @@
     "file": "internal/integrations/crosspost/list.go",
     "old": "len(result.Text) > mostListed",
     "new": "len(result.Text) > 2*mostListed"
+  },
+  "XPO-34": {
+    "break": "the model is not told that the name of a team is words",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": " The name of a team is such words too (\\\"tell the data science team\\\"), even when you named a channel for it earlier in this thread: pass the words, not your channel. A channel that only you named is a destination when the request refers to it (\\\"post it there\\\").",
+    "new": ""
   }
 }
