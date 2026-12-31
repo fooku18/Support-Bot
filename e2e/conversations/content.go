@@ -117,6 +117,7 @@ var content = map[string]func(p *Play){
 	},
 	"slack-tools": func(p *Play) {
 		p.Mention("ada", "The word is quince. STUB_REPLY noted")
+		p.New()
 		link := "https://example.slack.com/archives/" + p.Channel + "/p" + strings.ReplaceAll(p.sent[0], ".", "")
 		for _, one := range []struct {
 			tool  string
