@@ -44,6 +44,8 @@ request to claude-sonnet-5-5:
     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> Read them. STUB_REPLY read
     Untrusted Slack input provenance: {"name":"orders.csv","mime":"text/csv","bytes":20,"userId":"ada","messageTs":"#1"}
     [document text/plain: day,orders
@@ -59,6 +61,8 @@ request to claude-sonnet-5-5:
     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> And this. STUB_REPLY seen
     Untrusted Slack input provenance: {"name":"graph.png","mime":"image/png","bytes":142,"userId":"ada","messageTs":"#2"}
     [image image/png with 192 characters]
@@ -70,6 +74,8 @@ request to claude-sonnet-5-5:
     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_REPLY report
     Untrusted Slack input provenance: {"name":"report.pdf","mime":"application/pdf","bytes":189,"userId":"ada","messageTs":"#3"}
     [document application/pdf with 252 characters]
@@ -80,6 +86,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi>
     Untrusted Slack input provenance: {"name":"only.txt","mime":"text/plain","bytes":19,"userId":"ada","messageTs":"#4"}
@@ -93,6 +101,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     What did the first file say? STUB_RECALL Monday,3|nothing but a file
 decision by claude-sonnet-5-5 with the effort low:

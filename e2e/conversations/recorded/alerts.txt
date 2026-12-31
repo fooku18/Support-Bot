@@ -48,6 +48,8 @@ request to claude-sonnet-5-5:
     Slack channel: #alerts. Current time: TIME.
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Disk is full
     *host* one
     *Used*
@@ -62,6 +64,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #alerts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     What was it? STUB_RECALL Disk is full|99 %
 

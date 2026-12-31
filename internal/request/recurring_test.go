@@ -57,7 +57,7 @@ func (b *bench) nextAlert(times int) string {
 		b.T.Errorf("the request holds text of another thread:\n%s", text)
 	}
 	_, told, _ := strings.Cut(text, "\nThis alert came ")
-	told, _, _ = strings.Cut(told, "\n\nthe queue is not read")
+	told, _, _ = strings.Cut(told, "\n\n")
 	return told
 }
 

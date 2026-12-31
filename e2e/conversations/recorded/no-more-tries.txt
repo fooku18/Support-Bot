@@ -46,6 +46,8 @@ request to claude-sonnet-5-5:
     Slack channel: #no-more-tries. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_FAIL 400
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -55,6 +57,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #no-more-tries. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     So? STUB_REPLY so
 

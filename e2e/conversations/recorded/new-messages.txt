@@ -61,11 +61,15 @@ request to claude-sonnet-5-5:
     Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Does anybody know the build server? STUB_REPLY it is build.example.com
 request to claude-sonnet-5-5:
   user:
     Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     Untrusted Slack input provenance: {"name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
     [document text/plain: exit 1
@@ -94,6 +98,8 @@ request to claude-sonnet-5-5:
     Slack channel: #new-messages. Current time: TIME.
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Checkout is slow. STUB_REPLY **Action needed: checkout team.** It is the database.
 request to claude-sonnet-5-5:
   special instructions:
@@ -117,6 +123,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #new-messages. Current time: TIME.
     This Slack channel currently has no topic.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     Search is slow. STUB_FAIL 400
 request to claude-sonnet-5-5:

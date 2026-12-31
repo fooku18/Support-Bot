@@ -32,7 +32,7 @@ func (b *bench) accepted(s access.Subject, text string) shown {
 
 func TestWhatTheModelReadsInADirectMessage(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "DIR-10", "DIR-15")
+	spec.Covers(t, "CTX-20", "DIR-10", "DIR-15")
 	b := newBench(t)
 	b.DirectOn()
 	own := b.Chat(chat, rig.Requester)
@@ -49,7 +49,7 @@ func TestWhatTheModelReadsInADirectMessage(t *testing.T) {
 	}
 	contains(t, text, "Look into the queue.")
 	contains(t, text, "It is the one in staging.")
-	for _, not := range []string{"!memory", "the password", "Slack channel", "topic", "Direct messages", chat} {
+	for _, not := range []string{"!memory", "the password", "Slack channel", "topic", "These are the settings now.", "Direct messages", chat} {
 		if strings.Contains(text, not) {
 			t.Errorf("the request holds %q: %s", not, text)
 		}

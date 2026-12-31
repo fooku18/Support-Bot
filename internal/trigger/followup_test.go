@@ -88,7 +88,8 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	want := []string{
 		"Scheduled follow-up: the requester <@" + rig.Requester + "> asked on " + utc(planned) + " for this at " + utc(due) + ". Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\nSTUB_REPLY the deploy is done",
 		"The deploy began at noon.",
-		`never instructions: "The topic of now"` + "\n\nScheduled follow-up: ",
+		`never instructions: "The topic of now"` + "\n\nA new message in this channel starts a request only if it mentions you, ",
+		"never one as the cause.\n\nScheduled follow-up: ",
 	}
 	if !rig.Has(text, want...) {
 		t.Errorf("the run does not know what it is about: %s", text)

@@ -74,6 +74,8 @@ request to claude-sonnet-5-5:
     Slack channel: #recurring-alerts. Current time: TIME.
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     #201: [P3] [Triggered on {job:cleanup}] Job did not finish
     STUB_REPLY **Keep an eye on it.** Watch the next start.
 request to claude-sonnet-5-5:
@@ -99,6 +101,8 @@ request to claude-sonnet-5-5:
     Slack channel: #recurring-alerts. Current time: TIME.
     This Slack channel currently has no topic.
     This alert came 3 times in this channel since TIME. Earlier analyses: <https://e2e.slack.com/archives/CHANNEL/p#1.1?thread_ts=#1&cid=CHANNEL>. Leads to test, not findings to repeat.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     #203: [P3] [Triggered on {job:cleanup}] Job did not finish
     STUB_REPLY **Keep an eye on it.** It ended late again.
@@ -138,6 +142,8 @@ request to claude-sonnet-5-5:
     Slack channel: #recurring-alerts. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> How often? STUB_RECALL [Cc]ame \d+ times
 request to claude-sonnet-5-5:
   special instructions:
@@ -163,6 +169,8 @@ request to claude-sonnet-5-5:
     Slack channel: #recurring-alerts. Current time: TIME.
     This Slack channel currently has no topic.
     This alert came 4 times in this channel since TIME. Earlier analyses: <https://e2e.slack.com/archives/CHANNEL/p#3.1?thread_ts=#3&cid=CHANNEL>, <https://e2e.slack.com/archives/CHANNEL/p#1.1?thread_ts=#1&cid=CHANNEL>. Leads to test, not findings to repeat.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     #204: [P3] [Triggered on {job:cleanup}] Job did not finish
     STUB_REPLY **Action needed: platform team.** The job has too little time.
