@@ -1,5 +1,5 @@
 cleo says in the direct message #1:
-    May I ask you something? STUB_REPLY never
+    Can I ask you something? STUB_REPLY never
   lumi tells cleo alone in the channel:
     text: I can’t answer direct messages from you at the moment. Mention me in a channel instead.
   signs: none

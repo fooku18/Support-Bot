@@ -214,5 +214,11 @@
     "file": "internal/coding/prompts/plan.md",
     "old": " The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.",
     "new": ""
+  },
+  "PLN-38": {
+    "break": "the model is not told what to do when it cannot read an input",
+    "file": "internal/coding/prompts/plan.md",
+    "old": " If the change depends on an input you could not read, such as an attachment that was not loaded or a page or ticket you cannot open, first try the tools that can read it. If none can, propose no plan and do not use ask_user: reply with the name of the input and why you could not read it, and ask the user to mention you with a readable file, the text or a link. If the work can go on without it, name it as missing in the goal of the plan.",
+    "new": ""
   }
 }
