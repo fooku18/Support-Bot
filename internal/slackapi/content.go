@@ -16,7 +16,17 @@ const (
 	deepest     = 8
 )
 
-func (m Message) Content() string {
+func (m Message) Content() string { return bounded(once(m.parts()), maxContent) }
+
+func (m Message) ContentWithoutAttribution() string {
+	parts := m.parts()
+	for i, p := range parts {
+		parts[i] = same(WithoutAttribution(p.text), WithoutAttribution(p.comparable))
+	}
+	return bounded(once(parts), maxContent)
+}
+
+func (m Message) parts() []part {
 	parts := []part{mrkdwn(m.Text)}
 	for _, a := range objects(decoded(m.Attachments)) {
 		if a["is_share"] == true {
@@ -25,7 +35,7 @@ func (m Message) Content() string {
 			parts = append(parts, attachment(a)...)
 		}
 	}
-	return bounded(once(append(parts, blocks(decoded(m.Blocks))...)), maxContent)
+	return append(parts, blocks(decoded(m.Blocks))...)
 }
 
 func (m Message) Answer() string {
@@ -84,14 +94,16 @@ func number(o object, key string) int {
 	return int(max(0, min(n, 1000)))
 }
 
-type part struct{ text, key string }
+type part struct{ text, comparable string }
 
 func plain(text string) part { return same(text, text) }
 
 func mrkdwn(text string) part { return same(Unescape(text), readable(text)) }
 
-func same(text, comparable string) part {
-	return part{strings.TrimSpace(text), notLetters.ReplaceAllString(strings.ToLower(Unescape(comparable)), "")}
+func same(text, comparable string) part { return part{strings.TrimSpace(text), comparable} }
+
+func (p part) key() string {
+	return notLetters.ReplaceAllString(strings.ToLower(Unescape(p.comparable)), "")
 }
 
 var (
@@ -120,19 +132,19 @@ func link(url, label string) string {
 }
 
 func once(parts []part) string {
-	var kept []part
-	var text []string
+	var kept, text []string
 next:
 	for _, p := range parts {
-		if p.text == "" || p.key == "" {
+		key := p.key()
+		if p.text == "" || key == "" {
 			continue
 		}
 		for _, k := range kept {
-			if k.key == p.key || (len(p.key) >= containedIn && strings.Contains(k.key, p.key)) {
+			if k == key || (len(key) >= containedIn && strings.Contains(k, key)) {
 				continue next
 			}
 		}
-		kept, text = append(kept, p), append(text, p.text)
+		kept, text = append(kept, key), append(text, p.text)
 	}
 	return strings.Join(text, "\n")
 }
