@@ -127,6 +127,35 @@ func TestWhatASpecNeeds(t *testing.T) {
 	}
 }
 
+func TestWhichNumbersARequirementMayHave(t *testing.T) {
+	const three = "- **ABC-1** One.\n- **ABC-2** Two.\n- **ABC-4** Four.\n"
+	const record = `{"ABC": {"highest": 4, "retired": [3]}}`
+	for _, c := range []struct{ what, spec, record, want string }{
+		{"a complete record", three, record, ""},
+		{"a new requirement", three + "- **ABC-5** Five.\n", record, "specs/abc.md: ABC-5 is above the highest number 4 of specs/numbers.json; raise it to 5"},
+		{"a retired number", three + "- **ABC-3** Another.\n", record, "specs/abc.md: ABC-3 is retired; take the next free number, ABC-5"},
+		{"a deleted requirement", "- **ABC-1** One.\n- **ABC-4** Four.\n", record, "specs/numbers.json: ABC-2 is in no spec; record it as retired"},
+		{"the highest one deleted", "- **ABC-1** One.\n- **ABC-2** Two.\n", record, "specs/numbers.json: ABC-4 is in no spec; record it as retired"},
+		{"a retired number while higher ones are taken", three + "- **ABC-3** Another.\n- **ABC-5** Five.\n", `{"ABC": {"highest": 4, "retired": [3, 6]}}`, "ABC-3 is retired; take the next free number, ABC-7"},
+		{"a retired number below a new one", three + "- **ABC-3** Another.\n- **ABC-5** Five.\n", record, "ABC-3 is retired; take the next free number, ABC-6"},
+		{"a retired number above the highest", three, `{"ABC": {"highest": 4, "retired": [3, 6]}}`, "specs/numbers.json: ABC-6 is retired and above the highest number 4; raise it to 6"},
+		{"a prefix without a record", three, `{}`, `specs/numbers.json: no record of ABC, the prefix of specs/abc.md; add "ABC": {"highest": 4, "retired": [3]}`},
+		{"a removed capability", three, `{"ABC": {"highest": 4, "retired": [3]}, "XYZ": {"highest": 2, "retired": [1, 2]}}`, ""},
+		{"a removed capability with open numbers", three, `{"ABC": {"highest": 4, "retired": [3]}, "XYZ": {"highest": 3, "retired": [2]}}`, "specs/numbers.json: no spec has the prefix XYZ; retire its numbers 1, 3 too or restore the spec"},
+		{"a spec that takes the prefix of a removed one", "- **ABC-1** Another.\n", `{"ABC": {"highest": 2, "retired": [1, 2]}}`, "specs/abc.md: ABC-1 is retired; take the next free number, ABC-3"},
+		{"a misspelled field", three, `{"ABC": {"highest": 4, "retried": [3]}}`, `specs/numbers.json: json: unknown field "retried"`},
+	} {
+		t.Chdir(t.TempDir())
+		write(t, "specs/abc.md", c.spec)
+		write(t, "specs/numbers.json", c.record)
+		_, bad, err := readSpecs()
+		if err == nil {
+			err = problems(bad)
+		}
+		says(t, c.what, err, c.want)
+	}
+}
+
 func TestWhatCountsAsPassed(t *testing.T) {
 	t.Chdir("testdata/sample")
 	for pkg, want := range map[string]string{

@@ -24,8 +24,13 @@ One or two sentences: who uses it and for what.
 ```
 
 - A fact that can break on its own gets an ID of its own: one above the highest
-  number the file ever had, on a line beside its topic. More detail to a fact keeps the ID, if the
-  proof of that ID would notice its loss. An ID is never reused.
+  number its prefix ever had, on a line beside its topic. More detail to a fact keeps the ID, if the
+  proof of that ID would notice its loss.
+- An ID is never reused, because old commits and issues still name it.
+  [numbers.json](numbers.json) records for each prefix the highest number ever used
+  and the retired ones. Raise the highest with a new requirement, and add the number
+  to the retired ones when you delete a requirement; `cmd/check` fails until you do.
+  The record of a capability that is removed stays, with every number retired.
 - A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
   for a requirement without a test and for a test that claims an unknown ID.
 - A test proves something only if somebody saw it fail. `specs/proofs/ABC.json`

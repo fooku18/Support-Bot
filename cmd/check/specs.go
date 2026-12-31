@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -84,9 +85,7 @@ func checkSpecs() error {
 }
 
 func byNumber(a, b string) int {
-	n, _ := strconv.Atoi(a[4:])
-	m, _ := strconv.Atoi(b[4:])
-	return cmp.Or(strings.Compare(a[:3], b[:3]), cmp.Compare(n, m))
+	return cmp.Or(strings.Compare(a[:3], b[:3]), cmp.Compare(number(a), number(b)))
 }
 
 func readSpecs() (map[string]string, []string, error) {
@@ -122,7 +121,86 @@ func readSpecs() (map[string]string, []string, error) {
 			specs[id], prefixes[prefix] = f, f
 		}
 	}
-	return specs, bad, nil
+	wrong, err := checkNumbers(specs, prefixes)
+	return specs, append(bad, wrong...), err
+}
+
+const numbersFile = "specs/numbers.json"
+
+type numbers struct {
+	Highest int   `json:"highest"`
+	Retired []int `json:"retired"`
+}
+
+func checkNumbers(specs, prefixes map[string]string) ([]string, error) {
+	src, err := os.ReadFile(numbersFile)
+	if err != nil {
+		return nil, err
+	}
+	var records map[string]numbers
+	strict := json.NewDecoder(bytes.NewReader(src))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&records); err != nil {
+		return nil, fmt.Errorf("%s: %w", numbersFile, err)
+	}
+	var bad []string
+	highest := map[string]int{}
+	for id := range specs {
+		highest[id[:3]] = max(highest[id[:3]], number(id))
+	}
+	for _, id := range slices.SortedFunc(maps.Keys(specs), byNumber) {
+		prefix, n := id[:3], number(id)
+		record, ok := records[prefix]
+		switch {
+		case !ok:
+		case slices.Contains(record.Retired, n):
+			free := max(record.Highest, highest[prefix], slices.Max(record.Retired)) + 1
+			bad = append(bad, fmt.Sprintf("%s: %s is retired; take the next free number, %s-%d", specs[id], id, prefix, free))
+		case n > record.Highest:
+			bad = append(bad, fmt.Sprintf("%s: %s is above the highest number %d of %s; raise it to %d", specs[id], id, record.Highest, numbersFile, n))
+		}
+	}
+	for _, prefix := range slices.Sorted(maps.Keys(prefixes)) {
+		if _, ok := records[prefix]; !ok {
+			gaps := listed(numbers{Highest: highest[prefix]}.open(prefix, specs))
+			bad = append(bad, fmt.Sprintf("%s: no record of %s, the prefix of %s; add %q: {\"highest\": %d, \"retired\": [%s]}", numbersFile, prefix, prefixes[prefix], prefix, highest[prefix], gaps))
+		}
+	}
+	for _, prefix := range slices.Sorted(maps.Keys(records)) {
+		record := records[prefix]
+		open := record.open(prefix, specs)
+		if prefixes[prefix] == "" && len(open) > 0 {
+			bad = append(bad, fmt.Sprintf("%s: no spec has the prefix %s; retire its numbers %s too or restore the spec", numbersFile, prefix, listed(open)))
+		} else {
+			for _, n := range open {
+				bad = append(bad, fmt.Sprintf("%s: %s-%d is in no spec; record it as retired", numbersFile, prefix, n))
+			}
+		}
+		for _, n := range record.Retired {
+			if n > record.Highest {
+				bad = append(bad, fmt.Sprintf("%s: %s-%d is retired and above the highest number %d; raise it to %d", numbersFile, prefix, n, record.Highest, n))
+			}
+		}
+	}
+	return bad, nil
+}
+
+func (r numbers) open(prefix string, specs map[string]string) (out []int) {
+	for n := 1; n <= r.Highest; n++ {
+		if specs[fmt.Sprintf("%s-%d", prefix, n)] == "" && !slices.Contains(r.Retired, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func listed(all []int) string {
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(all), " ", ", "), "[]")
+}
+
+func number(id string) int {
+	n, _ := strconv.Atoi(id[4:])
+	return n
 }
 
 func readClaims() (map[string][]claim, error) {
