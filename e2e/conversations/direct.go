@@ -24,7 +24,7 @@ var direct = map[string]func(p *Play){
 	},
 	"direct-guest": func(p *Play) {
 		p.Directly("cleo")
-		p.Say("cleo", "May I ask you something? STUB_REPLY never")
+		p.Say("cleo", "Can I ask you something? STUB_REPLY never")
 		p.Say("cleo", "!help")
 	},
 }
