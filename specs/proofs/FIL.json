@@ -160,5 +160,11 @@
     "file": "internal/request/attachments.go",
     "old": "from attachments where conversation_id = $1 and file_id = $2`",
     "new": "from attachments where file_id = $2`"
+  },
+  "FIL-28": {
+    "break": "a part that starts inside a line does not say so",
+    "file": "internal/request/attachments.go",
+    "old": "\"starts inside a line, \" + next",
+    "new": "next + \"\""
   }
 }

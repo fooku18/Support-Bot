@@ -91,10 +91,11 @@ type part struct {
 	file, version   string
 	from, to, total int
 	next            int
+	inside          bool
 	text            string
 }
 
-var firstLine = regexp.MustCompile(`^Attachment (\w+), version ([0-9a-f]{12}), bytes (\d+)-(\d+) of (\d+), (?:next offset (\d+)|end of file)$`)
+var firstLine = regexp.MustCompile(`^Attachment (\w+), version ([0-9a-f]{12}), bytes (\d+)-(\d+) of (\d+)(, starts inside a line)?, (?:next offset (\d+)|end of file)$`)
 
 const largestPart = 40_000
 
@@ -125,7 +126,7 @@ func parse(result llm.Block, limit int) (part, error) {
 		return part{}, fmt.Errorf("a part of %d bytes, want %d at most", len(rest), limit)
 	}
 	number := func(i int) int { n, _ := strconv.Atoi(m[i]); return n }
-	p := part{m[1], m[2], number(3), number(4), number(5), number(6), rest}
+	p := part{m[1], m[2], number(3), number(4), number(5), number(7), m[6] != "", rest}
 	if p.to-p.from != len(rest) || (p.next == 0) != (p.to == p.total) || p.next != 0 && p.next != p.to {
 		return part{}, fmt.Errorf("%s with %d bytes", head, len(rest))
 	}
@@ -145,6 +146,9 @@ func (b *bench) whole(t *testing.T, root, id string, limit int) (parts []part) {
 			}
 			if p.from != offset {
 				t.Errorf("a part starts at %d, want %d", p.from, offset)
+			}
+			if inside := len(parts) > 0 && !strings.HasSuffix(parts[len(parts)-1].text, "\n"); p.inside != inside {
+				t.Errorf("the part at %d says that it starts inside a line: %t, want %t", p.from, p.inside, inside)
 			}
 			parts = append(parts, p)
 			if offset = p.next; p.next == 0 {
@@ -185,7 +189,7 @@ func table(size int) string {
 
 func TestALongTextIsReadInParts(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FIL-26", "FIL-25")
+	spec.Covers(t, "FIL-26", "FIL-25", "FIL-28")
 	rows := table(200_000)
 	line := strings.ReplaceAll(rows, "\n", ";")
 	for name, c := range map[string]struct {
@@ -286,6 +290,35 @@ func TestOffsetsOfAPart(t *testing.T) {
 	for _, one := range got[3:] {
 		if !one.Error || !strings.Contains(one.Text, "The call was not made") {
 			t.Errorf("out of bounds: %s", one.Text)
+		}
+	}
+}
+
+func TestAPartSaysThatItStartsInsideALine(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FIL-28")
+	b := newBench(t)
+	content := "id,name\n1,🧀\n" + strings.Repeat("x", 1_500) + "\nlast\n"
+	root, _ := b.ask("", "look", text("rows.csv", content))
+	id := fileID(b, "rows.csv")
+	long := strings.Index(content, "x")
+	for _, c := range []struct {
+		name         string
+		offset, from int
+		inside       bool
+	}{
+		{"the start of the file", 0, 0, false},
+		{"inside the first line", 3, 3, true},
+		{"the line break itself", 7, 7, true},
+		{"the first byte after a line break", 8, 8, false},
+		{"inside a character, moved back to its beginning", 12, 10, true},
+		{"the start of a line longer than a part", long, long, false},
+		{"the offset named inside that line", long + 1_000, long + 1_000, true},
+		{"inside the last line", len(content) - 2, len(content) - 2, true},
+	} {
+		got := b.calls(root, input{"file_id": id, "offset": c.offset, "limit": 1_000})[0]
+		if p := parsedWithin(t, got, 1_000); p.from != c.from || p.inside != c.inside || p.text != content[p.from:p.to] {
+			t.Errorf("%s: %.120q, want it from %d and inside a line: %t", c.name, got.Text, c.from, c.inside)
 		}
 	}
 }
@@ -472,7 +505,10 @@ func TestPartsOfADeletedFileLeaveTheConversation(t *testing.T) {
 	gone := strings.Repeat("GONE-CONTENT <&>\n", contextTokens/15)
 	root, _ := b.ask("", "look", text("gone.txt", gone), text("stays.txt", "STAYS "+strings.Repeat("y", contextTokens)))
 	id, stays := fileID(b, "gone.txt"), fileID(b, "stays.txt")
-	b.calls(root, input{"file_id": id}, input{"file_id": stays}, input{"file_id": id, "offset": 40_000}, input{})
+	got := b.calls(root, input{"file_id": id}, input{"file_id": stays}, input{"file_id": id, "offset": 40_000}, input{})
+	if whole, inside := parsed(t, got[0]), parsed(t, got[2]); whole.inside || !inside.inside {
+		t.Errorf("starts inside a line: %t at %d, %t at %d", whole.inside, whole.from, inside.inside, inside.from)
+	}
 	before := b.bytesOf(oldMessages)
 	b.ask(root, "nothing is deleted")
 	if now := b.bytesOf(oldMessages); !strings.HasPrefix(now, before+"|") || b.kept("GONE-CONTENT") != 4 {
