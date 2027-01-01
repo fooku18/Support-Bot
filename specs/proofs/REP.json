@@ -32,8 +32,8 @@
   "REP-6": {
     "break": "a word to a colleague approves a plan",
     "file": "internal/bot/requests.go",
-    "old": "if m.toSomebodyElse() {",
-    "new": "if m.toSomebodyElse() && false {"
+    "old": "case q.Approval && m.toSomebodyElse():",
+    "new": "case q.Approval && m.toSomebodyElse() && false:"
   },
   "REP-7": {
     "break": "the model that decides does not know the instructions of the channel",
