@@ -19,7 +19,7 @@ the merge request stands. "The requester" is the person whose request published 
 - **WCH-10** In a project that runs no pipelines at all, none is missed.
 
 ## Draft and ready
-- **WCH-11** `publish` opens a new merge request as a draft. The bot marks it as ready when the pipeline of the commit at its head has passed, or when the project runs no pipelines. It ends only a draft it began: one that a person marked as a draft stays one, also when a person ended the bot's own draft before, and one that is ready stays ready when it is published again.
+- **WCH-11** `publish` opens a new merge request as a draft. A person ends that draft with **Ready for review** (WCH-47), and the bot only after such a press: it then marks the merge request as ready once it sees that the pipeline of the commit at its head passed, or that the project runs no pipelines. Without a press it stays a draft, however long its pipeline has passed. The bot ends only a draft it began: one that a person marked as a draft stays one, also when a person ended the bot's own draft before, and one that is ready stays ready when it is published again.
 - **WCH-12** The GitLab connection of a channel can name up to five reviewers. They are asked for a review when the merge request becomes ready, beside those who were asked before. If GitLab does not take one of them, the thread is told who has to be asked by hand.
 - **WCH-13** If GitLab refuses to mark it as ready, the thread is told the reason and that a person has to do it. If GitLab gives no answer, or its rate limit is reached, the bot looks again before it says or tries anything. It never replaces a title or description that was saved in between.
 
@@ -32,7 +32,6 @@ the merge request stands. "The requester" is the person whose request published 
 - **WCH-19** A repair that publishes nothing says why in its answer, and the status message says that a person has to go on. It has no **Try again** button.
 - **WCH-20** Instead of a repair the thread is told of the failure when the plan is no longer in force, when the merge request merges into another branch than the plan says, when the sandbox holds changes that nobody published, when a request in the thread stopped and can be tried again, or when a monthly [budget](budgets.md) is used up. While a question waits in the thread, both wait.
 - **WCH-21** `stop` in the thread ends the repairs until somebody publishes again, also when nothing works at that moment and for what was published a moment ago or is on its way to GitLab.
-- **WCH-40** After `stop` the bot leaves its own draft a draft and asks nobody for a review, until somebody publishes again. The status message says why.
 - **WCH-37** `cancel` ends only the request that works, also when that is a repair. The merge request is followed as before, and the next pipeline that fails gets its repair, unless the plan ended with the request (PLN-10).
 - **WCH-38** After `!restart` the merge requests of the thread are followed and repaired as before, in the same status message.
 - **WCH-41** A repair that is the first to work after `!restart` reads the thread again (CMD-31), also the request that published last.
@@ -60,6 +59,8 @@ the merge request stands. "The requester" is the person whose request published 
 - **WCH-33** While a pipeline runs, the sandbox of its thread is not removed for idling, so that a repair finds everything set up. Another thread that needs the place still gets it.
 
 ## Dropped
+- Ending the draft as soon as the pipeline has passed (until D71). A pipeline says that the change runs, not that it is what somebody wanted, and nobody in the thread ever had to say so.
+- Keeping the draft after `stop` (WCH-40). It held back the end that came by itself. Now a person ends the draft, and whoever presses after `stop` wants it.
 - A second reminder, and a setting for when it comes. Whoever let the first one pass knows of the merge request.
 - `accept`, and items a person has to accept before a merge request becomes ready. If a job fails that fails on the target branch too, the thread is told, and **Mark as ready** in GitLab is one click.
 - Proving line by line that a failure is the same as on the target branch, from the messages of the known test runners. "Inconclusive" was the usual result. The model reads both logs.

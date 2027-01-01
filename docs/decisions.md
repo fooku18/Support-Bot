@@ -626,3 +626,20 @@ the limits hold there as well.
 A run there only reads. A change to code, a schedule and a post elsewhere are work that
 colleagues should see and be able to stop. They are off at first, because the rights of
 the tools reach every full member at once.
+
+## D71: A person ends the draft
+
+Until now the bot marked a merge request as ready as soon as its pipeline had passed, and
+after `stop` it left the draft alone. So nobody in the thread ever said "this is what I
+wanted", and reviewers were called to changes the requester had not looked at. The owner
+decided that a person ends the draft, not the bot: people approve the result and no
+report about it. The pipeline is still a condition (D63), but no longer the reason.
+
+Everyone who may use the bot in the channel can press **Ready for review**, as with
+**Create MR**, because the thread is where the change was discussed. An early press is
+refused and not kept for later: between the press and the end of the pipeline a repair
+could change what the person looked at. For the same reason a press that is not worked on
+yet is dropped when a new commit comes or the pipeline runs again.
+
+After `stop` a press ends the draft too. The rule that kept it a draft guarded against the
+bot, and now a person asks.

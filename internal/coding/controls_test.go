@@ -149,29 +149,6 @@ func TestStopCountsForWhatIsOnItsWay(t *testing.T) {
 	}
 }
 
-func TestStopLeavesTheDraft(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "WCH-40")
-	w := newFollowed(t)
-	w.has("running")
-	w.look(0)
-	w.Mention(rig.Requester, w.root, "stop")
-	w.Told(rig.Requester, "Stopped.")
-	w.becomes("success")
-	w.look(time.Minute)
-	w.look(5 * time.Minute)
-	w.shows("draft, pipeline passed", "It stays a draft, because `stop` ended my work on it.")
-	if w.request()["draft"] != true || w.puts() != 0 {
-		t.Error("the bot ended the draft after `stop`")
-	}
-	w.silent()
-	w.says(planner(w.publisher("Round prices")))
-	w.again("one more thing", 2)
-	w.has("success")
-	w.look(time.Minute)
-	w.shows("ready for review, pipeline passed", "It is ready for review now.")
-}
-
 func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-38", "WCH-41")

@@ -197,12 +197,6 @@
     "old": "c.thread_ts = $3 and coalesce",
     "new": "$3::text <> '' and coalesce"
   },
-  "WCH-40": {
-    "break": "a draft is marked as ready although somebody said stop",
-    "file": "internal/coding/follow/settle.go",
-    "old": "if ending && r.Halted && m.IsDraft() {",
-    "new": "if ending && r.Halted && !m.IsDraft() {"
-  },
   "WCH-41": {
     "break": "after !restart a repair does not know what was asked last",
     "file": "internal/run/kinds.go",
