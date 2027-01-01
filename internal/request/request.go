@@ -118,9 +118,12 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 		t.Names = c.People.Names(ctx, slack, r.TeamID, t.Messages)
 		text += "\n\n" + t.text(after)
 	}
-	files, left := c.load(ctx, slack, r, channel.Model, t.files, kept)
+	files, left, err := c.load(ctx, slack, r, channel.Model, t.files, kept)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
 	}
 	text += append(before, left...).text()
 	return append([]llm.Block{{Kind: llm.Text, Text: text}}, files...), c.remember(ctx, r, complete)

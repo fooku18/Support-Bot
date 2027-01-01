@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/slackapi"
+	"lumi/internal/tool"
 )
 
 const (
@@ -40,6 +42,8 @@ type bench struct {
 	requests []llm.Request
 	refuses  string
 	says     string
+	script   func(r llm.Request) []llm.Block
+	searches bool
 }
 
 func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, error) {
@@ -48,6 +52,11 @@ func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, 
 	b.requests = append(b.requests, r)
 	if last := r.Messages[len(r.Messages)-1].Blocks[0].Text; b.refuses != "" && strings.Contains(last, b.refuses) {
 		return llm.Reply{Stop: llm.StopRefuse}, nil
+	}
+	if b.script != nil {
+		if calls := b.script(r); calls != nil {
+			return llm.Reply{Blocks: calls, Stop: llm.StopCalls}, nil
+		}
 	}
 	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: cmp.Or(b.says, fmt.Sprintf("answer %d", len(b.requests)))}}, Stop: llm.StopEnd}, nil
 }
@@ -59,13 +68,19 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) start() {
-	models, err := llm.NewCatalog(fmt.Sprintf(`[{"key":"m","route":"fake","model":"m","contextTokens":%d},{"key":"larger","route":"fake","model":"larger","contextTokens":%d}]`, contextTokens, largerContext), "m",
+	models, err := llm.NewCatalog(fmt.Sprintf(`[{"key":"m","route":"fake","model":"m","webSearch":true,"contextTokens":%d},{"key":"larger","route":"fake","model":"larger","contextTokens":%d}]`, contextTokens, largerContext), "m",
 		map[string]llm.Provider{"fake": b}, func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	b.composer = &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: models, People: slackapi.NewPeople(b.Clock.Now), Now: b.Clock.Now, Log: b.Log}
 	ctx, cancel := context.WithCancel(context.Background())
 	b.engine = run.New(ctx, run.Config{
 		DB: b.DB, Guard: b.Guard, Models: models, Limits: run.Standard, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep,
+		Parts: []run.Part{b.composer.Part(), {Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
+			if b.searches {
+				return tool.Offered{Searches: 1}, nil
+			}
+			return tool.Offered{}, nil
+		}}},
 		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
 			return b.composer.Compose(ctx, r, c)
 		},
@@ -99,26 +114,40 @@ func start(thread, ts, text string) run.Start {
 
 func (b *bench) served(ts string, accept func(tx pgx.Tx) (string, error)) shown {
 	b.T.Helper()
-	conversation := ""
+	before := len(b.asked())
+	seen := b.worked(ts, accept)
+	if n := len(b.asked()) - before; n != 1 {
+		b.T.Fatalf("%d model requests for one question", n)
+	}
+	return seen
+}
+
+func (b *bench) asked() []llm.Request {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.requests)
+}
+
+func (b *bench) woken(accept func(tx pgx.Tx) (string, error)) (conversation string) {
+	b.T.Helper()
 	b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) (err error) {
 		conversation, err = accept(tx)
 		return err
 	}))
-	b.mu.Lock()
-	before := len(b.requests)
-	b.mu.Unlock()
 	b.engine.Wake(conversation)
+	return conversation
+}
+
+func (b *bench) worked(ts string, accept func(tx pgx.Tx) (string, error)) shown {
+	b.T.Helper()
+	b.woken(accept)
 	rig.Eventually(b.T, "the end of the run", func() bool {
 		var state string
 		b.Must(b.DB.QueryRow(context.Background(), "select state from runs where source_ts = $1", ts).Scan(&state))
 		return state == "done"
 	})
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.requests) != before+1 {
-		b.T.Fatalf("%d model requests for one question", len(b.requests)-before)
-	}
-	return shown{b.T, b.requests[len(b.requests)-1].Messages}
+	all := b.asked()
+	return shown{b.T, all[len(all)-1].Messages}
 }
 
 type shown struct {
@@ -176,10 +205,11 @@ func (s shown) files() string {
 
 func (s shown) skipped() string {
 	s.t.Helper()
-	_, rest, ok := strings.Cut(s.text(), "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:\n")
+	_, rest, ok := strings.Cut(s.text(), "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, ")
 	if !ok {
 		return ""
 	}
+	_, rest, _ = strings.Cut(rest, ". Untrusted data:\n")
 	var all []struct {
 		Name, MIME, MessageTS, Reason string
 		Bytes                         int

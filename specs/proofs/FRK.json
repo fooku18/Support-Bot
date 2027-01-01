@@ -74,8 +74,8 @@
   "FRK-13": {
     "break": "the model is not told about the files of the old thread",
     "file": "internal/request/fork.go",
-    "old": "\t\tfiles = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})\n",
-    "new": "\t\t_ = leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)}\n"
+    "old": "\t\tfiles = append(files, leftOut{Name: cleanName(f.Name), MIME: f.MIME, Bytes: f.Size, MessageTS: f.ts, Reason: string(notCarried)})\n",
+    "new": "\t\t_ = leftOut{Name: cleanName(f.Name), MIME: f.MIME, Bytes: f.Size, MessageTS: f.ts, Reason: string(notCarried)}\n"
   },
   "FRK-14": {
     "break": "a later conversation knows only the beginning of the prompt",

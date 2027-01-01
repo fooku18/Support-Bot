@@ -49,7 +49,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	}
 	t.choose(earlier, read.bot)
 	for _, f := range read.filesOf(earlier, root) {
-		files = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})
+		files = append(files, leftOut{Name: cleanName(f.Name), MIME: f.MIME, Bytes: f.Size, MessageTS: f.ts, Reason: string(notCarried)})
 	}
 	if len(t.Messages) > 0 {
 		t.Names = c.People.Names(ctx, read.slack, r.TeamID, t.Messages)

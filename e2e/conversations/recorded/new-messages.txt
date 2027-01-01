@@ -65,6 +65,7 @@ request to claude-sonnet-5-5:
 
     Does anybody know the build server? STUB_REPLY it is build.example.com
 request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record read_attachment schedule_followup search_tools update_steps
   user:
     Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.

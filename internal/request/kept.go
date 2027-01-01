@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"lumi/internal/crash"
+	"lumi/internal/db"
 	"lumi/internal/llm"
 	"lumi/internal/run"
 	"lumi/internal/slackapi"
@@ -32,7 +33,16 @@ func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conver
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	gone := c.gone(ctx, slack, kept)
+	held, err := db.Strings(ctx, c.DB, "select file_id from attachments where conversation_id = $1 and used", conversation)
+	if err != nil {
+		return nil, err
+	}
+	for id := range kept {
+		if !slices.Contains(held, id) {
+			held = append(held, id)
+		}
+	}
+	gone := c.gone(ctx, slack, held)
 	if len(gone) == 0 {
 		return kept, nil
 	}
@@ -40,14 +50,17 @@ func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conver
 		delete(kept, id)
 	}
 	c.Log.Info("deleted files taken out of the conversation", "conversation", conversation, "files", len(gone))
-	return kept, run.Rewrite(ctx, c.DB, conversation, fileDeleted, func(_ string, b llm.Block) bool { return slices.Contains(gone, b.ID) && b.Kind != llm.Result })
+	if err := run.Rewrite(ctx, c.DB, conversation, fileDeleted, func(_ string, b llm.Block) bool { return slices.Contains(gone, b.ID) && b.Kind != llm.Result }); err != nil {
+		return nil, err
+	}
+	return kept, run.RemoveParts(ctx, c.DB, conversation, fileDeleted, gone)
 }
 
-func (c *Composer) gone(ctx context.Context, slack *slackapi.Client, kept map[string]int) []string {
+func (c *Composer) gone(ctx context.Context, slack *slackapi.Client, held []string) []string {
 	var wait crash.Group
 	var mu sync.Mutex
 	var out []string
-	for id := range kept {
+	for _, id := range held {
 		wait.Go(func() {
 			deleted, err := slack.FileDeleted(ctx, id)
 			mu.Lock()

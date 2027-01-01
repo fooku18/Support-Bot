@@ -40,7 +40,7 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 
 ## What is deleted
 - **OPS-14** Handled events of Slack are deleted after 7 days. Slack repeats an event for an hour at most.
-- **OPS-15** What a conversation holds for the model (messages, files, results of tools, which links people sent, what a reviewer found in a change) is deleted 90 days after its last request; a question of the bot that nobody answered in that time is given up. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request with its corrections, the bot's questions, the answer and its votes stay, and so do the settings of the thread, its confirmed plan and its merge requests. A conversation in a [direct message](direct.md) is deleted entirely after that time (DIR-30).
+- **OPS-15** What a conversation holds for the model (messages, files, results of tools, which links people sent, which files it may read in parts, what a reviewer found in a change) is deleted 90 days after its last request; a question of the bot that nobody answered in that time is given up. A later request in that thread reads the thread again, as after `!restart`. Who asked, when, the request with its corrections, the bot's questions, the answer and its votes stay, and so do the settings of the thread, its confirmed plan and its merge requests. A conversation in a [direct message](direct.md) is deleted entirely after that time (DIR-30).
 
 ## Backup
 - **OPS-16** A copy of the database is a complete backup, also when it is taken while the server works. Credentials in it are encrypted; the key is not in it.

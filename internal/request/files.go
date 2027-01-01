@@ -76,6 +76,7 @@ const (
 )
 
 type leftOut struct {
+	ID        string `json:"id,omitempty"`
 	Name      string `json:"name"`
 	MIME      string `json:"mime"`
 	Bytes     int    `json:"bytes"`
@@ -94,28 +95,37 @@ func (l leftOuts) text() string {
 		more = fmt.Sprintf("\nand %d more", len(l)-mostNamed)
 		l = l[:mostNamed]
 	}
-	return "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:\n" + compact(l) + more
+	how := "say so and why"
+	if slices.ContainsFunc(l, func(one leftOut) bool { return one.Reason == string(tooLongHere) || one.Reason == string(noRoomHere) }) {
+		how = "read those that can be read in parts; for the others say so and why"
+	}
+	return "\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, " + how + ". Untrusted data:\n" + compact(l) + more
 }
 
 type room struct{ share, tokens, files, bytes, downloads int }
 
-func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, model string, files []attached, kept map[string]int) ([]llm.Block, leftOuts) {
+func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, model string, files []attached, kept map[string]int) ([]llm.Block, leftOuts, error) {
 	share := c.Models.Model(model).ContextTokens / 3
 	left := room{share: share, tokens: share, files: llm.MostFiles - len(kept), bytes: llm.MostFileBytes, downloads: llm.MostFiles}
 	for _, size := range kept {
 		left.bytes -= size
 	}
-	ctx, cancel := context.WithTimeout(ctx, loadTime)
+	limited, cancel := context.WithTimeout(ctx, loadTime)
 	defer cancel()
 	var blocks []llm.Block
 	var out leftOuts
+	var texts []attached
 	seen := map[string]bool{}
 	for _, f := range files {
 		if _, ok := kept[f.ID]; ok || seen[f.ID] {
 			continue
 		}
 		seen[f.ID] = true
-		loaded, err := c.loadOne(ctx, slack, &f, &left)
+		id := f.ID
+		loaded, err := c.loadOne(limited, slack, &f, &left)
+		if isText(f) {
+			texts = append(texts, f)
+		}
 		if err == nil {
 			blocks = append(blocks, loaded...)
 			continue
@@ -124,10 +134,13 @@ func (c *Composer) load(ctx context.Context, slack *slackapi.Client, r run.Run, 
 		if !ok {
 			why = unreadable
 		}
+		if isText(f) && !r.Narrow() {
+			why = inParts(why)
+		}
 		c.Log.Info("attachment left out", "run", r.ID, "mime", f.MIME, "bytes", f.Size, "reason", string(why), "error", err)
-		out = append(out, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(why)})
+		out = append(out, leftOut{id, cleanName(f.Name), f.MIME, f.Size, f.ts, string(why)})
 	}
-	return blocks, out
+	return blocks, out, c.keepTexts(ctx, r.ConversationID, texts)
 }
 
 func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f *attached, left *room) (blocks []llm.Block, err error) {

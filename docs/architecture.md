@@ -192,10 +192,17 @@ neither the thread nor a file again:
   bytes. A video becomes the page reader's description. A file that is left out
   is named with the reason.
 - Files deleted in Slack are taken out of the stored conversation first.
+- A text file that found no place is read in parts by `read_attachment`
+  (`internal/request/attachments.go`), a `run.Part` of the `Composer`. `load` writes a
+  row in `attachments` for every usable text file of the request and its thread, and that
+  row is the permission: the tool knows no other file. `used` marks the files with parts
+  in the conversation, and only about those Slack is asked again. The first line of a
+  part (`run.PartOf`) tells `run.RemoveParts` which results to replace after a deletion,
+  in `messages` and in `tool_results`.
 - If the provider refuses the request, `run` asks again with a note in place of
   the files, and stores the note if that helped.
 
-A stored message changes only through `run.Rewrite`. Claude's thinking after the
+A stored message changes only through `run.Rewrite` and `run.RemoveParts`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
 

@@ -322,6 +322,12 @@ func (s *Slack) DeleteFile(id string) {
 	s.files[id].Deleted = true
 }
 
+func (s *Slack) ChangeFile(id string, data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[id].Data = data
+}
+
 func (s *Slack) FileData(id string) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()

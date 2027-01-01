@@ -40,7 +40,7 @@ func New(ctx context.Context, c Config) *Assembly {
 	composer := &request.Composer{DB: b.DB, Guard: b.Guard, Settings: b.Settings, Models: b.Models, People: b.People, Watch: c.Watch, Now: b.Now, Log: b.Log}
 	engine := run.Config{
 		DB: b.DB, Guard: b.Guard, Models: b.Models, Limits: c.Limits, Log: b.Log, Now: b.Now, Sleep: c.Sleep, Compose: composer.Compose,
-		Parts: append(c.Parts, run.Part{Buttons: bot.VoteButtons}),
+		Parts: append(c.Parts, composer.Part(), run.Part{Buttons: bot.VoteButtons}),
 	}
 	if c.Work != nil {
 		engine.Stage = c.Work.Stage(c.Limits)

@@ -148,5 +148,17 @@
     "file": "internal/request/files.go",
     "old": "return nil, tooLong",
     "new": "return nil, noRoom"
+  },
+  "FIL-26": {
+    "break": "a part is cut from the text as it is, and its secrets are hidden only afterwards, in the part alone, as in every result of a tool",
+    "file": "internal/request/attachments.go",
+    "old": "redact.Text(string(plain))",
+    "new": "string(plain)"
+  },
+  "FIL-27": {
+    "break": "a file of any conversation can be read",
+    "file": "internal/request/attachments.go",
+    "old": "from attachments where conversation_id = $1 and file_id = $2`",
+    "new": "from attachments where file_id = $2`"
   }
 }
