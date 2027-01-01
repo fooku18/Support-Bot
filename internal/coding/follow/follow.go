@@ -16,6 +16,7 @@ import (
 	"lumi/internal/crash"
 	"lumi/internal/db"
 	"lumi/internal/run"
+	"lumi/internal/slackapi"
 )
 
 const (
@@ -41,6 +42,7 @@ type Config struct {
 	DB     *db.DB
 	Guard  *access.Guard
 	GitLab *publish.GitLab
+	People *slackapi.People
 	Say    func(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error)
 	Wake   func(conversation string)
 	Adopt  func(ctx context.Context, conversation, project, base, head string) error
@@ -94,6 +96,7 @@ type request struct {
 	Repairs  int    `db:"repairs"`
 	Repair   string `db:"repair"`
 	Halted   bool   `db:"halted"`
+	Reminded bool   `db:"reminded"`
 
 	Asking   string `db:"asking"`
 	Answered bool   `db:"answered"`
@@ -102,7 +105,7 @@ type request struct {
 const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
 	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
-	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted
+	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.reminded_at is not null as reminded
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
 	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
 		and (g.ended_at is null or g.ended_at > p.pushed_at or r.kind = 'comment') order by g.ended_at is not null, g.note_id desc limit 1) g on true
@@ -200,6 +203,7 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	if err != nil {
 		return false, err
 	}
+	judged := r.Judged
 	v, err := f.judge(ctx, desk, r, m)
 	if err == nil {
 		err = f.settle(ctx, desk, r, m, &v)
@@ -209,6 +213,9 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	}
 	if err == nil && v.ended != stillOpen {
 		err = f.keep(ctx, f.DB, r, "ended = $3", v.ended)
+	}
+	if err == nil {
+		err = f.remind(ctx, r, m, v, judged)
 	}
 	return v.waits, err
 }
@@ -224,11 +231,15 @@ func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publ
 		}
 		r.Draft = ""
 	}
-	if counts, err := r.counts(ctx, d, m); err != nil || !counts {
+	return m, r.onlyCounted(ctx, d, m)
+}
+
+func (r *request) onlyCounted(ctx context.Context, d *publish.Desk, m *publish.MergeRequest) error {
+	counts, err := r.counts(ctx, d, m)
+	if !counts {
 		m.Pipeline = nil
-		return m, err
 	}
-	return m, nil
+	return err
 }
 
 func (r *request) next(now time.Time, waits bool) time.Duration {

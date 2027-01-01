@@ -26,8 +26,8 @@
   "WCH-5": {
     "break": "any pipeline of the merge request counts",
     "file": "internal/coding/follow/follow.go",
-    "old": "if counts, err := r.counts(ctx, d, m); err != nil || !counts {",
-    "new": "if _, err := r.counts(ctx, d, m); err != nil {"
+    "old": "if !counts {",
+    "new": "if !counts && err != nil {"
   },
   "WCH-6": {
     "break": "a pipeline that passed posts a message",
@@ -208,5 +208,23 @@
     "file": "internal/run/kinds.go",
     "old": "return k.Unattended || k.Narrow",
     "new": "return k.Unattended"
+  },
+  "WCH-42": {
+    "break": "a merge request is reminded of only after four working days",
+    "file": "internal/coding/follow/remind.go",
+    "old": "quietEnough  = 3 * oneDay",
+    "new": "quietEnough  = 4 * oneDay"
+  },
+  "WCH-43": {
+    "break": "a pipeline that needs a person is said to wait for a review",
+    "file": "internal/coding/follow/remind.go",
+    "old": "\tcase v.ready:\n",
+    "new": "\tcase v.ready || !v.waits:\n"
+  },
+  "WCH-44": {
+    "break": "a thread that began to work meanwhile gets the reminder in between",
+    "file": "internal/coding/follow/remind.go",
+    "old": "o.state not in ('waiting', 'done')",
+    "new": "o.state not in ('waiting', 'done', 'working')"
   }
 }

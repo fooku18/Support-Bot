@@ -57,7 +57,7 @@ func New(ctx context.Context, c Config) *Assembly {
 	if c.Work != nil {
 		a.Bot.OnClick(coding.CreateAction, a.change)
 		a.Follower = follow.New(follow.Config{
-			DB: b.DB, Guard: b.Guard, GitLab: c.Work.Publisher.GitLab, Say: a.Bot.News, Wake: a.Engine.Wake, Adopt: c.Work.Adopt, Log: b.Log, Now: b.Now, Sleep: c.Sleep,
+			DB: b.DB, Guard: b.Guard, GitLab: c.Work.Publisher.GitLab, People: b.People, Say: a.Bot.News, Wake: a.Engine.Wake, Adopt: c.Work.Adopt, Log: b.Log, Now: b.Now, Sleep: c.Sleep,
 		})
 		a.Bot.Follow(a.Follower)
 	}

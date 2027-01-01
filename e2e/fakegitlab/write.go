@@ -128,7 +128,10 @@ func (g *GitLab) save(m, change Object) {
 	title := strings.ToLower(text(m, "title"))
 	m["draft"] = strings.HasPrefix(title, "draft:") || strings.HasPrefix(title, "[draft]")
 	version, _ := m["lock_version"].(int)
-	m["lock_version"], m["updated_at"] = version+1, now()
+	m["lock_version"] = version + 1
+	if _, given := change["updated_at"]; !given {
+		m["updated_at"] = now()
+	}
 }
 
 func (r *request) body() (in Object, ok bool) {

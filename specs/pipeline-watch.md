@@ -40,6 +40,11 @@ the merge request stands. "The requester" is the person whose request published 
 - **WCH-22** After `publish` the model knows that the pipeline is followed and repaired, so the answer can say so.
 - **WCH-35** A job that was run again in GitLab and failed again is a new failure: the thread is told, or it is repaired, like the first time. The pipeline still gets only one repair.
 
+## The reminder
+- **WCH-42** When an open merge request has been quiet in GitLab for three working days, the thread gets one new message that reminds the requester of it. There is never a second one for the same merge request, also after a restart, a crash or a later publication. Every change GitLab counts as an update starts the time again. After `stop` the reminder still comes, because the merge request is still open.
+- **WCH-43** The reminder mentions the requester, unless that is an app. It names the merge request, for how many whole working days it has been quiet, what is missing, and that it can be closed if nobody needs it. When the pipeline needs a person, what is missing is the line of the status message. Otherwise it is the end of the draft, or a review or a merge.
+- **WCH-44** The reminder comes from Monday to Friday between 9:00 and 17:00 in the time zone of the requester, in UTC when the zone is unknown. Working days are Monday to Friday in that zone, public holidays too. None comes after more than ten quiet working days, in a muted thread, after somebody else pushed to the branch, while the pipeline runs, in the same look as another message about it, or while the thread works, delivers an answer or a question, publishes, or holds a repair that waits. All of this is checked again right before the message is posted. What does not hold then is looked at again the next time.
+
 ## Access and text
 - **WCH-29** Before every look, message, write and repair the bot checks that the requester may still use it in the channel, and that the channel still has a GitLab connection that reaches the project. If not, nothing is read, posted or repaired. It goes on when the access is back.
 - **WCH-30** What comes from GitLab is shown as plain text. It cannot mention anybody in Slack, hide a link or look like formatting.
@@ -55,12 +60,13 @@ the merge request stands. "The requester" is the person whose request published 
 - **WCH-33** While a pipeline runs, the sandbox of its thread is not removed for idling, so that a repair finds everything set up. Another thread that needs the place still gets it.
 
 ## Dropped
+- A second reminder, and a setting for when it comes. Whoever let the first one pass knows of the merge request.
 - `accept`, and items a person has to accept before a merge request becomes ready. If a job fails that fails on the target branch too, the thread is told, and **Mark as ready** in GitLab is one click.
 - Proving line by line that a failure is the same as on the target branch, from the messages of the known test runners. "Inconclusive" was the usual result. The model reads both logs.
 - Not repairing at all when every failed job also fails on the target branch. A second failure in the same job would go unnoticed. The repair says what it found.
 - New comments of a merge request in the thread, in batches, after `watch !7`. Nothing told people that this existed. The status message counts the comments and links to the merge request (WCH-1), and a comment that names the bot is worked on in any case ([MEN-1](gitlab-mentions.md)). Whoever wants to read the others in Slack asks for a repeated [follow-up](follow-ups.md) that reads them.
 - Settings for the number of repairs, drafts and the status message. Three repairs were the usual setting. Drafts and the status message are always there.
 - Repairs with a conversation of their own, and none in a thread with several repositories. The conversation of the thread knows what was asked, and the tools of a repair reach nothing beyond the confirmed plan.
-- "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread.
+- "CI passed" as a message of its own. The status message says it (WCH-6), and a result that needs nobody is no reason to call people back to the thread. A merge request that nobody touches for three working days is one (WCH-42).
 - Telling people that there is a watch, or that it ends. When a pipeline fails after `stop`, the thread is told why nothing repairs it.
 - Following a merge request the database does not know, such as one from before the [cutover](../docs/cutover.md#before-the-day), which is finished or closed there. For one that stays open, people look at the pipeline in GitLab, or have a new thread open a new one.
