@@ -67,9 +67,15 @@ Docker. A test that needs the Docker engine goes into a file tagged
 `//go:build linux && docker`; only those get its socket. Do not skip a test: the
 gate counts a skipped one as failed.
 
-**Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Tests
-that need no container also run with plain `go test` once the gate has started
-its database.
+**Run one test.** `go run ./cmd/check test ./internal/run -run TestName`. Each
+run starts a database of its own and ends it, so plain `go test` works only for tests
+without one.
+
+**Leave nothing running.** The gate ends its containers itself. When it is killed, only
+sandboxes of its tests can stay, and the next run removes them. Whoever started the
+Docker engine for this work, such as Colima, stops it at the end, but not while
+`docker ps` lists a container: other work uses the same engine. An engine that ran
+before stays as it is.
 
 **Change what people or the model see.** Search for the old text first: the code, a
 test, a proof and a record can each hold it. `e2e/conversations` plays conversations and

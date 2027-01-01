@@ -1,9 +1,9 @@
 {
   "SCH-1": {
-    "break": "an empty answer is reported in the channel instead of staying silent",
+    "break": "NOTHING_TO_POST is posted in the channel",
     "file": "internal/run/unattended.go",
-    "old": "if j.InChannel() && last.stop == llm.StopEnd",
-    "new": "if j.InChannel() && last.stop == llm.StopPause"
+    "old": "text == NothingToPost",
+    "new": "text == \"never\""
   },
   "SCH-2": {
     "break": "the run of a schedule may ask, although nobody can answer",
