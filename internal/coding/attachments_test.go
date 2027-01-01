@@ -14,6 +14,15 @@ import (
 	"lumi/internal/spec"
 )
 
+var prices = regexp.MustCompile(`"id":"(\w+)","name":"prices.csv"`)
+
+func pricesIn(text string) (id string) {
+	if m := prices.FindStringSubmatch(text); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 func TestPartsOfAFileBeforeAndAfterThePlan(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FIL-26", "FIL-27", "PLN-18")
@@ -21,12 +30,8 @@ func TestPartsOfAFileBeforeAndAfterThePlan(t *testing.T) {
 	for i := 0; rows.Len() < 200_000; i++ {
 		fmt.Fprintf(&rows, "item %d,%d.50\n", i, i%90)
 	}
-	named := regexp.MustCompile(`"id":"(\w+)","name":"prices.csv"`)
 	f := newFlow(t, func(q asked) move {
-		id := ""
-		if m := named.FindStringSubmatch(q.all()); m != nil {
-			id = m[1]
-		}
+		id := pricesIn(q.all())
 		part := func(offset int) move {
 			return move{tool: "read_attachment", in: object{"file_id": id, "offset": offset}}
 		}

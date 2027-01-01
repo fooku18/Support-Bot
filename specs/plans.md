@@ -43,7 +43,7 @@ without a mention, see [Who steers a change](#who-steers-a-change).
 - **PLN-48** When the bot crashes at any moment of `propose_plan`, the same plan is in force afterwards, and nobody is asked a second time.
 
 ## Plan first
-- **PLN-49** When a person in the thread asks to see a plan before the work, the plan is posted with **Build it** and **Change**, and the run waits (CTL-10). In at most 80 words it shows what the requester gets, the side effect if there is one, and what stays untouched. A longer one goes back to the model. Once a run has shown a plan, every later plan of that run is shown too, until one is confirmed.
+- **PLN-49** When a person in the thread asks to see a plan before the work, the plan is posted with **Build it** and **Change**, and the run waits (CTL-10). It shows what the requester gets, the side effect if there is one, and what stays untouched. Together with the line about projects nobody named (PLN-50) that is at most 80 words; a longer plan goes back to the model. The reply (PLN-31) and the sentence about an unchanged plan (PLN-32) do not count. Once a run has shown a plan, every later plan of that run is shown too, until one is confirmed.
 - **PLN-50** When such a plan changes a project nobody named, it is one question: below the plan stands "This also allows changes in" with the projects, "which nobody has named here." Then only the press on **Build it** confirms, and it allows the projects too.
 
 ## Who steers a change
