@@ -203,7 +203,7 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	if err != nil {
 		return false, err
 	}
-	judged := r.Judged
+	judged, shown := r.Judged, r.Message
 	v, err := f.judge(ctx, desk, r, m)
 	if err == nil {
 		err = f.settle(ctx, desk, r, m, &v)
@@ -214,7 +214,7 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 	if err == nil && v.ended != stillOpen {
 		err = f.keep(ctx, f.DB, r, "ended = $3", v.ended)
 	}
-	if err == nil {
+	if err == nil && r.Message == shown {
 		err = f.remind(ctx, r, m, v, judged)
 	}
 	return v.waits, err

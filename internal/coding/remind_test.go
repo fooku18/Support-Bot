@@ -453,3 +453,43 @@ func TestACrashAfterTheReminderPostsNoSecondOne(t *testing.T) {
 	w.lookAgain()
 	w.reminded(1)
 }
+
+func TestAReminderDoesNotComeBesideANewStatusMessage(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-44")
+	comment := func(w *followed) {
+		w.hub.Say(w.app, 1, 2, "", "Nice", nil)
+		w.touched(w.monday())
+	}
+	for name, c := range map[string]struct {
+		settle func(w *followed)
+		first  int
+	}{
+		"the deleted one is replaced": {func(w *followed) {
+			w.rests("success")
+			w.Slack.Delete(rig.Channel, w.shows("pipeline passed").TS)
+			comment(w)
+		}, 0},
+		"the first one was missing": {func(w *followed) {
+			w.exec("update conversations set muted = true")
+			w.rests("success")
+			w.exec("update conversations set muted = false")
+			comment(w)
+		}, 0},
+		"the one there is edited": {func(w *followed) {
+			w.rests("success")
+			comment(w)
+		}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFollowed(t)
+			c.settle(w)
+			w.lookAt(w.thursday())
+			w.shows("pipeline passed, 1 comment.")
+			w.reminded(c.first)
+			w.lookAgain()
+			w.reminded(1)
+		})
+	}
+}
