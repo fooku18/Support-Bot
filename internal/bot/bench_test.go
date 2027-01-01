@@ -24,6 +24,7 @@ type bench struct {
 	ladder string
 	add    func(*bot.Bot)
 	stop   func()
+	engine *run.Engine
 }
 
 var kinds = []settings.Kind{
@@ -50,7 +51,10 @@ func (b *bench) start(limits run.Limits) {
 		return assembly.Config{Limits: limits, Parts: []run.Part{rig.Offering(b.tools)}, Bot: bot.Config{
 			Models: models, Kinds: kinds, Decider: &decide.Decider{Models: models, Model: "opus"}, Ladder: ladder, PublicURL: "https://lumi.example.com",
 		}}
-	}, func(all *assembly.Assembly) { b.add(all.Bot) })
+	}, func(all *assembly.Assembly) {
+		b.engine = all.Engine
+		b.add(all.Bot)
+	})
 }
 
 func (b *bench) requests(count int) []fakemodel.Request {
