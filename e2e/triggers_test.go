@@ -33,9 +33,6 @@ func TestAFollowUpAfterARestart(t *testing.T) {
 	}
 	all := w.Model.Requests()
 	last := all[len(all)-1]
-	if !last.HasTool("stay_silent") {
-		t.Error("it cannot stay silent")
-	}
 	for _, name := range []string{"update_steps", "schedule_followup", "ask_user"} {
 		if last.HasTool(name) {
 			t.Errorf("a follow-up has the tool %s", name)
@@ -139,9 +136,6 @@ func TestAScheduleAfterARestart(t *testing.T) {
 	postedOnce(t, w, channel, one.ID, "None is open.")
 	all := w.Model.Requests()
 	last := all[len(all)-1]
-	if !last.HasTool("stay_silent") {
-		t.Error("it cannot stay silent")
-	}
 	for _, name := range []string{"update_steps", "schedule_followup", "channel_schedules", "ask_user"} {
 		if last.HasTool(name) {
 			t.Errorf("the run of a schedule has the tool %s", name)
