@@ -274,5 +274,11 @@
     "file": "internal/coding/attachments.go",
     "old": "and placed <> $2 and not gone",
     "new": "and placed = $2 and not gone"
+  },
+  "SBX-48": {
+    "break": "a clone is forgotten again when the database does not store that it is in the sandbox",
+    "file": "internal/coding/projects.go",
+    "old": "err = one.put(ctx, r, c)",
+    "new": "err = cmp.Or(one.put(ctx, r, c), one.placed(ctx, \"checkouts\", c.ProjectID))"
   }
 }

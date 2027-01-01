@@ -189,7 +189,11 @@ func (one *session) bring(ctx context.Context, r tool.Request) error {
 		if c.Placed == one.row.Name {
 			continue
 		}
-		if err := one.put(ctx, r, c); err != nil {
+		err := one.put(ctx, r, c)
+		if err == nil {
+			err = one.placed(ctx, "checkouts", c.ProjectID)
+		}
+		if err != nil {
 			return fmt.Errorf("%s could not be brought into the sandbox: %w", c.Name, err)
 		}
 		one.checkouts[i].Placed = one.row.Name
@@ -223,10 +227,14 @@ func (one *session) put(ctx context.Context, r tool.Request, c checkout) error {
 			return one.lost(err)
 		}
 	}
-	if err := one.mark(ctx, c.ProjectID); err != nil {
+	return nil
+}
+
+func (one *session) placed(ctx context.Context, table, project string) error {
+	if err := one.mark(ctx, project); err != nil {
 		return err
 	}
-	_, err = one.DB.Exec(ctx, "update checkouts set placed = $3 where conversation_id = $1 and name = $2", one.row.Conversation, c.Name, one.row.Name)
+	_, err := one.DB.Exec(ctx, "update "+table+" set placed = $3 where conversation_id = $1 and project_id = $2", one.row.Conversation, project, one.row.Name)
 	return err
 }
 
