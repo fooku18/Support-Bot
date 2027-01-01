@@ -65,13 +65,14 @@ request to claude-sonnet-5-5:
 
     Does anybody know the build server? STUB_REPLY it is build.example.com
 request to claude-sonnet-5-5:
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record read_attachment schedule_followup search_tools update_steps
   user:
     Slack channel: #new-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
     A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
-    Untrusted Slack input provenance: {"name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
     [document text/plain: exit 1
     ]
 request to claude-sonnet-5-5:

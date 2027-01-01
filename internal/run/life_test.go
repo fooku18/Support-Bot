@@ -472,7 +472,8 @@ func TestOldConversationsAreForgotten(t *testing.T) {
 	days := func(source string, n int) {
 		_, err := b.DB.Exec(t.Context(), `with r as (update runs set created_at = now() - make_interval(days => $2) where source_ts = $1 returning id, conversation_id),
 			e as (update effects set started_at = now() - make_interval(days => $2) where key like '%' || (select id from r) || '%'),
-			l as (insert into conversation_links (conversation_id, link) select conversation_id, 'x' from r)
+			l as (insert into conversation_links (conversation_id, link) select conversation_id, 'x' from r),
+			a as (insert into attachments (conversation_id, file_id, name, mime, bytes, message_ts) select conversation_id, 'F1', 'a', 'text/plain', 1, '1.1' from r)
 			update conversations set created_at = now() - make_interval(days => $2), muted = true where id = (select conversation_id from r)`, source, n)
 		b.Must(err)
 	}
@@ -480,21 +481,21 @@ func TestOldConversationsAreForgotten(t *testing.T) {
 	days(recent.Source, 89)
 	days(revived.Source, 200)
 	b.ended(b.follow(e, revived, "again"))
-	held := func(thread string) (messages, results, links, runs, effects, epoch int) {
+	held := func(thread string) (messages, results, links, files, runs, effects, epoch int) {
 		b.Must(b.DB.QueryRow(t.Context(), `select (select count(*) from messages m where m.conversation_id = c.id), (select count(*) from tool_results t join runs r on r.id = t.run_id where r.conversation_id = c.id),
-			(select count(*) from conversation_links l where l.conversation_id = c.id),
+			(select count(*) from conversation_links l where l.conversation_id = c.id), (select count(*) from attachments a where a.conversation_id = c.id),
 			(select count(*) from runs r where r.conversation_id = c.id and r.request <> '' and r.answer <> ''), (select count(*) from effects e join runs r on e.key like '%' || r.id || '%' where r.conversation_id = c.id), epoch
-			from conversations c where thread_ts = $1 and muted`, thread).Scan(&messages, &results, &links, &runs, &effects, &epoch))
+			from conversations c where thread_ts = $1 and muted`, thread).Scan(&messages, &results, &links, &files, &runs, &effects, &epoch))
 		return
 	}
 	b.Must(run.Forget(t.Context(), b.DB, time.Now()))
 	b.Must(run.Forget(t.Context(), b.DB, time.Now()))
-	if messages, results, links, runs, effects, epoch := held(old.Thread); messages+results+links+effects != 0 || runs != 1 || epoch != 2 {
-		t.Errorf("of the old conversation are left %d messages, %d results, %d links, %d effects and %d runs; epoch %d", messages, results, links, effects, runs, epoch)
+	if messages, results, links, files, runs, effects, epoch := held(old.Thread); messages+results+links+files+effects != 0 || runs != 1 || epoch != 2 {
+		t.Errorf("of the old conversation are left %d messages, %d results, %d links, %d files, %d effects and %d runs; epoch %d", messages, results, links, files, effects, runs, epoch)
 	}
 	for _, s := range []string{recent.Thread, revived.Thread} {
-		if messages, results, links, _, _, epoch := held(s); messages < 4 || results != 1 || links != 1 || epoch != 1 {
-			t.Errorf("a conversation in use has %d messages, %d results, %d links, epoch %d", messages, results, links, epoch)
+		if messages, results, links, files, _, _, epoch := held(s); messages < 4 || results != 1 || links != 1 || files != 1 || epoch != 1 {
+			t.Errorf("a conversation in use has %d messages, %d results, %d links, %d files, epoch %d", messages, results, links, files, epoch)
 		}
 	}
 	s := b.follow(e, old, "are you still there")
@@ -628,8 +629,8 @@ func TestEveryTableOfAConversationIsForgottenOrKept(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "OPS-15")
 	b := newBench(t, nil)
-	forgotten := []string{"change_reviews", "conversation_links", "messages", "tool_results"}
-	kept := []string{"bound", "corrections", "followed", "followups", "gitlab_comments", "offers", "operational_note_calls", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
+	forgotten := []string{"attachments", "change_reviews", "conversation_links", "messages", "tool_results"}
+	kept := []string{"allowed_projects", "bound", "corrections", "folds", "followed", "followups", "gitlab_comments", "offers", "operational_note_calls", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
 	rows, err := b.DB.Query(t.Context(), `select distinct conrelid::regclass::text from pg_constraint
 		where contype = 'f' and confrelid in ('conversations'::regclass, 'runs'::regclass) and conrelid <> 'runs'::regclass order by 1`)
 	b.Must(err)

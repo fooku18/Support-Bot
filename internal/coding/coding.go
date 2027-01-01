@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/access"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/publish"
@@ -28,11 +29,13 @@ var ErrUnreadable = publish.ErrUnreadable
 
 type Config struct {
 	DB        *db.DB
+	Guard     *access.Guard
 	Runtime   box.Runtime
 	Depot     *depot.Depot
 	Models    *llm.Catalog
 	Publisher *publish.Publisher
 	Board     *progress.Board
+	Texts     Attachments
 	Key       func(name string) string
 	Most      int
 	HTTP      *http.Client
@@ -82,7 +85,7 @@ func New(ctx context.Context, c Config) *Service {
 }
 
 func (s *Service) Part() run.Part {
-	return run.Part{Offer: s.Offer, Calling: s.Calling, Ended: s.Ended, Buttons: s.Buttons, Aside: s.Aside}
+	return run.Part{Offer: s.Offer, Calling: s.Calling, Ended: s.Ended, Form: s.Form, Buttons: s.Buttons, Aside: s.Aside}
 }
 
 func (s *Service) Ended(_ context.Context, r run.Run) {

@@ -61,6 +61,7 @@ type Engine struct {
 	ask       tool.Tool
 	mu        sync.Mutex
 	active    map[string]*active
+	edits     edits
 }
 
 type active struct {
@@ -378,7 +379,7 @@ func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string)
 	}
 	if found {
 		j.declined = false
-		e.Log.Warn("the second try for an alert brought no answer; the first is posted", "run", j.ID, "why", notice)
+		e.Log.Warn("the second try brought no answer; the first is posted", "run", j.ID, "why", notice)
 		return e.finish(ctx, j, outcomeAnswer, answer)
 	}
 	j.Retry = j.kind().Retry
@@ -407,7 +408,7 @@ func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) (er
 }
 
 func (e *Engine) close(ctx context.Context, r Run) error {
-	if err := e.store.done(ctx, r); err != nil {
+	if err := e.store.done(ctx, r, e.Now()); err != nil {
 		return err
 	}
 	r.State = stateDone

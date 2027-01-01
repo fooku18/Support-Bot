@@ -410,14 +410,17 @@ func (f *Follower) mayAsk(ctx context.Context, x *matter) error {
 }
 
 func (f *Follower) fit(ctx context.Context, r *request) error {
-	var planned, unsaved, clean bool
+	var planned, unsaved, clean, provided bool
 	err := f.DB.QueryRow(ctx, `select exists (select 1 from plans_in_force p join planned_projects w on w.plan_id = p.id where p.conversation_id = $1 and w.project_id = $2 and w.published and w.branch = $3),
 		exists (select 1 from sandboxes where conversation_id = $1 and name <> '' and used_at > saved_at),
-		exists (select 1 from checkouts c join publications p using (conversation_id, project_id) where c.conversation_id = $1 and c.project_id = $2 and c.tree = p.tree and not p.sending)`,
-		r.Conversation, r.ProjectID, r.Target).Scan(&planned, &unsaved, &clean)
+		exists (select 1 from checkouts c join publications p using (conversation_id, project_id) where c.conversation_id = $1 and c.project_id = $2 and c.tree = p.tree and not p.sending),
+		exists (select 1 from provided_files where conversation_id = $1)`,
+		r.Conversation, r.ProjectID, r.Target).Scan(&planned, &unsaved, &clean, &provided)
 	switch {
 	case err != nil:
 		return err
+	case provided:
+		return &refusal{unavailable}
 	case unsaved:
 		return errLater
 	case !planned || !clean:

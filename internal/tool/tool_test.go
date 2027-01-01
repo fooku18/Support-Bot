@@ -141,12 +141,23 @@ func TestOnlyThePressOfTheRequesterAllowsAChange(t *testing.T) {
 		b.Must(err)
 		return result
 	}
-	for _, a := range []tool.Answer{
-		{By: rig.Requester, Text: "Apply"},
-		{By: rig.Colleague, Text: "Apply", Pressed: true},
-		{By: rig.Requester, Text: "Cancel", Pressed: true},
+	long := strings.Repeat("no ", 300)
+	for _, c := range []struct {
+		answer tool.Answer
+		plan   bool
+		want   string
+	}{
+		{tool.Answer{By: rig.Requester, Text: "Apply"}, false, "Nothing changed. The answer (untrusted text): Apply"},
+		{tool.Answer{By: rig.Colleague, Text: "Apply", Pressed: true}, false, "Nothing changed. The answer of <@" + rig.Colleague + ">, who did not make the request (untrusted text): Apply"},
+		{tool.Answer{By: rig.Requester, Text: "Cancel", Pressed: true}, false, "Nothing changed. The answer (untrusted text): Cancel"},
+		{tool.Answer{By: rig.Requester, Text: long}, true, "Nothing changed. The answer (untrusted text): " + long},
 	} {
-		b.reads(answered(a), true, "Nothing changed. The answer (untrusted text): "+a.Text)
+		asked.Plan = c.plan
+		b.reads(answered(c.answer), true, c.want)
+	}
+	asked.Plan = false
+	if short := answered(tool.Answer{By: rig.Requester, Text: long}); len(short.Text) > 600 {
+		t.Errorf("an answer to a question that shows no plan is %d characters long", len(short.Text))
 	}
 	if changes != 0 {
 		t.Fatalf("%d changes that nobody allowed", changes)

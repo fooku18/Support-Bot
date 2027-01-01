@@ -1,0 +1,98 @@
+{
+  "FLD-1": {
+    "break": "a result folds as soon as one of its merge requests has a newer result",
+    "file": "internal/run/fold.go",
+    "old": "and one.project = any(o.published))))",
+    "new": "and o.published && r.published)))"
+  },
+  "FLD-2": {
+    "break": "the questions of a run stay as they are",
+    "file": "internal/run/fold.go",
+    "old": "and q.answer is not null and q.message_ts <> ''",
+    "new": "and q.answer is null and q.message_ts <> ''"
+  },
+  "FLD-3": {
+    "break": "only the notice of the last try folds",
+    "file": "internal/run/fold.go",
+    "old": "union all select r.id, r.event_key from tries t join",
+    "new": "union select r.id, '' from tries t join"
+  },
+  "FLD-4": {
+    "break": "a run that stopped folds what an answer would",
+    "file": "internal/run/fold.go",
+    "old": "if r.Outcome != outcomeAnswer || r.AnswerTS == \"\" {",
+    "new": "if r.AnswerTS == \"\" {"
+  },
+  "FLD-5": {
+    "break": "a plan that was not confirmed reads like a confirmed one",
+    "file": "internal/run/fold.go",
+    "old": "if o.Confirmed {",
+    "new": "if o.Plan != nil {"
+  },
+  "FLD-6": {
+    "break": "a long question leaves nothing of the answer",
+    "file": "internal/run/fold.go",
+    "old": "leastAnswer = 40",
+    "new": "leastAnswer = 4"
+  },
+  "FLD-7": {
+    "break": "the line has no button",
+    "file": "internal/run/fold.go",
+    "old": "Blocks: []any{render.Beside(f.Line, render.Button{Action: FoldAction, Text: \"Details\", Value: value})}",
+    "new": "Blocks: []any{render.Section(render.Mrkdwn(f.Line + value[:0]))}"
+  },
+  "FLD-8": {
+    "break": "what an answer replaces folds before the answer is posted",
+    "file": "internal/run/store.go",
+    "old": "\t\treturn nameLate(ctx, tx, r)",
+    "new": "\t\tearly := r\n\t\tearly.AnswerTS = \"early\"\n\t\tif err := planFolds(ctx, tx, early, time.Time{}); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn nameLate(ctx, tx, r)"
+  },
+  "FLD-9": {
+    "break": "the edit is made as the requester of the old message",
+    "file": "internal/run/fold.go",
+    "old": "f.by_user, f.message_ts",
+    "new": "r.user_id as by_user, f.message_ts"
+  },
+  "FLD-10": {
+    "break": "the form does not show who answered",
+    "file": "internal/bot/details.go",
+    "old": "if d.Answer != nil {",
+    "new": "if d.Answer != nil && d.Text == \"\" {"
+  },
+  "FLD-11": {
+    "break": "a button opens what was said in another thread",
+    "file": "internal/run/fold.go",
+    "old": "and r.thread_ts = $5`",
+    "new": "and $5 <> ''`"
+  },
+  "FLD-12": {
+    "break": "a cut leaves the rest of the code as text",
+    "file": "internal/render/fold.go",
+    "old": "if s.code && !s.opened {",
+    "new": "if s.code && !s.opened && len(s.all) == 0 {"
+  },
+  "FLD-13": {
+    "break": "the model reads the line",
+    "file": "internal/slackapi/content.go",
+    "old": "if text, ok := folded[m.TS]; ok && ",
+    "new": "if text, ok := folded[m.TS]; !ok && "
+  },
+  "FLD-14": {
+    "break": "a change of the state does not wait for a fold",
+    "file": "internal/run/deliver.go",
+    "old": "\tdefer e.edits.hold(r.ID)()\n",
+    "new": ""
+  },
+  "FLD-15": {
+    "break": "every failure is tried again after a minute",
+    "file": "internal/run/fold.go",
+    "old": "time.Minute<<min(f.Tries, 6)",
+    "new": "time.Minute<<min(f.Tries, 0)"
+  },
+  "FLD-16": {
+    "break": "the form takes more parts than Slack",
+    "file": "internal/bot/details.go",
+    "old": "mostParts     = 95",
+    "new": "mostParts     = 105"
+  }
+}

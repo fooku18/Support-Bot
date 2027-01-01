@@ -32,9 +32,6 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.kind().Asks {
 		tools = append(tools, e.ask)
 	}
-	if j.Unattended() {
-		tools = append(tools, staySilent())
-	}
 	if !j.MayChange() {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Changes || t.Writes && (j.before != "" || !t.Approved) })
 	}
@@ -46,7 +43,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 func (j *job) last() turn { return j.turns[len(j.turns)-1] }
 
 func (e *Engine) callModel(ctx context.Context, j *job) error {
-	if j.last().Role == llm.User {
+	if j.last().Role == llm.User && !j.secondTry() {
 		if _, err := e.readCorrections(ctx, j); err != nil {
 			return err
 		}
@@ -153,7 +150,7 @@ func (e *Engine) take(ctx context.Context, j *job, t turn, took time.Duration) e
 	if calls == 0 && t.stop == llm.StopCalls {
 		t.stop = llm.StopEnd
 	}
-	if t.stop == llm.StopEnd && j.last().Role == llm.User && j.Steps < limits.Steps && limits.Work-j.worked >= max(LastStepNeeds, took) {
+	if t.stop == llm.StopEnd && j.last().Role == llm.User && !j.secondTry() && j.Steps < limits.Steps && limits.Work-j.worked >= max(LastStepNeeds, took) {
 		if read, err := e.readCorrections(ctx, j); read || err != nil {
 			j.cut = 0
 			return err
@@ -269,6 +266,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 			j.State = stateDone
 			return nil
 		}
+		text = ""
 	}
 	switch {
 	case last.stop == llm.StopLength:

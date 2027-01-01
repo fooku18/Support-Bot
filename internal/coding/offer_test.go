@@ -21,6 +21,8 @@ import (
 
 const fix = "Price rounds down in `group/app`. Round it to cents in `price.go`."
 
+const wouldChange = "To do this I would change `group/app`, which nobody has named here."
+
 func suggests(q asked) move {
 	if q.step == 0 {
 		return move{tool: "offer_change"}
@@ -43,7 +45,7 @@ func offers(m fakeslack.Message) bool {
 
 func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-22", "PLN-23", "PLN-24", "PLN-25")
+	spec.Covers(t, "PLN-22", "PLN-23", "PLN-25", "PLN-41", "PLN-47")
 	f, root, answer := suggested(t)
 	if q := f.requests()[1]; !strings.Contains(q.last, "The answer gets a Create MR button.") {
 		t.Errorf("the model reads %q", q.last)
@@ -55,16 +57,16 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	f.Press(rig.Colleague, answer, "Create MR")
 	rig.Eventually(t, "the run of the press", func() bool { return f.count("runs") == 2 })
 	f.Press(rig.Requester, answer, "Create MR")
-	plan := f.Posted(root, "**Goal:** Show prices with two decimals.")
-	if first := strings.TrimSpace(plan.Text); !strings.HasPrefix(first, "<@"+rig.Colleague+"> pressed Create MR and can confirm or change this plan.") {
-		t.Errorf("the plan begins with %q", first)
+	question := f.Posted(root, wouldChange)
+	if got := rig.Labels(question.Buttons()); question.Text != wouldChange || got != "Allow changes, Don’t" {
+		t.Errorf("the question is %q with %s", question.Text, got)
 	}
 	f.Told(rig.Requester, "Create MR was already pressed for this answer.")
-	f.contains(f.requests()[before].all(), "<offered-answer>\n"+fix+"\n</offered-answer>", "The press confirms no plan.", "Mind the tax, too.", "Requester: <@"+rig.Colleague+">")
+	f.contains(f.requests()[before].all(), "<offered-answer>\n"+fix+"\n</offered-answer>", "The press is the go-ahead.", "Mind the tax, too.", "Requester: <@"+rig.Colleague+">")
 	f.waits(root)
-	f.Press(rig.Requester, plan, "Confirm plan")
+	f.Press(rig.Requester, question, "Allow changes")
 	f.Told(rig.Requester, "Only the person who asked can answer this question.")
-	f.Press(rig.Colleague, plan, "Confirm plan")
+	f.Press(rig.Colleague, question, "Allow changes")
 	f.Posted(root, "changed")
 	f.quiet(root)
 	f.Press(rig.Colleague, answer, "Create MR")
@@ -77,25 +79,26 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	rig.Eventually(t, "the second answer", func() bool { return f.count("runs where outcome = 'answer'") == 3 })
 	f.quiet(root)
 	if own := f.Own(root); offers(own[len(own)-1]) {
-		t.Error("a thread with a confirmed plan offers another change")
+		t.Error("a thread with a plan in force offers another change")
 	}
 }
 
 func TestAReplyIsOfferedAChangeToo(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-22", "PLN-24")
+	spec.Covers(t, "PLN-22", "PLN-23")
 	f := newFlow(t, func(asked) move { return says("hello") })
 	root := f.Mention(rig.Requester, "", "hi")
 	f.Posted(root, "hello")
 	f.quiet(root)
 	f.says(suggests)
-	f.Say(rig.Requester, root, "Why is the price wrong?")
+	f.Say(rig.Requester, root, "Why is the price in group/app wrong?")
 	answer := f.Posted(root, "Price rounds down")
 	f.quiet(root)
 	f.says(planner(written))
 	f.Press(rig.Requester, answer, "Create MR")
-	if plan := f.Posted(root, "**Goal:** Show prices with two decimals."); strings.Contains(plan.Text, "pressed Create MR") {
-		t.Errorf("the requester's own plan begins with %q", plan.Text)
+	f.Posted(root, "changed")
+	if n := f.count("questions"); n != 0 {
+		t.Errorf("%d questions about a project somebody named", n)
 	}
 }
 
@@ -128,7 +131,7 @@ func TestAnAnswerToAnAlertThatWentBackKeepsItsButton(t *testing.T) {
 			}
 			f.says(planner(written))
 			f.Press(rig.Colleague, answer, "Create MR")
-			f.Posted(root, "**Goal:** Show prices with two decimals.")
+			f.Posted(root, wouldChange)
 		})
 	}
 }
@@ -157,7 +160,7 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 	refuses("I’m still working in this thread.")
 	release()
 	f.waits(root)
-	refuses("A question or plan in this thread still waits for an answer.")
+	refuses("A question in this thread still waits for an answer.")
 	f.says(func(asked) move { return says("") })
 	f.Say(rig.Requester, root, "euro")
 	f.Posted(root, "I stopped before writing an answer.")
@@ -193,7 +196,7 @@ func TestATokenThatOnlyReadsOffersNoChange(t *testing.T) {
 	f.hub.SetFault(nil)
 	f.says(planner(written))
 	f.Press(rig.Colleague, answer, "Create MR")
-	f.Posted(root, "not planned: the plan was not posted, because its merge request could not be opened: the access token of this channel's GitLab connection lacks the scope api")
+	f.Posted(root, "not planned: the plan is not in force, because its merge request could not be opened: the access token of this channel's GitLab connection lacks the scope api")
 }
 
 func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
@@ -222,26 +225,26 @@ func TestAUsedUpBudgetStartsNoWorkOnCode(t *testing.T) {
 	}
 	budget("")
 	f.Press(rig.Colleague, answer, "Create MR")
-	plan := f.Posted(root, "**Goal:** Show prices with two decimals.")
+	question := f.Posted(root, wouldChange)
 	f.waits(root)
 
 	before := len(f.requests())
 	budget("0")
-	f.Press(rig.Colleague, plan, "Confirm plan")
+	f.Press(rig.Colleague, question, "Allow changes")
 	f.quiet(root)
 	if f.count("questions where answer is not null") != 0 {
-		t.Fatal("the button confirmed the plan without budget")
+		t.Fatal("the button allowed the change without budget")
 	}
 	notes(2)
-	f.Mention(rig.Colleague, root, "Confirm plan")
+	f.Mention(rig.Colleague, root, "yes, in group/app")
 	f.Posted(root, spent)
 	f.quiet(root)
 	f.waits(root)
 	if len(f.requests()) != before {
-		t.Fatal("a message confirmed the plan without budget")
+		t.Fatal("a message was taken as the answer without budget")
 	}
 	budget("1")
-	f.Press(rig.Colleague, plan, "Confirm plan")
+	f.Press(rig.Colleague, question, "Allow changes")
 	f.Posted(root, "changed")
 }
 
@@ -249,13 +252,13 @@ func TestWhichAnswersOfferNoChange(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-27")
 	t.Run("plan", func(t *testing.T) {
-		f := newFlow(t, func(q asked) move {
+		f := newPlanFirst(t, func(q asked) move {
 			if q.step == 0 {
 				return move{tool: "offer_change"}
 			}
 			return planner(func(asked) move { return says("changed") })(asked{Request: q.Request, last: q.last, step: q.step - 1})
 		})
-		root := f.Mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 		f.waits(root)
 		f.says(func(asked) move { return says("no plan then") })
 		f.Say(rig.Requester, root, "never mind")
@@ -294,7 +297,7 @@ func TestAMutedThreadTakesAPress(t *testing.T) {
 	f.Posted(root, "Muted in this thread")
 	f.says(planner(written))
 	f.Press(rig.Colleague, answer, "Create MR")
-	f.Posted(root, "**Goal:** Show prices with two decimals.")
+	f.Posted(root, wouldChange)
 	if f.count("conversations where muted") != 1 {
 		t.Error("the press ended the mute")
 	}
@@ -316,20 +319,19 @@ func TestAnAppProposesNoPlan(t *testing.T) {
 			root := says("", "the price is wrong")
 			answer := f.Posted(root, "Price rounds down")
 			f.quiet(root)
-			if q := f.requests()[0]; q.model != "sonnet" || q.has("propose_plan") || q.has("route_to_coding") || !q.has("read_file") || strings.Contains(q.system(), "## Plan first") {
+			if q := f.requests()[0]; q.model != "sonnet" || q.has("propose_plan") || q.has("route_to_coding") || !q.has("read_file") || strings.Contains(q.system(), "## Change code") {
 				t.Errorf("the request of an app goes to %s with%s", q.model, q.names())
 			}
 			f.says(planner(written))
 			f.Press(rig.Colleague, answer, "Create MR")
-			f.waits(root)
-			f.Say(rig.Colleague, root, "Confirm plan")
+			f.Press(rig.Colleague, f.Posted(root, wouldChange), "Allow changes")
 			f.Posted(root, "changed")
 			f.quiet(root)
 			before := len(f.requests())
 			says(root, "and the tax")
 			rig.Eventually(t, "the second request of the app", func() bool { return len(f.requests()) > before })
 			if q := f.requests()[before]; !q.has("write_file") || q.has("propose_plan") {
-				t.Errorf("with a confirmed plan an app has%s", q.names())
+				t.Errorf("with a plan in force an app has%s", q.names())
 			}
 		})
 	}
@@ -390,11 +392,7 @@ func TestAThreadThatWorksOnCodeIsNotAnsweredAgain(t *testing.T) {
 				}
 				return planner(written)(q)
 			})
-			f.Mention(rig.Requester, root, "Please round the prices.")
-			if plans == "" {
-				f.waits(root)
-				f.Say(rig.Requester, root, "Confirm plan")
-			}
+			f.Mention(rig.Requester, root, "Please round the prices in group/app.")
 			answer := f.Posted(root, "changed")
 			f.quiet(root)
 			if got := f.unhelpful(rig.Requester, answer); got.Plain() != "Thanks, your feedback was saved." || len(got.Buttons()) != 0 {

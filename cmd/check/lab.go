@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -14,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,14 +27,10 @@ const (
 	labNetwork  = "lumi-check"
 	labSandbox  = "lumi-check-sandbox"
 	labLabel    = "lumi.check"
+	labRun      = "lumi.check.run"
 	postgres    = "postgres:17-bookworm"
 	sandboxFile = "deploy/Dockerfile"
 	records     = "/state"
-)
-
-var (
-	labPostgres = "lumi-check-" + strings.ReplaceAll(postgres, ":", "-")
-	databaseURL = "postgres://postgres:postgres@" + labPostgres + ":5432/postgres?sslmode=disable"
 )
 
 var withoutRaceDetector = []string{
@@ -144,23 +140,20 @@ func (j job) run() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := startPostgres(); err != nil {
+	address, err := startPostgres()
+	if err != nil {
 		return "", err
 	}
 	files, err := sources()
 	if err != nil {
 		return "", err
 	}
-	withoutAskingDNS, err := command("docker", "inspect", "-f", labPostgres+`:{{(index .NetworkSettings.Networks "`+labNetwork+`").IPAddress}}`, labPostgres)
-	if err != nil {
-		return "", errors.New(withoutAskingDNS)
-	}
 	args := []string{
-		"run", "--rm", "--init", "--interactive", "--network", labNetwork, "--add-host", strings.TrimSpace(withoutAskingDNS),
+		"run", "--rm", "--init", "--interactive", "--network", labNetwork, "--label", labRun,
 		"-v", "lumi-check-build:/root/.cache/go-build",
 		"-v", "lumi-check-modules:/go/pkg/mod",
 		"-v", "lumi-check-state:" + records,
-		"-e", "LUMI_TEST_DATABASE_URL=" + databaseURL,
+		"-e", "LUMI_TEST_DATABASE_URL=postgres://postgres:postgres@" + address + ":5432/postgres?sslmode=disable",
 		"-e", "GOFLAGS=" + goFlags(),
 		"-e", "GOEXPERIMENT=" + allocatorTheRaceDetectorSees,
 		"-e", "LUMI_CHAOS",
@@ -218,8 +211,6 @@ func inside(args []string) error {
 	return nil
 }
 
-var overAnHour = regexp.MustCompile(`(?m)^(\S+) .*(hour|day|week|month|year)`)
-
 func sandboxImage() (string, error) {
 	text, err := os.ReadFile(sandboxFile)
 	if err != nil {
@@ -227,10 +218,6 @@ func sandboxImage() (string, error) {
 	}
 	sum := sha256.Sum256(text)
 	image := labSandbox + ":" + hex.EncodeToString(sum[:6])
-	ages, _ := command("docker", "ps", "--all", "--filter", "label="+labLabel, "--format", "{{.ID}} {{.RunningFor}}")
-	for _, leftByAKilledGate := range overAnHour.FindAllStringSubmatch(ages, -1) {
-		command("docker", "rm", "--force", "--volumes", leftByAKilledGate[1])
-	}
 	command("docker", "network", "prune", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
 	command("docker", "image", "prune", "--all", "--force", "--filter", "label="+labLabel, "--filter", "until=1h")
 	if _, err := command("docker", "image", "inspect", image); err == nil {
@@ -245,53 +232,65 @@ func sandboxImage() (string, error) {
 	return image, nil
 }
 
-const tidy = `select format('drop database if exists %I with (force)', datname) from pg_database,
-  lateral (select now() - (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification as age) made
-where datname like 'test\_%' and age > '1 hour' or datname like 'template\_%' and age > '1 day' \gexec
-`
+const untilItsInputEnds = `docker-entrypoint.sh "$@" & cat > /dev/null`
 
-func startPostgres() error {
-	if _, err := query(tidy); err == nil {
-		return nil
-	}
+var startPostgres = sync.OnceValues(func() (address string, err error) {
 	if out, err := command("docker", "version", "--format", "{{.Server.Os}}"); err != nil {
-		return fmt.Errorf("start Docker, then run the gate again; `docker version` answers: %s", out)
+		return "", fmt.Errorf("start Docker, then run the gate again; `docker version` answers: %s", out)
 	}
+	removeWhatAKilledGateLeft()
 	if out, err := command("docker", "network", "create", labNetwork); err != nil && !strings.Contains(out, "already exists") {
-		return errors.New(out)
+		return "", errors.New(out)
 	}
-	if state, _ := command("docker", "inspect", "-f", "{{.State.Running}}", labPostgres); strings.TrimSpace(state) != "true" {
-		command("docker", "rm", "-f", labPostgres)
-		if out, err := command("docker", "run", "-d", "--name", labPostgres, "--network", labNetwork, "-p", "127.0.0.1:54330:5432",
-			"--tmpfs", "/var/lib/postgresql/data:size=6g", "-e", "POSTGRES_PASSWORD=postgres", postgres,
-			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=1000", "-c", "max_wal_size=256MB"); err != nil && !strings.Contains(out, "already in use") {
-			return errors.New(out)
-		}
+	name := "lumi-check-postgres-" + strings.ToLower(rand.Text()[:10])
+	if out, err := command("docker", "create", "--rm", "--interactive", "--name", name, "--network", labNetwork, "--label", labRun,
+		"--tmpfs", "/var/lib/postgresql/data:size=6g", "-e", "POSTGRES_PASSWORD=postgres", "--entrypoint", "bash", postgres, "-c", untilItsInputEnds, "bash", "postgres",
+		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=1000", "-c", "max_wal_size=256MB"); err != nil {
+		return "", errors.New(out)
 	}
-	const cheapLogin = "set scram_iterations = 1; alter role postgres password 'postgres';"
+	cmd := exec.Command("docker", "start", "--attach", "--interactive", name)
+	if _, err := cmd.StdinPipe(); err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	go cmd.Wait()
 	deadline := time.Now().Add(time.Minute)
 	for {
-		out, err := query(cheapLogin)
-		if err == nil {
-			return nil
+		if _, err := cheapLogin(name); err == nil {
+			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the test database does not start; look at `docker logs %s`: %s", labPostgres, out)
+			out, _ := command("docker", "logs", "--tail", "20", name)
+			return "", fmt.Errorf("the test database does not start: %s", out)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+	address, err = command("docker", "inspect", "-f", `{{(index .NetworkSettings.Networks "`+labNetwork+`").IPAddress}}`, name)
+	if err != nil {
+		return "", errors.New(address)
+	}
+	return strings.TrimSpace(address), nil
+})
+
+func cheapLogin(name string) (string, error) {
+	return command("docker", "exec", name, "psql", "-h", "127.0.0.1", "-U", "postgres", "-qAtc", "set scram_iterations = 1; alter role postgres password 'postgres'")
 }
 
-func query(sql string) (string, error) {
-	cmd := exec.Command("docker", "exec", "-i", labPostgres, "psql", "-h", "127.0.0.1", "-U", "postgres", "-qAt")
-	cmd.Stdin = strings.NewReader(sql)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+func removeWhatAKilledGateLeft() {
+	left, _ := command("docker", "ps", "--all", "--quiet", "--filter", "label="+labLabel)
+	if working, err := command("docker", "ps", "--quiet", "--filter", "label="+labRun); err != nil || strings.TrimSpace(working) != "" {
+		return
+	}
+	for id := range strings.FieldsSeq(left) {
+		command("docker", "rm", "--force", "--volumes", id)
+	}
 }
 
 func stopLab() error {
-	command("docker", "rm", "-f", labPostgres)
 	for _, left := range []struct{ list, remove []string }{
+		{[]string{"ps", "-aq", "--filter", "label=" + labRun}, []string{"rm", "-fv"}},
 		{[]string{"ps", "-aq", "--filter", "label=" + labLabel}, []string{"rm", "-fv"}},
 		{[]string{"network", "ls", "-q", "--filter", "label=" + labLabel}, []string{"network", "rm"}},
 		{[]string{"image", "ls", "-q", "--filter", "label=" + labLabel}, []string{"image", "rm", "-f"}},

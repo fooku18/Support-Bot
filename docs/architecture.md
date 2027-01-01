@@ -192,10 +192,17 @@ neither the thread nor a file again:
   bytes. A video becomes the page reader's description. A file that is left out
   is named with the reason.
 - Files deleted in Slack are taken out of the stored conversation first.
+- A text file that found no place is read in parts by `read_attachment`
+  (`internal/request/attachments.go`), a `run.Part` of the `Composer`. `load` writes a
+  row in `attachments` for every usable text file of the request and its thread, and that
+  row is the permission: the tool knows no other file. `used` marks the files with parts
+  in the conversation, and only about those Slack is asked again. The first line of a
+  part (`run.PartOf`) tells `run.RemoveParts` which results to replace after a deletion,
+  in `messages` and in `tool_results`.
 - If the provider refuses the request, `run` asks again with a note in place of
   the files, and stores the note if that helped.
 
-A stored message changes only through `run.Rewrite`. Claude's thinking after the
+A stored message changes only through `run.Rewrite` and `run.RemoveParts`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
 
@@ -297,11 +304,13 @@ stateDiagram-v2
   in the same message. Each version has its `Edition`, which stands in the buttons, so
   `bot` recognises `Press` on an outdated one and has the question shown again.
   A script cannot wait for a person, so there a call with a question is refused.
-  `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
-  keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
+  `propose_plan` asks only when a project is not named or the plan is to be shown. A plan
+  that is shown takes a typed yes too, so it sets `Question.Approval` alone, which
+  keeps a reply to somebody else from being the answer, unless it also allows a project:
+  then only the button counts. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
   mention ends an open question, unless the question says `Holds`: then a mention of
-  the requester answers it. A run of another kind stays queued behind it.
+  the requester answers it. `Plan` marks a question that shows a plan, for its line when it folds. A run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in
@@ -313,7 +322,7 @@ stateDiagram-v2
   channel nor how messages reach the bot there. An `Apart` one is no
   part of its thread: it reads only what its own `Compose` gives it, shows nothing in
   Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
-  run shows no progress and may end with nothing to say (`stay_silent`). A kind that
+  run shows no progress and may end with nothing to say (`run.NothingToPost`). A kind that
   is not in the table gets none of it. A query that needs kinds with a property takes
   them from the table as well (`run.NoMessage`). `Engine.offer` leaves the writing tools out
   before the model or `search_tools` sees them, and a call of one of them finds no
@@ -322,8 +331,9 @@ stateDiagram-v2
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.
-- **The answer to an alert** is checked in `conclude` (`internal/run/alert.go`). One that
-  misses its form is followed by a note, a turn of the user right behind an answer of the
+- **An answer with a form** is checked in `conclude` (`internal/run/alert.go`): that to an
+  alert by the engine, any other by the `Form` of the parts, such as the result of a run that
+  published (`internal/coding/result.go`). One that misses its form is followed by a note, a turn of the user right behind an answer of the
   same run. Nothing else stores such a pair, so the pair itself says that the run is in its
   second try, also after a restart, and no column does. `Engine.unanswered` and
   `Engine.crashed` (while `working`, bounded by `mostCrashes` so a crash or unreadable
@@ -331,7 +341,7 @@ stateDiagram-v2
   already stored, otherwise the first — when the second try fails or is given up. `asPosted`
   leaves the note and the answer that was not posted out of what later runs read; the stored
   conversation keeps both. The note must stay the only user turn behind an answer of its own
-  run.
+  run, so a run in its second try reads no corrections, and `nameLate` names them.
 - **An alert that keeps coming back** has its count in its row of `alerts`. `Run.Recurs`
   reads it for the three that need it: `Compose` for the request, `sendBack` to ask for a
   proposal, and `finish`, through which every answer goes, to add the line. `finish` stores
@@ -386,11 +396,27 @@ the model about an outcome nobody knows sets `Spec.Unsure`.
 
 **Other packages join a run** as a `run.Part`: the tools and prompts it offers
 (`Offer`), what it learns of the work (`Working`, `Calling`, `Ended`; not of a run
-nobody waits for), the buttons it puts below an answer (`Buttons`) and what a notice
-says about what the run did before it ended without an answer (`Aside`). Each field is
-optional. `run.Config.Parts` holds them in the order in which their tools, prompts and
+nobody waits for), the buttons it puts below an answer (`Buttons`), what an answer misses (`Form`), what stands
+below an answer and changes later (`State`), and what a notice says about what the run did
+before it ended without an answer (`Aside`). Each field is optional. An answer that was
+posted is built again from what is stored with `Engine.Reshow`, which asks the parts once
+more and edits the message. A part whose `State` has changed calls it; `chat.update`
+replaces all blocks, so nothing but `Reshow` and folding may edit an answer. `run.Config.Parts` holds them in the order in which their tools, prompts and
 buttons appear. `internal/assembly` joins the engine, the bot, coding and what follows a
 merge request; the program and the tests (`house.Open`) both start them through it.
+
+**Folding** is in `internal/run/fold.go`. `store.done` writes into `folds`, in the
+transaction that ends a run with an answer in the thread, what that answer replaces: the
+line, the message and who edits it. `Engine.Fold` makes one pass over the rows that are
+due, and the program runs it every 5 seconds (`TendFolds`), so neither an answer nor the
+end of a run waits for it. When a result folds, `planFolds` decides with the same facts as
+the place of the state in `coding/follow/state.go`: keep both alike. Before an edit,
+`Fold` and `Reshow` take the same lock of the run, and `Reshow` leaves a folded answer
+alone. `run.Folded` returns the old texts of a thread. Whatever reads a thread from Slack
+for a model puts them back with `slackapi.Unfold`; `slack_channel_threads` and the search
+show the line. A cross-post reads the thread only for references to channels, and finds
+none in a folded message. **Details** is a button that `internal/bot/details.go` handles,
+and `render.Sections` turns the old text into the parts of its form.
 
 ## Crashes, starts and copies
 
@@ -420,7 +446,8 @@ things with the row `installation`:
 with `run.Forget`, the messages, files, results and links of a conversation 90 days
 after its last request, or the whole conversation when it was a direct message, with `opcache.Forget` the operational notes that have expired, and
 with `settings.ForgetIgnoredBots` the ignored bots not seen for 30 days.
-The rows that say who asked what in a channel stay.
+The rows that say who asked what in a channel stay, and so do `folds`, because **Details**
+reads the answer and the question, which stay too.
 
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
 plus one. All new ones run in one transaction before the new version starts, while the
@@ -757,7 +784,7 @@ the first change on:
 | Change | Read again at the full price | Claude's earlier thinking |
 | --- | --- | --- |
 | `System`, a tool that is declared in full, `Searches` | everything | is left out |
-| `NoTools`: the last step, too little time, the second try of an alert | the messages | stays |
+| `NoTools`: the last step, too little time, the second try of an answer that missed its form | the messages | stays |
 | an earlier message, such as when the conversation is shortened | from there on | from there on it is left out |
 | a tool that a search loads | nothing | stays |
 
@@ -793,7 +820,7 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
-| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, requests from a comment |
+| `coding/follow` | what becomes of a merge request: its state in the thread, repairs, the end of the draft, requests from a comment |
 | `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
@@ -818,6 +845,13 @@ flowchart LR
   keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds. `Config.boot`
   waits for a sandbox; `lumi sandbox-check` uses it too, with an installation of its own,
   so that no server takes that sandbox for an orphan (`isolation.go`).
+- **Files of the thread** that `provide_attachment` placed have a row in `provided_files`
+  (`coding/attachments.go`). `session.expect` writes it before the first byte is sent, and
+  in the same transaction takes the package cache away from other threads and marks the
+  earlier checks. No row is deleted alone: the row says that content of the file may be in
+  the sandbox, the stored changes or the results of checks, also when it is `gone`.
+  `cacheFor` and `Follower.fit` ask for it. What else keeps something from a sandbox
+  beyond its thread, or shows it to others, must ask too.
 - **Recordings** of scripts lie in `.acceptance/` of a checkout, which the daemon hides
   from its own Git and from that of the commands. `publish` has it `attach` one: the
   daemon converts it as the user of the commands and keeps it under a name made from its
@@ -840,17 +874,27 @@ flowchart LR
   one run to another (D24). A run that asked about a plan stays in planning when the
   models of its channel change, so the plan can still be answered. `Service.tools` pairs
   each tool with the stages it exists in. A run nobody asked for (`Run.Unprompted`) has
-  no tools for code. An app has no tool that asks for a plan, because only a person can
-  confirm one. A run that may change code can search the web in every channel
+  no tools for code. An app has no tool that plans, because only a person can ask for a
+  change. A run that may change code can search the web in every channel
   (`Offered.Searches`), until the conversation is private.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
-  asks. The plan in force is the last one that was asked about, if it is confirmed and
-  nobody canceled since: the view `plans_in_force`. Its projects are in
+  puts it in force in the same call (D73). It has no row in `questions` then, so never join
+  the two without an outer join. When it runs again after a crash, it finds its plan in
+  force and asks nothing. The plan in force is the last one that was asked about or
+  confirmed, if it is confirmed and nobody canceled since: the view `plans_in_force`. Its projects are in
   `planned_projects`. A row in `publications` refers to the row of its project there,
-  so the database refuses one for a project or a target nobody confirmed. The next plan
-  of a run is compared with the one it asked about last (`lastAsked`). Only a plan whose
+  so the database refuses one for a project or a target outside the plan. The next plan
+  of a run is compared with the one it showed last (`lastAsked`). Only a plan whose
   question has a `message_ts` or was answered by a press counts as seen, so any other is
   shown in full, and a message does not confirm it.
+- **Which projects may change** is decided by code, not by the model. `session.unnamed`
+  lets a project pass when the thread has a publication of it, when it stands in
+  `allowed_projects`, or when a person typed its name. For that `Service.typed` reads the
+  thread from Slack again, because what the model was shown mixes people with apps, quotes
+  and pages, and `plan.Typed` leaves out what a person only quoted. Every doubt, such as an
+  error, a longer thread or two projects of one name, counts as not named, and then the
+  requester has to press **Allow changes**, or **Build it** when the plan is shown first.
+  Nothing but such a press writes `allowed_projects`.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
@@ -876,6 +920,21 @@ flowchart LR
   conversation locked (`run.Lock`), looked at once more and the state stored together
   with what follows from it: a message (`bot.News`, which stores it as an event of the
   thread) or a run. So a crash repeats a look and never a message.
+- **Where the state stands** (WCH-45) is worked out at every look and stored nowhere: the
+  newest run of the conversation with a delivered answer that has the project in
+  `runs.published` (`place` in `state.go`). `store.done` fills that column in the transaction that
+  closes the run. `followed.wanted` is the state as it should be and `shown` what Slack
+  confirmed, both with the buttons; `shown_run` is the place that was dealt with last and
+  `seen_run` the one at the start of the last look, so a new place is due at once and an error
+  waits for `look_at`. `show` edits the new place first, then clears the old ones, and
+  stores that it is done last: whatever breaks off is repeated. `State` gives
+  an answer its first state before there is a look. The state is stored as Markdown;
+  `slack` turns what this package writes into the format of a context block.
+- **The press** (WCH-48) only stores who pressed, `followed.ready_by`, and makes the merge
+  request due. `alone` compares it with what the look read, so a look never clears a press it
+  has not seen, and `follow` leaves `look_at` alone when somebody pressed meanwhile.
+  `publications.draft` becomes `ending` before GitLab is asked. From then on the end is finished
+  before anything else, whatever the pipeline does, and only then is the verdict settled.
 - **The reminder** (WCH-42) is the last step of a look, in `remind.go`. It does not go
   through `bot.News`, which tries for hours and could deliver it at night or after a mute.
   Everything is checked once more and the message posted at once with `Guard.PostOnce`,

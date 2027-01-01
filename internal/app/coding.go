@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"lumi/internal/access"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/box/docker"
@@ -91,6 +92,7 @@ func (s *Sandboxes) possible() error {
 
 type codingNeeds struct {
 	db       *db.DB
+	guard    *access.Guard
 	keys     *secretbox.Box
 	settings *settings.Store
 	models   *llm.Catalog
@@ -114,7 +116,7 @@ func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service,
 		return nil, fmt.Errorf("the server needs a directory for the projects it clones: %w", err)
 	}
 	return coding.New(ctx, coding.Config{
-		DB: d, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Most: s.most, Board: n.board,
+		DB: d, Guard: n.guard, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Most: s.most, Board: n.board,
 		HTTP: sandboxClient(), Log: log, Now: time.Now, Sleep: pause,
 		Key:       func(name string) string { return n.keys.Derive("sandbox:" + name) },
 		Models:    n.models,

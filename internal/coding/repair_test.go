@@ -87,13 +87,14 @@ func TestAFailedJobIsRepairedInTheThread(t *testing.T) {
 			t.Errorf("the repair reads %q", never)
 		}
 	}
-	w.contains(q.all(), "show cents", "Show prices with two decimals.", "The user confirmed the plan")
+	w.contains(q.all(), "show cents in group/app", "Show prices with two decimals.", "The plan is in force for this thread")
 	if got := q.names(); got != " ask_user delete edit_file exec find_references grep list_files process_logs publish read_file screenshot start_process stop_process update_steps verify wait_for_port write_file " {
 		t.Errorf("a repair has the tools%s", got)
 	}
 	w.has("success")
 	w.look(time.Minute)
-	w.shows("ready for review, pipeline passed", "succeeded on", "after 1 repair. It is ready for review now.")
+	w.accepts()
+	w.shows("ready for review, pipeline passed", "succeeded on", "after 1 repair. Marked as ready by")
 }
 
 func TestThreeRepairsAreTheLimit(t *testing.T) {
@@ -226,7 +227,7 @@ func TestWhatKeepsARepairFromStarting(t *testing.T) {
 		before func(w *followed)
 		words  string
 	}{
-		"no plan": {func(w *followed) { w.exec("delete from questions where call_id in (select call_id from plans)") }, "the plan of this thread is no longer in force"},
+		"no plan": {func(w *followed) { w.exec("update plans set confirmed_at = null") }, "the plan of this thread is no longer in force"},
 		"unpublished changes": {func(w *followed) {
 			w.says(func(q asked) move { return written(q) })
 			w.Mention(rig.Requester, w.root, "try something, publish nothing")
@@ -355,8 +356,9 @@ func TestWithoutAccessNothingIsReadOrRepaired(t *testing.T) {
 			}
 			c.on(w)
 			w.look(5 * time.Minute)
-			w.shows("pipeline failed")
 			w.published(2)
+			w.look(0)
+			w.shows("draft, 0 comments")
 		})
 	}
 }
@@ -383,6 +385,39 @@ func TestAMutedThreadShowsOnlyTheStatus(t *testing.T) {
 	if w.runs("repair") != 1 {
 		t.Error("no repair after the thread was unmuted")
 	}
+}
+
+func TestAMutedThreadGetsNoMessageForAPerson(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-31")
+	t.Run("the pipeline needs one", func(t *testing.T) {
+		t.Parallel()
+		w := newFollowed(t)
+		w.exec("update conversations set muted = true")
+		w.has("manual")
+		w.look(0)
+		w.shows("waits for a manual job")
+		w.silent()
+		w.exec("update conversations set muted = false")
+		w.look(5 * time.Minute)
+		w.once("waits for a manual job")
+	})
+	t.Run("the end of the draft needs one", func(t *testing.T) {
+		t.Parallel()
+		w := newFollowed(t)
+		w.has("success")
+		w.look(0)
+		w.hub.SetFault(func(c fakegitlab.Call) *fakegitlab.Fault {
+			if c.Method == "PUT" {
+				return &fakegitlab.Fault{Status: 403, Body: `{"message":"403 Forbidden"}`}
+			}
+			return nil
+		})
+		w.exec("update conversations set muted = true")
+		w.accepts()
+		w.shows("is still a draft: GitLab refused it (HTTP 403)")
+		w.silent()
+	})
 }
 
 func (w *followed) beside(number int, channel string) {

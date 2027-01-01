@@ -48,7 +48,11 @@
     "retired": [16]
   },
   "FIL": {
-    "highest": 25,
+    "highest": 27,
+    "retired": []
+  },
+  "FLD": {
+    "highest": 16,
     "retired": []
   },
   "FRK": {
@@ -104,11 +108,11 @@
     "retired": []
   },
   "PLN": {
-    "highest": 40,
-    "retired": [20]
+    "highest": 51,
+    "retired": [20, 24]
   },
   "PUB": {
-    "highest": 31,
+    "highest": 33,
     "retired": []
   },
   "REP": {
@@ -124,7 +128,7 @@
     "retired": []
   },
   "SBX": {
-    "highest": 45,
+    "highest": 47,
     "retired": [28]
   },
   "SCH": {
@@ -160,8 +164,8 @@
     "retired": [37, 48, 53]
   },
   "WCH": {
-    "highest": 44,
-    "retired": [23, 24, 25, 26, 27, 28]
+    "highest": 50,
+    "retired": [23, 24, 25, 26, 27, 28, 40]
   },
   "WEB": {
     "highest": 21,

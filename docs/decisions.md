@@ -258,7 +258,7 @@ is closed and a clone over SSH should fail at once.
 
 A run asks before every step where its thread stands: the stored plans say which
 tools it has, which model works, what that model is shown and what is left of its
-time. A second run after the confirmation, or a third for another model, would each need
+time. A second run after the plan, or a third for another model, would each need
 a handover and a recovery of its own. Here nothing is handed over, so nothing gets lost
 in between. Changing the model costs the prompt cache once. The coding model is shown the
 request and the plan and not the exploration, which it would pay for at full price; the
@@ -339,7 +339,7 @@ author of the comment only decides that it happens, and needs write access to th
 project for that. The answer is readable for everyone in the project. That is why the
 run gets nothing of the thread, no notes and no skills of the channel and no other
 service: what it does not know it cannot tell. A skill would be posted on GitLab for
-whoever asks for its text. The confirmed plan is the exception, because the change
+whoever asks for its text. The plan is the exception, because the change
 it belongs to is on GitLab already. For the same reason the reviewer of such a change
 does not get what was asked in Slack.
 
@@ -348,8 +348,8 @@ the workspace and the channel, because without them the change would break their
 And the sandbox of the thread can hold files that no commit has, such as the output of
 a command; whoever may push to the project can ask for them.
 
-It needs a plan somebody confirmed in the thread. A comment is approval for one narrow
-change to work that was agreed on, not for new work.
+It needs a plan in force in the thread. A comment is approval for one narrow
+change to work that somebody in Slack asked for, not for new work.
 
 ## D62: Another model reads a change before it is published
 
@@ -626,3 +626,81 @@ the limits hold there as well.
 A run there only reads. A change to code, a schedule and a post elsewhere are work that
 colleagues should see and be able to stop. They are off at first, because the rights of
 the tools reach every full member at once.
+
+## D71: A person ends the draft
+
+Until now the bot marked a merge request as ready as soon as its pipeline had passed, and
+after `stop` it left the draft alone. So nobody in the thread ever said "this is what I
+wanted", and reviewers were called to changes the requester had not looked at. The owner
+decided that a person ends the draft, not the bot: people approve the result and no
+report about it. The pipeline is still a condition (D63), but no longer the reason.
+
+Everyone who may use the bot in the channel can press **Ready for review**, as with
+**Create MR**, because the thread is where the change was discussed. An early press is
+refused and not kept for later: between the press and the end of the pipeline a repair
+could change what the person looked at. For the same reason a press that is not worked on
+yet is dropped when a new commit comes or the pipeline runs again.
+
+The state of the merge request stands below the result and no longer in a message of its own,
+because both answer the same question: is it done? The result is short and has a form that code
+checks as it does for alerts (D67). The reports were about 350 words long and repeated the
+merge request, and wording in the prompt alone had not changed that for alerts either. 120
+words are the limit, 20 more than the model is told, for the reason given there.
+
+After `stop` a press ends the draft too. The rule that kept it a draft guarded against the
+bot, and now a person asks.
+
+## D72: What is outdated folds to one line
+
+A thread about a code change collects plans, answered questions, notices and one result
+for every publication, and only the last result counts. Deleting the old ones would take
+away what people replied to. So they become one line, and **Details** shows the old text
+to whoever asks for it, without another message in the thread.
+
+Only what is certainly outdated folds. A result is outdated when every merge request in it
+has a newer result, which is the rule that also moves the state (D71), so the message with
+the state never folds. A question is over when its run has answered, and a notice when the
+request was tried again with success. An answer that published nothing can still be the
+only place of a fact, so it stays.
+
+The edit happens after the new answer, in a table of its own and a loop of its own. An edit
+before it could leave a thread without any result after a crash, and an edit within the
+delivery would let Slack's refusal of an old message hold up a new answer. An edit can be
+repeated without harm, so a lost answer of Slack needs no more than another try.
+
+The bot edits as the requester of the new answer, who has just shown to have access. The
+earlier requester may have left, and that is no reason to keep the thread long.
+
+The model reads the old text and not the line, because the line is for the eyes of people.
+It gets it from the database for every message that is due to fold, also while the edit is on
+its way, so a crash in between cannot hide the text.
+
+## D73: The request is the go-ahead
+
+Every new task used to need a plan that the requester confirmed. People confirmed the plans,
+and their changes of direction still came afterwards, once there was something to look at.
+Each question about a plan brought the prompt back. So now a person's request to change code is the
+go-ahead: the bot builds a draft merge request and says what it assumed, and people judge the
+result. The plan is still written and checked before the work, because it is what the run goes
+on from (D24), but nobody has to read it. Who wants to read it first asks for it.
+
+What protects instead of the confirmation is who asked, where, and what comes out:
+
+- Only a person's request starts a change. An alert, a schedule, a webhook and an app start none.
+- Only a project that a person named in the thread can change. For any other one the requester
+  has to press **Allow changes**. Text the bot only read, such as a ticket or a page, could
+  otherwise choose the repository. Whether somebody named a project is decided in code, from the
+  messages as Slack has them, and every doubt counts as not named: a needless press costs a
+  moment.
+- The result is a draft. The bot never merges it.
+
+One risk remains and is accepted: text that the bot reads can influence a draft in a project
+that somebody named, and the pipeline of that draft runs before a person looks at it.
+
+Code looks for the name, not for what the sentence wants, so "don't touch group/app" names that
+project too. This is accepted: the rule limits which projects can get a draft. What the person
+wants there is for the model to read, as in every request.
+
+The instructions of a channel name no project, because nobody in the thread wrote them. A bare name
+without `-`, `_` or `.` names none either, because such names are ordinary words. Both cost one
+press for each thread.

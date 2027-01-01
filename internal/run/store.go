@@ -360,8 +360,15 @@ func (s store) interrupted(ctx context.Context, run string) error {
 	return err
 }
 
-func (s store) done(ctx context.Context, r Run) error {
-	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 not in ('withheld', 'replaced'), ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
+func (s store) done(ctx context.Context, r Run, now time.Time) error {
+	return s.locked(ctx, r, func(tx pgx.Tx) error {
+		if err := moved(tx.Exec(ctx, `update runs set state = 'done', outcome = $2, answer_ts = $3, answer = case when $2 <> 'answer' and $3 <> '' then $5 else answer end, retry = retry and $2 not in ('withheld', 'replaced'), ended_at = now(),
+			published = case when $2 = 'answer' and $3 <> '' then array(select project_id from publications where run_id = $1 and iid <> 0 and commit <> '' and not sending order by project_id) else '{}' end
+			where id = $1 and state = $4`, r.ID, r.Outcome, r.AnswerTS, r.State, r.Answer)); err != nil {
+			return err
+		}
+		return planFolds(ctx, tx, r, now)
+	})
 }
 
 func (s store) over(ctx context.Context, run string) (over bool, err error) {

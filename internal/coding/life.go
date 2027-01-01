@@ -129,6 +129,10 @@ func (s *Service) retire(ctx context.Context, conversation, reason string, unuse
 }
 
 func (one *session) cacheFor(ctx context.Context, r tool.Request, project string) (*string, error) {
+	var provided bool
+	if err := one.DB.QueryRow(ctx, "select exists (select 1 from provided_files where conversation_id = $1)", one.row.Conversation).Scan(&provided); err != nil || provided {
+		return nil, err
+	}
 	if len(one.checkouts) > 0 {
 		project = one.checkouts[0].ProjectID
 	}
@@ -156,11 +160,11 @@ next:
 	return &name, err
 }
 
-func (one *session) leaveCache(ctx context.Context) error {
+func (one *session) leaveCache(ctx context.Context, q db.Querier) error {
 	if one.row.Cache == nil {
 		return nil
 	}
-	_, err := one.DB.Exec(ctx, "update sandbox_caches set used_at = 'epoch' where name = $1", *one.row.Cache)
+	_, err := q.Exec(ctx, "update sandbox_caches set used_at = 'epoch' where name = $1", *one.row.Cache)
 	return err
 }
 
@@ -190,7 +194,10 @@ func (one *session) bring(ctx context.Context, r tool.Request) error {
 		}
 		one.checkouts[i].Placed = one.row.Name
 	}
-	return one.bringDependencies(ctx, r)
+	if err := one.bringDependencies(ctx, r); err != nil {
+		return err
+	}
+	return one.bringAttachments(ctx, r)
 }
 
 func (one *session) put(ctx context.Context, r tool.Request, c checkout) error {

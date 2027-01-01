@@ -37,6 +37,8 @@ type Stage struct {
 	Due      func(channel string) error
 	Ago      func(channel string) error
 	Ignored  func(channel, bot string) bool
+	Publish  func(channel string) error
+	Code     func(channel string) error
 	Deliver  func(path, body string) (int, error)
 	Silence  time.Duration
 	Patience time.Duration
@@ -147,6 +149,20 @@ func (p *Play) GoOn(name string) {
 	p.Helper()
 	p.remark("the model", "goes on with", name)
 	p.Model.Open(name)
+	p.settle()
+}
+
+func (p *Play) Folds(messages int) {
+	p.Helper()
+	p.until(fmt.Sprintf("%d folded messages", messages), func() bool {
+		folded := 0
+		for _, m := range p.Slack.Channel(p.Channel) {
+			if slices.ContainsFunc(m.Buttons(), func(b fakeslack.Button) bool { return b.Text == "Details" }) {
+				folded++
+			}
+		}
+		return folded == messages
+	})
 	p.settle()
 }
 

@@ -34,7 +34,7 @@ func Forget(ctx context.Context, d *db.DB, now time.Time) error {
 		return err
 	}
 	return d.Tx(ctx, func(tx pgx.Tx) error {
-		ids, err := db.Strings(ctx, tx, "select id::text from conversations c where created_at < $1 and exists (select 1 from messages m where m.conversation_id = c.id) and"+unused+" for update skip locked", old)
+		ids, err := db.Strings(ctx, tx, "select id::text from conversations c where created_at < $1 and (exists (select 1 from messages m where m.conversation_id = c.id) or exists (select 1 from attachments a where a.conversation_id = c.id)) and"+unused+" for update skip locked", old)
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -44,6 +44,7 @@ func Forget(ctx context.Context, d *db.DB, now time.Time) error {
 		for _, sql := range []string{
 			"delete from messages where conversation_id = any($1::uuid[])",
 			"delete from conversation_links where conversation_id = any($1::uuid[])",
+			"delete from attachments where conversation_id = any($1::uuid[])",
 			"delete from tool_results t using runs r where r.id = t.run_id and r.conversation_id = any($1::uuid[])",
 			"delete from change_reviews v using runs r where r.id = v.run_id and r.conversation_id = any($1::uuid[])",
 			"update runs set state = 'done', outcome = 'unanswered', ended_at = now() where conversation_id = any($1::uuid[]) and state = 'waiting'",

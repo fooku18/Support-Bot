@@ -25,7 +25,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	if read.known, err = c.known(ctx, r, root); err != nil {
 		return "", nil, false, err
 	}
-	all, complete, err := read.slack.Replies(ctx, r.ChannelID, root, root, before, mostPages)
+	all, complete, err := read.replies(ctx, r.ChannelID, root, root, before)
 	if ctx.Err() != nil {
 		return "", nil, false, ctx.Err()
 	}
@@ -49,7 +49,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	}
 	t.choose(earlier, read.bot)
 	for _, f := range read.filesOf(earlier, root) {
-		files = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})
+		files = append(files, leftOut{Name: cleanName(f.Name), MIME: f.MIME, Bytes: f.Size, MessageTS: f.ts, Reason: string(notCarried)})
 	}
 	if len(t.Messages) > 0 {
 		t.Names = c.People.Names(ctx, read.slack, r.TeamID, t.Messages)

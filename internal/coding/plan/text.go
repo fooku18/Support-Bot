@@ -10,10 +10,8 @@ import (
 )
 
 const (
-	MostShown   = 2500
+	MostWords   = 80
 	MostHanded  = 150_000
-	broadShown  = 3
-	howToAnswer = "To start, press **" + Confirm + "** or reply `" + Confirm + "`. To change it, press **" + Revise + "** or reply with what to change."
 	asSeen      = "The plan is unchanged: it stays exactly as you saw it."
 	detailsOnly = "The plan you saw still applies. Only internal details for the implementation changed."
 	inFull      = "The plan is unchanged. Here it is in full:\n\n"
@@ -74,81 +72,37 @@ func full(text string) string {
 	return text
 }
 
-func area(file string) string {
-	parts := strings.Split(file, "/")
-	return strings.Join(parts[:max(1, min(len(parts)-1, 2))], "/")
-}
+func (p Plan) goal() string { return "**You get:** " + inline(p.Goal) }
 
-func (p Plan) goal() string { return "**Goal:** " + inline(p.Goal) }
-
-func (p Plan) Show(c Checked) string {
+func (p Plan) Show() string {
 	lines := []string{p.goal()}
-	add := func(title, text string) {
-		if text != "" {
-			lines = append(lines, "**"+title+"** "+text)
-		}
+	if effect := inline(p.SideEffects); effect != "" {
+		lines = append(lines, "**Side effect:** "+effect)
 	}
-	var order []string
-	whats := map[string][]string{}
-	for _, change := range p.Changes {
-		at := area(change.File)
-		if whats[at] == nil {
-			order = append(order, at)
-		}
-		if what := inline(change.What); !slices.Contains(whats[at], what) {
-			whats[at] = append(whats[at], what)
-		}
-	}
-	changes := "**Changes**"
-	for _, at := range order {
-		changes += "\n- " + code(at) + ": " + sentence(whats[at])
-	}
-	lines = append(lines, changes)
-	add("Defaults I chose (reply to change one):", sentence(p.Assumptions))
-	add("Not in scope:", sentence(p.OutOfScope))
-	add("Acceptance case:", p.Acceptance.text())
-	add("Checks in the sandbox:", strings.Join(p.checks(false), "; "))
-	add("Checks in CI only:", strings.Join(p.checks(true), "; "))
-	add("Deliverable:", p.deliverable())
-	if p.Deliverable != SandboxOnly {
-		var into []string
-		for _, t := range c.Targets {
-			if slices.Contains(p.Checkouts(), t.Checkout) {
-				into = append(into, fmt.Sprintf("%s: MR into %s", code(t.Project), code(t.Branch)))
-			}
-		}
-		add("Targets:", strings.Join(into, "; "))
-	}
-	callers := fmt.Sprintf("%d files for %d symbols", c.Callers, c.Searched)
-	if needed := p.needed(); len(needed) > 0 {
-		callers += "; changed with the plan: " + all(needed, "")
-	}
-	add("Callers checked:", callers+".")
-	var broad []string
-	for _, b := range c.Broad[:min(len(c.Broad), broadShown)] {
-		broad = append(broad, fmt.Sprintf("%s (%d files)", code(b.Symbol), b.Count))
-	}
-	if more := len(c.Broad) - broadShown; more > 0 {
-		broad = append(broad, fmt.Sprintf("and %d more", more))
-	}
-	if len(broad) > 0 {
-		add("Too broad to check:", strings.Join(broad, ", ")+".")
-	}
-	if n := len(c.Gaps); n > 0 {
-		word := "gaps"
-		if n == 1 {
-			word = "gap"
-		}
-		add("Not checked:", fmt.Sprintf("%d caller %s; the implementer gets the list.", n, word))
+	if untouched := sentence(p.OutOfScope); untouched != "" {
+		lines = append(lines, "**Untouched:** "+untouched)
 	}
 	return strings.Join(lines, "\n\n")
 }
 
-func (a *Asked) looksLike(p Plan, c Checked) bool {
-	return a != nil && a.Seen && a.Plan.Show(a.Checked) == p.Show(c) && slices.Equal(a.Plan.Files(), p.Files()) && slices.Equal(a.Checked.Gaps, c.Gaps)
+func alsoAllows(projects string) string {
+	if projects == "" {
+		return ""
+	}
+	return "This also allows changes in " + projects + ", which nobody has named here."
 }
 
-func (p Plan) Ask(c Checked, reply string, last *Asked, unchanged bool) string {
+func (p Plan) Words(projects string) int {
+	return len(strings.Fields(p.Show() + "\n\n" + alsoAllows(projects)))
+}
+
+func Listed(projects []string) string { return all(projects, "") }
+
+func (a *Asked) looksLike(p Plan, c Checked) bool {
+	return a != nil && a.Seen && a.Plan.Show() == p.Show() && slices.Equal(a.Plan.Files(), p.Files()) && slices.Equal(a.Checked.Gaps, c.Gaps)
+}
+
+func (p Plan) Ask(c Checked, reply string, last *Asked, unchanged bool, projects string) string {
 	var parts []string
 	if reply != "" {
 		parts = append(parts, reply)
@@ -159,11 +113,14 @@ func (p Plan) Ask(c Checked, reply string, last *Asked, unchanged bool) string {
 	case same:
 		parts = append(parts, p.goal(), detailsOnly)
 	case unchanged && last.Seen:
-		parts = append(parts, inFull+p.Show(c))
+		parts = append(parts, inFull+p.Show())
 	default:
-		parts = append(parts, p.Show(c))
+		parts = append(parts, p.Show())
 	}
-	return strings.Join(append(parts, howToAnswer), "\n\n")
+	if more := alsoAllows(projects); more != "" {
+		parts = append(parts, more)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (p Plan) CIOnly() string {
@@ -195,12 +152,12 @@ func (c Checked) Notes() string {
 func cell(text string) string { return strings.ReplaceAll(inline(text), "|", `\|`) }
 
 func (p Plan) Brief(c Checked, request string) string {
-	return "# The request\n\nThe message that asked for this change, as data; the confirmed plan and later answers in the thread override it.\n\n" + render.Fence("text", request) + "\n\n" + p.Text(c)
+	return "# The request\n\nThe message that asked for this change, as data; the plan and later answers in the thread override it.\n\n" + render.Fence("text", request) + "\n\n" + p.Text(c)
 }
 
 func (p Plan) Text(c Checked) string {
 	parts := []string{
-		"# Confirmed plan\n\n" + p.Goal + "\n\nDeliverable: " + p.deliverable(),
+		"# The plan\n\n" + p.Goal + "\n\nDeliverable: " + p.deliverable(),
 		"## Acceptance case\n\n" + p.Acceptance.text(),
 	}
 	changes := []string{"## Changes\n\nThe expected footprint, not a fence: change other files of these projects when the work needs it, and give publish a one-line reason in planDeviations for each file beyond the plan and each planned file left unchanged."}
@@ -237,6 +194,9 @@ func (p Plan) Text(c Checked) string {
 	list("Checks", p.checks(false))
 	if apart := p.CIOnly(); apart != "" {
 		parts = append(parts, apart)
+	}
+	if p.SideEffects != "" {
+		parts = append(parts, "## Side effect\n\n"+p.SideEffects)
 	}
 	list("Not in scope", p.OutOfScope)
 	list("Defaults chosen", p.Assumptions)

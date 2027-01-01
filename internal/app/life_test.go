@@ -87,6 +87,14 @@ func TestARestoredCopyContinuesNothing(t *testing.T) {
 		insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state, outcome, retry)
 		select thread_ts, 'mention', id, 'T0E2E', 'C0E2EC0001', thread_ts, 'U0E2EP0001', thread_ts, 'x', (array['working', 'waiting', 'answered', 'done'])[thread_ts::int],
 			(array['', '', 'answer', 'failed'])[thread_ts::int], thread_ts = '4' from c`)
+	exec(`insert into folds (run_id, conversation_id, message_ts, line, by_user, created_at, due_at) select id, conversation_id, '5', 'x', user_id, now(), now() from runs where thread_ts = '4'`)
+	folds := func(want int) {
+		t.Helper()
+		var got int
+		if err := d.QueryRow(t.Context(), "select count(*) from folds where due_at is not null").Scan(&got); err != nil || got != want {
+			t.Fatalf("%d messages are to fold, want %d (%v)", got, want, err)
+		}
+	}
 	exec(`insert into slack_events (id, lane, payload) values ('mention:T0E2E:C0E2EC0001:5', 'x', '{"event":{}}')`)
 	start()
 	is("first start", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
@@ -102,9 +110,11 @@ func TestARestoredCopyContinuesNothing(t *testing.T) {
 	exec("update installation set home = ''")
 	start()
 	is("moved while it was stopped", "working  0 false, waiting  0 false, answered answer 0 false, done failed 0 true; 1; false")
+	folds(1)
 	exec("update installation set home = 'another'")
 	out.Reset()
 	start()
+	folds(0)
 	is("on a copy", "done withheld 0 false, done withheld 0 false, done withheld 0 false, done failed 0 true; 0; false")
 	if n := strings.Count(out.String(), `"channel":"C0E2EC0001","thread":"`); n != 3 || !strings.Contains(out.String(), "restored copy") {
 		t.Errorf("the log names %d threads, want 3:\n%s", n, out.String())

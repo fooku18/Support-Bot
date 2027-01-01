@@ -224,7 +224,7 @@ func (one *session) ready(ctx context.Context, r tool.Request, project string) e
 	if err != nil || reason == "" {
 		return err
 	}
-	if err := errors.Join(one.gone(ctx, reason), one.leaveCache(ctx)); err != nil {
+	if err := errors.Join(one.gone(ctx, reason), one.leaveCache(ctx, one.DB)); err != nil {
 		return err
 	}
 	return fmt.Errorf("the sandbox did not start: %s", reason)
@@ -309,7 +309,11 @@ func (one *session) told(ctx context.Context) error {
 }
 
 func (s *Service) tell(ctx context.Context, conversation, news string) error {
-	_, err := s.DB.Exec(ctx, "update sandboxes set news = case when told = '' and news <> '' then news || E'\\n' || $2 else $2 end, told = '' where conversation_id = $1", conversation, news)
+	return tell(ctx, s.DB, conversation, news)
+}
+
+func tell(ctx context.Context, q db.Querier, conversation, news string) error {
+	_, err := q.Exec(ctx, "update sandboxes set news = case when told = '' and news <> '' then news || E'\\n' || $2 else $2 end, told = '' where conversation_id = $1", conversation, news)
 	return err
 }
 

@@ -72,6 +72,7 @@ type Message struct {
 	BotID       string
 	BotName     string
 	Text        string
+	Subtype     string
 	Blocks      json.RawMessage
 	Attachments json.RawMessage
 	Metadata    json.RawMessage
@@ -320,6 +321,12 @@ func (s *Slack) DeleteFile(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.files[id].Deleted = true
+}
+
+func (s *Slack) ChangeFile(id string, data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[id].Data = data
 }
 
 func (s *Slack) FileData(id string) []byte {

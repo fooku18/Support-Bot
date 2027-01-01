@@ -36,10 +36,15 @@ func (c *Client) File(ctx context.Context, id string) (File, error) {
 
 func (c *Client) FileDeleted(ctx context.Context, id string) (bool, error) {
 	f, err := c.File(ctx, id)
-	if code := slacktransport.Code(err); code == "file_not_found" || code == "file_deleted" {
+	if IsGone(f, err) {
 		return true, nil
 	}
-	return f.Deleted(), err
+	return false, err
+}
+
+func IsGone(f File, err error) bool {
+	code := slacktransport.Code(err)
+	return code == "file_not_found" || code == "file_deleted" || err == nil && f.Deleted()
 }
 
 const (
@@ -47,6 +52,15 @@ const (
 	downloadTime = 90 * time.Second
 	mostHops     = 3
 )
+
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error { return r.error }
+
+func IsRefused(err error) bool {
+	_, refused := errors.AsType[refusal](err)
+	return refused || slacktransport.Refused(err)
+}
 
 var errElsewhere = errors.New("the file is not on " + fileHost)
 
@@ -64,16 +78,19 @@ func (c *Client) Fetch(ctx context.Context, f File) ([]byte, error) {
 	}
 	target, err := url.Parse(address)
 	if err != nil {
-		return nil, errors.New("the file has no usable address")
+		return nil, refusal{errors.New("the file has no usable address")}
 	}
 	if err := onFileHost(target); err != nil {
-		return nil, err
+		return nil, refusal{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTime)
 	defer cancel()
 	data, again, err := c.download(ctx, target.String(), f.Size)
 	if err != nil && again && ctx.Err() == nil {
-		data, _, err = c.download(ctx, target.String(), f.Size)
+		data, again, err = c.download(ctx, target.String(), f.Size)
+	}
+	if err != nil && !again {
+		err = refusal{err}
 	}
 	return data, err
 }

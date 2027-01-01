@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Protocol    = 2
+	Protocol    = 3
 	Port        = 17080
 	Root        = "/workspace"
 	Cache       = "/cache"
@@ -237,6 +237,15 @@ type Dependency struct {
 
 type Provided struct {
 	URLs []string `json:"urls"`
+}
+
+type Attachment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Attached struct {
+	Path string `json:"path"`
 }
 
 type Page struct {

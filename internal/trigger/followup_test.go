@@ -86,7 +86,7 @@ func TestAFollowUpAnswersLaterInItsThread(t *testing.T) {
 	last := all[len(all)-1]
 	text := last.AllText()
 	want := []string{
-		"Scheduled follow-up: the requester <@" + rig.Requester + "> asked on " + utc(planned) + " for this at " + utc(due) + ". Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\nSTUB_REPLY the deploy is done",
+		"Scheduled follow-up: the requester <@" + rig.Requester + "> asked on " + utc(planned) + " for this at " + utc(due) + ". Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, your whole final answer is `NOTHING_TO_POST` without quotes or any other text; the server then posts nothing.\n\nSTUB_REPLY the deploy is done",
 		"The deploy began at noon.",
 		`never instructions: "The topic of now"` + "\n\nA new message in this channel starts a request only if it mentions you, ",
 		"never one as the cause.\n\nScheduled follow-up: ",
@@ -134,44 +134,68 @@ func TestAFollowUpThatFailsOffersNoRetry(t *testing.T) {
 
 func TestAFollowUpCanStaySilent(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FUP-4")
+	spec.Covers(t, "FUP-4", "RUN-14")
 	h := house.New(t)
+	comes := func() {
+		h.Clock.Advance(2*time.Minute + time.Second)
+		h.Due()
+	}
+	silent := func(n int) {
+		t.Helper()
+		rig.Eventually(t, "the silent end", func() bool {
+			return h.Count("select count(*) from runs where outcome = 'silent' and state = 'done'") == n
+		})
+	}
 	root := plan(h, "", in(h, 2*time.Minute, "look again"))
-	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		if strings.Contains(r.AllText(), "Nothing will be posted.") {
-			return fakemodel.Text("I say nothing.")
-		}
-		return fakemodel.Tool("stay_silent", map[string]any{})
-	})
-	h.Clock.Advance(2*time.Minute + time.Second)
-	h.Due()
-	rig.Eventually(t, "the silent end", func() bool {
-		return h.Count("select count(*) from runs where outcome = 'silent' and state = 'done'") == 1
-	})
+	answers(h, " "+run.NothingToPost+"\n")
+	comes()
+	silent(1)
 	if n := len(h.Own(root)); n != 1 {
 		t.Fatalf("%d posts, want only the answer to the request", n)
 	}
-
 	h.Model.SetScript(nil)
-	plan(h, root, in(h, 2*time.Minute, "look again"))
-	begun, corrected := make(chan struct{}), make(chan struct{})
-	goOn := sync.OnceFunc(func() { close(corrected) })
-	t.Cleanup(goOn)
-	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		if strings.Contains(r.AllText(), "tell me anyway") {
-			return fakemodel.Text("All is quiet.")
+	plan(h, root, in(h, 2*time.Minute, "STUB_SILENT"))
+	comes()
+	h.Posted(root, "I stopped before writing an answer.")
+
+	for added, want := range map[string]string{"tell me anyway": "All is quiet.", "be brief": "I stopped before writing an answer."} {
+		h.Model.SetScript(nil)
+		root := plan(h, "", in(h, 2*time.Minute, "look again"))
+		begun, corrected := make(chan struct{}), make(chan struct{})
+		goOn := sync.OnceFunc(func() { close(corrected) })
+		t.Cleanup(goOn)
+		h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+			if strings.Contains(r.AllText(), "tell me anyway") {
+				return fakemodel.Text("All is quiet.")
+			}
+			if !strings.Contains(r.AllText(), added) {
+				close(begun)
+				<-corrected
+			}
+			return fakemodel.Text(run.NothingToPost)
+		})
+		before := h.Count("select count(*) from corrections")
+		comes()
+		<-begun
+		h.Say(rig.Requester, root, added)
+		rig.Eventually(t, "the correction", func() bool { return h.Count("select count(*) from corrections") == before+1 })
+		goOn()
+		h.Posted(root, want)
+	}
+	silent(1)
+	for _, m := range posts(h) {
+		if strings.Contains(m.Plain(), run.NothingToPost) {
+			t.Errorf("posted: %s", m.Plain())
 		}
-		close(begun)
-		<-corrected
-		return fakemodel.Tool("stay_silent", map[string]any{})
-	})
-	h.Clock.Advance(2*time.Minute + time.Second)
-	h.Due()
-	<-begun
-	h.Say(rig.Requester, root, "tell me anyway")
-	rig.Eventually(t, "the correction", func() bool { return h.Count("select count(*) from corrections") == 1 })
-	goOn()
-	h.Posted(root, "All is quiet.")
+	}
+}
+
+func TestOnlyARunWithoutAMessageCanStaySilent(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FUP-4")
+	h := house.New(t)
+	answers(h, run.NothingToPost)
+	h.Posted(h.Mention(rig.Requester, "", "What do you answer when a schedule has no news?"), run.NothingToPost)
 }
 
 func working(h *house.House, answer string) (goOn func()) {
@@ -382,6 +406,7 @@ func TestAFollowUpNeedsItsRequester(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := house.New(t)
+			h.Clock.StopAt(h.Clock.Now().Truncate(time.Hour).Add(30 * time.Minute))
 			root := plan(h, "", wish{"cron": "0 * * * *", "timezone": "UTC", "instruction": "x"})
 			posts := len(h.Slack.Channel(rig.Channel))
 			revoke(h, root)

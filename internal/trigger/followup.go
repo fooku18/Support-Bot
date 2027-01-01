@@ -227,7 +227,7 @@ func (f followup) request() string {
 	if f.Cron != "" {
 		when = fmt.Sprintf("on the schedule `%s` (%s) until %s; this run was due at %s", f.Cron, f.Zone, utc(f.Ends), utc(f.Due))
 	}
-	return fmt.Sprintf("Scheduled follow-up: the requester%s asked on %s for this %s. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\n%s", who, utc(f.CreatedAt), when, f.Instruction)
+	return fmt.Sprintf("Scheduled follow-up: the requester%s asked on %s for this %s. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, your whole final answer is `%s` without quotes or any other text; the server then posts nothing.\n\n%s", who, utc(f.CreatedAt), when, run.NothingToPost, f.Instruction)
 }
 
 func (s *Scheduler) followups(ctx context.Context) (later bool, err error) {

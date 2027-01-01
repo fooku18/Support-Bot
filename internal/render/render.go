@@ -22,19 +22,23 @@ type Button struct {
 func Buttons(id string, buttons ...Button) Block {
 	elements := make([]any, 0, len(buttons))
 	for _, b := range buttons {
-		e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": Head(b.Text, 75)}}
-		if b.Value != "" {
-			e["value"] = b.Value
-		}
-		if b.Primary {
-			e["style"] = "primary"
-		}
-		if b.URL != "" {
-			e["url"] = b.URL
-		}
-		elements = append(elements, e)
+		elements = append(elements, b.element())
 	}
 	return Block{"type": "actions", "block_id": id, "elements": elements}
+}
+
+func (b Button) element() Block {
+	e := Block{"type": "button", "action_id": b.Action, "text": Block{"type": "plain_text", "text": Head(b.Text, 75)}}
+	if b.Value != "" {
+		e["value"] = b.Value
+	}
+	if b.Primary {
+		e["style"] = "primary"
+	}
+	if b.URL != "" {
+		e["url"] = b.URL
+	}
+	return e
 }
 
 var efforts = map[string]string{"low": "Low", "medium": "Mid", "high": "High", "xhigh": "XHigh", "max": "Max"}

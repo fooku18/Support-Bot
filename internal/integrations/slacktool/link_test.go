@@ -2,6 +2,7 @@ package slacktool_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -23,6 +24,7 @@ const elsewhere = "C0E2EC0002"
 type bench struct {
 	*rig.Desk
 	searches *slacktool.Actions
+	folded   func(team, channel, thread string) map[string]string
 }
 
 func newBench(t *testing.T) *bench {
@@ -30,9 +32,14 @@ func newBench(t *testing.T) *bench {
 	r := rig.New(t)
 	searches := slacktool.NewActions(r.Clock.Now)
 	r.Slack.AddChannel(fakeslack.Channel{ID: elsewhere, Name: "incidents", Members: []string{fakeslack.BotUser, rig.Requester, rig.Colleague}})
-	return &bench{r.Use(slacktool.Integration(slacktool.Slack{
+	b := &bench{searches: searches, folded: func(string, string, string) map[string]string { return nil }}
+	b.Desk = r.Use(slacktool.Integration(slacktool.Slack{
 		Guard: r.Guard, Settings: r.Settings, People: slackapi.NewPeople(r.Clock.Now), Actions: searches, Log: r.Log, Now: r.Clock.Now,
-	}), nil, nil), searches}
+		Folded: func(_ context.Context, team, channel, thread string) (map[string]string, error) {
+			return b.folded(team, channel, thread), nil
+		},
+	}), nil, nil)
+	return b
 }
 
 func (b *bench) hear() {
@@ -289,5 +296,37 @@ func TestSearchFindsWhatALinkMayNotOpen(t *testing.T) {
 	b.hear()
 	if text, _ := b.open(fakeslack.Permalink(elsewhere, ts, "")); text != "requester_not_member: The asking user is not a member of the linked channel, so it is not read for them. They can join it or paste the message." {
 		t.Errorf("without search: %s", text)
+	}
+}
+
+func TestALinkToAThreadWithFoldedMessages(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FLD-13", "SLT-1")
+	b := newBench(t)
+	b.hear()
+	root := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, User: rig.Colleague, Text: "show cents"})
+	own := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: fakeslack.BotUser, BotID: fakeslack.BotID, Text: "Replaced: Prices show cents."})
+	person := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: rig.Colleague, Text: "fine"})
+	b.folded = func(team, channel, thread string) map[string]string {
+		if team != fakeslack.TeamID || channel != elsewhere || thread != root {
+			t.Errorf("asked for %s %s %s", team, channel, thread)
+		}
+		return map[string]string{own: "**Prices show cents.** The whole old result.", person: "never"}
+	}
+	for _, link := range []string{fakeslack.Permalink(elsewhere, root, ""), fakeslack.Permalink(elsewhere, own, root)} {
+		text, refused := b.open(link)
+		if refused || !strings.Contains(text, "The whole old result.") || strings.Contains(text, "Replaced: ") || strings.Contains(text, "never") || !strings.Contains(text, `"fine"`) {
+			t.Errorf("%s shows %s", link, text)
+		}
+	}
+	for i := range 700 {
+		b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: rig.Colleague, Text: fmt.Sprint("reply ", i)})
+	}
+	late := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: fakeslack.BotUser, BotID: fakeslack.BotID, Text: "Replaced: late."})
+	b.folded = func(string, string, string) map[string]string {
+		return map[string]string{own: "early", late: "The late old result."}
+	}
+	if text, refused := b.open(fakeslack.Permalink(elsewhere, late, root)); refused || !strings.Contains(text, "The late old result.") || strings.Contains(text, "Replaced: ") {
+		t.Errorf("a message beyond the pages shows %s", text)
 	}
 }

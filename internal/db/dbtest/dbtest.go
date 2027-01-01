@@ -19,8 +19,6 @@ import (
 	"lumi/internal/db"
 )
 
-const local = "postgres://postgres:postgres@127.0.0.1:54330/postgres?sslmode=disable"
-
 var template = sync.OnceValues(func() (string, error) {
 	_, here, _, _ := runtime.Caller(0)
 	code := os.DirFS(filepath.Dir(filepath.Dir(here)))
@@ -69,12 +67,12 @@ func create(t testing.TB, from string) string {
 	t.Helper()
 	server := os.Getenv("LUMI_TEST_DATABASE_URL")
 	if server == "" {
-		server = local
+		t.Fatal("no test database; the gate starts one for its tests, such as `go run ./cmd/check test ./internal/access`")
 	}
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, server)
 	if err != nil {
-		t.Fatalf("no test database; every test in the gate starts it, such as `go run ./cmd/check test ./internal/access`: %v", err)
+		t.Fatalf("no test database: %v", err)
 	}
 	defer admin.Close(ctx)
 	if from == "" {

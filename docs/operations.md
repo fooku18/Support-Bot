@@ -196,7 +196,7 @@ With Claude a line `model step` also says whether the request could be read from
 | `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request and at the first one after a restart, after a change of model and after a pause: the request waited for the answer of a person, or until Slack said who may use the bot |
 | `tools_hash`, `system_hash` | marks of the tools Claude reads from the start and of the instructions. A tool that a search finds is in neither |
 | `messages_hash` | a mark of the whole conversation with model and effort. It is another one at every step; two requests have the same one only when they are the same |
-| `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an alert |
+| `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an answer that missed its form |
 
 - `prefix_same` is `true` and `cache_read` is 0: the provider or the gateway lost it, or more
   than five minutes lay between the steps. One such step proves nothing; look at the share.
@@ -288,7 +288,9 @@ prompt; one that people would argue about makes every run fail.
 2. Take over what changed in `deploy/` since your version, all files together.
 3. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
-4. See `working` in the log.
+4. See `working` in the log. A sandbox that still runs from a version that speaks
+   another protocol is replaced when its thread needs it next: the thread gets its changes
+   as last stored, and a command that was running there is cut off.
 5. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
 
 A stop loses nothing. What a tool has begun to change is finished; everything else
@@ -299,6 +301,43 @@ To go back, start the version before in the same way. A release only adds to the
 database, so the version before works on it and says in its log which migrations it
 does not know. Never undo a migration by hand; when a release has damaged data,
 restore the backup.
+
+**Going back past migration `0011_provided_files.sql`** is not safe while threads exist that
+put a file into their sandbox. The version before does not know of these files: in such a
+thread it takes requests from GitLab comments again, whose answers everybody in the project
+can read, and its package cache can go to other threads again. Both can then hold content of
+the file. Stop the server and see whether there are such threads:
+
+```sql
+select count(distinct conversation_id) as threads, max(s.used_at) + interval '30 days' as until
+from provided_files join sandboxes s using (conversation_id);
+```
+
+- With 0 threads, go back as above.
+- Otherwise start the version before only without work on code: without
+  `compose.sandbox.yaml`, or in Kubernetes without the ConfigMap `lumi-sandboxes`. It then
+  makes no sandbox, follows no merge request and answers no GitLab comment. Turn work on
+  code on again only with a version that has this migration.
+- To go back with work on code, stay on a version that has the migration, with work on code
+  on, until the query says 0. A thread drops out by itself 30 days after its last request;
+  `until` is the earliest time for all of them, and each new request or file moves it. Do not
+  delete the rows by hand: the stored changes can still hold the content.
+
+**Going back past migration `0012_results.sql`** is safe. The version before ends the drafts of
+merge requests by itself again when their pipeline has passed. It shows the state in a message
+of its own, and the lines and buttons below earlier answers stay as they were, without effect.
+Once this version works again, the next change of a merge request puts that right.
+
+**Going back past migration `0013_folds.sql`** is safe. The version before folds nothing and
+answers no press on **Details**, and a change of the state of a merge request can bring
+folded results back whole. Those stay whole when this version works again; whatever was still
+due folds then, unless it is older than a day and its next try fails.
+
+**Going back past migration `0014_allowed_projects.sql`** is safe. The version before asks for
+a confirmation of each new plan again, and goes on with the plans in force. To a question that
+waits with **Allow changes** or **Build it** it does not know the answer: it shows the plan
+again with its own buttons. What was allowed in a thread counts again when this version works
+again.
 
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.
@@ -378,7 +417,7 @@ credentials at their services as well.
 | A conversation in a [direct message](../specs/direct.md), with its questions, answers and votes | deleted entirely 90 days after its last request. Its usage records stay as below |
 | Usage records, with who, when and cost and without text | 400 days |
 | Work on code that was not published | 30 days after its last use |
-| Requests with their corrections, questions, plans and answers, who asked, votes, written feedback until an administrator deletes it, the history of the settings; all of this in channels, not in direct messages | for ever |
+| Requests with their corrections, questions, plans and answers, the projects that were allowed in a thread, who asked, votes, written feedback until an administrator deletes it, the history of the settings; all of this in channels, not in direct messages | for ever |
 
 ## Settings pages
 
@@ -718,7 +757,7 @@ Without it the buttons offer the same model again and more effort.
   that nobody was told about. Follow-ups, schedules and webhook deliveries that are
   due meanwhile are skipped, and only the log says so. An administrator raises the
   budget on the page the overview links to, and the next message is answered; a
-  refused one has to be sent again. A plan that waited can then be confirmed.
+  refused one has to be sent again. A question that waited can then be answered.
 
 ## Connections
 

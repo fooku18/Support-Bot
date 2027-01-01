@@ -6,8 +6,8 @@ Questions, answers and results stay in the Slack thread where the work began.
 It looks things up in GitLab, Jira, Confluence, Datadog, Cloudflare, Opsgenie,
 Optimizely, Slack and any server that speaks MCP, reads web pages and searches the
 web. Answers only read. Where work on code is turned on, the bot also makes a change
-in an isolated sandbox after you confirmed its plan, opens a GitLab merge request and
-follows its pipeline.
+in an isolated sandbox when you ask for it, opens a draft merge request on GitLab and
+follows its pipeline. It changes only projects that somebody named in the thread or allowed.
 
 An administrator decides in the settings which of this a channel has.
 

@@ -41,12 +41,12 @@ func codes(r fakemodel.Request) *fakemodel.Reply {
 	case has("Published group/app"):
 		_, link, _ := strings.Cut(said, "merge request ")
 		link, _, _ = strings.Cut(link, " into")
-		return fakemodel.Text("Prices show cents now, see " + link + ".")
+		return fakemodel.Text("**Prices show cents now, see " + link + ".**\n**Works:** the price reads 1.50.\n**Not tested:** nothing.")
 	case has("The check failed") && r.HasTool("write_file"):
 		return fakemodel.Tool("write_file", object{"path": "app/price.txt", "content": "1.50\n"})
 	case has("The check succeeded"):
 		return fakemodel.Tool("publish", object{"title": "Show cents", "description": "Prices show cents."})
-	case has("Wrote "), has("The user confirmed the plan"):
+	case has("Wrote "), has("The plan is in force"):
 		return fakemodel.Tool("verify", object{"command": "grep -F 1.50 price.txt"})
 	case has("cloned group/app"):
 		return fakemodel.Tool("propose_plan", object{"plan": object{
@@ -220,20 +220,32 @@ func (f *factory) again() *world.Process {
 	return p
 }
 
-func (f *factory) confirmed() (root string) {
+func (f *factory) ordered() (root string) {
 	f.T.Helper()
-	root = f.Say(f.channel, f.user, "", "cents, please")
-	var plan fakeslack.Message
-	f.server.Load().Until("the plan", func() bool {
-		for _, m := range f.Slack.Thread(f.channel, root) {
-			if m.FromApp() && len(m.Buttons()) == 2 {
-				plan = m
+	return f.Say(f.channel, f.user, "", "cents, please, in group/app")
+}
+
+func (f *factory) pressesReady(once string) {
+	f.T.Helper()
+	pressed, seen := false, len(f.Slack.Ephemerals(f.user))
+	f.server.Load().Until("a press of Ready for review that counts", func() bool {
+		notes := f.Slack.Ephemerals(f.user)
+		if len(notes) > seen {
+			if strings.Contains(notes[len(notes)-1].Text, "Marking it as ready.") {
+				return true
+			}
+			pressed, seen = false, len(notes)
+		}
+		for _, m := range f.Slack.Channel(f.channel) {
+			for _, b := range m.Buttons() {
+				if !pressed && m.FromApp() && !m.Deleted && b.Text == "Ready for review" && strings.Contains(m.Plain(), once) {
+					f.Slack.Click(f.user, f.channel, m.TS, b)
+					pressed = true
+				}
 			}
 		}
-		return plan.TS != ""
+		return false
 	})
-	f.Slack.Click(f.user, f.channel, plan.TS, plan.Buttons()[0])
-	return root
 }
 
 func (f *factory) request() fakegitlab.Object {
@@ -283,7 +295,7 @@ func survives(t *testing.T, moments ...string) {
 	f.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
 		return done && c.Method == "POST" && dies("after the merge request was opened")
 	})
-	root := f.confirmed()
+	root := f.ordered()
 	for _, want := range moments {
 		select {
 		case got := <-died:
@@ -298,6 +310,10 @@ func survives(t *testing.T, moments ...string) {
 	answer := f.Await(f.channel, root, 1)[0].Plain()
 	if !strings.Contains(answer, "Prices show cents now, see !1 (https://gitlab.example.com/group/app/-/merge_requests/1).") {
 		t.Errorf("the answer is %s", answer)
+	}
+	var questions int
+	if err := f.DB.QueryRow(t.Context(), "select count(*) from questions").Scan(&questions); err != nil || questions != 0 {
+		t.Errorf("%d questions were asked: %v", questions, err)
 	}
 	m := f.request()
 	if got := f.git.In("group/app", "git for-each-ref --format='%(refname)' | wc -l; git log --format=%s main.."+m["source_branch"].(string)); got != "2\nShow cents" {
@@ -321,7 +337,7 @@ func TestAMergeRequestIsFollowedAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-1", "WCH-11", "MEN-1", "MEN-16")
 	f := newFactory(t)
-	root := f.confirmed()
+	root := f.ordered()
 	f.Await(f.channel, root, 1)
 	f.server.Load().Stop()
 	f.gitlab.AddUser(2, "reviewer", nil)
@@ -330,6 +346,7 @@ func TestAMergeRequestIsFollowedAcrossRestarts(t *testing.T) {
 	discussion, _ := f.gitlab.Say(f.app, 1, 2, "", "@lumi-bot Is that enough?", nil)
 	p := f.again()
 	p.Until("an answer to the comment", func() bool { return strings.Contains(p.Log(), "answer kept for GitLab") })
+	f.pressesReady("pipeline passed")
 	died := make(chan struct{}, 1)
 	f.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
 		if c.Method != "POST" || !strings.HasSuffix(c.Path, "/notes") || !done {
@@ -353,13 +370,16 @@ func TestAMergeRequestIsFollowedAcrossRestarts(t *testing.T) {
 	if len(notes) != 2 || !strings.Contains(notes[1]["body"].(string), "Two decimals are what was asked for.") {
 		t.Errorf("the discussion has %v", notes)
 	}
+	p.Until("the new state", func() bool {
+		return strings.Contains(f.Answers(f.channel, root)[0].Plain(), "Marked as ready by <@"+f.user+">")
+	})
 	if f.request()["draft"] != false {
 		t.Error("the merge request is still a draft")
 	}
 	var statuses []string
 	for _, m := range f.Slack.Thread(f.channel, root) {
-		if m.FromApp() && !m.Deleted && strings.Contains(m.Text, "ready for review") {
-			statuses = append(statuses, m.Text)
+		if m.FromApp() && !m.Deleted && strings.Contains(m.Plain(), "Merge request <https://gitlab.example.com/group/app/-/merge_requests/1|group/app!1>: ready for review") {
+			statuses = append(statuses, m.Plain())
 		}
 	}
 	if len(statuses) != 1 {

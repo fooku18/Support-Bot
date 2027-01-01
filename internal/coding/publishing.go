@@ -21,10 +21,10 @@ import (
 
 const (
 	mostPictures = 4
-	keptInside   = "nothing was published: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation"
-	notInPlan    = "nothing was published: the confirmed plan changes nothing in %s. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
+	keptInside   = "nothing was published: the plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request"
+	notInPlan    = "nothing was published: the plan in force changes nothing in %s. If the work needs a change there, call propose_plan with a new plan that names it"
 	otherProject = "nothing was published: this run may publish only %s, whose merge request it was started for"
-	followed     = "The bot follows the pipeline from here: it repairs what a change can repair and shows the state in a message of its own in this thread. Do not wait for the pipeline."
+	followed     = "The bot follows the pipeline from here: it repairs what a change can repair and shows the merge request and its state below your answer. Do not wait for the pipeline."
 	stillFails   = "nothing was published: these checks failed when they last ran:\n- %s\nFix the cause and run them again with verify. If one fails without your change too, or cannot pass here, publish with its command and the reason in failures; the merge request shows both"
 	noMedia      = "nothing was published: %s cannot be attached (%w). Give names that screenshot returned in this thread, or paths of recordings in <checkout>/.acceptance/, each once"
 	openedHere   = "this thread has no merge request; only the merge requests publish opened in this thread can be closed or reopened, any other one is for a person to change on GitLab"
@@ -77,7 +77,7 @@ func (s *Service) publishTools() []staged {
 					schema.Need("name", text("The name screenshot returned, or the path of a WebM or MP4 recording a script made: <checkout>/.acceptance/<file>.", 300)),
 					schema.Need("caption", text("What it shows, for example Before or After.", 80)),
 				)).Between(0, mostPictures)),
-				schema.May("planDeviations", schema.List("A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.", schema.Object(
+				schema.May("planDeviations", schema.List("A one-line reason for each changed file the plan doesn't list and each planned file left unchanged; shown in the merge request.", schema.Object(
 					schema.Need("file", text("<checkout>/<path>", 300)),
 					schema.Need("reason", text("", 200)),
 				)).Between(0, 100)),
@@ -364,7 +364,7 @@ func told(done publish.Published, target string, left []string, checks []publish
 	}
 	switch {
 	case done.Draft && done.Begun:
-		parts = append(parts, "It is a draft until its pipeline has passed; then the bot marks it as ready.")
+		parts = append(parts, "It is a draft until a person in this thread presses Ready for review below your answer, once its pipeline has passed.")
 	case done.Draft:
 		parts = append(parts, "It is a draft, because a person made it one.")
 	}
@@ -372,7 +372,7 @@ func told(done publish.Published, target string, left []string, checks []publish
 	add(done.Conflicts, "It conflicts with what is on "+target+" by now, in %s. A person has to resolve that; say so in your answer.")
 	add(left, "Not in the commit, because of their size or as a repository of their own: %s.")
 	add(done.Left, "Not attached: %s.")
-	add(named(checks, func(c publish.Check) bool { return c.Last != publish.Passed || c.Edited }), "Not verified on the published files: %s. Say so in your answer.")
+	add(named(checks, func(c publish.Check) bool { return c.Last != publish.Passed || c.Edited }), "Not verified on the published files: %s. Name it in the line Not tested of your answer.")
 	var unexplained []string
 	for _, d := range beyond {
 		if d.Reason == "" {
@@ -380,7 +380,7 @@ func told(done publish.Published, target string, left []string, checks []publish
 		}
 	}
 	add(unexplained[:min(len(unexplained), 20)], `The merge request shows "no reason given" for %s: call publish again with planDeviations to add the reasons.`)
-	add(missing, "The confirmed plan also changes files in %s, with no merge request in this thread yet: publish those too, or say in your answer which planned changes you left out and why.")
+	add(missing, "The plan also changes files in %s, with no merge request in this thread yet: publish those too, or say in your answer which planned changes you left out and why.")
 	return strings.Join(append(parts, "Later publish calls in this thread update the same merge request."), " ")
 }
 

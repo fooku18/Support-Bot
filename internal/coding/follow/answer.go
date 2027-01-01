@@ -239,6 +239,6 @@ func (f *Follower) brief(ctx context.Context, x *matter) ([]llm.Block, error) {
 	if rest := surrounding(x.in.Notes, x.note.ID, mostPrompt-len(passage)); rest != "" {
 		parts = append(parts, "The rest of its discussion, oldest first:\n"+render.Fence("text", rest))
 	}
-	parts = append(parts, "The plan confirmed in this thread:\n"+render.Fence("text", bounded(redactLines(plan), mostPrompt)))
+	parts = append(parts, "The plan in force in this thread:\n"+render.Fence("text", bounded(redactLines(plan), mostPrompt)))
 	return []llm.Block{{Kind: llm.Text, Text: strings.Join(parts, "\n\n")}}, nil
 }

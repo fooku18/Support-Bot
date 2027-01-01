@@ -45,6 +45,7 @@ type Config struct {
 	People *slackapi.People
 	Say    func(ctx context.Context, tx pgx.Tx, to access.Subject, text string) (sent func(), err error)
 	Wake   func(conversation string)
+	Reshow func(ctx context.Context, run string, as access.Subject) error
 	Adopt  func(ctx context.Context, conversation, project, base, head string) error
 	Log    *slog.Logger
 	Now    func() time.Time
@@ -91,6 +92,11 @@ type request struct {
 	Message  string `db:"message_ts"`
 	Messages int    `db:"messages"`
 	Shown    string `db:"shown"`
+	Wanted   string `db:"wanted"`
+	Place    string `db:"place"`
+	ShownRun string `db:"shown_run"`
+	SeenRun  string `db:"seen_run"`
+	ReadyBy  string `db:"ready_by"`
 	Judged   string `db:"judged"`
 	Line     string `db:"line"`
 	Repairs  int    `db:"repairs"`
@@ -105,7 +111,8 @@ type request struct {
 const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
 	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
-	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.reminded_at is not null as reminded
+	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.reminded_at is not null as reminded,
+	coalesce(f.wanted, '') as wanted, coalesce(` + place + `::text, '') as place, coalesce(f.shown_run::text, '') as shown_run, coalesce(f.seen_run::text, '') as seen_run, coalesce(f.ready_by, '') as ready_by
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
 	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
 		and (g.ended_at is null or g.ended_at > p.pushed_at or r.kind = 'comment') order by g.ended_at is not null, g.note_id desc limit 1) g on true
@@ -137,13 +144,15 @@ func (f *Follower) pass(ctx context.Context, inbox bool) error {
 
 func (f *Follower) follow(ctx context.Context, atLimit map[string]bool) error {
 	now := f.Now()
-	due, err := db.All[request](ctx, f.DB, requests+` and not `+busy+` and p.pushed_at > $1 and (f.look_at is null or f.look_at <= $2 or f.commit <> p.commit)
+	due, err := db.All[request](ctx, f.DB, requests+` and not `+busy+` and (p.pushed_at > $1 or p.draft = 'ending' or f.ready_by <> '')
+		and (f.look_at is null or f.look_at <= $2 or f.commit <> p.commit or f.seen_run is distinct from `+place+`)
 		order by f.look_at nulls first limit $3`, now.Add(-forgotten), now, mostAtOnce)
 	if err != nil {
 		return err
 	}
 	for i := range due {
 		r := &due[i]
+		r.Line = strings.TrimSpace(strings.TrimSuffix(r.Line, leftDraft))
 		if atLimit[r.host()] {
 			continue
 		}
@@ -166,7 +175,7 @@ func (f *Follower) follow(ctx context.Context, atLimit map[string]bool) error {
 			f.Log.Warn("merge request not read; the next look follows", "conversation", r.Conversation, "project", r.Project, "merge_request", r.Number, "error", err)
 			next, atLimit[r.host()] = soon, publish.Limited(err)
 		}
-		if err := f.keep(ctx, f.DB, r, "look_at = $3, running = $4", f.Now().Add(next), waits); err != nil {
+		if err := f.keep(ctx, f.DB, r, "look_at = case when ready_by = $5 then $3 else look_at end, running = $4", f.Now().Add(next), waits, r.ReadyBy); err != nil {
 			return err
 		}
 	}
@@ -180,14 +189,20 @@ func (f *Follower) keep(ctx context.Context, q db.Querier, r *request, set strin
 
 func (f *Follower) begin(ctx context.Context, r *request) error {
 	if r.Seen == r.Commit {
-		return nil
+		if r.SeenRun == r.Place {
+			return nil
+		}
+		return f.keep(ctx, f.DB, r, "seen_run = nullif($3, '')::uuid", r.Place)
+	}
+	if r.Draft != publish.DraftEnding {
+		r.ReadyBy = ""
 	}
 	repaired := r.Kind == run.Repair && r.Seen != ""
-	err := f.DB.QueryRow(ctx, `insert into followed (conversation_id, project_id, commit, look_at) values ($1, $2, $3, $4)
-		on conflict (conversation_id, project_id) do update set commit = excluded.commit, judged = '', line = '', repair = null,
-		repairs = case when $5 then followed.repairs else 0 end returning repairs`, r.Conversation, r.ProjectID, r.Commit, f.Now(), repaired).
+	err := f.DB.QueryRow(ctx, `insert into followed (conversation_id, project_id, commit, look_at, seen_run) values ($1, $2, $3, $4, nullif($6, '')::uuid)
+		on conflict (conversation_id, project_id) do update set commit = excluded.commit, judged = '', line = '', repair = null, wanted = '', ready_by = $7, seen_run = excluded.seen_run,
+		repairs = case when $5 then followed.repairs else 0 end returning repairs`, r.Conversation, r.ProjectID, r.Commit, f.Now(), repaired, r.Place, r.ReadyBy).
 		Scan(&r.Repairs)
-	r.Seen, r.Judged, r.Line, r.Repair = r.Commit, "", "", ""
+	r.Seen, r.Judged, r.Line, r.Repair, r.Wanted = r.Commit, "", "", "", ""
 	return err
 }
 
@@ -209,7 +224,7 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 		err = f.settle(ctx, desk, r, m, &v)
 	}
 	if err == nil {
-		err = f.show(ctx, r, r.status(m, v))
+		err = f.show(ctx, r, r.state(m, v))
 	}
 	if err == nil && v.ended != stillOpen {
 		err = f.keep(ctx, f.DB, r, "ended = $3", v.ended)
@@ -226,10 +241,10 @@ func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publ
 		return m, err
 	}
 	if r.Draft == publish.DraftBegun && !m.IsDraft() {
-		if err := f.tell(ctx, r, "", func(tx pgx.Tx) error { return f.drafted(ctx, tx, r, "") }); err != nil {
+		if err := f.tell(ctx, r, "", func(tx pgx.Tx) error { return f.notDraft(ctx, tx, r) }); err != nil {
 			return nil, err
 		}
-		r.Draft = ""
+		r.Draft, r.ReadyBy = "", ""
 	}
 	return m, r.onlyCounted(ctx, d, m)
 }

@@ -81,9 +81,10 @@ Most used first.
 | SKL | [skills](skills.md) | reusable instructions |
 | ANA | [analytics](analytics.md) | usage, cost, votes, written feedback, export of the ledger |
 | BUD | [budgets](budgets.md) | monthly limits of workspaces and channels |
-| PLN | [plans](plans.md) | proposing and confirming a code change |
+| PLN | [plans](plans.md) | from a request to a code change, and which projects it may change |
 | SBX | [sandbox](sandbox.md) | where code is changed and run |
 | PUB | [publish](publish.md) | merge requests of a task |
+| FLD | [folding](folding.md) | what was replaced in a thread with a code change becomes one line |
 | WCH | [pipeline-watch](pipeline-watch.md) | what becomes of a merge request, repairs |
 | MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment |
 | REV | [review](review.md) | reviews as comments, and before publishing |

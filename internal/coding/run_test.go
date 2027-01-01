@@ -37,13 +37,13 @@ func TestAChangeMayLookThingsUp(t *testing.T) {
 	rig.Eventually(t, "the second request", func() bool { return len(f.requests()) == 2 })
 	f.quiet(root)
 	f.says(planner(written))
-	f.waits(f.Mention(rig.Requester, "", "Please round the prices."))
+	f.Posted(f.Mention(rig.Requester, "", "Please round the prices in group/app."), "changed")
 	var may []int
 	for _, q := range f.requests() {
 		may = append(may, q.Searches)
 	}
-	if want := []int{1, 0, 1, 0}; !slices.Equal(may, want) {
-		t.Errorf("a mention, a reply, a change before and after the clone may search %v times, want %v", may, want)
+	if want := []int{1, 0, 1, 0, 0, 0}; !slices.Equal(may, want) {
+		t.Errorf("a mention, a reply, a change before and after the clone and while it works may search %v times, want %v", may, want)
 	}
 }
 
@@ -51,9 +51,7 @@ func TestARunChangesCode(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-1", "SBX-16")
 	f := newFlow(t, planner(written))
-	root := f.Mention(rig.Requester, "", "Please round the prices.")
-	f.waits(root)
-	f.Say(rig.Requester, root, "Confirm plan")
+	root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 	f.Posted(root, "changed")
 	rig.Eventually(t, "the stored changes", func() bool { return f.count("checkouts where length(changes) = 40 and bundle is not null") == 1 })
 	f.quiet(root)

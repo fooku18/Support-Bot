@@ -32,6 +32,7 @@ import (
 	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
+	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
@@ -61,6 +62,7 @@ type bench struct {
 	calls  int
 	left   time.Duration
 	second *reader
+	wire   http.RoundTripper
 }
 
 func newBench(t *testing.T) *bench {
@@ -73,7 +75,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour, second: &reader{}}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour, second: &reader{}, wire: http.DefaultTransport}
 	b.forge = forge{git: fakegit.New(t), ids: map[string]string{}}
 	b.hub = fakegitlab.New()
 	b.hub.Host(b.forge.git)
@@ -107,7 +109,8 @@ func (b *bench) startIn(parent context.Context) {
 	b.board = progress.New(ctx, b.DB, b.Guard, b.Log)
 	b.svc = coding.New(ctx, coding.Config{
 		Publisher: &publish.Publisher{GitLab: &publish.GitLab{Settings: b.Settings, Web: b.web, Address: func(_, path string) string { return b.forge.git.Address(path) }}, DB: b.DB, Effects: b.Guard.Effects, Log: b.Log, Sleep: soon},
-		DB:        b.DB, Runtime: b.hosts, Depot: b.depot, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
+		DB:        b.DB, Guard: b.Guard, Runtime: b.hosts, Depot: b.depot, Most: b.most, HTTP: &http.Client{Transport: b.wire}, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
+		Texts:  &request.Composer{DB: b.DB, Guard: b.Guard, Log: b.Log},
 		Models: models(b, b.second), Board: b.board, Sleep: soon,
 	})
 }

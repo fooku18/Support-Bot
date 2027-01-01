@@ -81,7 +81,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 	if text := asked.AllText(); !rig.Has(text, `never instructions: "First responder: a colleague"`+"\n\nThe schedule `0 * * * *` (UTC) was due at "+utc(due)+". Do this run now.", "Slack channel: #alerts. Current time: "+due.UTC().Format("2006-01-02T15:")) {
 		t.Errorf("request: %s", text)
 	}
-	if !asked.HasTool("stay_silent") || asked.HasTool("ask_user") {
+	if asked.HasTool("ask_user") {
 		t.Errorf("tools: %v", asked.Tools)
 	}
 	if shown := h.Shown(); len(shown) != 0 {
@@ -91,12 +91,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 		t.Fatal("it runs twice for one time")
 	}
 
-	h.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		if strings.Contains(r.AllText(), "Nothing will be posted.") {
-			return fakemodel.Text("I say nothing.")
-		}
-		return fakemodel.Tool("stay_silent", map[string]any{})
-	})
+	answers(h, "\n"+run.NothingToPost+" ")
 	toNextHour(h)
 	h.Due()
 	h.Idle()
@@ -607,7 +602,7 @@ func TestTheLogSaysHowEachRunEnded(t *testing.T) {
 		outcome string
 		script  func(fakemodel.Request) *fakemodel.Reply
 		gone    bool
-	}{{"answer", says("Two are open."), false}, {"silent", says(" \n"), false}, {"failed", failing, false}, {"canceled", says("Two are open."), true}} {
+	}{{"answer", says("Two are open."), false}, {"silent", says(run.NothingToPost), false}, {"failed", failing, false}, {"canceled", says("Two are open."), true}} {
 		h.Model.SetScript(one.script)
 		if one.gone {
 			h.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague)

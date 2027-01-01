@@ -19,7 +19,7 @@ const (
 
 func all() map[string]func(p *Play) {
 	out := map[string]func(p *Play){}
-	for _, some := range []map[string]func(p *Play){talk, steering, commands, later, content, direct} {
+	for _, some := range []map[string]func(p *Play){talk, changes, steering, commands, later, content, direct} {
 		maps.Copy(out, some)
 	}
 	return out
@@ -43,6 +43,18 @@ var talk = map[string]func(p *Play){
 		p.New()
 		p.Say("ben", "Another thread. "+forNobody)
 		p.Mention("ada", "What is this? STUB_RECALL Another thread")
+	},
+	"results": func(p *Play) {
+		p.Mention("ada", "Show cents.\nSTUB_WAIT results-1\nSTUB_REPLY I changed the prices, and this report repeats the merge request.")
+		p.Set("a merge request of the request that works", func() error { return p.Publish(p.Channel) })
+		p.GoOn("results-1")
+		p.Press("ben", "Ready for review")
+		p.Mention("ada", "Thanks! STUB_REPLY You are welcome.")
+		p.Mention("ada", "Round up.\nSTUB_WAIT results-2\nSTUB_REPLY I round up now.")
+		p.Set("another publication of the request that works", func() error { return p.Publish(p.Channel) })
+		p.GoOn("results-2")
+		p.Folds(1)
+		p.Press("ben", "Details")
 	},
 	"replies": func(p *Play) {
 		p.Mention("ada", "How many orders today? STUB_REPLY 42")

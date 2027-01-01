@@ -9,10 +9,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/coding/publish"
+	"lumi/internal/render"
 	"lumi/internal/run"
 )
 
-const leftDraft = "It stays a draft, because `stop` ended my work on it."
+const (
+	leftDraft = "It stays a draft, because `stop` ended my work on it."
+	runsAgain = "The pipeline runs again; press **Ready for review** once it has passed."
+)
 
 var errMeanwhile = errors.New("the thread went on meanwhile")
 
@@ -22,8 +26,8 @@ func (f *Follower) alone(ctx context.Context, tx pgx.Tx, r *request) (*run.Threa
 		return nil, err
 	}
 	var still bool
-	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and coalesce(f.stopped_at >= p.pushed_at, false) = $4 from publications p join followed f using (conversation_id, project_id)
-		where p.conversation_id = $1 and p.project_id = $2`, r.Conversation, r.ProjectID, r.Commit, r.Halted).Scan(&still)
+	err = tx.QueryRow(ctx, `select not `+busy+` and p.commit = $3 and coalesce(f.stopped_at >= p.pushed_at, false) = $4 and f.ready_by = $5 from publications p join followed f using (conversation_id, project_id)
+		where p.conversation_id = $1 and p.project_id = $2`, r.Conversation, r.ProjectID, r.Commit, r.Halted, r.ReadyBy).Scan(&still)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (t == nil || !still) {
 		return nil, errMeanwhile
 	}
@@ -49,30 +53,38 @@ func (f *Follower) tell(ctx context.Context, r *request, text string, with func(
 }
 
 func (f *Follower) settle(ctx context.Context, d *publish.Desk, r *request, m *publish.MergeRequest, v *verdict) error {
+	if !v.ready {
+		if err := f.unready(ctx, d, r, m, v); err != nil {
+			return err
+		}
+	}
 	if v.repair != nil {
 		return f.repair(ctx, d, r, m, v)
 	}
-	ending := v.ready && r.Draft != ""
-	if ending && r.Halted && m.IsDraft() {
-		ending, v.line = false, strings.TrimSpace(v.line+" "+leftDraft)
-	}
+	ending := v.ready && (r.Draft == publish.DraftEnding || r.Draft != "" && r.ReadyBy != "")
 	if ending {
+		if v.key == r.Judged {
+			v.line = r.Line
+		}
 		if err := f.ready(ctx, d, r, m, v); err != nil {
 			return err
 		}
 	}
 	switch {
 	case v.key == "":
+		if r.Judged == "" && v.line == "" {
+			v.line = r.Line
+		}
 		return nil
 	case v.key == r.Judged && r.Repair == "" && !ending:
 		v.line = r.Line
 		return nil
-	case r.Muted && v.report != "":
+	case r.Muted && v.report != "" && !ending:
 		return nil
 	}
-	return f.tell(ctx, r, v.report, func(tx pgx.Tx) error {
+	err := f.tell(ctx, r, r.unlessMuted(v.report), func(tx pgx.Tx) error {
 		if ending {
-			if err := f.drafted(ctx, tx, r, ""); err != nil {
+			if err := f.notDraft(ctx, tx, r); err != nil {
 				return err
 			}
 		}
@@ -81,6 +93,60 @@ func (f *Follower) settle(ctx context.Context, d *publish.Desk, r *request, m *p
 		}
 		return f.keep(ctx, tx, r, "judged = $3, line = $4, repair = null, repairs = $5", v.key, v.line, r.Repairs)
 	})
+	if err == nil && ending {
+		r.Draft, r.ReadyBy = "", ""
+	}
+	return err
+}
+
+func (r *request) unlessMuted(text string) string {
+	if r.Muted {
+		return ""
+	}
+	return text
+}
+
+func (f *Follower) unready(ctx context.Context, d *publish.Desk, r *request, m *publish.MergeRequest, v *verdict) error {
+	judged, line, own := r.Judged, r.Line, verdict{}
+	if passed(judged) {
+		judged, line = "", ""
+	}
+	ending := r.Draft == publish.DraftEnding
+	switch {
+	case ending && v.ended == stillOpen:
+		if err := f.ready(ctx, d, r, m, &own); err != nil {
+			return err
+		}
+		line = own.line
+	case ending:
+	case r.ReadyBy == "" && judged == r.Judged:
+		return nil
+	case r.ReadyBy != "" && v.waits && (m.Pipeline == nil || m.Pipeline.Status != "failed"):
+		line = runsAgain
+	}
+	err := f.tell(ctx, r, r.unlessMuted(own.report), func(tx pgx.Tx) error {
+		if ending {
+			if err := f.notDraft(ctx, tx, r); err != nil {
+				return err
+			}
+		}
+		return f.keep(ctx, tx, r, "judged = $3, line = $4, ready_by = ''", judged, line)
+	})
+	if err != nil {
+		return err
+	}
+	r.Judged, r.Line, r.ReadyBy = judged, line, ""
+	if ending {
+		r.Draft = ""
+	}
+	return nil
+}
+
+func (f *Follower) notDraft(ctx context.Context, tx pgx.Tx, r *request) error {
+	if err := f.drafted(ctx, tx, r, ""); err != nil {
+		return err
+	}
+	return f.keep(ctx, tx, r, "ready_by = ''")
 }
 
 func (f *Follower) drafted(ctx context.Context, tx pgx.Tx, r *request, state string) error {
@@ -108,9 +174,13 @@ func (f *Follower) ready(ctx context.Context, d *publish.Desk, r *request, m *pu
 			left = append(left, "@"+name)
 		}
 	}
-	v.line = strings.TrimSpace(v.line + " It is ready for review now")
+	done, asks := "It is ready for review now", "; asked for one: "
+	if r.ReadyBy != "" {
+		done, asks = "Marked as ready by "+render.Person(r.ReadyBy), "; asked for a review: "
+	}
+	v.line = strings.TrimSpace(v.line + " " + done)
 	if len(asked) > 0 {
-		v.line += "; asked for one: " + code(strings.Join(asked, ", "))
+		v.line += asks + code(strings.Join(asked, ", "))
 	}
 	v.line += "."
 	if len(left) > 0 {

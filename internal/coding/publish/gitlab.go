@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,9 @@ const OwnBranches = "support-agent/"
 const (
 	gitUser   = "oauth2"
 	shortLook = 5 * time.Second
+
+	mostSearched = 5
+
 	readsOnly = "the access token of this channel's GitLab connection lacks the scope api, without which it can only read"
 	noClones  = "the access token of this channel's GitLab connection lacks the scope read_repository (or api), without which nothing can be cloned. An administrator has to enter a token that has it; tell the user"
 )
@@ -153,6 +157,33 @@ func (a access) lacks(ctx context.Context, enough ...string) bool {
 func (g *GitLab) ReadsOnly(ctx context.Context, by Caller) bool {
 	a, err := g.open(ctx, by)
 	return err == nil && a.lacks(ctx, "api")
+}
+
+func (g *GitLab) Only(ctx context.Context, by Caller, name, project string) (bool, error) {
+	a, err := g.open(ctx, by)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for page := range mostSearched {
+		all, next, err := gitlabapi.List[gitlabapi.Project](ctx, a.api, url.Values{"search": {name}, "simple": {"true"}, "per_page": {"100"}, "page": {strconv.Itoa(page + 1)}}, "projects")
+		if err != nil || !next.Told {
+			return false, err
+		}
+		for _, p := range all {
+			if !strings.EqualFold(path.Base(p.PathWithNamespace), name) {
+				continue
+			}
+			if a.id(p) != project {
+				return false, nil
+			}
+			found = true
+		}
+		if next.Next == 0 {
+			return found, nil
+		}
+	}
+	return false, nil
 }
 
 var roles = []struct {

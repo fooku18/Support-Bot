@@ -74,8 +74,8 @@
   "PUB-13": {
     "break": "a project of the plan without a merge request is not named",
     "file": "internal/coding/publishing.go",
-    "old": "add(missing, \"The confirmed plan",
-    "new": "add(missing[:0], \"The confirmed plan"
+    "old": "add(missing, \"The plan also",
+    "new": "add(missing[:0], \"The plan also"
   },
   "PUB-14": {
     "break": "a conflict is not told",
@@ -86,8 +86,8 @@
   "PUB-15": {
     "break": "a notice says nothing about what was published",
     "file": "internal/run/deliver.go",
-    "old": "if r.Outcome != outcomeAnswer {",
-    "new": "if r.Outcome == outcomeAnswer {"
+    "old": "if r.State != stateAsking && r.Outcome != outcomeAnswer {",
+    "new": "if r.State != stateAsking && r.Outcome == outcomeAnswer {"
   },
   "PUB-16": {
     "break": "the bot goes on from a commit of somebody else",
@@ -184,5 +184,17 @@
     "file": "internal/coding/publish/publish.go",
     "old": "line := command(theirs); line != \"\"",
     "new": "line := command(theirs); line == \"/\""
+  },
+  "PUB-32": {
+    "break": "the form of a result is not checked",
+    "file": "internal/coding/result.go",
+    "old": "\treturn missesForm(answer), nil",
+    "new": "\treturn missesForm(answer)[:0], nil"
+  },
+  "PUB-33": {
+    "break": "the model is not told to name what it assumed",
+    "file": "internal/coding/prompts/publish.md",
+    "old": "**I assumed:** each default you chose that nobody confirmed; without one, leave the line out.\n",
+    "new": ""
   }
 }

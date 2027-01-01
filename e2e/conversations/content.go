@@ -54,6 +54,21 @@ var content = map[string]func(p *Play){
 		p.attach("", fakeslack.File{Name: "only.txt", MIME: "text/plain", Data: []byte("nothing but a file\n")})
 		p.Say("ada", "What did the first file say? STUB_RECALL Monday,3|nothing but a file")
 	},
+	"long-files": func(p *Play) {
+		var rows strings.Builder
+		for i := 0; rows.Len() < 1_000_000; i++ {
+			fmt.Fprintf(&rows, "item %d,%d.50\n", i, i%90)
+		}
+		p.attach("STUB_REPLY too long", fakeslack.File{Name: "prices.csv", MIME: "text/csv", Data: []byte("name,price\n" + rows.String())}, fakeslack.File{Name: "archive.zip", MIME: "application/zip", Data: []byte("PK\x03\x04")})
+		id := p.Found(`"id":"(F\w+)","name":"prices.csv"`)
+		p.call("ada", "read_attachment", given{})
+		p.call("ada", "read_attachment", given{"file_id": id, "limit": 1000})
+		p.call("ada", "read_attachment", given{"file_id": id, "offset": 1_000_000})
+		p.call("ada", "read_attachment", given{"file_id": id, "offset": 2_000_000})
+		p.remark("ada", "deletes the file", "prices.csv")
+		p.Slack.DeleteFile(id)
+		p.Mention("ada", "STUB_REPLY gone")
+	},
 	"odd-files": func(p *Play) {
 		p.attach("STUB_REPLY one", fakeslack.File{Name: "old.txt", MIME: "text/plain", Data: []byte("caf\xe9\n")})
 		p.attach("STUB_REPLY two", fakeslack.File{Name: "clip.mp4", MIME: "video/mp4", Data: []byte("00")})

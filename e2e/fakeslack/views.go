@@ -109,6 +109,9 @@ func (s *Slack) messageView(m *Message, metadata bool) reply {
 		v["app_id"] = app
 		v["bot_profile"] = reply{"id": m.BotID, "app_id": app, "name": name, "team_id": TeamID}
 	}
+	if m.Subtype != "" {
+		v["subtype"] = m.Subtype
+	}
 	if m.ThreadTS != "" {
 		v["thread_ts"] = m.ThreadTS
 	}

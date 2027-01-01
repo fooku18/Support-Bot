@@ -102,7 +102,7 @@ func (d *Daemon) prepare() error {
 	if _, err := os.Stat(d.cache); err != nil {
 		d.cache = filepath.Join(d.root, ".cache")
 	}
-	for dir, mode := range map[string]os.FileMode{d.hidden(): 0o755, d.hidden("stores"): 0o755, d.hidden("bin"): 0o755, filepath.Join(d.root, ".media"): 0o755} {
+	for dir, mode := range map[string]os.FileMode{d.hidden(): 0o755, d.hidden("stores"): 0o755, d.hidden("bin"): 0o755, filepath.Join(d.root, ".media"): 0o755, filepath.Join(d.root, attachments): 0o755} {
 		if err := os.MkdirAll(dir, mode); err != nil {
 			return err
 		}
@@ -207,6 +207,7 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/import", d.upload(d.importProject))
 	mux.HandleFunc("PUT /v1/restore", d.upload(d.restore))
 	mux.HandleFunc("PUT /v1/dependency", d.upload(d.dependency))
+	mux.HandleFunc("PUT /v1/attachment", d.upload(d.attachment))
 	mux.HandleFunc("GET /v1/pack", d.pack)
 	mux.HandleFunc("GET "+sandbox.MediaPath+"{name}", d.media)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

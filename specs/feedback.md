@@ -6,7 +6,7 @@ who run the bot see which answers failed and why. Written feedback about the bot
 itself is `!feedback`, see [commands](commands.md).
 
 ## Votes
-- **FBK-1** Every answer, and every notice of a run that ended without one, has the buttons **Helpful** and **Not helpful** as its last block. "Stopped." has none, and neither has the message of a schedule or a webhook.
+- **FBK-1** Every answer, and every notice of a run that ended without one, has the buttons **Helpful** and **Not helpful** as its last block. "Stopped." has none, and neither has the message of a schedule or a webhook, nor an answer that was folded (FLD-7).
 - **FBK-2** Everybody who may use the bot in the channel can vote, once for each answer. A later vote of the same person replaces the earlier one.
 - **FBK-3** Nothing about a vote is posted for others. **Helpful** is confirmed privately: "Thanks, your vote was saved: Helpful."
 - **FBK-4** **Not helpful** counts at once and opens a form with one required reason (wrong or outdated, incomplete, didn't answer the question, too long or hard to follow, no answer needed, other) and optional details. Closing the form leaves the vote without a reason. When Slack does not open it, the voter is told that the vote was saved.
@@ -15,7 +15,7 @@ itself is `!feedback`, see [commands](commands.md).
 
 ## Answering again
 - **FBK-7** After the form the voter is thanked privately and gets a button for each way to have the answer tried again: **Try again** with the same model and effort, **Think harder** with the next effort, **Upgrade to** the next model of its family, **Try** the model at the same place of the other family. A button that would change nothing is left out.
-- **FBK-8** There are such buttons only for the newest answer of the thread that a message asked for, while no run works or waits there. A follow-up that said nothing since does not count. A thread that works on code has none, from the moment its planning model took over or its plan was confirmed: another model would start the same change once more, while a mention can say what is missing. Otherwise, after a run without an answer, and for the reason "No answer needed" the voter only gets the thanks.
+- **FBK-8** There are such buttons only for the newest answer of the thread that a message asked for, while no run works or waits there. A follow-up that said nothing since does not count. A thread that works on code has none, from the moment its planning model took over or its plan was in force: another model would start the same change once more, while a mention can say what is missing. Otherwise, after a run without an answer, and for the reason "No answer needed" the voter only gets the thanks.
 - **FBK-9** The first press starts one run, whoever presses, and its answer appears in the thread. Whoever presses later is told so privately.
 - **FBK-10** The run belongs to the person who asked, and to their message. It reads the original text, the reason, the details as quoted data, and what others wrote in the thread since, and is told to find out what the previous answer missed and to check it with tools.
 - **FBK-11** Pressed by the person who asked, it has the tools of the first run, also when somebody else had it answered again before. Pressed by anybody else, it has none that change something or that act in the name of the person who asked, which are the search in Slack and planning a follow-up, and a mention sent while it works is a request of its own.

@@ -1,3 +1,5 @@
+//go:build linux
+
 package e2e
 
 import (
@@ -5,11 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/boxes"
 	"lumi/e2e/conversations"
+	"lumi/e2e/fakegit"
+	"lumi/e2e/fakegitlab"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/patience"
+	"lumi/e2e/program"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
+	"lumi/internal/integrations/gitlabtool"
 	"lumi/internal/settings"
 )
 
@@ -19,6 +26,7 @@ func TestConversations(t *testing.T) {
 	t.Parallel()
 	w := world.New(t)
 	w.Env["ADMIN_PUBLIC_URL"], w.Env["MODEL_CATALOG"], w.Env["REANSWER_LADDER"] = conversations.Public, conversations.Catalog, conversations.Ladder
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"], w.Env["TMPDIR"] = "sandbox", boxes.Network, boxes.Of(t, program.Build(t)).Docker(), t.TempDir()
 	w.Model.Judge(conversations.Judge)
 	if _, err := w.Settings.SaveTrustedBots(t.Context(), rig.Actor, "T0E2E00001", []settings.TrustedBot{{BotID: conversations.Alerts, Everywhere: true}}); err != nil {
 		t.Fatal(err)
@@ -40,10 +48,29 @@ func TestConversations(t *testing.T) {
 			return w.DB.QueryRow(t.Context(), sql, channel).Scan(&open) == nil && !open
 		}
 	}
+	git, gitlab := fakegit.New(t), fakegitlab.New()
+	gitlab.Host(git)
+	git.Project("group/app", map[string]string{"price.txt": "1.5\n"})
+	gitlab.Add(&fakegitlab.Project{Data: fakegitlab.Object{"path_with_namespace": "group/app"}})
+	w.Proxy.Handle(fakegitlab.Host, gitlab.Handler())
+	forge, err := rig.Connect(t.Context(), w.Settings, gitlabtool.Kind, "GitLab", map[string]any{"host": fakegitlab.Host}, settings.Credential{"token": fakegit.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(channel, id string) error {
+		_, err := w.Settings.Assign(t.Context(), rig.Actor, fakeslack.TeamID, channel, map[string]string{gitlabtool.Kind.Name: id})
+		return err
+	}
 	var dues atomic.Int64
 	stage := &conversations.Stage{
 		Slack: w.Slack, Model: w.Model, Admin: world.Admin{World: w},
-		TurnOn:  func(channel, name string) error { return rig.TurnOn(t.Context(), w.Settings, channel, name) },
+		TurnOn: func(channel, name string) error {
+			if err := rig.TurnOn(t.Context(), w.Settings, channel, name); err != nil {
+				return err
+			}
+			return connect(channel, "")
+		},
+		Code:    func(channel string) error { return connect(channel, forge.ID) },
 		Handled: none("select exists (select 1 from slack_events where handled_at is null and lane like '%:' || $1 || ':%')"),
 		Idle:    none("select exists (select 1 from runs where channel_id = $1 and state not in ('waiting', 'done'))"),
 		Held:    none("select not exists (select 1 from runs where channel_id = $1 and state = 'working') or exists (select 1 from runs where channel_id = $1 and state = 'answered')"),
@@ -63,6 +90,9 @@ func TestConversations(t *testing.T) {
 			_, err := w.DB.Exec(t.Context(), `with r as (update runs set created_at = created_at - interval '61 minutes' where channel_id = $1)
 				update alerts set created_at = created_at - interval '61 minutes', since = since - interval '61 minutes' where channel_id = $1`, channel)
 			return err
+		},
+		Publish: func(channel string) error {
+			return rig.Publish(t.Context(), w.DB, channel)
 		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,
 	}

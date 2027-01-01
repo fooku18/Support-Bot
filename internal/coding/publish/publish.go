@@ -277,7 +277,7 @@ func (j *job) standing(ctx context.Context) error {
 		}
 		return fmt.Errorf("a person closed %s. Only a person can reopen it, on GitLab; a new thread opens a new one", m.name())
 	case m.TargetBranch != j.Target:
-		return fmt.Errorf("%s merges into %s now, and the confirmed plan says %s. A person decides how to go on", m.name(), plain(m.TargetBranch), j.Target)
+		return fmt.Errorf("%s merges into %s now, and the plan says %s. A person decides how to go on", m.name(), plain(m.TargetBranch), j.Target)
 	}
 	theirs, ok := replaced(j.mr.Description, "")
 	if !ok {
@@ -350,7 +350,7 @@ func (j *job) begin(ctx context.Context) error {
 		commits = excluded.commits, sending = true, updated_at = clock_timestamp(), pushed_at = clock_timestamp()`,
 		j.Conversation, j.ProjectID, j.to.PathWithNamespace, j.Plan, j.Target, j.Run, j.branch, j.Work.Base, j.row.Commits)
 	if err == nil && tag.RowsAffected() == 0 {
-		err = errors.New("the plan is not confirmed any more. Propose it again and wait for the confirmation")
+		err = errors.New("the plan is no longer in force. A new request in the thread can plan the change again")
 	}
 	return err
 }
