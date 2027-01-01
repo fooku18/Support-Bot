@@ -230,7 +230,7 @@ func TestWhichCancelEndsTheSteering(t *testing.T) {
 	}
 	for _, retry := range []bool{false, true} {
 		w.exec("update conversations set steered = true")
-		w.exec("update runs set state = 'done', outcome = 'answer', retry = $1 where event_key = 'meanwhile'", retry)
+		w.exec("update runs set kind = $1, model = 'sonnet', state = 'done', outcome = 'answer', retry = $2 where event_key = 'meanwhile'", run.Mention, retry)
 		w.Must(w.DB.Tx(context.Background(), func(tx pgx.Tx) error {
 			_, err := run.Withdraw(t.Context(), tx, here)
 			return err
