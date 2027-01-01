@@ -11,7 +11,7 @@ func TestWhatNamesAProject(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-43")
 	for text, want := range map[string]bool{
-		"fix the price in group/app": true, "Fix it in GROUP/App.": true, "`group/app`: round it": true, "(group/app)": true, "group/app.git": true, "group/app, please": true, "in *group/app*": true,
+		"fix the price in group/app": true, "Fix it in GROUP/App.": true, "`group/app`: round it": true, "(group/app)": true, "group/app.git": true, "don't touch group/app": true, "group/app, please": true, "in *group/app*": true,
 		"<https://gitlab.example.com/group/app>":                               true,
 		"<https://gitlab.example.com/group/app/-/merge_requests/7|this one>":   true,
 		"see https://gitlab.example.com/Group/App/-/blob/main/a.go":            true,

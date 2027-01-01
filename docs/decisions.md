@@ -697,6 +697,10 @@ What protects instead of the confirmation is who asked, where, and what comes ou
 One risk remains and is accepted: text that the bot reads can influence a draft in a project
 that somebody named, and the pipeline of that draft runs before a person looks at it.
 
+Code looks for the name, not for what the sentence wants, so "don't touch group/app" names that
+project too. This is accepted: the rule limits which projects can get a draft. What the person
+wants there is for the model to read, as in every request.
+
 The instructions of a channel name no project, because nobody in the thread wrote them. A bare name
 without `-`, `_` or `.` names none either, because such names are ordinary words. Both cost one
 press for each thread.
