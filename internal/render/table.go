@@ -257,8 +257,10 @@ func strong(source string, at int) string {
 	if mark != "**" && mark != "__" || inner == "" || isSpace(inner[0]) || (mark == "__" && at > 0 && isWord(source[at-1])) {
 		return ""
 	}
-	for i := 1; i+2 <= len(inner); i++ {
-		if inner[i:i+2] == mark && !isSpace(inner[i-1]) && (mark == "**" || i+2 == len(inner) || !isWord(inner[i+2])) {
+	for i := 0; i+2 <= len(inner); i++ {
+		if inner[i] == '`' {
+			i += code(inner[i:]) - 1
+		} else if i > 0 && inner[i:i+2] == mark && !isSpace(inner[i-1]) && (mark == "**" || i+2 == len(inner) || !isWord(inner[i+2])) {
 			return inner[:i]
 		}
 	}

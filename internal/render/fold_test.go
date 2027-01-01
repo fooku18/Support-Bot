@@ -64,6 +64,45 @@ func TestTheParts(t *testing.T) {
 	}
 }
 
+func TestAHeadingKeepsTheHashesOfItsText(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FLD-5", "FLD-12")
+	for text, want := range map[string]string{
+		"## C#": "C#", "## C# ##": "C#", "## C# ##  ": "C#", "# F# and C#": "F# and C#", "## Fix #5": "Fix #5", "## #5": "#5", "## Prices\t#": "Prices",
+	} {
+		if got := render.FirstLine(text); got != want {
+			t.Errorf("%q begins with %q, want %q", text, got, want)
+		}
+		if got := strings.Join(render.Sections(text), "\n"); got != "*"+want+"*" {
+			t.Errorf("%q becomes %q, want %q", text, got, "*"+want+"*")
+		}
+	}
+	if got := render.Sections("## ##"); len(got) != 0 {
+		t.Errorf("a heading without text becomes %q", got)
+	}
+}
+
+func TestInlineCodeKeepsItsMarks(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FLD-5", "FLD-12")
+	for text, want := range map[string]struct{ line, form string }{
+		"## Fix `__init__`":                 {"Fix `__init__`", "*Fix* *`__init__`*"},
+		"**Fix `__init__`**":                {"Fix `__init__`", "*Fix* *`__init__`*"},
+		"__Fix `__init__`__":                {"Fix `__init__`", "*Fix* *`__init__`*"},
+		"**`__init__` is missing**":         {"`__init__` is missing", "*`__init__`* *is missing*"},
+		"## **`a ** b`** and **two**":       {"`a ** b` and two", "*`a ** b`* *and two*"},
+		"Fix ``a ` __b__`` and **two**":     {"Fix ``a ` __b__`` and two", ""},
+		"One ` alone and **two** __three__": {"One ` alone and two three", ""},
+	} {
+		if got := render.FirstLine(text); got != want.line {
+			t.Errorf("%q begins with %q, want %q", text, got, want.line)
+		}
+		if got := strings.Join(render.Sections(text), "\n"); want.form != "" && got != want.form {
+			t.Errorf("%q becomes %q, want %q", text, got, want.form)
+		}
+	}
+}
+
 func TestACutLosesNothingOfALongLine(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FLD-12")

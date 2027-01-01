@@ -13,7 +13,7 @@ const (
 )
 
 var (
-	heading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
+	heading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(?:#+|(.*?)(?:[ \t]+#+)?)[ \t]*$`)
 	bullet  = regexp.MustCompile(`^([ \t]*)[-*+][ \t]+`)
 )
 
@@ -47,9 +47,13 @@ func printable(text string) string {
 }
 
 func withoutBold(text string) string {
-	for i := 0; i < len(text); i++ {
-		if inner := strong(text, i); inner != "" {
+	for i := 0; i < len(text); {
+		if text[i] == '`' {
+			i += code(text[i:])
+		} else if inner := strong(text, i); inner != "" {
 			text = text[:i] + inner + text[i+len(inner)+4:]
+		} else {
+			i++
 		}
 	}
 	return text
