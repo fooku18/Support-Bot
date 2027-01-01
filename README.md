@@ -29,6 +29,8 @@ Invite the bot to a channel and mention it with a request:
   does. It may ask you something first.
 - Go on in the same thread. It remembers what was said there, and unless the channel
   has turned that off, a clear follow-up needs no mention.
+- Once it works on a code change, everybody in the channel can steer it the same way, also
+  while it works, until somebody says `stop` or the last merge request is merged.
 - Attach text, PDFs, pictures and short videos to your message.
 - **Helpful** and **Not helpful** stand below each answer. After **Not helpful** you
   can have it answered again.
@@ -41,7 +43,7 @@ These words, alone in a message of the thread, control the bot:
 | `cancel` | ends your request |
 | `stop` | ends everything in the thread, also what is planned for later |
 | `continue`, `retry` | runs a request again that ended without an answer |
-| `continue <answer>` | answers a question of the bot, with a mention also one to somebody else |
+| `continue <answer>` | answers a question of the bot, with a mention also one to somebody else. Questions about a code change take the reply of anybody |
 
 And these commands stand after a mention:
 

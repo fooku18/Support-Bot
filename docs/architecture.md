@@ -296,13 +296,17 @@ stateDiagram-v2
   question comes back as `Request.Asked`: what it showed and the second function needs
   stands in its `Frozen`, so that a click confirms what the person read. When a yes
   lets something happen, set `Question.Press` to the button that says so: the dispatcher
-  then calls the second function only after the requester pressed it. Else it answers
+  then calls the second function only after the requester pressed it, or any person when
+  `Question.Anyone` is set. Else it answers
   with `Question.Otherwise` and logs what was declined, which `Question.About` names. A
   typed answer has the same text, but the model could have been told to expect it.
   A question that people can still change has a button named by `Question.Change`, whose
   click `bot` handles. `Thread.Change` stores the new question, and the engine shows it
   in the same message. Each version has its `Edition`, which stands in the buttons, so
   `bot` recognises `Press` on an outdated one and has the question shown again.
+  `Question.Takes` says whose answer counts, and everything that takes one asks it.
+  Set `Anyone` only for what decides which code is changed. What keeps something beyond the
+  thread, shows it to others or spends the requester's rights asks the requester alone.
   A script cannot wait for a person, so there a call with a question is refused.
   `propose_plan` asks only when a project is not named or the plan is to be shown. A plan
   that is shown takes a typed yes too, so it sets `Question.Approval` alone, which
@@ -310,7 +314,7 @@ stateDiagram-v2
   then only the button counts. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
   mention ends an open question, unless the question says `Holds`: then a mention of
-  the requester answers it. `Plan` marks a question that shows a plan, for its line when it folds. A run of another kind stays queued behind it.
+  whoever may answer it does. `Plan` marks a question that shows a plan, for its line when it folds. A run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in
@@ -328,6 +332,15 @@ stateDiagram-v2
   before the model or `search_tools` sees them, and a call of one of them finds no
   tool. One that is `Approved` stays, because it changes nothing before the requester
   pressed a button. In the first turn after a run that stopped, all of them are left out.
+- **Who steers a change.** `conversations.steered` is true while everybody in the channel
+  steers the change of a thread. It decides only how a message is taken: the kind `Steer`
+  instead of `Reply`, a correction of the run under way (`Thread.Changing`) instead of a
+  request of its own, and a question that is open to everybody. Which projects may change is
+  decided as before. Three places write it: `run.MakeSteerable` for a run that works on code,
+  which sets nothing unless that run is still `working`, `Thread.Steer` for **Create MR**,
+  and the ends: `Stop`, `Cancel`, `Drop`, `Withdraw` and the follower after the last merge.
+  Each holds the lock of the conversation, so a call that outlives a `stop` cannot open the
+  thread again. A restored copy of the database begins with no thread steerable.
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.
@@ -354,7 +367,9 @@ stateDiagram-v2
   `Attended` needs somebody who waits for the answer. `InName` uses more than the
   requester's place in the channel, such as their search token, or plans something in
   their name: a run of a `Borrowed` kind, which somebody else started, does not have it,
-  nor one in which somebody else answered a question (`Run.Guided`). `ByPerson` needs the requester at hand to confirm it, which an
+  nor one in which somebody else answered a question or sent a correction (`Run.Guided`).
+  The engine sets that as soon as the run reads the text, and the store finds it again after
+  a restart (`corrections.user_id`). `ByPerson` needs the requester at hand to confirm it, which an
   app cannot. A tool that is there anyway and only sometimes needs a click, such as
   `mcp_call`, looks at `Request.MayAsk`.
 - **Asked or not.** `Asked` in that table means that a person asked for this run just
@@ -564,7 +579,9 @@ the settings and the thread again. The event stays open until then, so a restart
 repeats the decision, `stop` can close it, and a reply below a new message waits
 in the lane of that message. Decisions end in any order, so `joinIn` asks whether a
 request has read the message already (`Thread.Read`) before it corrects a run or
-tells somebody something. A follow-up is no request: what it read still gets its answer. Every way out names its reason in the log.
+tells somebody something. The reply of a colleague to a question that is open to everybody
+is decided in a lane that also names the run and the call (`waited` in `steering.go`), so
+that it can only answer the question it was written for. A follow-up is no request: what it read still gets its answer. Every way out names its reason in the log.
 
 **A repeated alert** is found in `repeats.go`, after the decision and in the same
 transaction. `alertKey` makes the hash of a title and, when the title is
@@ -893,7 +910,8 @@ flowchart LR
   thread from Slack again, because what the model was shown mixes people with apps, quotes
   and pages, and `plan.Typed` leaves out what a person only quoted. Every doubt, such as an
   error, a longer thread or two projects of one name, counts as not named, and then the
-  requester has to press **Allow changes**. Nothing but that press writes `allowed_projects`.
+  person has to press **Allow changes**. Nothing but that press writes `allowed_projects`, with
+  whoever pressed.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is
