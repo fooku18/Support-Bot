@@ -31,7 +31,24 @@ the run.
 - **PLN-37** While it plans, the model already knows that a merge request opens as a draft, and that a person ends the draft in the thread with **Ready for review** once the pipeline has passed; the bot then asks the reviewers (WCH-11, WCH-12). So it can say so to somebody who asks before the work begins.
 - **PLN-38** When the change depends on an input the model could not read, such as an attachment that was not loaded, the model is told to propose no plan. After it has tried the tools that can read it, it names the input and the reason in a normal answer and asks for a mention with a readable file, the text or a link. It does not use `ask_user`, because a file cannot answer an open question (CTL-14, CTL-34). An input the work can go on without is named as missing in the goal of the plan.
 
-## A message on an open plan
+## Which projects can change
+- **PLN-41** Before a plan is in force, code checks each project it changes. It may change when this thread has a merge request for it, when it was allowed in this thread (PLN-47), or when a person named it in the thread. For all others together the bot asks one question: "To do this I would change" with the projects, "which nobody has named here.", and the buttons **Allow changes** and **Don’t**.
+- **PLN-42** Only what people typed into the thread names a project, whoever of them it was. What does not count: a ticket, a page or any other result of a tool, a message of an app, a forwarded message, a quoted line, a file, a system message such as a new topic, the instructions of the channel, the label of a button, and what the bot wrote.
+- **PLN-43** A project is named by its full path with all groups, or by a link to it or to something in it on the GitLab host of the connection. Upper and lower case are the same. `group/app-ui` does not name `group/app`, and neither does a link to another host.
+- **PLN-44** The last part of the path alone names a project when it contains `-`, `_` or `.`, stands as a word of its own, and the access token reaches exactly one project with that last part, archived ones included. When GitLab does not answer, or has more than 500 matches, it names none.
+- **PLN-45** The bot reads the whole thread for this, up to 2,000 messages. When Slack does not give it, or there is more, nothing counts as named.
+- **PLN-46** In a thread made with `!fork`, what the person typed behind the command counts too, and so does the old thread up to the command, by the same rules.
+- **PLN-47** Only a press of the requester on **Allow changes** allows the projects, and puts the plan in force. That holds for the thread, also after `!restart`. After any other answer nothing is changed; the model reads the answer and can reply, or propose a plan without these projects.
+- **PLN-48** When the bot crashes at any moment of `propose_plan`, the same plan is in force afterwards, and nobody is asked a second time.
+
+## Plan first
+- **PLN-49** When a person in the thread asks to see a plan before the work, the plan is posted with **Build it** and **Change**, and the run waits (CTL-10). In at most 80 words it shows what the requester gets, the side effect if there is one, and what stays untouched. A longer one goes back to the model. Once a run has shown a plan, every later plan of that run is shown too, until one is confirmed.
+- **PLN-50** When such a plan changes a project nobody named, it is one question: below the plan stands "This also allows changes in" with the projects, "which nobody has named here." Then only the press on **Build it** confirms, and it allows the projects too.
+
+## Order or question
+- **PLN-51** The model is told that a request to fix, change or build is an order, which it carries out, and that a question about a change, such as what it would take or whether there are alternatives, gets an answer and changes nothing. Alternatives that lead to different code are asked first, with the recommended one on top. Every other default it takes, and names under **I assumed** in its result (PUB-32).
+
+## A message on a shown plan
 - **PLN-31** Once somebody has answered a shown plan of a run, the next one of that run opens with the model's reply to that message, in at most 800 characters. A plan without it is not posted, and the model reads why. So a question gets its answer, and the plan can still be confirmed below it.
 - **PLN-32** Below the reply the plan is repeated only when something changed that people see in its message, or one of its files, or its gaps (PLN-13), and when Slack never confirmed the post of the last one. Otherwise its goal follows with "The plan is unchanged: it stays exactly as you saw it.", or with "The plan you saw still applies. Only internal details for the implementation changed." The buttons are there each time. A confirmation takes the newest plan, and the buttons of an earlier one confirm nothing.
 - **PLN-36** A message confirms a plan only when Slack has confirmed its post. One that comes before can only mean an earlier plan: it confirms nothing, and the model reads that it has to post the plan again.
