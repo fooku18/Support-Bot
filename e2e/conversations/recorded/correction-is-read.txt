@@ -33,9 +33,9 @@ request to claude-sonnet-5-5:
     [calls search_tools {"query":"errors"}]
   user:
     [gets {"message":"No tools found matching \"errors\". Try different keywords.","results":[]}]
-    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request or with an earlier message, it wins:
 
     Only those of the shop.
-    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:
+    The requester sent this while you were working. Take it into account from now on; where it conflicts with the request or with an earlier message, it wins:
 
     And of the app.

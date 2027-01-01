@@ -34,6 +34,9 @@ func (l *life) live(ctx context.Context) {
 		l.threads++
 		l.thread = ""
 		l.ask(ctx, l.people[0])
+		if l.roll.IntN(2) == 0 {
+			l.steer(ctx)
+		}
 		for range 2 + l.roll.IntN(8) {
 			l.rest(ctx)
 			if ctx.Err() != nil {
@@ -43,6 +46,14 @@ func (l *life) live(ctx context.Context) {
 		}
 		l.quiet(ctx, 6*time.Second)
 	}
+}
+
+func (l *life) steer(ctx context.Context) {
+	l.await(ctx, 3*time.Second, func() bool {
+		tag, err := l.w.DB.Exec(ctx, "update conversations set steered = true where channel_id = $1 and thread_ts = $2", l.channel, l.thread)
+		return err == nil && tag.RowsAffected() > 0
+	})
+	l.ledger.note(l.thread, "everybody steers from now on")
 }
 
 func (l *life) rest(ctx context.Context) {
