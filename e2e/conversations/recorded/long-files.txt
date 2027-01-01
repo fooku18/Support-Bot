@@ -98,7 +98,7 @@ ada says #3:
 ada says #4:
     <@lumi> STUB_TOOL read_attachment {"file_id":"FILE","offset":1000000}
   lumi posts #4.1 in the thread of #1:
-    text and markdown: STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, end of file
+    text and markdown: STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, starts inside a line, end of file
     m 59868,18.50
 
     small print (mrkdwn): ✅ Done · *sonnet*
@@ -330,13 +330,13 @@ request to claude-sonnet-5-5:
   assistant:
     [calls read_attachment {"file_id":"FILE","offset":1000000}]
   user:
-    [gets Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, end of file
+    [gets Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, starts inside a line, end of file
     m 59868,18.50
     ]
 request to claude-sonnet-5-5:
   the conversation before, then
   assistant:
-    STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, end of file
+    STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, starts inside a line, end of file
     m 59868,18.50
   user:
     Slack channel: #long-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
@@ -443,7 +443,7 @@ request to claude-sonnet-5-5:
   user:
     [gets This read succeeded and returned a part of the file. Only later was the file deleted in Slack and the part taken out of this record. An answer you gave from it came from the file: do not take it back or doubt it because the contents are missing here now. The file cannot be read again, so do not guess what else it held. If it matters, say that the file has been deleted since.]
   assistant:
-    STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, end of file
+    STUB_TOOL_RESULT Attachment FILE, version 0af678feedec, bytes 1000000-1000014 of 1000014, starts inside a line, end of file
     m 59868,18.50
   user:
     Slack channel: #long-files. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
