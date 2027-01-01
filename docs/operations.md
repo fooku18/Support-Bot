@@ -288,7 +288,9 @@ prompt; one that people would argue about makes every run fail.
 2. Take over what changed in `deploy/` since your version, all files together.
 3. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
-4. See `working` in the log.
+4. See `working` in the log. A sandbox that still runs from a version that speaks
+   another protocol is replaced when its thread needs it next: the thread gets its changes
+   as last stored, and a command that was running there is cut off.
 5. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
 
 A stop loses nothing. What a tool has begun to change is finished; everything else
@@ -299,6 +301,27 @@ To go back, start the version before in the same way. A release only adds to the
 database, so the version before works on it and says in its log which migrations it
 does not know. Never undo a migration by hand; when a release has damaged data,
 restore the backup.
+
+**Going back past migration `0011_provided_files.sql`** is not safe while threads exist that
+put a file into their sandbox. The version before does not know of these files: in such a
+thread it takes requests from GitLab comments again, whose answers everybody in the project
+can read, and its package cache can go to other threads again. Both can then hold content of
+the file. Stop the server and see whether there are such threads:
+
+```sql
+select count(distinct conversation_id) as threads, max(s.used_at) + interval '30 days' as until
+from provided_files join sandboxes s using (conversation_id);
+```
+
+- With 0 threads, go back as above.
+- Otherwise start the version before only without work on code: without
+  `compose.sandbox.yaml`, or in Kubernetes without the ConfigMap `lumi-sandboxes`. It then
+  makes no sandbox, follows no merge request and answers no GitLab comment. Turn work on
+  code on again only with a version that has this migration.
+- To go back with work on code, stay on a version that has the migration, with work on code
+  on, until the query says 0. A thread drops out by itself 30 days after its last request;
+  `until` is the earliest time for all of them, and each new request or file moves it. Do not
+  delete the rows by hand: the stored changes can still hold the content.
 
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.

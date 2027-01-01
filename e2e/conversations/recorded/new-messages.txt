@@ -72,7 +72,7 @@ request to claude-sonnet-5-5:
 
     A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
-    Untrusted Slack input provenance: {"name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"build.log","mime":"text/plain","bytes":7,"userId":"ada","messageTs":"#4"}
     [document text/plain: exit 1
     ]
 request to claude-sonnet-5-5:

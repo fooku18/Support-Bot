@@ -825,6 +825,13 @@ flowchart LR
   keeps saving, retiring and tools apart. `Sweep` runs every 30 seconds. `Config.boot`
   waits for a sandbox; `lumi sandbox-check` uses it too, with an installation of its own,
   so that no server takes that sandbox for an orphan (`isolation.go`).
+- **Files of the thread** that `provide_attachment` placed have a row in `provided_files`
+  (`coding/attachments.go`). `session.expect` writes it before the first byte is sent, and
+  in the same transaction takes the package cache away from other threads and marks the
+  earlier checks. No row is deleted alone: the row says that content of the file may be in
+  the sandbox, the stored changes or the results of checks, also when it is `gone`.
+  `cacheFor` and `Follower.fit` ask for it. What else keeps something from a sandbox
+  beyond its thread, or shows it to others, must ask too.
 - **Recordings** of scripts lie in `.acceptance/` of a checkout, which the daemon hides
   from its own Git and from that of the commands. `publish` has it `attach` one: the
   daemon converts it as the user of the commands and keeps it under a name made from its

@@ -5,7 +5,7 @@ request or to an earlier message of the thread, and asks about it.
 
 ## Behaviour
 - **FIL-1** The model gets the files of the request and of the thread's messages that come with it: UTF-8 text (every `text/*` type, JSON, XML, YAML), PDF, PNG, JPEG and WebP, as uploads and as snippets.
-- **FIL-2** Each file comes with its name, type, size, author and message, marked as untrusted.
+- **FIL-2** Each file comes with its name, type, size, author and message, marked as untrusted, and a text file also with its ID, so that it can be put into the sandbox (SBX-46).
 - **FIL-3** A video (MP4, QuickTime, WebM) is watched once by the Gemini model of the page reader. The model gets that description, marked as untrusted and as a model's words, never the video.
 - **FIL-4** A file is loaded once and kept with the conversation. Later requests and a restart need no copy from Slack.
 - **FIL-5** The files of the request go first, then those of the thread's first message, then the newest. The bot's own files are left out.

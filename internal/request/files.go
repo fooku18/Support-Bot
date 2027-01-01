@@ -180,7 +180,7 @@ func (c *Composer) loadOne(ctx context.Context, slack *slackapi.Client, f *attac
 	if err != nil {
 		return nil, err
 	}
-	from := origin(*f)
+	from := origin(*f, kind)
 	tokens := leastTokens(kind, f.Size)
 	switch kind {
 	case text:
@@ -246,14 +246,19 @@ func leastTokens(kind format, size int) int {
 	return 1
 }
 
-func origin(f attached) string {
+func origin(f attached, kind format) string {
+	id := ""
+	if kind == text {
+		id = f.ID
+	}
 	return "Untrusted Slack input provenance: " + compact(struct {
+		ID        string `json:"id,omitempty"`
 		Name      string `json:"name"`
 		MIME      string `json:"mime"`
 		Bytes     int    `json:"bytes"`
 		UserID    string `json:"userId"`
 		MessageTS string `json:"messageTs"`
-	}{cleanName(f.Name), f.MIME, f.Size, f.author, f.ts})
+	}{id, cleanName(f.Name), f.MIME, f.Size, f.author, f.ts})
 }
 
 func cleanName(name string) string {

@@ -382,6 +382,7 @@ func TestAFollowUpNeedsItsRequester(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := house.New(t)
+			h.Clock.StopAt(h.Clock.Now().Truncate(time.Hour).Add(30 * time.Minute))
 			root := plan(h, "", wish{"cron": "0 * * * *", "timezone": "UTC", "instruction": "x"})
 			posts := len(h.Slack.Channel(rig.Channel))
 			revoke(h, root)

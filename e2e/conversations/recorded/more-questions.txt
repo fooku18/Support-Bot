@@ -151,7 +151,7 @@ request to claude-sonnet-5-5:
 
     (below: the messages posted since the previous request)
     {"messages":[{"ts":"#7","date":"TIME","userId":"ada","botName":null,"text":"This one. STUB_REPLY read it"},{"ts":"#8","date":"TIME","userId":"ada","botName":null,"text":"The one above"}],"omitted":0,"truncated":false,"names":{"ada":"ada"}}
-    Untrusted Slack input provenance: {"name":"one.txt","mime":"text/plain","bytes":4,"userId":"ada","messageTs":"#7"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"one.txt","mime":"text/plain","bytes":4,"userId":"ada","messageTs":"#7"}
     [document text/plain: one
     ]
 request to claude-sonnet-5-5:

@@ -134,7 +134,7 @@ func TestACommentAsksForAChange(t *testing.T) {
 		t.Error("the merge request became a draft again")
 	}
 	q := w.requests()[before]
-	for _, name := range strings.Fields("propose_plan ask_user clone_repository provide_git_dependency update_checklist close_merge_request search_tools") {
+	for _, name := range strings.Fields("propose_plan ask_user clone_repository provide_git_dependency provide_attachment update_checklist close_merge_request search_tools") {
 		if q.has(name) {
 			t.Errorf("the request can use %s", name)
 		}
@@ -296,6 +296,10 @@ func TestWhoMayAsk(t *testing.T) {
 	}
 }
 
+func (w *followed) holds(placed string, gone bool) {
+	w.exec("insert into provided_files (conversation_id, file_id, name, sha256, placed, gone) select id, 'F1', 'prices.csv', '', $1, $2 from conversations", placed, gone)
+}
+
 func TestWhatTheBotLeavesToAPerson(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MEN-13", "MEN-14")
@@ -303,11 +307,13 @@ func TestWhatTheBotLeavesToAPerson(t *testing.T) {
 		do   func(w *followed)
 		says string
 	}{
-		"merged":    {func(w *followed) { w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "merged"}) }, outOfScope},
-		"closed":    {func(w *followed) { w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "closed"}) }, outOfScope},
-		"no thread": {func(w *followed) { w.exec("update publications set iid = 9") }, outOfScope},
-		"no plan":   {func(w *followed) { w.exec("update plans set confirmed_at = null") }, unavailable},
-		"no clone":  {func(w *followed) { w.exec("delete from sandboxes") }, unavailable},
+		"merged":                              {func(w *followed) { w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "merged"}) }, outOfScope},
+		"closed":                              {func(w *followed) { w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "closed"}) }, outOfScope},
+		"no thread":                           {func(w *followed) { w.exec("update publications set iid = 9") }, outOfScope},
+		"no plan":                             {func(w *followed) { w.exec("update plans set confirmed_at = null") }, unavailable},
+		"no clone":                            {func(w *followed) { w.exec("delete from sandboxes") }, unavailable},
+		"a file of the thread in the sandbox": {func(w *followed) { w.holds("placed", false) }, unavailable},
+		"a file that is gone":                 {func(w *followed) { w.holds("", true) }, unavailable},
 		"another target": {func(w *followed) {
 			w.retarget("theirs")
 			w.forge.git.Commit("group/app", w.request()["source_branch"].(string), map[string]string{"x.txt": "x\n"})
