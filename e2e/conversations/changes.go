@@ -36,6 +36,7 @@ var changes = map[string]func(p *Play){
 		p.GoOn("everybody-steers-1")
 		p.Mention("ada", "And the tax?\nSTUB_ASK Which rate?")
 		p.Say("ben", "the lower one")
+		p.Folds(1)
 		p.Say("ben", "stop")
 		p.Say("ben", "Could you show the tax too? STUB_REPLY yes, mention me for that")
 	},
