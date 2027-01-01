@@ -3,7 +3,10 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 
+	"lumi/internal/access"
 	"lumi/internal/render"
 )
 
@@ -14,6 +17,7 @@ type Question struct {
 	Choices   []string        `json:"choices,omitempty"`
 	Approval  bool            `json:"approval,omitempty"`
 	Holds     bool            `json:"holds,omitempty"`
+	Anyone    bool            `json:"anyone,omitempty"`
 	Plan      bool            `json:"plan,omitempty"`
 	Press     string          `json:"press,omitempty"`
 	About     string          `json:"about,omitempty"`
@@ -38,8 +42,16 @@ func Asking[In any](s Spec, ask func(ctx context.Context, r Request, in In) (*Qu
 	return t
 }
 
+func (q Question) Takes(by, requester string) bool {
+	return by == requester || q.Anyone && !access.IsBot(by)
+}
+
+func (q Question) Offers(text string) bool {
+	return slices.ContainsFunc(q.Choices, func(choice string) bool { return strings.EqualFold(choice, text) })
+}
+
 func (r Request) declined() bool {
-	return r.Answer != nil && r.Asked.Press != "" && (!r.Answer.Pressed || r.Answer.By != r.User || r.Answer.Text != r.Asked.Press)
+	return r.Answer != nil && r.Asked.Press != "" && (!r.Answer.Pressed || !r.Asked.Takes(r.Answer.By, r.User) || r.Answer.Text != r.Asked.Press)
 }
 
 func (r Request) otherwise() Result {

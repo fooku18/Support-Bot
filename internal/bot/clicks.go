@@ -119,11 +119,14 @@ func (b *Bot) handleClick(ctx context.Context, id string, payload []byte) error 
 
 func waiting(ctx context.Context, tx pgx.Tx, s access.Subject, id string) (t *run.Thread, notice string, err error) {
 	t, err = run.Lock(ctx, tx, s)
-	switch {
-	case err != nil:
-	case t == nil || t.Asked() == nil || t.Asked().ID != id:
-		notice = noticeOld
-	case t.Asked().UserID != s.User:
+	if err != nil {
+		return t, "", err
+	}
+	if t == nil || t.Asked() == nil || t.Asked().ID != id {
+		return t, noticeOld, nil
+	}
+	_, q, err := t.Question(ctx)
+	if err == nil && !q.Takes(s.User, t.Asked().UserID) {
 		notice = noticeAnswer
 	}
 	return t, notice, err

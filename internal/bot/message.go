@@ -119,6 +119,7 @@ type message struct {
 	argument  string
 	unsure    bool
 	dropped   bool
+	waited    waited
 }
 
 var (

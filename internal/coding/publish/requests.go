@@ -119,7 +119,7 @@ var (
 		"publish updates it again", "Not reopened"}
 )
 
-func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx context.Context) error, k Kept, t Turn) string {
+func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx context.Context) error, k Kept, t Turn) (told string, done bool) {
 	what := fmt.Sprintf("merge request !%d of %s (%s)", k.Number, k.Project, k.URL)
 	if k.Number == 0 {
 		what = "merge request of " + k.Project
@@ -127,32 +127,32 @@ func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx cont
 	j := &job{Publisher: p, Order: Order{Caller: by, Permitted: permitted, ProjectID: k.ProjectID}}
 	m, err := j.now(ctx, k)
 	if err != nil {
-		return fmt.Sprintf("The %s could not be read, and nothing was changed: %v.", what, err)
+		return fmt.Sprintf("The %s could not be read, and nothing was changed: %v.", what, err), false
 	}
 	if m == nil {
-		return k.Project + " has no merge request of this thread yet."
+		return k.Project + " has no merge request of this thread yet.", false
 	}
 	what = fmt.Sprintf("merge request !%d of %s (%s)", m.IID, k.Project, m.WebURL)
 	switch {
 	case m.State == t.to:
-		return fmt.Sprintf("The %s is already %s.", what, t.is)
+		return fmt.Sprintf("The %s is already %s.", what, t.is), true
 	case m.State == "merged":
-		return fmt.Sprintf("The %s is merged; it stays as it is.", what)
+		return fmt.Sprintf("The %s is merged; it stays as it is.", what), false
 	case m.State != t.from:
-		return fmt.Sprintf("The %s is %s; nothing was changed.", what, plain(m.State))
+		return fmt.Sprintf("The %s is %s; nothing was changed.", what, plain(m.State)), false
 	}
 	if t.Event == Reopen.Event {
 		user, err := j.at.user(ctx)
 		if err != nil {
-			return fmt.Sprintf("Who closed the %s could not be read, and nothing was changed: %v.", what, err)
+			return fmt.Sprintf("Who closed the %s could not be read, and nothing was changed: %v.", what, err), false
 		}
 		if !m.closedBy(user) {
-			return fmt.Sprintf("%s: a person closed the %s, so only a person can reopen it, on GitLab.", t.refuse, what)
+			return fmt.Sprintf("%s: a person closed the %s, so only a person can reopen it, on GitLab.", t.refuse, what), false
 		}
 	}
 	got, err := j.writer().Update(context.WithoutCancel(ctx), j.to.ID, m.IID, write.Change{State: t.Event})
 	if _, refused := errors.AsType[*write.Refused](err); refused {
-		return fmt.Sprintf("%s: the %s stays as it is: %v.", t.refuse, what, err)
+		return fmt.Sprintf("%s: the %s stays as it is: %v.", t.refuse, what, err), false
 	}
 	if err != nil {
 		if m, again := j.now(ctx, k); again == nil && m != nil {
@@ -160,10 +160,10 @@ func (p *Publisher) Turn(ctx context.Context, by Caller, permitted func(ctx cont
 		}
 	}
 	if err != nil || got.State != t.to {
-		return fmt.Sprintf("It is not known whether the %s was %s: GitLab did not confirm it. Say so, and look at it before you try again.", what, strings.ToLower(t.did))
+		return fmt.Sprintf("It is not known whether the %s was %s: GitLab did not confirm it. Say so, and look at it before you try again.", what, strings.ToLower(t.did)), false
 	}
 	p.Log.Info("merge request "+strings.ToLower(t.did), "run", by.Run, "project", k.Project, "merge_request", m.IID)
-	return fmt.Sprintf("%s the %s: %s.", t.did, what, t.after)
+	return fmt.Sprintf("%s the %s: %s.", t.did, what, t.after), true
 }
 
 func (j *job) now(ctx context.Context, k Kept) (*mergeRequest, error) {

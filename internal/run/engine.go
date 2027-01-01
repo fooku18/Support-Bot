@@ -58,7 +58,7 @@ type Engine struct {
 	unasked   chan struct{}
 	inChannel chan struct{}
 	group     *keyed.Group
-	ask       tool.Tool
+	asks      [2]tool.Tool
 	mu        sync.Mutex
 	active    map[string]*active
 	edits     edits
@@ -70,7 +70,7 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB, c.full}, ask: AskUser(c.Now), active: map[string]*active{}, tools: &tool.Dispatcher{Guard: c.Guard, Latch: Latch(c.DB), Log: c.Log}}
+	e := &Engine{Config: c, store: store{c.DB, c.full}, asks: [2]tool.Tool{AskUser(c.Now, false), AskUser(c.Now, true)}, active: map[string]*active{}, tools: &tool.Dispatcher{Guard: c.Guard, Latch: Latch(c.DB), Log: c.Log}}
 	e.slots, e.unasked, e.inChannel = make(chan struct{}, c.Limits.Parallel), make(chan struct{}, c.Limits.Unasked), make(chan struct{}, mostInChannel)
 	e.group = keyed.New(ctx, e.serve)
 	return e

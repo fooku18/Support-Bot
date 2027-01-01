@@ -43,6 +43,7 @@ type Request struct {
 	Left         time.Duration
 	Script       bool
 	MayAsk       bool
+	Steered      bool
 	Nested       bool
 	InReach      []string
 	dispatcher   *Dispatcher

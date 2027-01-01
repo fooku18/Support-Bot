@@ -65,8 +65,6 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 	f.contains(f.requests()[before].all(), "<offered-answer>\n"+fix+"\n</offered-answer>", "The press is the go-ahead.", "Mind the tax, too.", "Requester: <@"+rig.Colleague+">")
 	f.waits(root)
 	f.Press(rig.Requester, question, "Allow changes")
-	f.Told(rig.Requester, "Only the person who asked can answer this question.")
-	f.Press(rig.Colleague, question, "Allow changes")
 	f.Posted(root, "changed")
 	f.quiet(root)
 	f.Press(rig.Colleague, answer, "Create MR")

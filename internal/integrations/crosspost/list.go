@@ -35,6 +35,7 @@ func (p Poster) listing() tool.Tool {
 		Changes:     true,
 		Always:      true,
 		ByPerson:    true,
+		InName:      true,
 		Input:       schema.Object(),
 	}, func(ctx context.Context, r tool.Request, _ struct{}) (tool.Result, error) {
 		own, err := p.Guard.Crossing(r.Subject).Own(ctx)

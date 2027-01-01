@@ -412,12 +412,12 @@ func TestAPressOnAnotherThreadDoesNothing(t *testing.T) {
 
 func TestPressesEndTheDraftOnce(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "WCH-11", "WCH-48")
+	spec.Covers(t, "WCH-11", "WCH-48", "PLN-53")
 	w := newFollowed(t)
 	w.has("success")
 	w.look(0)
 	w.Mention(rig.Requester, w.root, "stop")
-	w.Told(rig.Requester, "There’s nothing here to stop.")
+	w.Told(rig.Requester, "Stopped.")
 	w.press(rig.Colleague, "Marking it as ready.")
 	w.press(rig.Requester, "pressed before you")
 	w.press(rig.Colleague, "you pressed before")

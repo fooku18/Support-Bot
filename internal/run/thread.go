@@ -18,6 +18,7 @@ import (
 type Thread struct {
 	Runs         []Run
 	Muted        bool
+	Steered      bool
 	conversation string
 	tx           pgx.Tx
 }
@@ -30,7 +31,7 @@ func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted}
+	t := &Thread{tx: tx, conversation: c.ID, Muted: c.Muted, Steered: c.Steered}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
 		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 and kind <> all($2) and outcome <> 'silent' order by created_at desc, id desc limit 1))
 		order by created_at, id for no key update`, t.conversation, apart)
@@ -61,11 +62,6 @@ func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 func (t *Thread) Approves(ctx context.Context) (bool, error) {
 	_, q, err := t.Question(ctx)
 	return q.Approval, err
-}
-
-func (t *Thread) Held(ctx context.Context) (bool, error) {
-	_, q, err := t.Question(ctx)
-	return q.Holds, err
 }
 
 func (t *Thread) Question(ctx context.Context) (call string, q tool.Question, err error) {
@@ -187,14 +183,14 @@ func (t *Thread) Status() string {
 	return "I’m not working in this thread right now."
 }
 
-func (t *Thread) Correct(ctx context.Context, r *Run, ts, text string) error {
-	_, err := t.tx.Exec(ctx, "insert into corrections (run_id, source_ts, text) values ($1, $2, $3) on conflict do nothing", r.ID, ts, text)
+func (t *Thread) Correct(ctx context.Context, r *Run, by, ts, text string) error {
+	_, err := t.tx.Exec(ctx, "insert into corrections (run_id, user_id, source_ts, text) values ($1, $2, $3, $4) on conflict do nothing", r.ID, by, ts, text)
 	return err
 }
 
 func (t *Thread) Answer(ctx context.Context, r *Run, call string, a tool.Answer) (taken bool, err error) {
-	held, err := t.Held(ctx)
-	if err == nil && held {
+	_, q, err := t.Question(ctx)
+	if err == nil && q.Holds {
 		err = settings.WithinBudget(ctx, t.tx, r.TeamID, r.ChannelID)
 	}
 	if err != nil {
@@ -209,6 +205,11 @@ func (t *Thread) Answer(ctx context.Context, r *Run, call string, a tool.Answer)
 }
 
 func (t *Thread) Cancel(ctx context.Context, r *Run, notice string) (public bool, err error) {
+	if r.endsSteering() {
+		if err := t.Steer(ctx, false); err != nil {
+			return false, err
+		}
+	}
 	public = r.State != stateAnswered && !r.Apart()
 	for i := 0; t.Runs[i].ID != r.ID; i++ {
 		public = public && t.Runs[i].State == stateDone
@@ -224,6 +225,9 @@ func (t *Thread) Cancel(ctx context.Context, r *Run, notice string) (public bool
 }
 
 func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, public bool, err error) {
+	if err := t.Steer(ctx, false); err != nil {
+		return nil, false, err
+	}
 	for i := range t.Runs {
 		r := &t.Runs[i]
 		if r.open() {
@@ -243,6 +247,11 @@ func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, public
 }
 
 func (t *Thread) Drop(ctx context.Context, r *Run) error {
+	if r.endsSteering() {
+		if err := t.Steer(ctx, false); err != nil {
+			return err
+		}
+	}
 	_, err := t.tx.Exec(ctx, "update runs set retry = false, outcome = 'canceled' where id = $1", r.ID)
 	return err
 }
@@ -254,13 +263,16 @@ func (t *Thread) Again(ctx context.Context, r *Run) error {
 	if _, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID); err != nil {
 		return err
 	}
-	model, effort := "", ""
+	kind, model, effort := r.Kind, "", ""
 	if r.kind().Repeats {
 		model, effort = r.Model, r.Effort
 	}
+	if kind == Steer && !t.Steered {
+		kind = Reply
+	}
 	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, model, effort)
-		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4 from runs where id = $1`,
-		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix), model, effort)
+		select 'retry:' || id, $5, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2, $3, $4 from runs where id = $1`,
+		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix), model, effort, kind)
 	return err
 }
 
@@ -331,7 +343,18 @@ func Withdraw(ctx context.Context, tx pgx.Tx, s access.Subject) ([]Run, error) {
 	if _, err := Lock(ctx, tx, s); err != nil {
 		return nil, err
 	}
-	return db.All[Run](ctx, tx, `update runs set retry = false, state = 'done', ended_at = coalesce(ended_at, now()),
+	withdrawn, err := db.All[Run](ctx, tx, `update runs set retry = false, state = 'done', ended_at = coalesce(ended_at, now()),
 		outcome = case when state = 'done' then outcome else 'canceled' end
 		where team_id = $1 and channel_id = $2 and $3 in (source_ts, thread_ts) and (state <> 'done' or retry) returning `+runColumns, s.Team, s.Channel, s.Source)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range withdrawn {
+		if r.Outcome == outcomeCanceled && r.endsSteering() {
+			if _, err := tx.Exec(ctx, "update conversations set steered = false where id = $1", r.ConversationID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return withdrawn, nil
 }

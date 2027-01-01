@@ -23,6 +23,7 @@ const (
 	Change     = "change"
 	Repair     = "repair"
 	Comment    = "comment"
+	Steer      = "steer"
 	FollowUp   = "followup"
 	Schedule   = settings.Schedule
 	Webhook    = settings.Webhook
@@ -61,6 +62,7 @@ var kinds = map[string]Kind{
 	Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},
 	Repair:     {Asks: true, Correct: true, Changes: true, Late: true, Narrow: true},
 	Comment:    {Asked: true, Changes: true, Narrow: true, Apart: true},
+	Steer:      {Asked: true, Links: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true},
 	FollowUp:   {Correct: true, Late: true, Unattended: true},
 	Schedule:   {Late: true, Unattended: true},
 	Webhook:    {Late: true, Unattended: true, Quiet: true},
@@ -71,6 +73,8 @@ var (
 	NoMessage = kindsThat(func(k Kind) bool { return k.Unattended || k.Narrow })
 	unasked   = kindsThat(func(k Kind) bool { return k.Unattended || k.Apart })
 	apart     = kindsThat(func(k Kind) bool { return k.Apart })
+	endsPlan  = kindsThat(func(k Kind) bool { return k.Changes && !k.Narrow })
+	steering  = kindsThat(func(k Kind) bool { return k.Changes && !k.Narrow && k.Asked })
 )
 
 func kindsThat(are func(Kind) bool) []string {
@@ -128,7 +132,7 @@ func (r Run) againFor(user string) string {
 		return AgainApp
 	case r.UserID != user:
 		return AgainOther
-	case r.kind().Changes && !r.Direct():
+	case r.kind().Changes && r.Kind != Steer && !r.Direct():
 		return Again
 	}
 	return AgainReads

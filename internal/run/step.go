@@ -30,10 +30,12 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 		tools = append(tools, skillLoader(j.skills))
 	}
 	if j.kind().Asks {
-		tools = append(tools, e.ask)
+		tools = append(tools, e.askTool(j.stage.Coding))
 	}
 	if !j.MayChange() {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Changes || t.Writes && (j.before != "" || !t.Approved) })
+	} else if j.Kind == Steer {
+		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes && !t.Approved })
 	}
 	offered := tool.Discover(tools, j.messages())
 	offered.System, offered.Searches = append(offered.System, all.System...), all.Searches
@@ -95,12 +97,12 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 }
 
 func (e *Engine) readCorrections(ctx context.Context, j *job) (read bool, err error) {
-	t, err := e.store.corrections(ctx, j.Run, len(j.turns))
+	t, guided, err := e.store.corrections(ctx, j.Run, len(j.turns))
 	if err != nil || len(t.Blocks) == 0 {
 		return false, err
 	}
 	e.Log.Info("corrections read", "run", j.ID, "count", len(t.Blocks))
-	j.turns = append(j.turns, t)
+	j.turns, j.Guided = append(j.turns, t), j.Guided || guided
 	return true, nil
 }
 
@@ -246,12 +248,18 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 			return tool.Result{}, err
 		}
 	}
+	steered := false
+	if call.Name == askUser {
+		if steered, err = e.store.steered(ctx, j.ConversationID); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	e.calling(ctx, j.Run, call)
 	if asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)
 	}
 	return e.tools.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(),
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Asked: asked.Question, Answer: asked.Answer, Left: left, InReach: offered.InReach, MayAsk: j.mayAsk(), Steered: steered,
 	})
 }
 

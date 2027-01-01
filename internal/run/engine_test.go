@@ -307,7 +307,7 @@ func TestACorrectionDuringTheLastReply(t *testing.T) {
 				if len(got) != 1 || len(seen) != 2 {
 					t.Errorf("%d posts and %d requests", len(got), len(seen))
 				}
-				contains(t, got[0], "all orders\n\nA message you sent while I was working arrived after I finished")
+				contains(t, got[0], "all orders\n\nA message that was sent while I was working arrived after I finished")
 				return
 			}
 			if len(got) != 1 || len(seen) != 3 || !strings.HasPrefix(got[0], "only May\n") || strings.Contains(got[0], "arrived after") {

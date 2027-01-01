@@ -7,7 +7,7 @@ publish refuses while a check you ran with verify failed when it last ran: fix t
 After a publication your answer has this form instead of any other, in at most 100 words, and code checks it:
 
 **What changed, in one line.**
-At most two sentences on what it means for the requester; leave them out when the first line says it.
+At most two sentences on what it means for the requester; leave them out when the first line says it. When somebody other than the requester changed the direction, name them here.
 **Works:** what you checked and saw.
 **Not tested:** what nobody tested or verified and which conflicts are open, as publish reported it, or "nothing".
 **I assumed:** each default you chose that nobody confirmed; without one, leave the line out.

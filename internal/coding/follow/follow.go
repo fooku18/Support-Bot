@@ -227,12 +227,29 @@ func (f *Follower) look(ctx context.Context, r *request) (waits bool, err error)
 		err = f.show(ctx, r, r.state(m, v))
 	}
 	if err == nil && v.ended != stillOpen {
-		err = f.keep(ctx, f.DB, r, "ended = $3", v.ended)
+		err = f.finished(ctx, r, v.ended)
 	}
 	if err == nil && r.Message == shown {
 		err = f.remind(ctx, r, m, v, judged)
 	}
 	return v.waits, err
+}
+
+func (f *Follower) finished(ctx context.Context, r *request, how string) error {
+	return f.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := run.Lock(ctx, tx, r.subject())
+		if err != nil {
+			return err
+		}
+		if err := f.keep(ctx, tx, r, "ended = $3", how); err != nil {
+			return err
+		}
+		var others bool
+		if err := tx.QueryRow(ctx, "select exists ("+requests+" and p.conversation_id = $1)", r.Conversation).Scan(&others); err != nil || others || t == nil || !t.Idle() {
+			return err
+		}
+		return t.Steer(ctx, false)
+	})
 }
 
 func (f *Follower) read(ctx context.Context, d *publish.Desk, r *request) (*publish.MergeRequest, error) {

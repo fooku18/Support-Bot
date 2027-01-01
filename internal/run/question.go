@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	askUser       = "ask_user"
 	ChoiceAction  = "ask_user_answer"
 	ChangeAction  = "change_question"
 	mostChoices   = 25
@@ -32,7 +33,14 @@ const (
 	unanswered = "Nobody answered this question. A new request in the thread took its place."
 )
 
-func AskUser(now func() time.Time) tool.Tool {
+func (e *Engine) askTool(onCode bool) tool.Tool {
+	if onCode {
+		return e.asks[1]
+	}
+	return e.asks[0]
+}
+
+func AskUser(now func() time.Time, onCode bool) tool.Tool {
 	type option struct {
 		Label, Description string
 		Recommended        bool
@@ -41,22 +49,28 @@ func AskUser(now func() time.Time) tool.Tool {
 		Question      string
 		Options       []option
 		SelectionMode string
+		AboutChange   bool
+	}
+	fields := []schema.Field{
+		schema.Need("question", schema.String("The question to ask the user. Should be clear and specific.").Between(1, mostQuestion)),
+		schema.May("options", schema.List("Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.", schema.Object(
+			schema.Need("label", schema.String("Short display text for this option (1-5 words)")),
+			schema.May("description", schema.String("Explanation of what this option means")),
+			schema.May("recommended", schema.Bool("Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.")),
+		))),
+		schema.May("selectionMode", schema.String("Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.").OneOf("single_select", "multi_select")),
+	}
+	if onCode {
+		fields = append(fields, schema.May("aboutChange", schema.Bool("True when the answer decides what code is changed, such as which of several alternatives to build. Then everybody in the channel can answer, not only the requester.")))
 	}
 	return tool.Asking(tool.Spec{
-		Name:        "ask_user",
+		Name:        askUser,
 		Description: "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
 		Public:      true,
 		Always:      true,
-		Input: schema.Object(
-			schema.Need("question", schema.String("The question to ask the user. Should be clear and specific.").Between(1, mostQuestion)),
-			schema.May("options", schema.List("Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.", schema.Object(
-				schema.Need("label", schema.String("Short display text for this option (1-5 words)")),
-				schema.May("description", schema.String("Explanation of what this option means")),
-				schema.May("recommended", schema.Bool("Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.")),
-			))),
-			schema.May("selectionMode", schema.String("Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.").OneOf("single_select", "multi_select")),
-		),
-	}, func(_ context.Context, _ tool.Request, in input) (*tool.Question, error) {
+		Input:       schema.Object(fields...),
+	}, func(_ context.Context, r tool.Request, in input) (*tool.Question, error) {
+		anyone := r.Steered || onCode && in.AboutChange
 		if in.SelectionMode != "" && len(in.Options) == 0 {
 			return nil, errors.New("selectionMode requires options")
 		}
@@ -72,9 +86,9 @@ func AskUser(now func() time.Time) tool.Tool {
 			if utf8.RuneCountInString(text) > mostShown {
 				return nil, fmt.Errorf("the question and its options have more than %d characters together; shorten the options", mostShown)
 			}
-			return &tool.Question{Text: text}, nil
+			return &tool.Question{Text: text, Anyone: anyone}, nil
 		}
-		return &tool.Question{Text: in.Question, Choices: labels}, nil
+		return &tool.Question{Text: in.Question, Choices: labels, Anyone: anyone}, nil
 	}, func(_ context.Context, r tool.Request, _ input) (tool.Result, error) {
 		who := "User"
 		if r.Answer.By != r.User {
