@@ -21,6 +21,7 @@ const (
 	opens        = 9
 	closes       = 17
 	draftWaits   = "It is still a draft: mark it as ready in GitLab when it is done."
+	pressWaits   = "It is still a draft: press **Ready for review** in this thread when it is done."
 	reviewWaits  = "It waits for a review or a merge."
 	elseClose    = "Close it if it is no longer needed."
 )
@@ -113,7 +114,7 @@ func (f *Follower) unchanged(ctx context.Context, r *request, seen *publish.Merg
 
 func (f *Follower) free(ctx context.Context, r *request) (free bool, err error) {
 	err = f.DB.QueryRow(ctx, `select exists (select 1 from publications p join followed f using (conversation_id, project_id) join conversations c on c.id = p.conversation_id
-		where p.conversation_id = $1 and p.project_id = $2 and p.commit = $3 and p.run_id = $4 and not p.sending and f.reminded_at is null and not c.muted
+		where p.conversation_id = $1 and p.project_id = $2 and p.commit = $3 and p.run_id = $4 and not p.sending and f.reminded_at is null and f.ready_by = '' and not c.muted
 		and not exists (select 1 from runs o where o.conversation_id = p.conversation_id and (o.state not in ('waiting', 'done') or o.kind = $5 and o.state = 'waiting')))`,
 		r.Conversation, r.ProjectID, r.Commit, r.Run, run.Repair).Scan(&free)
 	return free, err
@@ -122,6 +123,8 @@ func (f *Follower) free(ctx context.Context, r *request) (free bool, err error) 
 func (r *request) reminder(m *publish.MergeRequest, v verdict, days int) string {
 	missing := v.line
 	switch {
+	case v.ready && m.IsDraft() && r.Draft == publish.DraftBegun:
+		missing = pressWaits
 	case v.ready && m.IsDraft():
 		missing = draftWaits
 	case v.ready:

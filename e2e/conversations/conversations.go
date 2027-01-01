@@ -44,6 +44,13 @@ var talk = map[string]func(p *Play){
 		p.Say("ben", "Another thread. "+forNobody)
 		p.Mention("ada", "What is this? STUB_RECALL Another thread")
 	},
+	"results": func(p *Play) {
+		p.Mention("ada", "Show cents.\nSTUB_WAIT results-1\nSTUB_REPLY I changed the prices, and this report repeats the merge request.")
+		p.Set("a merge request of the request that works", func() error { return p.Publish(p.Channel) })
+		p.GoOn("results-1")
+		p.Press("ben", "Ready for review")
+		p.Mention("ada", "Thanks! STUB_REPLY You are welcome.")
+	},
 	"replies": func(p *Play) {
 		p.Mention("ada", "How many orders today? STUB_REPLY 42")
 		p.Say("ada", "And yesterday? STUB_REPLY 41")

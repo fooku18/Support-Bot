@@ -378,7 +378,7 @@ func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string)
 	}
 	if found {
 		j.declined = false
-		e.Log.Warn("the second try for an alert brought no answer; the first is posted", "run", j.ID, "why", notice)
+		e.Log.Warn("the second try brought no answer; the first is posted", "run", j.ID, "why", notice)
 		return e.finish(ctx, j, outcomeAnswer, answer)
 	}
 	j.Retry = j.kind().Retry

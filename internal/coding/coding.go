@@ -83,7 +83,7 @@ func New(ctx context.Context, c Config) *Service {
 }
 
 func (s *Service) Part() run.Part {
-	return run.Part{Offer: s.Offer, Calling: s.Calling, Ended: s.Ended, Buttons: s.Buttons, Aside: s.Aside}
+	return run.Part{Offer: s.Offer, Calling: s.Calling, Ended: s.Ended, Form: s.Form, Buttons: s.Buttons, Aside: s.Aside}
 }
 
 func (s *Service) Ended(_ context.Context, r run.Run) {

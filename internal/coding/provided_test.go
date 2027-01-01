@@ -454,7 +454,7 @@ func (w *followed) withPrices(rows int) (id string) {
 		case strings.HasPrefix(q.last, "The command succeeded"):
 			return move{tool: "publish", in: change(nil)}
 		case strings.HasPrefix(q.last, "Published "):
-			return says("published it")
+			return says(result("published it"))
 		case strings.Contains(q.last, `"name":"prices.csv"`) && strings.Contains(q.last, `"files":`):
 			return move{tool: "provide_attachment", in: object{"file_id": id}}
 		}

@@ -130,7 +130,7 @@ request to claude-sonnet-5-5:
   assistant:
     **Keep an eye on it.** It ended late again.
   user:
-    This answer was not posted, because the answer to an alert has a fixed form:
+    This answer was not posted, because it must have a fixed form:
     - It must end with exactly one of **Proposal: adjust the alert.**, **Proposal: fix the cause.** or **Proposal: accept it.** at the beginning of a line of its own, in English also when the rest is in another language, and one sentence why.
     Write the whole answer again from what you have found. No more tool calls are possible. Only the new answer is posted, so leave this note out of it.
 request to claude-sonnet-5-5:

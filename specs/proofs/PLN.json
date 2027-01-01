@@ -210,9 +210,9 @@
     "new": "p.call_id = $2"
   },
   "PLN-37": {
-    "break": "the planning model does not know that the bot ends the draft",
+    "break": "the planning model does not know who ends the draft",
     "file": "internal/coding/prompts/plan.md",
-    "old": " The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.",
+    "old": " The merge request opens as a draft, and a person ends the draft in the thread with the Ready for review button once its pipeline has passed; the bot then asks the configured reviewers.",
     "new": ""
   },
   "PLN-38": {

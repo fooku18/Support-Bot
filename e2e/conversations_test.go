@@ -1,3 +1,5 @@
+//go:build linux
+
 package e2e
 
 import (
@@ -5,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/boxes"
 	"lumi/e2e/conversations"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/patience"
+	"lumi/e2e/program"
 	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/settings"
@@ -19,6 +23,7 @@ func TestConversations(t *testing.T) {
 	t.Parallel()
 	w := world.New(t)
 	w.Env["ADMIN_PUBLIC_URL"], w.Env["MODEL_CATALOG"], w.Env["REANSWER_LADDER"] = conversations.Public, conversations.Catalog, conversations.Ladder
+	w.Env["SANDBOX_IMAGE"], w.Env["SANDBOX_NETWORK"], w.Env["DOCKER_HOST"], w.Env["TMPDIR"] = "sandbox", boxes.Network, boxes.Of(t, program.Build(t)).Docker(), t.TempDir()
 	w.Model.Judge(conversations.Judge)
 	if _, err := w.Settings.SaveTrustedBots(t.Context(), rig.Actor, "T0E2E00001", []settings.TrustedBot{{BotID: conversations.Alerts, Everywhere: true}}); err != nil {
 		t.Fatal(err)
@@ -62,6 +67,14 @@ func TestConversations(t *testing.T) {
 		Ago: func(channel string) error {
 			_, err := w.DB.Exec(t.Context(), `with r as (update runs set created_at = created_at - interval '61 minutes' where channel_id = $1)
 				update alerts set created_at = created_at - interval '61 minutes', since = since - interval '61 minutes' where channel_id = $1`, channel)
+			return err
+		},
+		Publish: func(channel string) error {
+			_, err := w.DB.Exec(t.Context(), `with r as (select id, conversation_id from runs where channel_id = $1 and state = 'working'),
+				p as (insert into plans (conversation_id, run_id, call_id, plan, checked, request) select conversation_id, id, 'planned', '{}', '{}', '' from r returning id, conversation_id, run_id),
+				w as (insert into planned_projects (plan_id, project_id, checkout, branch, published) select id, 'gitlab.example.com:7', 'app', 'main', true from p returning plan_id)
+				insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits, commit, iid, url, draft, sending)
+				select conversation_id, 'gitlab.example.com:7', 'group/app', w.plan_id, 'main', run_id, 'support-agent/1', 'base', '{head}', 'head', 7, 'https://gitlab.example.com/group/app/-/merge_requests/7', 'begun', false from p, w`, channel)
 			return err
 		},
 		Silence: 500 * time.Millisecond, Patience: patience.For(40*time.Second) + schedulerLooksAfter,

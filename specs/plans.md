@@ -27,7 +27,7 @@ the run.
 - **PLN-11** A new plan takes the place of the confirmed one as soon as it is posted. Until it is confirmed nothing can be changed.
 - **PLN-34** The plan marks a check that only CI can run, because the sandbox lacks what it needs. The message lists these apart from the checks in the sandbox. The model that carries the plan out is told not to run them and to say in its answer that it did not. The merge request lists them as not run (PUB-10).
 - **PLN-35** When a repository solves the same problem in several established ways, the model is told to ask which one to follow before it proposes a plan.
-- **PLN-37** While it plans, the model already knows that a merge request opens as a draft and that the bot ends the draft and asks the reviewers (WCH-11, WCH-12). So it can say so to somebody who asks before the plan is confirmed.
+- **PLN-37** While it plans, the model already knows that a merge request opens as a draft, and that a person ends the draft in the thread with **Ready for review** once the pipeline has passed; the bot then asks the reviewers (WCH-11, WCH-12). So it can say so to somebody who asks before the plan is confirmed.
 - **PLN-38** When the change depends on an input the model could not read, such as an attachment that was not loaded, the model is told to propose no plan. After it has tried the tools that can read it, it names the input and the reason in a normal answer and asks for a mention with a readable file, the text or a link. It does not use `ask_user`, because a file cannot answer an open question (CTL-14, CTL-34). An input the work can go on without is named as missing in the goal of the plan.
 
 ## A message on an open plan

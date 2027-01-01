@@ -80,7 +80,7 @@ func TestAStalledMergeRequestIsRemindedOfOnce(t *testing.T) {
 	w.reminded(0)
 	w.lookAt(w.thursday())
 	w.reminded(1)
-	w.once("<@" + rig.Requester + "> The merge request group/app!1 " + reminds + " 3 working days. It waits for a review or a merge. Close it if it is no longer needed.")
+	w.once("<@" + rig.Requester + "> The merge request group/app!1 " + reminds + " 3 working days. It is still a draft: press **Ready for review** in this thread when it is done. Close it if it is no longer needed.")
 	w.look(time.Hour)
 	w.serve()
 	w.look(time.Hour)
@@ -102,25 +102,34 @@ func TestAStalledMergeRequestIsRemindedOfOnce(t *testing.T) {
 func TestWhatAReminderSaysIsMissing(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-42", "WCH-43")
-	const draft = "It is still a draft: mark it as ready in GitLab when it is done. Close it"
+	const (
+		byPress  = "It is still a draft: press **Ready for review** in this thread when it is done. Close it"
+		onGitLab = "It is still a draft: mark it as ready in GitLab when it is done. Close it"
+	)
 	for name, c := range map[string]struct {
 		settle func(w *followed)
 		words  string
 	}{
-		"a review in a project without pipelines": {func(w *followed) { w.rests("") }, "It waits for a review or a merge. Close it"},
+		"the end of a draft in a project without pipelines": {func(w *followed) { w.rests("") }, byPress},
+		"a review": {func(w *followed) {
+			w.rests("success")
+			w.accepts()
+			w.rests("")
+		}, "It waits for a review or a merge. Close it"},
 		"the end of a draft of a person": {func(w *followed) {
 			w.has("success")
 			w.look(0)
+			w.accepts()
 			w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Draft: Round prices"})
 			w.rests("")
-		}, draft},
+		}, onGitLab},
 		"the end of a draft after stop": {func(w *followed) {
 			w.has("running")
 			w.look(0)
 			w.Mention(rig.Requester, w.root, "stop")
 			w.Told(rig.Requester, "Stopped.")
 			w.rests("success")
-		}, draft},
+		}, byPress},
 		"a repair after stop": {func(w *followed) {
 			w.has("running")
 			w.look(0)
@@ -280,6 +289,7 @@ func TestEverythingIsCheckedAgainBeforeAReminder(t *testing.T) {
 			runIn("mention", "done")(w)
 			w.exec("update publications set run_id = (select id from runs where event_key = 'meanwhile')")
 		}, func(*followed) {}, 1},
+		"a press":            {func(w *followed) { w.exec("update followed set ready_by = $1", rig.Colleague) }, func(w *followed) { w.exec("update followed set ready_by = ''") }, 1},
 		"a reminder":         {func(w *followed) { w.exec("update followed set reminded_at = now()") }, func(w *followed) { w.exec("update followed set reminded_at = null") }, 1},
 		"activity in GitLab": {func(w *followed) { w.touched(w.monday().Add(3 * time.Hour)) }, nil, 0},
 		"merged":             {func(w *followed) { w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "merged", "updated_at": w.stamp()}) }, nil, 0},
@@ -471,6 +481,7 @@ func TestAReminderDoesNotComeBesideANewStatusMessage(t *testing.T) {
 			comment(w)
 		}, 0},
 		"the first one was missing": {func(w *followed) {
+			w.apart()
 			w.exec("update conversations set muted = true")
 			w.rests("success")
 			w.exec("update conversations set muted = false")

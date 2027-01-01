@@ -104,7 +104,7 @@ func TestOneNoteNamesAllThatIsMissing(t *testing.T) {
 	}
 	contains(t, said(seen[1]), lacksHead, "It has 251 words. Write at most 200.", lacksProposal)
 	contains(t, strings.Join(seen[0].System, "\n"), "**Proposal: adjust the alert.**", "**Proposal: fix the cause.**", "**Proposal: accept it.**", "one sentence why", "Do not write how often it came")
-	if lines := log.lines("the answer to an alert misses its form and is posted"); len(lines) != 1 || !strings.Contains(fmt.Sprint(lines), "proposal_missing") {
+	if lines := log.lines("an answer misses its form and is posted"); len(lines) != 1 || !strings.Contains(fmt.Sprint(lines), "proposal_missing") {
 		t.Errorf("the log: %v", lines)
 	}
 }

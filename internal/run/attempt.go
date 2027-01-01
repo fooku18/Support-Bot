@@ -34,7 +34,7 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 		r.Outcome = outcomeWithheld
 		return e.close(ctx, r)
 	}
-	if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes {
+	if r.State == stateWorking && r.Crashes <= mostCrashes {
 		var recovered bool
 		err := e.atWork(ctx, r.ID, func() error {
 			return crash.Guard(func() error {
@@ -44,7 +44,7 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 					return err
 				}
 				j.Retry = false
-				e.Log.Warn("alert run given up during second try; posting the answer in hand", "run", r.ID)
+				e.Log.Warn("run given up during its second try; posting the answer in hand", "run", r.ID)
 				if err := e.finish(ctx, j, outcomeAnswer, answer); err != nil {
 					return err
 				}
@@ -58,7 +58,7 @@ func (e *Engine) crashed(ctx context.Context, r Run) error {
 		case ctx.Err() != nil || errors.Is(err, errMoved):
 			return cmp.Or(err, ctx.Err())
 		case crash.Of(err) != nil:
-			e.Log.Error("alert recovery crashed", "run", r.ID, "error", err)
+			e.Log.Error("posting the answer in hand crashed", "run", r.ID, "error", err)
 		case err != nil:
 			return err
 		}

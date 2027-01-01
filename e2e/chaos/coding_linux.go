@@ -91,7 +91,7 @@ func (w *workshop) model(r fakemodel.Request) *fakemodel.Reply {
 		case has("Published " + path):
 			_, link, _ := strings.Cut(said, "merge request !")
 			number, _, _ := strings.Cut(link, " ")
-			return fakemodel.Text(published + number + ".")
+			return fakemodel.Text("**" + published + number + ".**\n**Works:** the price reads 1.50.\n**Not tested:** nothing.")
 		case has("The check failed") && r.HasTool("write_file"):
 			return fakemodel.Tool("write_file", object{"path": name + "/price.txt", "content": "1.50\n"})
 		case has("The check succeeded"):

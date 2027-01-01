@@ -4,6 +4,7 @@ package coding_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -50,10 +51,14 @@ func (w *followed) publisher(title string) func(q asked) move {
 		case strings.HasPrefix(q.last, "Wrote "):
 			return move{tool: "publish", in: change(object{"title": title})}
 		case strings.HasPrefix(q.last, "Published "):
-			return says("published it")
+			return says(result("published it"))
 		}
 		return move{tool: "write_file", in: object{"path": "app/price.go", "content": fmt.Sprintf("changed by request %d\n", len(w.requests()))}}
 	}
+}
+
+func result(first string) string {
+	return "**" + first + "**\n**Works:** the price reads 1.50.\n**Not tested:** nothing."
 }
 
 func (w *followed) stored() {
@@ -100,17 +105,81 @@ func (w *followed) statuses() (out []fakeslack.Message) {
 
 func (w *followed) shows(words ...string) fakeslack.Message {
 	w.T.Helper()
-	all := w.statuses()
+	all := w.holding("group/app")
 	if len(all) != 1 {
-		w.T.Fatalf("%d status messages, want one", len(all))
+		w.T.Fatalf("%d messages show the state, want one", len(all))
 	}
-	w.contains(bare(all[0]), words...)
+	w.contains(stateOf(all[0], "group/app"), words...)
 	return all[0]
 }
 
-var links = regexp.MustCompile(`\[([^\[\]]+)\]\(https://[^()\s]+\)`)
+func (w *followed) holding(project string) (out []fakeslack.Message) {
+	for _, m := range w.Own(w.root) {
+		if !m.Deleted && (stateOf(m, project) != "" || len(w.buttonsOf(m, project)) > 0) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func stateOf(m fakeslack.Message, project string) string {
+	if strings.Contains(string(m.Metadata), "lumi_merge_request") {
+		if text := bare(m); strings.HasPrefix(text, "Merge request "+project+"!") {
+			return text
+		}
+		return ""
+	}
+	var blocks []struct {
+		Type     string
+		Elements []struct{ Text any }
+	}
+	json.Unmarshal(m.Blocks, &blocks)
+	for _, b := range blocks {
+		if b.Type != "context" {
+			continue
+		}
+		text, _ := b.Elements[0].Text.(string)
+		if text = slackLinks.ReplaceAllString(text, "$1"); strings.HasPrefix(text, "Merge request "+project+"!") {
+			return text
+		}
+	}
+	return ""
+}
+
+func (w *followed) buttonsOf(m fakeslack.Message, project string) (labels []string) {
+	for _, b := range m.Buttons() {
+		if b.BlockID == "ready_for_review:"+w.forge.ids[project] {
+			labels = append(labels, b.Text)
+		}
+	}
+	return labels
+}
+
+var (
+	links      = regexp.MustCompile(`\[([^\[\]]+)\]\(https://[^()\s]+\)`)
+	slackLinks = regexp.MustCompile(`<https://[^|>]+\|([^>]+)>`)
+)
 
 func bare(m fakeslack.Message) string { return links.ReplaceAllString(m.Text, "$1") }
+
+func (w *followed) press(user, answer string) {
+	w.T.Helper()
+	before := len(w.Slack.Ephemerals(user))
+	w.Press(user, w.shows(), "Ready for review")
+	rig.Eventually(w.T, "the answer to the press", func() bool { return len(w.Slack.Ephemerals(user)) > before })
+	w.contains(w.Slack.Ephemerals(user)[before].Plain(), answer)
+}
+
+func (w *followed) accepts() {
+	w.T.Helper()
+	w.press(rig.Colleague, "Marking it as ready.")
+	w.look(0)
+}
+
+func (w *followed) apart() {
+	w.T.Helper()
+	w.Slack.Delete(rig.Channel, w.shows().TS)
+}
 
 func (w *followed) news() (out []string) {
 	for _, m := range w.Own(w.root) {
@@ -161,7 +230,15 @@ func TestOneMessageShowsWhereAMergeRequestStands(t *testing.T) {
 	w.becomes("success")
 	w.serve()
 	w.look(time.Minute)
-	if now := w.shows("ready for review, pipeline passed", "CI passed: pipeline 701 succeeded on", "It is ready for review now."); now.TS != first.TS {
+	if now := w.shows("draft, pipeline passed", "CI passed: pipeline 701 succeeded on"); now.TS != first.TS {
+		t.Error("the state came in another message")
+	}
+	w.look(5 * time.Minute)
+	if m := w.request(); m["draft"] != true || w.puts() != 0 {
+		t.Error("the draft ended although nobody pressed")
+	}
+	w.accepts()
+	if now := w.shows("ready for review, pipeline passed", "CI passed: pipeline 701 succeeded on", "Marked as ready by <@"+rig.Colleague+">."); now.TS != first.TS {
 		t.Error("the state came in another message")
 	}
 	if m := w.request(); m["title"] != "Round prices" || m["draft"] != false {
@@ -178,6 +255,7 @@ func TestALostAnswerOfSlackMakesNoSecondStatusMessage(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-1", "WCH-32")
 	w := newFollowed(t)
+	w.apart()
 	w.has("running")
 	lost := 0
 	w.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
@@ -203,6 +281,7 @@ func TestAStatusMessageSlackRefusesComesInAPlainerForm(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-1")
 	w := newFollowed(t)
+	w.apart()
 	w.has("running")
 	refuse := func(method string, p url.Values) *fakeslack.Fault {
 		if method != "chat.postMessage" && method != "chat.update" || p.Get("blocks") == "" || !strings.Contains(p.Get("text"), "Merge request") {
@@ -240,6 +319,7 @@ func TestOnlyThePipelineOfTheLastPublicationCounts(t *testing.T) {
 	w.shows("draft, 0 comments")
 	w.hub.SetPipeline(w.app, 1, fakegitlab.Object{"id": 703, "status": "success", "sha": fakegitlab.SHA(5), "ref": "refs/merge-requests/1/merge"})
 	w.look(time.Minute)
+	w.accepts()
 	w.shows("ready for review, pipeline passed", "pipeline 703 succeeded")
 	earlier := w.headOf()
 	w.again("one more thing", 2)
@@ -358,6 +438,7 @@ func TestAProjectWithoutPipelinesMissesNone(t *testing.T) {
 	w.look(0)
 	w.shows("draft")
 	w.look(3 * time.Minute)
+	w.accepts()
 	w.shows("ready for review")
 	w.look(time.Hour)
 	w.silent()
@@ -386,6 +467,7 @@ func TestADraftThatAPersonMadeStays(t *testing.T) {
 	w := newFollowed(t)
 	w.has("success")
 	w.look(0)
+	w.accepts()
 	w.shows("ready for review")
 	w.hub.Edit(w.app, 1, fakegitlab.Object{"title": "Draft: Round prices", "draft": true})
 	w.Mention(rig.Requester, w.root, "one more thing")
@@ -452,6 +534,7 @@ func TestReviewersAreAskedWhenItIsReady(t *testing.T) {
 	w.hub.Edit(w.app, 1, fakegitlab.Object{"reviewers": []fakegitlab.Object{fakegitlab.Person(33, "earlier")}})
 	w.has("success")
 	w.look(0)
+	w.accepts()
 	var names []string
 	for _, r := range w.request()["reviewers"].([]fakegitlab.Object) {
 		names = append(names, r["username"].(string))
@@ -460,7 +543,7 @@ func TestReviewersAreAskedWhenItIsReady(t *testing.T) {
 	if got := strings.Join(names, " "); got != "earlier first second" {
 		t.Errorf("asked for a review: %s", got)
 	}
-	w.shows("It is ready for review now; asked for one: `@Second, @first`.")
+	w.shows("Marked as ready by <@" + rig.Colleague + ">; asked for a review: `@Second, @first`.")
 	w.look(5 * time.Minute)
 	w.once("GitLab did not ask `@nobody`", "A person must act: request that review.")
 }
@@ -477,6 +560,7 @@ func TestARefusedEndOfTheDraftIsToldOnce(t *testing.T) {
 		return nil
 	})
 	w.look(0)
+	w.accepts()
 	w.look(5 * time.Minute)
 	w.serve()
 	w.look(5 * time.Minute)
@@ -487,6 +571,9 @@ func TestARefusedEndOfTheDraftIsToldOnce(t *testing.T) {
 			if strings.Contains(m.Text, active) {
 				t.Errorf("text of GitLab does more than say something: %s", m.Text)
 			}
+		}
+		if state := stateOf(m, "group/app"); strings.Contains(state, "*") || strings.Contains(state, "<") {
+			t.Errorf("text of GitLab looks like formatting in %s", state)
 		}
 	}
 }
@@ -503,9 +590,10 @@ func TestTheEndOfTheDraftWaitsForTheRateLimit(t *testing.T) {
 		return nil
 	})
 	w.look(0)
+	w.accepts()
 	w.hub.SetFault(nil)
 	w.look(time.Minute)
-	w.shows("ready for review, pipeline passed", "It is ready for review now.")
+	w.shows("ready for review, pipeline passed", "Marked as ready by")
 	w.silent()
 }
 
@@ -516,6 +604,7 @@ func TestAnUnansweredEndOfTheDraftIsLookedAtFirst(t *testing.T) {
 	w.has("success")
 	w.hub.SetLost(func(c fakegitlab.Call, done bool) bool { return c.Method == "PUT" && done })
 	w.look(0)
+	w.accepts()
 	w.hub.SetLost(nil)
 	if n := w.puts(); n != 1 {
 		t.Fatalf("%d updates, want one", n)
@@ -524,7 +613,7 @@ func TestAnUnansweredEndOfTheDraftIsLookedAtFirst(t *testing.T) {
 	if n := w.puts(); n != 1 {
 		t.Errorf("%d updates after a lost answer, want one", n)
 	}
-	w.shows("ready for review, pipeline passed", "It is ready for review now.")
+	w.shows("ready for review, pipeline passed", "Marked as ready by")
 	w.silent()
 }
 
@@ -541,6 +630,7 @@ func TestATitleSavedInBetweenStays(t *testing.T) {
 		return false
 	})
 	w.look(0)
+	w.accepts()
 	w.look(time.Minute)
 	if m := w.request(); m["title"] != "A better title" || m["draft"] != false {
 		t.Errorf("the merge request is %q", m["title"])
@@ -595,7 +685,7 @@ func TestAMergeRequestTheThreadClosedIsNotAnnouncedAndCanComeBack(t *testing.T) 
 	turn("reopen_merge_request", "Reopened")
 	w.has("canceled")
 	w.look(5 * time.Minute)
-	w.shows("ready for review, pipeline canceled")
+	w.shows("draft, pipeline canceled")
 	w.once("was canceled")
 }
 
