@@ -2,30 +2,15 @@ package run
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"lumi/internal/llm"
-	"lumi/internal/schema"
 	"lumi/internal/slackapi"
-	"lumi/internal/tool"
 )
 
-const silence = "stay_silent"
-
-func staySilent() tool.Tool {
-	return tool.New(tool.Spec{
-		Name:        silence,
-		Description: "Post nothing for this run. Call it when the instructions say this time needs no message, then end without an answer.",
-		Input:       schema.Object(),
-		Public:      true,
-		Always:      true,
-	}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
-		return tool.Result{Text: "Nothing will be posted. End now without an answer."}, nil
-	})
-}
+const NothingToPost = "NOTHING_TO_POST"
 
 func (r Run) ReadTo() string {
 	if r.kind().Late {
@@ -35,12 +20,8 @@ func (r Run) ReadTo() string {
 }
 
 func (j *job) silent(last turn) bool {
-	if j.InChannel() && last.stop == llm.StopEnd && strings.TrimSpace(llm.JoinText(last.Blocks)) == "" {
-		return true
-	}
-	return j.Unattended() && slices.ContainsFunc(j.turns, func(t turn) bool {
-		return t.Run == j.ID && slices.ContainsFunc(calls(t), func(b llm.Block) bool { return b.Name == silence })
-	})
+	text := strings.TrimSpace(answerText(last))
+	return last.stop == llm.StopEnd && (j.Unattended() && text == NothingToPost || j.InChannel() && text == "")
 }
 
 func (s store) endSilently(ctx context.Context, r Run) (ended bool, err error) {

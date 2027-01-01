@@ -320,7 +320,7 @@ stateDiagram-v2
   channel nor how messages reach the bot there. An `Apart` one is no
   part of its thread: it reads only what its own `Compose` gives it, shows nothing in
   Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
-  run shows no progress and may end with nothing to say (`stay_silent`). A kind that
+  run shows no progress and may end with nothing to say (`run.NothingToPost`). A kind that
   is not in the table gets none of it. A query that needs kinds with a property takes
   them from the table as well (`run.NoMessage`). `Engine.offer` leaves the writing tools out
   before the model or `search_tools` sees them, and a call of one of them finds no
