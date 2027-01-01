@@ -135,7 +135,7 @@ func TestAChangeBecomesAMergeRequest(t *testing.T) {
 	s.write("a.txt", "changed again\n")
 	s.exec("update publications set draft = ''")
 	long := "Round to cents" + strings.Repeat(" and more", 25)
-	s.contains(s.publish(object{"title": long}), "merge request !1 ", "It is a draft, because a person made it one.", "The confirmed plan also changes files in api, with no merge request in this thread yet")
+	s.contains(s.publish(object{"title": long}), "merge request !1 ", "It is a draft, because a person made it one.", "The plan also changes files in api, with no merge request in this thread yet")
 	if got := s.commits(); len(got) != 2 || s.request()["title"] != "Draft: "+long || !strings.Contains(s.described(), "Run: 2 | Commit: "+got[0]) {
 		t.Errorf("after the second change there are the commits %v and %v", got, s.request())
 	}
@@ -148,10 +148,10 @@ func TestOnlyWhatThePlanPublishes(t *testing.T) {
 	s.stopped(nil, "the files of group/app are as they were cloned")
 	s.write("a.txt", "changed\n")
 	s.planned(`{"deliverable":"sandbox_only"}`)
-	s.stopped(nil, "the confirmed plan keeps this change in the sandbox")
+	s.stopped(nil, "the plan keeps this change in the sandbox")
 	s.planned(`{}`)
 	s.exec("update planned_projects set published = false")
-	s.stopped(nil, "the confirmed plan changes nothing in group/app")
+	s.stopped(nil, "the plan in force changes nothing in group/app")
 	if _, err := s.DB.Exec(t.Context(), `insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base)
 		select conversation_id, $1, 'group/app', id, 'main', run_id, 'x', 'x' from plans`, s.forge.ids["group/app"]); err == nil {
 		t.Error("the database takes a publication that no plan allows")
@@ -604,7 +604,7 @@ func TestWhatAPersonChangedStopsIt(t *testing.T) {
 		"closed": {func(s *shop) {
 			s.hub.Edit(s.app, 1, object{"state": "closed", "closed_by": fakegitlab.Person(1, "person")})
 		}, "a person closed the merge request !1"},
-		"another target": {func(s *shop) { s.hub.Edit(s.app, 1, object{"target_branch": "develop"}) }, "merges into develop now, and the confirmed plan says main"},
+		"another target": {func(s *shop) { s.hub.Edit(s.app, 1, object{"target_branch": "develop"}) }, "merges into develop now, and the plan says main"},
 		"deleted":        {func(s *shop) { s.hub.Forget(s.app) }, "the merge request !1 of this thread does not exist any more"},
 		"no branch":      {func(s *shop) { s.git("git update-ref -d refs/heads/" + s.branch()) }, "which this thread published before, was deleted"},
 		"no target":      {func(s *shop) { s.git("git update-ref -d refs/heads/main") }, "the branch main, into which the plan wants to merge, does not exist any more"},
@@ -740,7 +740,7 @@ func TestThePlanCountsUntilThePush(t *testing.T) {
 		}
 		return false
 	})
-	s.stopped(nil, "nothing was published: the plan is not confirmed any more")
+	s.stopped(nil, "nothing was published: the plan is no longer in force")
 	if n := s.forge.git.Pushes; n != 0 {
 		t.Errorf("%d pushes", n)
 	}
@@ -1105,22 +1105,18 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 	}
 	t.Run("published", func(t *testing.T) {
 		f := begin(t)
-		root := f.Mention(rig.Requester, "", "Please round the prices.")
-		f.waits(root)
-		f.Say(rig.Requester, root, "Confirm plan")
+		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 		f.Posted(root, "I stopped before writing an answer.", "The change of", "https://gitlab.example.com/group/app/-/merge_requests/1")
 	})
 	t.Run("unknown", func(t *testing.T) {
 		f := begin(t)
 		f.forge.git.SetLost(func(done bool) bool { return !done })
-		root := f.Mention(rig.Requester, "", "Please round the prices.")
-		f.waits(root)
-		f.Say(rig.Requester, root, "Confirm plan")
+		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 		f.Posted(root, "I stopped before writing an answer.", "it is not known whether it reached GitLab", "support-agent/")
 	})
 	t.Run("stopped", func(t *testing.T) {
 		f := begin(t)
-		root := f.Mention(rig.Requester, "", "Please round the prices.")
+		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 		stop := sync.OnceFunc(func() {
 			f.Say(rig.Colleague, root, "stop")
 			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
@@ -1132,8 +1128,6 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			}
 			return false
 		})
-		f.waits(root)
-		f.Say(rig.Requester, root, "Confirm plan")
 		f.Posted(root, "Stopped by", "support-agent/")
 		f.quiet(root)
 		if n := len(f.hub.Requests(f.hub.Project("group/app"))); n != 0 {

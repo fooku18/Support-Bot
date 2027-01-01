@@ -82,7 +82,7 @@ func TestAFileOfTheThreadInTheSandbox(t *testing.T) {
 	b.app()
 	const name = "provide_attachment"
 	if !b.has(name, b.run) {
-		t.Error("the tool is not offered under a confirmed plan")
+		t.Error("the tool is not offered under a plan in force")
 	}
 	for _, kind := range []string{run.Repair, run.Comment} {
 		narrow := b.run
@@ -129,7 +129,7 @@ func TestAFileOfTheThreadInTheSandbox(t *testing.T) {
 	b.refused(name, object{"file_id": more}, "has put 20 different files into its sandbox already")
 	b.exec("update plans set confirmed_at = null")
 	if b.has(name, b.run) {
-		t.Error("the tool is offered before a plan is confirmed")
+		t.Error("the tool is offered before a plan is in force")
 	}
 }
 
@@ -460,10 +460,9 @@ func (w *followed) withPrices(rows int) (id string) {
 		}
 		return move{tool: "provide_attachment"}
 	})
-	w.root = w.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Text: "<@" + fakeslack.BotUser + "> Please use these prices.", Files: []fakeslack.File{{Name: "prices.csv", MIME: "text/csv", Data: []byte(csv(rows))}}})
+	w.root = w.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Text: "<@" + fakeslack.BotUser + "> Please use these prices in group/app.", Files: []fakeslack.File{{Name: "prices.csv", MIME: "text/csv", Data: []byte(csv(rows))}}})
 	m, _ := w.Slack.Message(rig.Channel, w.root)
 	id = m.Files[0].ID
-	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Confirm plan")
 	w.Posted(w.root, "published it")
 	w.quiet(w.root)
 	return id

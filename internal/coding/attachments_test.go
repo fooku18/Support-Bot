@@ -5,6 +5,7 @@ package coding_test
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,16 +49,13 @@ func TestPartsOfAFileBeforeAndAfterThePlan(t *testing.T) {
 		return move{tool: "read_attachment"}
 	})
 	f.models("sonnet", "opus", "haiku")
-	root := f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Text: "<@" + fakeslack.BotUser + "> Please use these prices.", Files: []fakeslack.File{{Name: "prices.csv", MIME: "text/csv", Data: []byte(rows.String())}}})
+	root := f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Text: "<@" + fakeslack.BotUser + "> Please use these prices in group/app.", Files: []fakeslack.File{{Name: "prices.csv", MIME: "text/csv", Data: []byte(rows.String())}}})
 	m, _ := f.Slack.Message(rig.Channel, root)
 	id := m.Files[0].ID
-	f.waits(root)
-	planned := f.requests()
-	last := planned[len(planned)-1]
-	f.contains(last.all(), "Attachment "+id+", version ", "item 0,0.50\n", "bytes 190000-", "end of file")
-	f.Mention(rig.Requester, root, "Confirm plan")
 	f.Posted(root, "changed")
 	all := f.requests()
+	last := all[slices.IndexFunc(all, func(q asked) bool { return q.model == "haiku" })-1]
+	f.contains(last.all(), "Attachment "+id+", version ", "item 0,0.50\n", "bytes 190000-", "end of file")
 	last = all[len(all)-1]
 	if last.model != "haiku" || strings.Contains(last.all(), "item 0,0.50\n") {
 		t.Errorf("the change is made by %s with the parts of the exploration", last.model)

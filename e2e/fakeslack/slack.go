@@ -72,6 +72,7 @@ type Message struct {
 	BotID       string
 	BotName     string
 	Text        string
+	Subtype     string
 	Blocks      json.RawMessage
 	Attachments json.RawMessage
 	Metadata    json.RawMessage

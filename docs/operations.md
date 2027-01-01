@@ -333,6 +333,12 @@ answers no press on **Details**, and a change of the state of a merge request ca
 folded results back whole. Those stay whole when this version works again; whatever was still
 due folds then, unless it is older than a day and its next try fails.
 
+**Going back past migration `0014_allowed_projects.sql`** is safe. The version before asks for
+a confirmation of each new plan again, and goes on with the plans in force. To a question that
+waits with **Allow changes** or **Build it** it does not know the answer: it shows the plan
+again with its own buttons. What was allowed in a thread counts again when this version works
+again.
+
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.
 
@@ -411,7 +417,7 @@ credentials at their services as well.
 | A conversation in a [direct message](../specs/direct.md), with its questions, answers and votes | deleted entirely 90 days after its last request. Its usage records stay as below |
 | Usage records, with who, when and cost and without text | 400 days |
 | Work on code that was not published | 30 days after its last use |
-| Requests with their corrections, questions, plans and answers, who asked, votes, written feedback until an administrator deletes it, the history of the settings; all of this in channels, not in direct messages | for ever |
+| Requests with their corrections, questions, plans and answers, the projects that were allowed in a thread, who asked, votes, written feedback until an administrator deletes it, the history of the settings; all of this in channels, not in direct messages | for ever |
 
 ## Settings pages
 
@@ -751,7 +757,7 @@ Without it the buttons offer the same model again and more effort.
   that nobody was told about. Follow-ups, schedules and webhook deliveries that are
   due meanwhile are skipped, and only the log says so. An administrator raises the
   budget on the page the overview links to, and the next message is answered; a
-  refused one has to be sent again. A plan that waited can then be confirmed.
+  refused one has to be sent again. A question that waited can then be answered.
 
 ## Connections
 

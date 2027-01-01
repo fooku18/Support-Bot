@@ -14,8 +14,8 @@ const (
 	MergeRequest = "merge_request"
 	SandboxOnly  = "sandbox_only"
 
-	Confirm = "Confirm plan"
-	Revise  = "Change it"
+	Confirm = "Build it"
+	Revise  = "Change"
 
 	mostListed = 25
 	mostKept   = 40
@@ -23,6 +23,7 @@ const (
 
 type Plan struct {
 	Goal        string     `json:"goal"`
+	SideEffects string     `json:"sideEffects,omitempty"`
 	Deliverable string     `json:"deliverable"`
 	Acceptance  Acceptance `json:"acceptance"`
 	Changes     []Change   `json:"changes"`
@@ -229,7 +230,7 @@ func (p Plan) Check(checkouts []string, search Search) Checked {
 	return out
 }
 
-var confirming = regexp.MustCompile("(?i)^(?:<@[UW][A-Z0-9]+(?:\\|[^>]*)?>\\s*)*`?confirm plan`?\\s*[.!]?(?:\\s+\\*?sent using\\*?\\s+<@[UW][A-Z0-9]+(?:\\|[^>]*)?>)?$")
+var confirming = regexp.MustCompile("(?i)^(?:<@[UW][A-Z0-9]+(?:\\|[^>]*)?>\\s*)*`?(?:confirm plan|build it)`?\\s*[.!]?(?:\\s+\\*?sent using\\*?\\s+<@[UW][A-Z0-9]+(?:\\|[^>]*)?>)?$")
 
 func Confirms(answer string) (yes bool, more string) {
 	first, rest, _ := strings.Cut(strings.TrimSpace(answer), "\n")

@@ -96,7 +96,7 @@ func (w *workshop) model(r fakemodel.Request) *fakemodel.Reply {
 			return fakemodel.Tool("write_file", object{"path": name + "/price.txt", "content": "1.50\n"})
 		case has("The check succeeded"):
 			return fakemodel.Tool("publish", object{"title": "Show cents", "description": "Prices show cents."})
-		case has("Wrote "), has("The user confirmed the plan"):
+		case has("Wrote "), has("The plan is in force"):
 			return fakemodel.Tool("verify", object{"command": "grep -F 1.50 price.txt"})
 		case has("cloned " + path):
 			return fakemodel.Tool("propose_plan", object{"plan": object{
@@ -111,6 +111,8 @@ func (w *workshop) model(r fakemodel.Request) *fakemodel.Reply {
 	return fakemodel.Text("I could not go on.")
 }
 
+func quoted(n int) string { return []string{"", "see\n> "}[n%2] }
+
 func (w *workshop) live(ctx, storm context.Context, l *life) {
 	w.life = l
 	for n := range w.apps {
@@ -120,7 +122,7 @@ func (w *workshop) live(ctx, storm context.Context, l *life) {
 		one := &w.apps[n]
 		w.threads++
 		w.thread = ""
-		w.thread = w.mention(w.people[0], wish+one.path+" and nothing else, "+w.token())
+		w.thread = w.mention(w.people[0], quoted(n)+wish+one.path+" and nothing else, "+w.token())
 		one.thread = w.thread
 		w.see(ctx, storm, one)
 	}
@@ -150,7 +152,7 @@ func (w *workshop) see(ctx, storm context.Context, one *change) {
 			}
 			return
 		case state == "waiting":
-			button = "Confirm plan"
+			button = "Allow changes"
 		case state == "done":
 			button = "Try again"
 		}

@@ -294,8 +294,8 @@ func TestAReviewOfACommentKnowsNothingOfSlack(t *testing.T) {
 		t.Fatalf("%d reviews, want one", len(all)-before)
 	}
 	text := all[before].input()
-	w.contains(text, "# The GitLab request", "please round up", "# Confirmed plan")
-	if strings.Contains(text, "show cents") || strings.Contains(text, "# The request") {
+	w.contains(text, "# The GitLab request", "please round up", "# The plan")
+	if strings.Contains(text, "show cents in group/app") || strings.Contains(text, "# The request") {
 		t.Errorf("the reader gets what was asked in Slack: %s", text)
 	}
 }

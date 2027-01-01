@@ -324,13 +324,14 @@ type Draft struct {
 	Files       []File
 	Attachments json.RawMessage
 	Broadcast   bool
+	Subtype     string
 }
 
 func (s *Slack) Send(d Draft) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.channels[d.Channel]
-	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: d.Thread, User: d.User, BotID: d.BotID, BotName: d.BotName, Text: d.Text, Blocks: d.Blocks, Attachments: d.Attachments, Reactions: map[string][]string{}, PostedAt: time.Now()}
+	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: d.Thread, User: d.User, BotID: d.BotID, BotName: d.BotName, Text: d.Text, Subtype: d.Subtype, Blocks: d.Blocks, Attachments: d.Attachments, Reactions: map[string][]string{}, PostedAt: time.Now()}
 	for _, f := range d.Files {
 		f.ID, f.User = s.nextID("F"), d.User
 		s.files[f.ID] = &f
@@ -339,7 +340,7 @@ func (s *Slack) Send(d Draft) string {
 	m.Versions = []string{""}
 	c.messages = append(c.messages, m)
 	s.touched()
-	subtype := ""
+	subtype := d.Subtype
 	if d.Broadcast {
 		subtype = "thread_broadcast"
 	}

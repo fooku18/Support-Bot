@@ -74,8 +74,8 @@
   "PUB-13": {
     "break": "a project of the plan without a merge request is not named",
     "file": "internal/coding/publishing.go",
-    "old": "add(missing, \"The confirmed plan",
-    "new": "add(missing[:0], \"The confirmed plan"
+    "old": "add(missing, \"The plan also",
+    "new": "add(missing[:0], \"The plan also"
   },
   "PUB-14": {
     "break": "a conflict is not told",

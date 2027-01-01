@@ -50,6 +50,9 @@ type flow struct {
 	seen   []asked
 	halt   func()
 
+	planFirst bool
+	more      []tool.Tool
+
 	follower *follow.Follower
 	engine   *run.Engine
 	works    *works
@@ -104,7 +107,7 @@ func (f *flow) Send(_ context.Context, m llm.Model, r llm.Request) (llm.Reply, e
 	q.last = blocks[len(blocks)-1].Text
 	f.mu.Lock()
 	f.seen = append(f.seen, q)
-	script := f.script
+	script, planFirst := f.script, f.planFirst
 	f.mu.Unlock()
 	do := script(q)
 	if do.tool == "" {
@@ -119,6 +122,9 @@ func (f *flow) Send(_ context.Context, m llm.Model, r llm.Request) (llm.Reply, e
 		if one.in == nil {
 			raw = []byte("{}")
 		}
+		if planFirst && one.tool == "propose_plan" {
+			raw = append([]byte(`{"showFirst":true,`), raw[1:]...)
+		}
 		calls = append(calls, llm.Block{Kind: llm.Call, ID: "toolu", Name: one.tool, Input: raw})
 	}
 	return llm.Reply{Blocks: calls, Stop: llm.StopCalls}, nil
@@ -130,6 +136,13 @@ func newFlow(t *testing.T, script func(q asked) move) *flow {
 	b.free = false
 	b.exec("delete from conversations")
 	return flowOn(b, script)
+}
+
+func newPlanFirst(t *testing.T, script func(q asked) move) *flow {
+	t.Helper()
+	f := newFlow(t, script)
+	f.planFirst = true
+	return f
 }
 
 func flowOn(b *bench, script func(q asked) move) *flow {
@@ -169,7 +182,10 @@ func (f *flow) serve() {
 			}
 			return tool.Offered{Tools: []tool.Tool{f.board.Tool()}}, nil
 		}
-		return assembly.Config{Limits: run.WithSandbox, Parts: []run.Part{board, work}, Board: f.board, Work: f.svc, Bot: bot.Config{Models: models}}
+		others := run.Part{Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
+			return tool.Offered{Tools: f.more}, nil
+		}}
+		return assembly.Config{Limits: run.WithSandbox, Parts: []run.Part{board, work, others}, Board: f.board, Work: f.svc, Bot: bot.Config{Models: models}}
 	}, func(all *assembly.Assembly) { f.follower, f.engine = all.Follower, all.Engine })
 }
 

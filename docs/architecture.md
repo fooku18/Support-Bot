@@ -304,8 +304,10 @@ stateDiagram-v2
   in the same message. Each version has its `Edition`, which stands in the buttons, so
   `bot` recognises `Press` on an outdated one and has the question shown again.
   A script cannot wait for a person, so there a call with a question is refused.
-  `propose_plan` takes a typed yes too, so it sets `Question.Approval` alone, which
-  keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
+  `propose_plan` asks only when a project is not named or the plan is to be shown. A plan
+  that is shown takes a typed yes too, so it sets `Question.Approval` alone, which
+  keeps a reply to somebody else from being the answer, unless it also allows a project:
+  then only the button counts. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
   mention ends an open question, unless the question says `Holds`: then a mention of
   the requester answers it. `Plan` marks a question that shows a plan, for its line when it folds. A run of another kind stays queued behind it.
@@ -871,17 +873,26 @@ flowchart LR
   one run to another (D24). A run that asked about a plan stays in planning when the
   models of its channel change, so the plan can still be answered. `Service.tools` pairs
   each tool with the stages it exists in. A run nobody asked for (`Run.Unprompted`) has
-  no tools for code. An app has no tool that asks for a plan, because only a person can
-  confirm one. A run that may change code can search the web in every channel
+  no tools for code. An app has no tool that plans, because only a person can ask for a
+  change. A run that may change code can search the web in every channel
   (`Offered.Searches`), until the conversation is private.
 - **Plans.** `propose_plan` checks a plan against the clones, stores it in `plans` and
-  asks. The plan in force is the last one that was asked about, if it is confirmed and
-  nobody canceled since: the view `plans_in_force`. Its projects are in
+  puts it in force in the same call (D73). It has no row in `questions` then, so never join
+  the two without an outer join. When it runs again after a crash, it finds its plan in
+  force and asks nothing. The plan in force is the last one that was asked about or
+  confirmed, if it is confirmed and nobody canceled since: the view `plans_in_force`. Its projects are in
   `planned_projects`. A row in `publications` refers to the row of its project there,
-  so the database refuses one for a project or a target nobody confirmed. The next plan
-  of a run is compared with the one it asked about last (`lastAsked`). Only a plan whose
+  so the database refuses one for a project or a target outside the plan. The next plan
+  of a run is compared with the one it showed last (`lastAsked`). Only a plan whose
   question has a `message_ts` or was answered by a press counts as seen, so any other is
   shown in full, and a message does not confirm it.
+- **Which projects may change** is decided by code, not by the model. `session.unnamed`
+  lets a project pass when the thread has a publication of it, when it stands in
+  `allowed_projects`, or when a person typed its name. For that `Service.typed` reads the
+  thread from Slack again, because what the model was shown mixes people with apps, quotes
+  and pages, and `plan.Typed` leaves out what a person only quoted. Every doubt, such as an
+  error, a longer thread or two projects of one name, counts as not named, and then the
+  requester has to press **Allow changes**. Nothing but that press writes `allowed_projects`.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is

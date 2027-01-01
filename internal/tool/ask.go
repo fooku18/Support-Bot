@@ -44,6 +44,13 @@ func (r Request) declined() bool {
 
 func (r Request) otherwise() Result {
 	result := r.Asked.Otherwise
-	result.Text += " The answer (untrusted text): " + render.Head(r.Answer.Text, mostOfAnswer)
+	text, by := r.Answer.Text, ""
+	if !r.Asked.Plan {
+		text = render.Head(text, mostOfAnswer)
+	}
+	if r.Answer.By != r.User {
+		by = " of " + render.Person(r.Answer.By) + ", who did not make the request"
+	}
+	result.Text += " The answer" + by + " (untrusted text): " + text
 	return result
 }

@@ -37,9 +37,10 @@ func newFollowed(t *testing.T) *followed {
 	b.exec("delete from conversations")
 	b.hub.AddUser(2, "reviewer", nil)
 	w := &followed{flow: flowOn(b, nil), app: b.hub.Project("group/app"), pipeline: 700}
+	w.planFirst = true
 	w.says(planner(w.publisher("Round prices")))
-	w.root = w.Mention(rig.Requester, "", "show cents")
-	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Confirm plan")
+	w.root = w.Mention(rig.Requester, "", "show cents in group/app")
+	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Build it")
 	w.Posted(w.root, "published it")
 	w.quiet(w.root)
 	return w

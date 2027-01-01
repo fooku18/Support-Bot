@@ -46,7 +46,7 @@ func codes(r fakemodel.Request) *fakemodel.Reply {
 		return fakemodel.Tool("write_file", object{"path": "app/price.txt", "content": "1.50\n"})
 	case has("The check succeeded"):
 		return fakemodel.Tool("publish", object{"title": "Show cents", "description": "Prices show cents."})
-	case has("Wrote "), has("The user confirmed the plan"):
+	case has("Wrote "), has("The plan is in force"):
 		return fakemodel.Tool("verify", object{"command": "grep -F 1.50 price.txt"})
 	case has("cloned group/app"):
 		return fakemodel.Tool("propose_plan", object{"plan": object{
@@ -220,20 +220,9 @@ func (f *factory) again() *world.Process {
 	return p
 }
 
-func (f *factory) confirmed() (root string) {
+func (f *factory) ordered() (root string) {
 	f.T.Helper()
-	root = f.Say(f.channel, f.user, "", "cents, please")
-	var plan fakeslack.Message
-	f.server.Load().Until("the plan", func() bool {
-		for _, m := range f.Slack.Thread(f.channel, root) {
-			if m.FromApp() && len(m.Buttons()) == 2 {
-				plan = m
-			}
-		}
-		return plan.TS != ""
-	})
-	f.Slack.Click(f.user, f.channel, plan.TS, plan.Buttons()[0])
-	return root
+	return f.Say(f.channel, f.user, "", "cents, please, in group/app")
 }
 
 func (f *factory) pressesReady(once string) {
@@ -306,7 +295,7 @@ func survives(t *testing.T, moments ...string) {
 	f.gitlab.SetLost(func(c fakegitlab.Call, done bool) bool {
 		return done && c.Method == "POST" && dies("after the merge request was opened")
 	})
-	root := f.confirmed()
+	root := f.ordered()
 	for _, want := range moments {
 		select {
 		case got := <-died:
@@ -321,6 +310,10 @@ func survives(t *testing.T, moments ...string) {
 	answer := f.Await(f.channel, root, 1)[0].Plain()
 	if !strings.Contains(answer, "Prices show cents now, see !1 (https://gitlab.example.com/group/app/-/merge_requests/1).") {
 		t.Errorf("the answer is %s", answer)
+	}
+	var questions int
+	if err := f.DB.QueryRow(t.Context(), "select count(*) from questions").Scan(&questions); err != nil || questions != 0 {
+		t.Errorf("%d questions were asked: %v", questions, err)
 	}
 	m := f.request()
 	if got := f.git.In("group/app", "git for-each-ref --format='%(refname)' | wc -l; git log --format=%s main.."+m["source_branch"].(string)); got != "2\nShow cents" {
@@ -344,7 +337,7 @@ func TestAMergeRequestIsFollowedAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-1", "WCH-11", "MEN-1", "MEN-16")
 	f := newFactory(t)
-	root := f.confirmed()
+	root := f.ordered()
 	f.Await(f.channel, root, 1)
 	f.server.Load().Stop()
 	f.gitlab.AddUser(2, "reviewer", nil)
