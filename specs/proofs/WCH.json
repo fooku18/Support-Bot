@@ -246,10 +246,10 @@
     "new": "case ending && v.ended != stillOpen && m != nil:"
   },
   "WCH-49": {
-    "break": "a press counts while the bot works",
+    "break": "a press counts while the bot works for a comment on GitLab",
     "file": "internal/coding/follow/press.go",
-    "old": "\tcase p.Busy:\n",
-    "new": "\tcase p.Busy && p.Draft == \"\":\n"
+    "old": "p.conversation_id and o.state not in",
+    "new": "p.conversation_id and o.kind <> 'comment' and o.state not in"
   },
   "WCH-50": {
     "break": "nobody learns that a press was dropped",

@@ -22,6 +22,8 @@ const (
 	pressRuns    = "Its pipeline still runs. Press again once it has passed."
 )
 
+const working = "exists (select 1 from runs o where o.conversation_id = p.conversation_id and o.state not in ('waiting', 'done'))"
+
 type pressed struct {
 	Draft   string `db:"draft"`
 	Ended   string `db:"ended"`
@@ -41,7 +43,7 @@ func (f *Follower) Ready(ctx context.Context, tx pgx.Tx, who access.Subject, val
 	if t == nil {
 		return pressGone, nil
 	}
-	now, err := db.One[pressed](ctx, tx, `select p.draft, coalesce(f.ended, '') as ended, p.sending or `+busy+` as busy, coalesce(f.ready_by, '') as ready_by,
+	now, err := db.One[pressed](ctx, tx, `select p.draft, coalesce(f.ended, '') as ended, p.sending or `+working+` as busy, coalesce(f.ready_by, '') as ready_by,
 		coalesce(f.commit = p.commit, false) as seen, coalesce(f.running, false) as running, coalesce(f.judged, '') as judged
 		from publications p join conversations c on c.id = p.conversation_id left join followed f using (conversation_id, project_id)
 		where c.id::text = $1 and p.project_id = $2 and c.team_id = $3 and c.channel_id = $4 and c.thread_ts = $5`, conversation, project, who.Team, who.Channel, who.Thread)

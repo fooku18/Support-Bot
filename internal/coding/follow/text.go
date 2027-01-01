@@ -73,7 +73,10 @@ func slack(text string) string {
 }
 
 func insideWord(before, after string) bool {
-	last, _ := utf8.DecodeLastRuneInString(before)
+	for strings.HasPrefix(after, `\_`) {
+		after = after[2:]
+	}
+	last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(before, "_"))
 	next, _ := utf8.DecodeRuneInString(after)
 	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 	return word(last) && word(next)

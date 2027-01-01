@@ -314,13 +314,26 @@ func TestTwoMergeRequestsKeepTheirOwnState(t *testing.T) {
 	}
 }
 
+func (w *followed) another(kind, state string) {
+	w.T.Helper()
+	w.exec(`insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state)
+		select 'meanwhile', $1, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, '', $2 from runs limit 1`, kind, state)
+}
+
+func TestAQuestionThatWaitsHoldsNoPressBack(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-49")
+	w := newFollowed(t)
+	w.has("success")
+	w.look(0)
+	w.another("mention", "waiting")
+	w.accepts()
+	w.shows("ready for review", "Marked as ready by")
+}
+
 func TestAPressThatComesAtTheWrongTime(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "WCH-49")
-	busy := func(w *followed, state string) {
-		w.exec(`insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state)
-			select 'meanwhile', 'mention', conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, '', $1 from runs limit 1`, state)
-	}
 	passed := func(w *followed) { w.has("success"); w.look(0) }
 	is := func(status string, jobs ...object) func(w *followed) {
 		return func(w *followed) { w.has(status, jobs...); w.look(0) }
@@ -340,8 +353,9 @@ func TestAPressThatComesAtTheWrongTime(t *testing.T) {
 			w.forge.git.Commit("group/app", w.request()["source_branch"].(string), map[string]string{"x": "x"})
 			w.look(0)
 		}, "somebody else pushed to the branch"},
-		"a request at work":    {func(w *followed) { passed(w); busy(w, "working") }, working},
-		"an answer on its way": {func(w *followed) { passed(w); busy(w, "answered") }, working},
+		"a request at work":    {func(w *followed) { passed(w); w.another("mention", "working") }, working},
+		"a comment at work":    {func(w *followed) { passed(w); w.another("comment", "working") }, working},
+		"an answer on its way": {func(w *followed) { passed(w); w.another("mention", "answered") }, working},
 		"a publication":        {func(w *followed) { passed(w); w.exec("update publications set sending = true") }, working},
 		"a new commit":         {func(w *followed) { passed(w); w.exec("update publications set commit = 'new'") }, "Its pipeline has not passed yet."},
 		"no longer a draft":    {func(w *followed) { passed(w); w.exec("update publications set draft = ''") }, "This merge request is no longer a draft."},
