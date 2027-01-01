@@ -22,7 +22,7 @@ const (
 )
 
 const (
-	sentBackNote = "This answer was not posted, because the answer to an alert has a fixed form:\n- %s\nWrite the whole answer again from what you have found. No more tool calls are possible. Only the new answer is posted, so leave this note out of it."
+	sentBackNote = "This answer was not posted, because it must have a fixed form:\n- %s\nWrite the whole answer again from what you have found. No more tool calls are possible. Only the new answer is posted, so leave this note out of it."
 	headMissing  = "Its first line must begin with exactly one of **No action needed.**, **Keep an eye on it.** or **Action needed: <team or role>.**, in English also when the rest is in another language."
 	tooManyWords = "It has %d words. Write at most %d."
 	noProposal   = "It must end with exactly one of **Proposal: adjust the alert.**, **Proposal: fix the cause.** or **Proposal: accept it.** at the beginning of a line of its own, in English also when the rest is in another language, and one sentence why."
@@ -92,7 +92,7 @@ func missing(answer string, recurs bool) (reasons []string) {
 	if !plainHead.MatchString(line) && !boldHead.MatchString(line) {
 		reasons = append(reasons, headMissing)
 	}
-	if n := countWords(answer); n > mostAlertWords {
+	if n := CountWords(answer); n > mostAlertWords {
 		reasons = append(reasons, fmt.Sprintf(tooManyWords, n, toldAlertWords))
 	}
 	if recurs && !proposes(answer) {
@@ -101,7 +101,7 @@ func missing(answer string, recurs bool) (reasons []string) {
 	return reasons
 }
 
-func countWords(text string) (n int) {
+func CountWords(text string) (n int) {
 	for word := range strings.FieldsSeq(markdownLink.ReplaceAllString(text, "$1")) {
 		if strings.ContainsFunc(word, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 			n++
@@ -147,20 +147,16 @@ func asPosted(turns []turn, working string) []turn {
 }
 
 func (e *Engine) sendBack(ctx context.Context, j *job, last turn, answer string) (sent bool, err error) {
-	if j.Kind != Alert {
-		return false, nil
-	}
-	_, recurs, err := j.Recurs(ctx, e.DB)
-	if err != nil {
+	reasons, err := e.misses(ctx, j.Run, answer)
+	if err != nil || len(reasons) == 0 {
 		return false, err
 	}
-	reasons := missing(answer, recurs)
-	if len(reasons) == 0 {
-		return false, nil
+	limits, named := j.stage.Limits, []any{"run", j.ID, "words", CountWords(answer), "misses", len(reasons)}
+	if j.Kind == Alert {
+		named = append(named, "head", !slices.Contains(reasons, headMissing), "proposal_missing", slices.Contains(reasons, noProposal))
 	}
-	limits := j.stage.Limits
 	if j.secondTry() || !last.answers() || len(calls(last)) > 0 || j.Steps >= limits.Steps || limits.Work-j.worked < LastStepNeeds {
-		e.Log.Warn("the answer to an alert misses its form and is posted", "run", j.ID, "words", countWords(answer), "head", !slices.Contains(reasons, headMissing), "proposal_missing", slices.Contains(reasons, noProposal), "second_try", j.secondTry())
+		e.Log.Warn("an answer misses its form and is posted", append(named, "second_try", j.secondTry())...)
 		return false, nil
 	}
 	note := turn{Message: llm.Message{Role: llm.User, Run: j.ID, Blocks: []llm.Block{{Kind: llm.Text, Text: fmt.Sprintf(sentBackNote, strings.Join(reasons, "\n- "))}}}}
@@ -168,14 +164,19 @@ func (e *Engine) sendBack(ctx context.Context, j *job, last turn, answer string)
 		return false, err
 	}
 	j.turns = append(j.turns, note)
-	e.Log.Info("the answer to an alert goes back to the model", "run", j.ID, "words", countWords(answer), "head", !slices.Contains(reasons, headMissing), "proposal_missing", slices.Contains(reasons, noProposal))
+	e.Log.Info("an answer goes back to the model", named...)
 	return true, nil
 }
 
-func (e *Engine) answerInHand(ctx context.Context, j *job) (answer string, found bool, err error) {
-	if j.Kind != Alert {
-		return "", false, nil
+func (e *Engine) misses(ctx context.Context, r Run, answer string) (reasons []string, err error) {
+	if r.Kind == Alert {
+		_, recurs, err := r.Recurs(ctx, e.DB)
+		return missing(answer, recurs), err
 	}
+	return e.formOf(ctx, r, answer)
+}
+
+func (e *Engine) answerInHand(ctx context.Context, j *job) (answer string, found bool, err error) {
 	if j.turns == nil {
 		if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
 			return "", false, err

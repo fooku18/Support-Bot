@@ -43,6 +43,7 @@ func New(ctx context.Context, c Config) *Assembly {
 		Parts: append(c.Parts, composer.Part(), run.Part{Buttons: bot.VoteButtons}),
 	}
 	if c.Work != nil {
+		engine.Parts = append(engine.Parts, run.Part{State: func(ctx context.Context, r run.Run) ([]any, string, error) { return a.Follower.State(ctx, r) }})
 		c.Work.Texts = composer
 		engine.Stage = c.Work.Stage(c.Limits)
 		engine.Compose = func(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
@@ -58,9 +59,10 @@ func New(ctx context.Context, c Config) *Assembly {
 	if c.Work != nil {
 		a.Bot.OnClick(coding.CreateAction, a.change)
 		a.Follower = follow.New(follow.Config{
-			DB: b.DB, Guard: b.Guard, GitLab: c.Work.Publisher.GitLab, People: b.People, Say: a.Bot.News, Wake: a.Engine.Wake, Adopt: c.Work.Adopt, Log: b.Log, Now: b.Now, Sleep: c.Sleep,
+			DB: b.DB, Guard: b.Guard, GitLab: c.Work.Publisher.GitLab, People: b.People, Say: a.Bot.News, Wake: a.Engine.Wake, Reshow: a.Engine.Reshow, Adopt: c.Work.Adopt, Log: b.Log, Now: b.Now, Sleep: c.Sleep,
 		})
 		a.Bot.Follow(a.Follower)
+		a.Bot.OnClick(follow.ReadyAction, a.ready)
 	}
 	return a
 }
@@ -71,6 +73,11 @@ func (a *Assembly) change(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then
 		return bot.Then{Tell: notice}, err
 	}
 	return bot.Then{Wake: []string{conversation}}, nil
+}
+
+func (a *Assembly) ready(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
+	notice, err := a.Follower.Ready(ctx, tx, c.Subject, c.Value)
+	return bot.Then{Tell: notice}, err
 }
 
 func (a *Assembly) Recover(ctx context.Context) (runs, events int, err error) {

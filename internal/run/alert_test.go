@@ -171,7 +171,7 @@ func TestAnAnswerThatMissesGoesBackOnce(t *testing.T) {
 			if len(seen[1].Messages) != 3 || strings.Contains(note, c.not) || !strings.Contains(said(seen[1]), "assistant: "+c.first) {
 				t.Errorf("the model reads:\n%s", said(seen[1]))
 			}
-			if n := len(log.lines("the answer to an alert misses its form and is posted")); n != c.logged || strings.Contains(log.String(), "SECRET") {
+			if n := len(log.lines("an answer misses its form and is posted")); n != c.logged || strings.Contains(log.String(), "SECRET") {
 				t.Errorf("%d answers that miss in the log", n)
 			}
 		})
@@ -770,7 +770,7 @@ func TestASecondTryThatPanicsPostsTheAnswerInHand(t *testing.T) {
 	if n := len(log.lines("run crashed")); n != 1 {
 		t.Errorf("%d crashes logged, want 1", n)
 	}
-	if n := len(log.lines("alert run given up during second try; posting the answer in hand")); n != 1 {
+	if n := len(log.lines("run given up during its second try; posting the answer in hand")); n != 1 {
 		t.Errorf("%d recovery warnings logged, want 1", n)
 	}
 	b.follow(e, s, "and now?")
@@ -794,7 +794,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		var once atomic.Bool
 		b.Log = slog.New(hookLog{
 			Handler: b.Log.Handler(),
-			match:   "alert run given up during second try; posting the answer in hand",
+			match:   "run given up during its second try; posting the answer in hand",
 			on: func() {
 				if once.CompareAndSwap(false, true) {
 					close(reached)
@@ -827,7 +827,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 			t.Fatalf("outcome %q", got)
 		}
 		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
-		if n := len(log.lines("alert run given up during second try; posting the answer in hand")); n != 1 {
+		if n := len(log.lines("run given up during its second try; posting the answer in hand")); n != 1 {
 			t.Errorf("%d recovery attempts logged, want 1", n)
 		}
 	})
@@ -842,7 +842,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		var once atomic.Bool
 		b.Log = slog.New(hookLog{
 			Handler: b.Log.Handler(),
-			match:   "alert run given up during second try; posting the answer in hand",
+			match:   "run given up during its second try; posting the answer in hand",
 			on: func() {
 				if once.CompareAndSwap(false, true) {
 					close(reached)
@@ -905,7 +905,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 				if b.DB.QueryRow(t.Context(), "select pid from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock' and query like '%from conversations%' limit 1").Scan(&pid) != nil {
 					return false
 				}
-				if len(log.lines("alert run given up during second try; posting the answer in hand")) == 0 {
+				if len(log.lines("run given up during its second try; posting the answer in hand")) == 0 {
 					failed = errors.New("the run wrote an outcome without entering alert recovery")
 					return true
 				}
@@ -950,7 +950,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 		var tripped atomic.Bool
 		b.Log = slog.New(hookLog{
 			Handler: b.Log.Handler(),
-			match:   "alert run given up during second try; posting the answer in hand",
+			match:   "run given up during its second try; posting the answer in hand",
 			on: func() {
 				if tripped.CompareAndSwap(false, true) {
 					panic("a bug during alert recovery")
@@ -962,7 +962,7 @@ func TestAlertRecoveryInCrashedNeverLoops(t *testing.T) {
 			t.Fatalf("outcome %q", got)
 		}
 		contains(t, b.answers(s, 1)[0], "Something went wrong and I couldn’t finish this.", "Try again")
-		if n := len(log.lines("alert recovery crashed")); n != 1 {
+		if n := len(log.lines("posting the answer in hand crashed")); n != 1 {
 			t.Errorf("%d recovery crash logs, want 1", n)
 		}
 		if n := b.deaths(s); n != 3 {

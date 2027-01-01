@@ -184,5 +184,17 @@
     "file": "internal/coding/publish/publish.go",
     "old": "line := command(theirs); line != \"\"",
     "new": "line := command(theirs); line == \"/\""
+  },
+  "PUB-32": {
+    "break": "the form of a result is not checked",
+    "file": "internal/coding/result.go",
+    "old": "\treturn missesForm(answer), nil",
+    "new": "\treturn missesForm(answer)[:0], nil"
+  },
+  "PUB-33": {
+    "break": "the model is not told to name what it assumed",
+    "file": "internal/coding/prompts/publish.md",
+    "old": "**I assumed:** each default you chose that nobody confirmed; without one, leave the line out.\n",
+    "new": ""
   }
 }

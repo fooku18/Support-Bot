@@ -15,6 +15,8 @@ type Part struct {
 	Working func(ctx context.Context, r Run)
 	Calling func(ctx context.Context, r Run, call llm.Block)
 	Ended   func(ctx context.Context, r Run)
+	Form    func(ctx context.Context, r Run, answer string) (reasons []string, err error)
+	State   func(ctx context.Context, r Run) (blocks []any, plain string, err error)
 	Buttons func(ctx context.Context, r Run, whole bool) []any
 	Aside   func(ctx context.Context, r Run) string
 }
@@ -72,6 +74,40 @@ func (e *Engine) buttons(ctx context.Context, r Run, whole bool) (below []any) {
 		}
 	}
 	return below
+}
+
+func (e *Engine) formOf(ctx context.Context, r Run, answer string) (reasons []string, err error) {
+	for _, p := range e.Parts {
+		if p.Form == nil {
+			continue
+		}
+		more, err := p.Form(ctx, r, answer)
+		if err != nil {
+			return nil, err
+		}
+		reasons = append(reasons, more...)
+	}
+	return reasons, nil
+}
+
+func (e *Engine) states(ctx context.Context, r Run) (below []any, plain string, err error) {
+	if r.Outcome != outcomeAnswer {
+		return nil, "", nil
+	}
+	for _, p := range e.Parts {
+		if p.State == nil {
+			continue
+		}
+		blocks, text, err := p.State(ctx, r)
+		if err != nil {
+			return nil, "", err
+		}
+		below = append(below, blocks...)
+		if text != "" {
+			plain += "\n" + text
+		}
+	}
+	return below, plain, nil
 }
 
 func (e *Engine) asides(ctx context.Context, r Run) string {

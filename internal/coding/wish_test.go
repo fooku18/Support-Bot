@@ -109,6 +109,7 @@ func TestACommentAsksForAChange(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "MEN-1", "MEN-3", "MEN-5", "MEN-6", "MEN-9")
 	w := newAsked(t)
+	w.accepts()
 	posts, before := len(w.Own(w.root)), len(w.requests())
 	release := w.held(w.publisher("Round prices"))
 	thread, _ := w.comment("", "@lumi-bot please round up", nil)
@@ -125,7 +126,7 @@ func TestACommentAsksForAChange(t *testing.T) {
 	w.look(time.Minute)
 	w.look(time.Minute)
 	w.published(2)
-	w.answered(thread, "published it\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
+	w.answered(thread, result("published it")+"\n\nPushed https://gitlab.example.com/group/app/-/commit/"+w.headOf()+".")
 	w.shows("ready for review", "\nReplied to a GitLab comment by `@reviewer`.")
 	if now := len(w.Own(w.root)); now != posts {
 		t.Errorf("%d posts in the thread, want %d", now, posts)

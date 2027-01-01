@@ -37,6 +37,7 @@ type Stage struct {
 	Due      func(channel string) error
 	Ago      func(channel string) error
 	Ignored  func(channel, bot string) bool
+	Publish  func(channel string) error
 	Deliver  func(path, body string) (int, error)
 	Silence  time.Duration
 	Patience time.Duration

@@ -641,5 +641,11 @@ refused and not kept for later: between the press and the end of the pipeline a 
 could change what the person looked at. For the same reason a press that is not worked on
 yet is dropped when a new commit comes or the pipeline runs again.
 
+The state of the merge request stands below the result and no longer in a message of its own,
+because both answer the same question: is it done? The result is short and has a form that code
+checks as it does for alerts (D67). The reports were about 350 words long and repeated the
+merge request, and wording in the prompt alone had not changed that for alerts either. 120
+words are the limit, 20 more than the model is told, for the reason given there.
+
 After `stop` a press ends the draft too. The rule that kept it a draft guarded against the
 bot, and now a person asks.

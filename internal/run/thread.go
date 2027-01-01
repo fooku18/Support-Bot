@@ -54,6 +54,8 @@ func (t *Thread) Newest() *Run { return t.last(func(r Run) bool { return !r.Apar
 
 func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
+func (r Run) Over() bool { return r.State == stateDone }
+
 func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 
 func (t *Thread) Approves(ctx context.Context) (bool, error) {

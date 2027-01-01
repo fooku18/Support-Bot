@@ -108,7 +108,7 @@
     "retired": [20]
   },
   "PUB": {
-    "highest": 31,
+    "highest": 33,
     "retired": []
   },
   "REP": {
@@ -160,7 +160,7 @@
     "retired": [37, 48, 53]
   },
   "WCH": {
-    "highest": 44,
+    "highest": 50,
     "retired": [23, 24, 25, 26, 27, 28, 40]
   },
   "WEB": {

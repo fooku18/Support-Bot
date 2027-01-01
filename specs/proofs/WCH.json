@@ -1,9 +1,9 @@
 {
   "WCH-1": {
-    "break": "the status message is never edited",
+    "break": "the state is never edited",
     "file": "internal/coding/follow/message.go",
-    "old": "if r.Shown == text {",
-    "new": "if r.Shown != \"\" {"
+    "old": "if r.Place == r.ShownRun && r.Shown == wanted {",
+    "new": "if r.Place == r.ShownRun && r.Shown != \"\" {"
   },
   "WCH-2": {
     "break": "a pipeline that runs is looked at every 5 minutes only",
@@ -20,8 +20,8 @@
   "WCH-4": {
     "break": "the bot looks while a request works in the thread",
     "file": "internal/coding/follow/follow.go",
-    "old": "requests+` and not `+busy+` and p.pushed_at",
-    "new": "requests+` and p.pushed_at"
+    "old": "requests+` and not `+busy+` and (p.pushed_at",
+    "new": "requests+` and (p.pushed_at"
   },
   "WCH-5": {
     "break": "any pipeline of the merge request counts",
@@ -60,10 +60,10 @@
     "new": "case newest == nil && age > noResult:"
   },
   "WCH-11": {
-    "break": "a draft that a person made is ended",
+    "break": "a draft ends without a press",
     "file": "internal/coding/follow/settle.go",
-    "old": "ending := v.ready && r.Draft != \"\"",
-    "new": "ending := v.ready && m.IsDraft()"
+    "old": "r.Draft != \"\" && r.ReadyBy != \"\")",
+    "new": "r.Draft != \"\")"
   },
   "WCH-12": {
     "break": "those who were asked for a review before are taken off",
@@ -146,8 +146,8 @@
   "WCH-31": {
     "break": "a muted thread gets the messages for a person",
     "file": "internal/coding/follow/settle.go",
-    "old": "case r.Muted && v.report != \"\":",
-    "new": "case r.Muted && v.report == \"-\":"
+    "old": "\tif r.Muted {\n\t\treturn \"\"",
+    "new": "\tif r.Muted && text == \"\" {\n\t\treturn \"\""
   },
   "WCH-32": {
     "break": "a merge request that cannot be read ends the look at all others",
@@ -220,5 +220,41 @@
     "file": "internal/coding/follow/remind.go",
     "old": "o.state not in ('waiting', 'done')",
     "new": "o.state not in ('waiting', 'done', 'working')"
+  },
+  "WCH-45": {
+    "break": "the state stands below the first answer that published",
+    "file": "internal/coding/follow/state.go",
+    "old": "order by o.created_at desc, o.id desc limit 1",
+    "new": "order by o.created_at, o.id limit 1"
+  },
+  "WCH-46": {
+    "break": "the old answer keeps the state",
+    "file": "internal/coding/follow/message.go",
+    "old": "if r.Place != r.ShownRun {",
+    "new": "if r.Place == r.ShownRun {"
+  },
+  "WCH-47": {
+    "break": "the button to end the draft is missing",
+    "file": "internal/coding/follow/state.go",
+    "old": "\tif ready {\n",
+    "new": "\tif !ready {\n"
+  },
+  "WCH-48": {
+    "break": "an end that began is forgotten when the pipeline changes",
+    "file": "internal/coding/follow/settle.go",
+    "old": "case ending && v.ended == stillOpen:",
+    "new": "case ending && v.ended != stillOpen && m != nil:"
+  },
+  "WCH-49": {
+    "break": "a press counts while the bot works",
+    "file": "internal/coding/follow/press.go",
+    "old": "\tcase p.Busy:\n",
+    "new": "\tcase p.Busy && p.Draft == \"\":\n"
+  },
+  "WCH-50": {
+    "break": "nobody learns that a press was dropped",
+    "file": "internal/coding/follow/settle.go",
+    "old": "\t\tline = runsAgain\n",
+    "new": "\t\tline = \"\"\n"
   }
 }

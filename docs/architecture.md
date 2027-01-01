@@ -329,8 +329,9 @@ stateDiagram-v2
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.
-- **The answer to an alert** is checked in `conclude` (`internal/run/alert.go`). One that
-  misses its form is followed by a note, a turn of the user right behind an answer of the
+- **An answer with a form** is checked in `conclude` (`internal/run/alert.go`): that to an
+  alert by the engine, any other by the `Form` of the parts, such as the result of a run that
+  published (`internal/coding/result.go`). One that misses its form is followed by a note, a turn of the user right behind an answer of the
   same run. Nothing else stores such a pair, so the pair itself says that the run is in its
   second try, also after a restart, and no column does. `Engine.unanswered` and
   `Engine.crashed` (while `working`, bounded by `mostCrashes` so a crash or unreadable
@@ -338,7 +339,7 @@ stateDiagram-v2
   already stored, otherwise the first — when the second try fails or is given up. `asPosted`
   leaves the note and the answer that was not posted out of what later runs read; the stored
   conversation keeps both. The note must stay the only user turn behind an answer of its own
-  run.
+  run, so a run in its second try reads no corrections, and `nameLate` names them.
 - **An alert that keeps coming back** has its count in its row of `alerts`. `Run.Recurs`
   reads it for the three that need it: `Compose` for the request, `sendBack` to ask for a
   proposal, and `finish`, through which every answer goes, to add the line. `finish` stores
@@ -393,9 +394,12 @@ the model about an outcome nobody knows sets `Spec.Unsure`.
 
 **Other packages join a run** as a `run.Part`: the tools and prompts it offers
 (`Offer`), what it learns of the work (`Working`, `Calling`, `Ended`; not of a run
-nobody waits for), the buttons it puts below an answer (`Buttons`) and what a notice
-says about what the run did before it ended without an answer (`Aside`). Each field is
-optional. `run.Config.Parts` holds them in the order in which their tools, prompts and
+nobody waits for), the buttons it puts below an answer (`Buttons`), what an answer misses (`Form`), what stands
+below an answer and changes later (`State`), and what a notice says about what the run did
+before it ended without an answer (`Aside`). Each field is optional. An answer that was
+posted is built again from what is stored with `Engine.Reshow`, which asks the parts once
+more and edits the message. A part whose `State` has changed calls it; `chat.update`
+replaces all blocks, so nothing else may edit an answer. `run.Config.Parts` holds them in the order in which their tools, prompts and
 buttons appear. `internal/assembly` joins the engine, the bot, coding and what follows a
 merge request; the program and the tests (`house.Open`) both start them through it.
 
@@ -764,7 +768,7 @@ the first change on:
 | Change | Read again at the full price | Claude's earlier thinking |
 | --- | --- | --- |
 | `System`, a tool that is declared in full, `Searches` | everything | is left out |
-| `NoTools`: the last step, too little time, the second try of an alert | the messages | stays |
+| `NoTools`: the last step, too little time, the second try of an answer that missed its form | the messages | stays |
 | an earlier message, such as when the conversation is shortened | from there on | from there on it is left out |
 | a tool that a search loads | nothing | stays |
 
@@ -800,7 +804,7 @@ flowchart LR
 | `coding` | the tools, the stage of a thread, the life of a sandbox, secrets in files, stored work |
 | `coding/plan` | what a plan is, its check against the clones, its text for Slack and for the model |
 | `coding/publish` | what a thread has at GitLab: branch, merge request and its description |
-| `coding/follow` | what becomes of a merge request: its status message, repairs, the end of the draft, requests from a comment |
+| `coding/follow` | what becomes of a merge request: its state in the thread, repairs, the end of the draft, requests from a comment |
 | `coding/review` | a review as comments on a merge request, and the reviewer that reads a change before it is published |
 | `coding/depot` | clones, bundles, the check of what a sandbox hands back, commit and push |
 | `coding/box` | what a runtime does: `Create`, `Look`, `List`, `Delete`, `DropCache`; `docker` and `kubernetes` are the two |
@@ -890,6 +894,21 @@ flowchart LR
   conversation locked (`run.Lock`), looked at once more and the state stored together
   with what follows from it: a message (`bot.News`, which stores it as an event of the
   thread) or a run. So a crash repeats a look and never a message.
+- **Where the state stands** (WCH-45) is worked out at every look and stored nowhere: the
+  newest run of the conversation with a delivered answer that has the project in
+  `runs.published` (`place` in `state.go`). `store.done` fills that column in the transaction that
+  closes the run. `followed.wanted` is the state as it should be and `shown` what Slack
+  confirmed, both with the buttons; `shown_run` is the place that was dealt with last and
+  `seen_run` the one at the start of the last look, so a new place is due at once and an error
+  waits for `look_at`. `show` edits the new place first, then clears the old ones, and
+  stores that it is done last: whatever breaks off is repeated. `State` gives
+  an answer its first state before there is a look. The state is stored as Markdown;
+  `slack` turns what this package writes into the format of a context block.
+- **The press** (WCH-48) only stores who pressed, `followed.ready_by`, and makes the merge
+  request due. `alone` compares it with what the look read, so a look never clears a press it
+  has not seen, and `follow` leaves `look_at` alone when somebody pressed meanwhile.
+  `publications.draft` becomes `ending` before GitLab is asked. From then on the end is finished
+  before anything else, whatever the pipeline does, and only then is the verdict settled.
 - **The reminder** (WCH-42) is the last step of a look, in `remind.go`. It does not go
   through `bot.News`, which tries for hours and could deliver it at night or after a mute.
   Everything is checked once more and the message posted at once with `Guard.PostOnce`,

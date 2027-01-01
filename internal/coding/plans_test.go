@@ -458,7 +458,7 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
 		`If the message asks for no change, pass plan "unchanged" and announce no change; don't improve the plan unasked.`, "marked ciOnly when only CI can run them",
 		"If the change depends on an input you could not read, such as an attachment that was not loaded or a page or ticket you cannot open, first try the tools that can read it. If none can, propose no plan and do not use ask_user: reply with the name of the input and why you could not read it, and ask the user to mention you with a readable file, the text or a link. If the work can go on without it, name it as missing in the goal of the plan.",
-		"The merge request opens as a draft, and once its pipeline has passed the bot marks it ready and asks the configured reviewers.")
+		"The merge request opens as a draft, and a person ends the draft in the thread with the Ready for review button once its pipeline has passed; the bot then asks the configured reviewers.")
 	at := slices.IndexFunc(first.Tools, func(d llm.ToolDef) bool { return d.Name == "propose_plan" })
 	shape, err := json.Marshal(first.Tools[at].Input)
 	f.Must(err)

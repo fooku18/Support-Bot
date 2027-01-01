@@ -155,7 +155,7 @@ func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
 	w := newFollowed(t)
 	w.has("running")
 	w.look(0)
-	before := w.shows("pipeline running").TS
+	w.shows("pipeline running")
 	w.again("and round half even", 2)
 	w.command(rig.Requester, "!restart", "Restarted by")
 	w.has("failed", failing(21, "test"))
@@ -164,8 +164,9 @@ func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
 	w.contains(w.begun().all(), "show cents", "and round half even")
 	w.has("success")
 	w.look(time.Minute)
-	if after := w.shows("pipeline passed").TS; after != before {
-		t.Error("a second status message was posted")
+	w.shows("pipeline passed")
+	if n := len(w.statuses()); n != 0 {
+		t.Errorf("%d messages of its own for the state", n)
 	}
 }
 

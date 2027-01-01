@@ -55,8 +55,8 @@ valid, affordable and counted whichever model reads it.
 - **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
 - **MDL-41** A request with deferred tools that a provider refuses with HTTP 400 is sent once more without them, with the loaded tools in full. So a gateway that does not know deferred tools, or a description it does not take, costs the cache and not the answer.
 - **MDL-44** When a refused request holds both reasoning and deferred tools, the reasoning is left out first (MDL-23). When the refusal speaks of tools, the deferred tools go first and the reasoning stays.
-- **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable. When it declines the second try of an answer to an alert, the first answer is posted instead and stays (REP-50).
-- **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests. The second try of an answer to an alert has no such repetition (REP-49).
+- **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable. When it declines the second try of an answer that missed its form, the first answer is posted instead and stays (REP-50).
+- **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests. The second try of an answer that missed its form has no such repetition (REP-49).
 - **MDL-26** A conversation in which a tool call never got its result goes on. The model is told that the result is unknown.
 - **MDL-27** A connection that stays silent for five minutes counts as broken off.
 - **MDL-29** A key goes only to the configured host. Redirects are not followed.

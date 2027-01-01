@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"lumi/internal/access"
+	"lumi/internal/db"
 	"lumi/internal/effect"
+	"lumi/internal/llm"
 	"lumi/internal/render"
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
@@ -142,27 +144,69 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 		line := render.Triggered(r.Kind, r.OriginName, r.UserID)
 		return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: render.Shorten(r.Answer), below: []any{render.Context(line)}, plain: line})
 	}
-	text, long := render.Beginning(r.Answer)
-	file := ""
+	_, long := render.Beginning(r.Answer)
+	attached := !long
 	if long {
-		var err error
-		if file, err = e.attach(ctx, r); err != nil {
+		if err := e.attach(ctx, r); err != nil {
 			if access.IsDenied(err) || (try < fileTries && !slacktransport.Refused(err)) {
 				return "", err
 			}
 			e.Log.Error("the file of an answer is not attached", "run", r.ID, "error", err)
+		} else {
+			attached = true
 		}
+	}
+	p, err := e.answerOf(ctx, r, attached)
+	if err != nil {
+		return "", err
+	}
+	return e.post(ctx, r, p)
+}
+
+func (e *Engine) Reshow(ctx context.Context, id string, as access.Subject) error {
+	r, err := db.One[Run](ctx, e.DB, "select "+runColumns+" from runs where id::text = $1", id)
+	if err != nil {
+		return err
+	}
+	if r.State != stateDone || r.Outcome != outcomeAnswer || r.AnswerTS == "" {
+		return nil
+	}
+	_, long := render.Beginning(r.Answer)
+	attached := !long
+	if long {
+		file, _, err := e.Guard.Effects.Recall(ctx, attachedKey(r.ID))
+		if err != nil {
+			return err
+		}
+		attached = file.State == effect.Done
+	}
+	p, err := e.answerOf(ctx, r, attached)
+	if err != nil {
+		return err
+	}
+	return e.Guard.Update(ctx, as, r.AnswerTS, p.forms()...)
+}
+
+func attachedKey(run string) string { return "answer-file:" + run }
+
+func (e *Engine) answerOf(ctx context.Context, r Run, attached bool) (post, error) {
+	text, long := render.Beginning(r.Answer)
+	if long {
 		notice := render.AnswerAttached
-		if file == "" {
+		if !attached {
 			notice = render.AnswerNotShown
 		}
 		text = notice + "\n\n" + text
 	}
-	footer := render.Footer(e.Models.Model(r.Model).Name(), r.Effort, r.Outcome != outcomeAnswer)
+	model := e.Models.Model(r.Model)
+	if r.Model != "" && model.Key != r.Model {
+		model = llm.Model{Key: r.Model}
+	}
+	footer := render.Footer(model.Name(), r.Effort, r.Outcome != outcomeAnswer)
 	below := []any{render.Context(footer)}
 	first, err := e.store.firstInDirect(ctx, r)
 	if err != nil {
-		return "", err
+		return post{}, err
 	}
 	if first {
 		below, footer = append(below, render.Context(whoReads)), footer+"\n"+whoReads
@@ -170,22 +214,26 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
-	below = append(below, e.buttons(ctx, r, !long || file != "")...)
-	return e.post(ctx, r, post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: text, below: below, plain: footer})
+	state, plain, err := e.states(ctx, r)
+	if err != nil {
+		return post{}, err
+	}
+	below = append(append(below, state...), e.buttons(ctx, r, attached)...)
+	return post{key: "answer:" + r.ID, event: slackapi.AnswerEvent, text: text, below: below, plain: footer + plain}, nil
 }
 
-func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
+func (e *Engine) attach(ctx context.Context, r Run) error {
 	uploaded, err := e.Guard.Once(ctx, effect.Effect{Key: "answer-upload:" + r.ID, Harmless: true, Do: func(ctx context.Context) (any, error) {
 		return e.Guard.Upload(ctx, r.Subject(), render.AnswerFile, []byte(r.Answer))
 	}})
 	if err != nil {
-		return "", err
+		return err
 	}
 	file := uploaded.ID
 	look := func(ctx context.Context) (any, bool, error) {
 		return e.Guard.Find(ctx, r.Subject(), r.SourceTS, func(m slackapi.Message) bool { return m.HasFile(file) })
 	}
-	_, err = e.Guard.Once(ctx, effect.Effect{Key: "answer-file:" + r.ID, Look: look, Do: func(ctx context.Context) (any, error) {
+	_, err = e.Guard.Once(ctx, effect.Effect{Key: attachedKey(r.ID), Look: look, Do: func(ctx context.Context) (any, error) {
 		if err := e.Guard.Share(ctx, r.Subject(), file, render.AnswerFile); err != nil {
 			return nil, err
 		}
@@ -199,10 +247,7 @@ func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
 		}
 		return "", nil
 	}})
-	if err != nil {
-		return "", err
-	}
-	return file, nil
+	return err
 }
 
 func (e *Engine) post(ctx context.Context, r Run, p post) (string, error) {

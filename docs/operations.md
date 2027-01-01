@@ -196,7 +196,7 @@ With Claude a line `model step` also says whether the request could be read from
 | `prefix_same` | `true`: the request began with everything the step before had sent. `false`: it did not. It is missing at the first step of a request and at the first one after a restart, after a change of model and after a pause: the request waited for the answer of a person, or until Slack said who may use the bot |
 | `tools_hash`, `system_hash` | marks of the tools Claude reads from the start and of the instructions. A tool that a search finds is in neither |
 | `messages_hash` | a mark of the whole conversation with model and effort. It is another one at every step; two requests have the same one only when they are the same |
-| `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an alert |
+| `tool_choice` | `none` where the model may call no tool any more: the last step, too little time, the second try of an answer that missed its form |
 
 - `prefix_same` is `true` and `cache_read` is 0: the provider or the gateway lost it, or more
   than five minutes lay between the steps. One such step proves nothing; look at the share.
@@ -322,6 +322,11 @@ from provided_files join sandboxes s using (conversation_id);
   on, until the query says 0. A thread drops out by itself 30 days after its last request;
   `until` is the earliest time for all of them, and each new request or file moves it. Do not
   delete the rows by hand: the stored changes can still hold the content.
+
+**Going back past migration `0012_results.sql`** is safe. The version before ends the drafts of
+merge requests by itself again when their pipeline has passed. It shows the state in a message
+of its own, and the lines and buttons below earlier answers stay as they were, without effect.
+Once this version works again, the next change of a merge request puts that right.
 
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.

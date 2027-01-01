@@ -278,8 +278,8 @@
   "REP-47": {
     "break": "an answer that misses is posted at once",
     "file": "internal/run/alert.go",
-    "old": "\tif len(reasons) == 0 {",
-    "new": "\tif len(reasons) >= 0 {"
+    "old": "\tif err != nil || len(reasons) == 0 {",
+    "new": "\tif err != nil || len(reasons) >= 0 {"
   },
   "REP-48": {
     "break": "the second try begins without the time for it",
@@ -308,8 +308,8 @@
   "REP-52": {
     "break": "the answer to a mention goes back too",
     "file": "internal/run/alert.go",
-    "old": "\tif j.Kind != Alert {\n\t\treturn false, nil",
-    "new": "\tif j.Kind == \"\" {\n\t\treturn false, nil"
+    "old": "\tif r.Kind == Alert {\n\t\t_, recurs",
+    "new": "\tif r.Kind != \"\" {\n\t\t_, recurs"
   },
   "REP-53": {
     "break": "an answer does not say how often the alert came",
@@ -384,10 +384,10 @@
     "new": "return fmt.Sprintf(cameOften, often.Times) + \"\\n\\n\" + strings.TrimRightFunc(answer, unicode.IsSpace), nil"
   },
   "REP-65": {
-    "break": "an alert given up in its second try posts the failure notice instead of the answer in hand",
+    "break": "a run given up in its second try posts the failure notice instead of the answer in hand",
     "file": "internal/run/attempt.go",
-    "old": "if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes {",
-    "new": "if r.State == stateWorking && r.Kind == Alert && r.Crashes <= mostCrashes && false {"
+    "old": "if r.State == stateWorking && r.Crashes <= mostCrashes {",
+    "new": "if r.State == stateWorking && r.Crashes <= mostCrashes && false {"
   },
   "REP-66": {
     "break": "the model is not told that the end of an alert needs no answer",
