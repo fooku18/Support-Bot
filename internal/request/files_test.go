@@ -104,7 +104,7 @@ func TestDeletedFileLeavesTheConversation(t *testing.T) {
 		_, seen := b.ask(root, question)
 		check(t, "files", seen.files(), "fine.txt document text/plain")
 		all := compactMessages(seen.messages)
-		if strings.Contains(all, "PASSWORD") || strings.Count(all, "The file that stood here was deleted in Slack, so you cannot see it any more.") != 2 {
+		if strings.Contains(all, "PASSWORD") || strings.Count(all, "text "+deletedFile) != 2 {
 			t.Fatal(all)
 		}
 	}

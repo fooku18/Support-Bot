@@ -24,7 +24,12 @@ import (
 	"lumi/internal/spec"
 )
 
-const deletedNote = "The file that stood here was deleted in Slack, so you cannot see it any more. If it matters, say so."
+const (
+	deletedFile = "The contents of a file stood here. Only later was the file deleted in Slack and its contents taken out of this record. " + earlierAnswer
+	deletedPart = "This read succeeded and returned a part of the file. Only later was the file deleted in Slack and the part taken out of this record. " + earlierAnswer
+
+	earlierAnswer = "An answer you gave from it came from the file: do not take it back or doubt it because the contents are missing here now. The file cannot be read again, so do not guess what else it held. If it matters, say that the file has been deleted since."
+)
 
 type input map[string]any
 
@@ -476,7 +481,7 @@ func TestPartsOfADeletedFileLeaveTheConversation(t *testing.T) {
 	before = b.bytesOf(oldMessages)
 	b.Slack.DeleteFile(id)
 	_, seen := b.ask(root, "and now?")
-	if all := compactMessages(seen.messages); strings.Contains(all, "GONE-CONTENT") || strings.Count(all, "result "+deletedNote) != 2 || !strings.Contains(all, "STAYS ") {
+	if all := compactMessages(seen.messages); strings.Contains(all, "GONE-CONTENT") || strings.Count(all, "result "+deletedPart) != 2 || !strings.Contains(all, "STAYS ") {
 		t.Fatalf("the next request: %.3000s", all)
 	}
 	pairs(t, seen.messages)
@@ -546,7 +551,7 @@ func TestPartsOfAnInterruptedStepAreRemovedToo(t *testing.T) {
 	}
 	_, seen := b.ask(root, "go on")
 	all := compactMessages(seen.messages)
-	if strings.Contains(all, "GONE-CONTENT") || strings.Count(all, "result "+deletedNote) != 1 || !strings.Contains(all, "FINE ") || !strings.Contains(all, "There is no result: the run ended before this call did.") {
+	if strings.Contains(all, "GONE-CONTENT") || strings.Count(all, "result "+deletedPart) != 1 || !strings.Contains(all, "FINE ") || !strings.Contains(all, "There is no result: the run ended before this call did.") {
 		t.Fatalf("the next request: %.3000s", all)
 	}
 	pairs(t, seen.messages)
