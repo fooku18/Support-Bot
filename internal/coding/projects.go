@@ -93,7 +93,10 @@ func (one *session) add(ctx context.Context, r tool.Request, found Repository, b
 		_, undo := one.DB.Exec(ctx, "delete from checkouts where conversation_id = $1 and name = $2", one.row.Conversation, c.Name)
 		err = errors.Join(err, undo)
 	}
-	return c, err
+	if err != nil {
+		return c, err
+	}
+	return c, one.placed(ctx, "checkouts", c.ProjectID)
 }
 
 func (one *session) refusedBy(ctx context.Context, err error) bool {
@@ -150,6 +153,9 @@ func (s *Service) provide(ctx context.Context, r tool.Request, one *session, in 
 	if err != nil {
 		return "", errors.Join(err, one.forget(ctx, d, err))
 	}
+	if err := one.placed(ctx, "git_dependencies", d.ProjectID); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("Provided %s (branch %s). These URLs now resolve to it: %s. Every other repository is cloned over the network as before.", d.Project, d.Branch, strings.Join(provided.URLs, ", ")), nil
 }
 
@@ -160,13 +166,17 @@ func (one *session) bringDependencies(ctx context.Context, r tool.Request) error
 	}
 	for _, d := range missing {
 		_, err := one.putDependency(ctx, r, d)
-		if err != nil && !one.refusedBy(ctx, err) {
-			return fmt.Errorf("the git dependency %s could not be provided again: %w", d.Project, err)
-		}
-		if err != nil {
+		if one.refusedBy(ctx, err) {
 			if err := errors.Join(one.forget(ctx, d, err), one.tell(ctx, r.Conversation, fmt.Sprintf(notProvided, d.Project, short(err.Error())))); err != nil {
 				return err
 			}
+			continue
+		}
+		if err == nil {
+			err = one.placed(ctx, "git_dependencies", d.ProjectID)
+		}
+		if err != nil {
+			return fmt.Errorf("the git dependency %s could not be provided again: %w", d.Project, err)
 		}
 	}
 	return nil
@@ -193,14 +203,7 @@ func (one *session) putDependency(ctx context.Context, r tool.Request, d depende
 		return sandbox.Provided{}, err
 	}
 	provided, err := sandbox.Upload[sandbox.Provided](ctx, one.client, "dependency", sandbox.Dependency{Host: at.Hostname(), Project: d.Project}, open)
-	if err != nil {
-		return provided, one.lost(err)
-	}
-	if err := one.mark(ctx, d.ProjectID); err != nil {
-		return provided, err
-	}
-	_, err = one.DB.Exec(ctx, "update git_dependencies set placed = $3 where conversation_id = $1 and project_id = $2", r.Conversation, d.ProjectID, one.row.Name)
-	return provided, err
+	return provided, one.lost(err)
 }
 
 type searchInput struct {

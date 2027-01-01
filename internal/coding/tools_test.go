@@ -419,6 +419,98 @@ func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
 	}
 }
 
+func (b *bench) storesNo(table, column string) (works func()) {
+	b.T.Helper()
+	b.exec("create function not_stored() returns trigger language plpgsql as $$ begin raise exception 'the database stores nothing'; end $$")
+	b.exec("create trigger not_stored before update of " + column + " on " + table + " for each row execute function not_stored()")
+	return func() {
+		b.T.Helper()
+		b.exec("drop trigger not_stored on " + table)
+	}
+}
+
+func TestADatabaseErrorKeepsTheCheckout(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-48")
+	for _, c := range []struct {
+		name, table, column string
+		moves               bool
+	}{
+		{"where it is", "checkouts", "placed", false},
+		{"where it is, and the branch moves on", "checkouts", "placed", true},
+		{"what the cache has seen", "sandbox_caches", "projects", false},
+		{"what the cache has seen, and the branch moves on", "sandbox_caches", "projects", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.app()
+			first := b.project("group/api", map[string]string{"b.txt": "first\n"})
+			works := b.storesNo(c.table, c.column)
+			b.refused("clone_repository", object{"project": "group/api"}, "")
+			if got := b.file("api/b.txt"); got != "first\n" {
+				t.Errorf("the sandbox holds %q", got)
+			}
+			if n := b.Count("select count(*) from checkouts where name = 'api' and placed = ''"); n != 1 {
+				t.Errorf("after the database error %d rows wait for the next call, want 1", n)
+			}
+			if c.moves {
+				b.forge.git.Commit("group/api", "main", map[string]string{"b.txt": "second\n"})
+			}
+			works()
+			if out := b.result("exec", object{"project": "api", "command": "cat b.txt; git rev-parse HEAD"}); out.Error || !strings.Contains(out.Text, "first\n"+first) {
+				t.Errorf("the next command gives %+v", out)
+			}
+			if out := b.result("clone_repository", object{"project": "group/api"}); out.Error || !strings.Contains(out.Text, "already cloned group/api") || !strings.Contains(out.Text, first[:12]) {
+				t.Errorf("the next clone gives %+v", out)
+			}
+		})
+	}
+}
+
+func TestADatabaseErrorKeepsTheDependency(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-48")
+	for _, c := range []struct {
+		name, table, column string
+		again               bool
+	}{
+		{"where it is", "git_dependencies", "placed", false},
+		{"where it is, in a new sandbox", "git_dependencies", "placed", true},
+		{"what the cache has seen", "sandbox_caches", "projects", false},
+		{"what the cache has seen, in a new sandbox", "sandbox_caches", "projects", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.app()
+			b.project("group/api", map[string]string{"spec.yaml": "openapi\n"})
+			use, in := "provide_git_dependency", object{"project": "group/api"}
+			if c.again {
+				b.use(use, in)
+				b.renewed()
+				b.exec("delete from sandbox_caches")
+				use, in = "exec", object{"command": "true"}
+			}
+			works := b.storesNo(c.table, c.column)
+			if out := b.result(use, in); !out.Error || strings.Contains(out.Text, "If the work needs it") {
+				t.Errorf("the call gives %+v", out)
+			}
+			if n := b.Count("select count(*) from git_dependencies d join sandboxes s using (conversation_id) where d.placed <> s.name"); n != 1 {
+				t.Errorf("after the database error %d rows wait for the next call, want 1", n)
+			}
+			works()
+			out := b.result("exec", object{"command": `cd "$(mktemp -d)" && git clone -q git@127.0.0.1:group/api.git one && cat one/spec.yaml`})
+			if out.Error || !strings.Contains(out.Text, "\nopenapi\n") || strings.Contains(out.Text, "could not be provided") {
+				t.Errorf("the next call gives %+v", out)
+			}
+			if n := b.Count("select count(*) from git_dependencies d join sandboxes s using (conversation_id) where d.placed = s.name"); n != 1 {
+				t.Errorf("after the next call %d dependencies are placed, want 1", n)
+			}
+		})
+	}
+}
+
 func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-13")
