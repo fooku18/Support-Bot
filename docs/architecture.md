@@ -876,6 +876,11 @@ flowchart LR
   conversation locked (`run.Lock`), looked at once more and the state stored together
   with what follows from it: a message (`bot.News`, which stores it as an event of the
   thread) or a run. So a crash repeats a look and never a message.
+- **The reminder** (WCH-42) is the last step of a look, in `remind.go`. It does not go
+  through `bot.News`, which tries for hours and could deliver it at night or after a mute.
+  Everything is checked once more and the message posted at once with `Guard.PostOnce`,
+  whose key names the thread and the project; `reminded_at` is stored after that. A
+  crash in between, and the next look finds the message by its key.
 - **Repairs** are runs of the kind `Repair` with the pipeline in their event key.
   `bound` names the one project such a run may publish; `Service.bound` asks it.
 - **The end of the draft** and everything else the bot writes on a merge request that is
