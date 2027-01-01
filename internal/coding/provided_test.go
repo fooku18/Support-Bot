@@ -299,6 +299,43 @@ func TestASandboxThatRefusesTheFile(t *testing.T) {
 	b.contains(b.sh("cat a.txt"), `"rows.csv" of the thread is not in this sandbox any more: the stored changes need their commit`, "\none\n")
 }
 
+func TestADatabaseErrorIsNoRefusalOfTheFile(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SBX-47")
+	for name, again := range map[string]bool{"the first time": false, "in a new sandbox": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.app()
+			id := b.share("rows.csv", "1\n")
+			use, in, before := "provide_attachment", object{"file_id": id}, "expected"
+			if again {
+				b.provided(id)
+				b.renewed()
+				use, in, before = "exec", object{"command": "true"}, "elsewhere"
+			}
+			b.exec("create function not_stored() returns trigger language plpgsql as $$ begin raise exception 'the database stores nothing'; end $$")
+			b.exec("create trigger not_stored before update of placed on provided_files for each row when (new.placed <> '') execute function not_stored()")
+			if out := b.result(use, in); !out.Error {
+				t.Errorf("the call succeeds: %s", out.Text)
+			}
+			if got := b.file(".attachments/" + id + "-rows.csv"); got != "1\n" {
+				t.Errorf("the sandbox holds %q", got)
+			}
+			if got := b.row(id); got != before {
+				t.Errorf("after the database error the file is %s, want %s", got, before)
+			}
+			b.exec("drop trigger not_stored on provided_files")
+			if out := b.sh("cat ../.attachments/*"); !strings.Contains(out, "\n1\n") || strings.Contains(out, "any more") {
+				t.Errorf("the next call reads %q", out)
+			}
+			if got := b.row(id); got != "placed" {
+				t.Errorf("after the next call the file is %s, want placed", got)
+			}
+		})
+	}
+}
+
 func TestACheckCountsForOneVersionOfAFile(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SBX-7", "SBX-47")

@@ -83,7 +83,7 @@ func (s *Service) provideAttachment(ctx context.Context, r tool.Request, in atta
 		return tool.Result{}, err
 	}
 	at, err := one.putAttachment(ctx, f, data)
-	if one.refusedBy(ctx, err) {
+	if notTaken(ctx, err) {
 		err = errors.Join(err, one.DB.Tx(ctx, func(tx pgx.Tx) error { return one.without(ctx, tx, f) }))
 	}
 	if err != nil {
@@ -135,6 +135,11 @@ func (one *session) putAttachment(ctx context.Context, f provided, data []byte) 
 	return there.Path, err
 }
 
+func notTaken(ctx context.Context, err error) bool {
+	_, answered := errors.AsType[*sandbox.Failure](err)
+	return answered && ctx.Err() == nil
+}
+
 func (one *session) bringAttachments(ctx context.Context, r tool.Request) error {
 	missing, err := db.All[provided](ctx, one.DB, "select file_id, name, sha256 from provided_files where conversation_id = $1 and placed <> $2 and not gone order by file_id", one.row.Conversation, one.row.Name)
 	if err != nil {
@@ -146,7 +151,7 @@ func (one *session) bringAttachments(ctx context.Context, r tool.Request) error 
 			why = wasEdited
 		}
 		if err == nil && why == "" {
-			if _, err = one.putAttachment(ctx, f, data); one.refusedBy(ctx, err) {
+			if _, err = one.putAttachment(ctx, f, data); notTaken(ctx, err) {
 				why, err = fmt.Sprintf(wasRefused, short(err.Error())), nil
 			}
 		}
