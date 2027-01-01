@@ -323,7 +323,9 @@ func TestALinkToAThreadWithFoldedMessages(t *testing.T) {
 		b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: rig.Colleague, Text: fmt.Sprint("reply ", i)})
 	}
 	late := b.Slack.Send(fakeslack.Draft{Channel: elsewhere, Thread: root, User: fakeslack.BotUser, BotID: fakeslack.BotID, Text: "Replaced: late."})
-	b.folded = func(string, string, string) map[string]string { return map[string]string{own: "early", late: "The late old result."} }
+	b.folded = func(string, string, string) map[string]string {
+		return map[string]string{own: "early", late: "The late old result."}
+	}
 	if text, refused := b.open(fakeslack.Permalink(elsewhere, late, root)); refused || !strings.Contains(text, "The late old result.") || strings.Contains(text, "Replaced: ") {
 		t.Errorf("a message beyond the pages shows %s", text)
 	}
