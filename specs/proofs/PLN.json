@@ -334,5 +334,11 @@
     "file": "internal/coding/tools.go",
     "old": "steering = byReply",
     "new": "steering = byMention"
+  },
+  "PLN-59": {
+    "break": "what was read before a reopening ends the following of an open merge request",
+    "file": "internal/coding/follow/follow.go",
+    "old": "and project_id = $2 and reopened = $4",
+    "new": "and project_id = $2 and $4 >= 0"
   }
 }

@@ -59,11 +59,6 @@ func (r Run) Over() bool { return r.State == stateDone }
 
 func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
 
-func (t *Thread) Approves(ctx context.Context) (bool, error) {
-	_, q, err := t.Question(ctx)
-	return q.Approval, err
-}
-
 func (t *Thread) Question(ctx context.Context) (call string, q tool.Question, err error) {
 	r := t.Asked()
 	if r == nil {
@@ -350,7 +345,7 @@ func Withdraw(ctx context.Context, tx pgx.Tx, s access.Subject) ([]Run, error) {
 		return nil, err
 	}
 	for _, r := range withdrawn {
-		if r.Outcome == outcomeCanceled && r.endsSteering() {
+		if r.Outcome != outcomeAnswer && r.endsSteering() {
 			if _, err := tx.Exec(ctx, "update conversations set steered = false where id = $1", r.ConversationID); err != nil {
 				return nil, err
 			}

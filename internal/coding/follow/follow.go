@@ -103,6 +103,7 @@ type request struct {
 	Repair   string `db:"repair"`
 	Halted   bool   `db:"halted"`
 	Reminded bool   `db:"reminded"`
+	Reopened int    `db:"reopened"`
 
 	Asking   string `db:"asking"`
 	Answered bool   `db:"answered"`
@@ -111,7 +112,7 @@ type request struct {
 const published = `select p.conversation_id::text, p.project_id, p.project, p.iid, p.url, p.commits, p.commit, p.tree, p.branch, p.target, p.draft, p.adopted, p.run_id::text, p.pushed_at,
 	r.kind, r.team_id, r.channel_id, r.thread_ts, r.user_id, r.source_ts, c.muted, coalesce(g.author, '') as asking, coalesce(g.ended_at is not null, false) as answered,
 	coalesce(f.commit, '') as seen, coalesce(f.message_ts, '') as message_ts, coalesce(f.messages, 0) as messages, coalesce(f.shown, '') as shown, coalesce(f.judged, '') as judged,
-	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.reminded_at is not null as reminded,
+	coalesce(f.line, '') as line, coalesce(f.repairs, 0) as repairs, coalesce(f.repair::text, '') as repair, coalesce(f.stopped_at >= p.pushed_at, false) as halted, f.reminded_at is not null as reminded, coalesce(f.reopened, 0) as reopened,
 	coalesce(f.wanted, '') as wanted, coalesce(` + place + `::text, '') as place, coalesce(f.shown_run::text, '') as shown_run, coalesce(f.seen_run::text, '') as seen_run, coalesce(f.ready_by, '') as ready_by
 	from publications p join runs r on r.id = p.run_id join conversations c on c.id = p.conversation_id left join followed f on f.conversation_id = p.conversation_id and f.project_id = p.project_id
 	left join lateral (select author, ended_at from gitlab_comments g where g.conversation_id = p.conversation_id and g.project_id = p.project_id and g.iid = p.iid
@@ -241,8 +242,12 @@ func (f *Follower) finished(ctx context.Context, r *request, how string) error {
 		if err != nil {
 			return err
 		}
-		if err := f.keep(ctx, tx, r, "ended = $3", how); err != nil {
+		tag, err := tx.Exec(ctx, "update followed set ended = $3 where conversation_id = $1 and project_id = $2 and reopened = $4", r.Conversation, r.ProjectID, how, r.Reopened)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errMeanwhile
 		}
 		var others bool
 		if err := tx.QueryRow(ctx, "select exists ("+requests+" and p.conversation_id = $1)", r.Conversation).Scan(&others); err != nil || others || t == nil || !t.Idle() {

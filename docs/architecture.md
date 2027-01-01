@@ -340,7 +340,8 @@ stateDiagram-v2
   which sets nothing unless that run is still `working`, `Thread.Steer` for **Create MR**,
   and the ends: `Stop`, `Cancel`, `Drop`, `Withdraw` and the follower after the last merge.
   Each holds the lock of the conversation, so a call that outlives a `stop` cannot open the
-  thread again. A restored copy of the database begins with no thread steerable.
+  thread again. The follower ends nothing when `followed.reopened` has changed since it read
+  the merge request. A restored copy of the database begins with no thread steerable.
 - **How long.** A run has the steps and the time of `run.WithSandbox` where a sandbox
   is configured, else of `run.Standard`. `coding.Service.Stage` adds what the plan
   took. One without a thread never has more than `run.Standard`.

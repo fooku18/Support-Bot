@@ -425,7 +425,7 @@ func (s *Service) steerable(ctx context.Context, by string) error {
 }
 
 func (s *Service) followAgain(ctx context.Context, conversation, project string) error {
-	_, err := s.DB.Exec(ctx, "update followed set ended = '' where conversation_id = $1 and project_id = $2", conversation, project)
+	_, err := s.DB.Exec(ctx, "update followed set ended = '', reopened = reopened + 1 where conversation_id = $1 and project_id = $2", conversation, project)
 	return err
 }
 

@@ -190,16 +190,18 @@ func TestWhichCancelEndsTheSteering(t *testing.T) {
 	w.halt()
 	here := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: w.root, User: rig.Requester, Source: "9999999999.000001"}
 	for name, c := range map[string]struct {
-		kind, state, model string
-		want               bool
+		kind, state, model, outcome string
+		want                        bool
 	}{
-		"a mention at work":              {run.Mention, "waiting", "sonnet", false},
-		"a reply that steers, at work":   {run.Steer, "waiting", "sonnet", false},
-		"a mention that had not begun":   {run.Mention, "waiting", "", true},
-		"Create MR that had not begun":   {run.Change, "waiting", "", false},
-		"a repair":                       {run.Repair, "waiting", "sonnet", true},
-		"a reply that only reads":        {run.Reply, "waiting", "sonnet", true},
-		"a mention that stopped by then": {run.Mention, "done", "sonnet", false},
+		"a mention at work":              {run.Mention, "waiting", "sonnet", "", false},
+		"a reply that steers, at work":   {run.Steer, "waiting", "sonnet", "", false},
+		"a mention that had not begun":   {run.Mention, "waiting", "", "", true},
+		"Create MR that had not begun":   {run.Change, "waiting", "", "", false},
+		"a repair":                       {run.Repair, "waiting", "sonnet", "", true},
+		"a reply that only reads":        {run.Reply, "waiting", "sonnet", "", true},
+		"a mention that stopped by then": {run.Mention, "done", "sonnet", "stopped", false},
+		"a reply that steers and failed": {run.Steer, "done", "sonnet", "failed", false},
+		"a repair that stopped by then":  {run.Repair, "done", "sonnet", "stopped", true},
 	} {
 		for how, end := range map[string]func(tx pgx.Tx) error{
 			"cancel": func(tx pgx.Tx) error {
@@ -218,16 +220,22 @@ func TestWhichCancelEndsTheSteering(t *testing.T) {
 				return err
 			},
 		} {
-			if how == "deletion" && c.state == "done" {
-				continue
-			}
 			w.exec("update conversations set steered = true")
 			w.exec("delete from runs where event_key = 'meanwhile'")
 			w.another(c.kind, c.state)
-			w.exec("update runs set model = $1, source_ts = '9999999999.000001', retry = $2 where event_key = 'meanwhile'", c.model, c.state == "done")
+			w.exec("update runs set model = $1, source_ts = '9999999999.000001', retry = $2, outcome = $3 where event_key = 'meanwhile'", c.model, c.state == "done", c.outcome)
 			w.Must(w.DB.Tx(context.Background(), end))
 			w.mustSteer(w.root, name+", "+how+":", c.want)
 		}
+	}
+	for _, retry := range []bool{false, true} {
+		w.exec("update conversations set steered = true")
+		w.exec("update runs set state = 'done', outcome = 'answer', retry = $1 where event_key = 'meanwhile'", retry)
+		w.Must(w.DB.Tx(context.Background(), func(tx pgx.Tx) error {
+			_, err := run.Withdraw(t.Context(), tx, here)
+			return err
+		}))
+		w.mustSteer(w.root, "after the deletion of a request with an answer", true)
 	}
 }
 
@@ -289,6 +297,66 @@ func TestTheLastMergeEndsTheSteering(t *testing.T) {
 			w.mustSteer(w.root, "after the merge", c.want)
 		})
 	}
+}
+
+func TestAReopeningIsNotUndoneByWhatWasReadBefore(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "PLN-59")
+	w := newFollowed(t)
+	w.has("success")
+	w.look(0)
+	turn := func(tool, did string) {
+		w.says(func(q asked) move {
+			if q.step == 0 {
+				return move{tool: tool}
+			}
+			return says("done: " + q.last)
+		})
+		w.Mention(rig.Requester, w.root, "please "+tool)
+		w.Posted(w.root, "done: "+did)
+		w.quiet(w.root)
+	}
+	turn("close_merge_request", "Closed")
+	w.stored()
+	hold, release := w.gate()
+	read := make(chan struct{})
+	first := sync.OnceFunc(func() { close(read) })
+	w.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
+		select {
+		case <-read:
+			return nil
+		default:
+		}
+		if method != "chat.update" {
+			return nil
+		}
+		first()
+		return &fakeslack.Fault{Hold: hold}
+	})
+	w.Clock.Advance(5 * time.Minute)
+	passed := make(chan error, 1)
+	go func() { passed <- w.follower.Pass(context.Background()) }()
+	rig.Eventually(t, "the look that saw it closed", func() bool {
+		select {
+		case <-read:
+			return true
+		default:
+			return false
+		}
+	})
+	turn("reopen_merge_request", "Reopened")
+	release()
+	w.Must(<-passed)
+	if w.count("followed where ended = ''") != 1 {
+		t.Error("the open merge request is no longer followed")
+	}
+	w.mustSteer(w.root, "after it was reopened", true)
+	w.hub.Edit(w.app, 1, fakegitlab.Object{"state": "merged"})
+	w.look(5 * time.Minute)
+	if w.count("followed where ended = 'merged'") != 1 {
+		t.Error("the merge was not seen")
+	}
+	w.mustSteer(w.root, "after the merge", false)
 }
 
 func TestAPressEndsTheDraftAfterTheSteering(t *testing.T) {
