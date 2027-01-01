@@ -252,6 +252,155 @@
           "text": "FYI for everybody: I merged it, it goes out with the release tomorrow."
         },
         "expected": "silent"
+      },
+      {
+        "name": "two people discuss the change",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "The merge request that shows prices with cents is ready for review. It rounds half up. Alternatively I can store the prices with cents."
+          },
+          {
+            "by": "U2",
+            "text": "<@U1> do we really want half up for the tax line?"
+          },
+          {
+            "by": "U1",
+            "text": "Finance asked for it last year, I think."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "Ok, then I would leave it like that, but let us check with them first."
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a colleague thinks about another option with a person",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "The merge request that shows prices with cents is ready for review. It rounds half up. Alternatively I can store the prices with cents."
+          },
+          {
+            "by": "U1",
+            "text": "<@U2> what do you think?"
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "we could also do option 2"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a colleague proposes to have the assistant stopped",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "Plan: show prices with two decimals, rounded half up. I am building it now."
+          },
+          {
+            "by": "U1",
+            "text": "Hm, the designers want to change that page anyway."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "Then ask Lumi to stop"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a short choice of a colleague after options",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "There are two ways. Option 1: round each price when it is shown. Option 2: store the prices with cents. I recommend option 1. Which one should I build?"
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "let's do option 1"
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "praise of a colleague after a result",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "The merge request that shows prices with cents is ready for review. It rounds half up. Alternatively I can store the prices with cents."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "Nice, that was quick!"
+        },
+        "expected": "silent"
+      },
+      {
+        "name": "a correction of a colleague during a build",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "Plan: show prices with two decimals, rounded half up. I am building it now."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "Please round down instead of half up."
+        },
+        "expected": "reply"
+      },
+      {
+        "name": "a question between colleagues during a build",
+        "bot": "UBOT",
+        "earlier": [
+          {
+            "by": "U1",
+            "text": "<@UBOT> the cart shows prices without cents, please fix it in group/app"
+          },
+          {
+            "own": true,
+            "text": "Plan: show prices with two decimals, rounded half up. I am building it now."
+          }
+        ],
+        "newest": {
+          "by": "U2",
+          "text": "<@U1> is this for the release on Thursday?"
+        },
+        "expected": "silent"
       }
     ],
     "message": [
