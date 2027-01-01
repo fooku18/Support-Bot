@@ -17,7 +17,7 @@ go run ./cmd/check test ./internal/run/... [-run Name]
 go run ./cmd/check prove [ID ...]  apply the stored break of a requirement and see its test fail
                                    (no ID: all requirements; the gate replays the changed ones)
 go run ./cmd/check report          the slowest tests and proofs, and the tests that failed only at times
-go run ./cmd/check down            remove the gate's containers`
+go run ./cmd/check down            remove the gate's images, and its containers even if a run works`
 
 type step struct {
 	name string

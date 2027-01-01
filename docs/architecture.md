@@ -322,7 +322,7 @@ stateDiagram-v2
   channel nor how messages reach the bot there. An `Apart` one is no
   part of its thread: it reads only what its own `Compose` gives it, shows nothing in
   Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
-  run shows no progress and may end with nothing to say (`stay_silent`). A kind that
+  run shows no progress and may end with nothing to say (`run.NothingToPost`). A kind that
   is not in the table gets none of it. A query that needs kinds with a property takes
   them from the table as well (`run.NoMessage`). `Engine.offer` leaves the writing tools out
   before the model or `search_tools` sees them, and a call of one of them finds no
@@ -413,8 +413,9 @@ end of a run waits for it. When a result folds, `planFolds` decides with the sam
 the place of the state in `coding/follow/state.go`: keep both alike. Before an edit,
 `Fold` and `Reshow` take the same lock of the run, and `Reshow` leaves a folded answer
 alone. `run.Folded` returns the old texts of a thread. Whatever reads a thread from Slack
-for a model puts them back with `slackapi.Unfold`; `slack_channel_threads`, the search and
-a cross-post show the line. **Details** is a button that `internal/bot/details.go` handles,
+for a model puts them back with `slackapi.Unfold`; `slack_channel_threads` and the search
+show the line. A cross-post reads the thread only for references to channels, and finds
+none in a folded message. **Details** is a button that `internal/bot/details.go` handles,
 and `render.Sections` turns the old text into the parts of its form.
 
 ## Crashes, starts and copies

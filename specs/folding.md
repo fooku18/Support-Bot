@@ -16,7 +16,7 @@ replaced becomes one line with a button that shows the old text. "The line" is t
 - **FLD-9** The bot edits as the requester of the answer that took the place. So it does not matter whether an earlier requester has left the channel.
 - **FLD-10** **Details** opens a form for whoever pressed it, with the whole old text: the answer, the notice with its hints, or the question with its options, who answered and what. Below stand links to the merge requests of the thread.
 - **FLD-11** Everybody who may use the bot in the channel can open it. A button with the value of another thread or channel opens nothing and gets the private note of a refused click. When the form does not open, the note says so.
-- **FLD-12** The form shows bold text, links, lists and headings as Slack writes them, and tables and code as code. It notifies nobody. A cut between two parts of the form falls between lines and leaves code as code.
+- **FLD-12** The form shows bold text, links, lists and headings as Slack writes them, and tables and code as code. It notifies nobody. A cut between two parts of the form falls between lines and leaves code as code. A longer line is cut too, and no character of it is lost.
 - **FLD-13** The model reads the old text in place of the line: with the thread after `!restart`, with the old thread after `!fork`, behind a link to the thread, and when it decides whether a reply is meant for the bot. Of a question it reads the question.
 - **FLD-14** A change of the state of a merge request never brings a folded message back, also when both happen at the same time.
 

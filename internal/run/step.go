@@ -32,9 +32,6 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.kind().Asks {
 		tools = append(tools, e.ask)
 	}
-	if j.Unattended() {
-		tools = append(tools, staySilent())
-	}
 	if !j.MayChange() {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Changes || t.Writes && (j.before != "" || !t.Approved) })
 	}
@@ -269,6 +266,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 			j.State = stateDone
 			return nil
 		}
+		text = ""
 	}
 	switch {
 	case last.stop == llm.StopLength:

@@ -10,7 +10,7 @@ time has come.
 - **FUP-1** In a person's request the model can plan one run at a time from 1 minute to 7 days ahead, or repeated runs with five cron fields in a time zone. It gets the time, and the end of repeated runs, as text that Slack shows in each reader's own time zone.
 - **FUP-2** When the time has come, the bot runs in that thread as the requester and answers there. The run knows who asked, when, for which time and what, and has read the thread up to that moment.
 - **FUP-3** Such a run only reads: it changes nothing, plans nothing and asks nothing. It shows no ⏳ and no status message, and its answer has no Try again.
-- **FUP-4** When there is nothing to say this time, the run posts nothing. A run in which the requester added something always answers.
+- **FUP-4** When there is nothing to say this time, the model answers with exactly `NOTHING_TO_POST` and the run posts nothing. An empty answer is no such answer (RUN-14). A run in which the requester added something always answers, and never with `NOTHING_TO_POST`.
 - **FUP-5** Repeated runs go on until the given end, 7 days without one.
 - **FUP-6** `stop` in the thread cancels its planned follow-ups, and everybody there reads it when they were somebody else's. A request that was stopped plans nothing.
 - **FUP-7** A follow-up that comes due in a muted thread is skipped. A repeated one goes on to its next time.

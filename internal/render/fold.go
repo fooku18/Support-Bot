@@ -163,7 +163,7 @@ func (s *sections) flush() {
 func halves(text string) (first, rest string) {
 	first = Head(text, size(text)/2)
 	if i := strings.LastIndexByte(first, ' '); i > 0 {
-		return text[:i], text[i+1:]
+		return text[:i+1], text[i+1:]
 	}
 	return first, text[len(first):]
 }
