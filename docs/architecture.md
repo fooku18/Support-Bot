@@ -893,7 +893,8 @@ flowchart LR
   thread from Slack again, because what the model was shown mixes people with apps, quotes
   and pages, and `plan.Typed` leaves out what a person only quoted. Every doubt, such as an
   error, a longer thread or two projects of one name, counts as not named, and then the
-  requester has to press **Allow changes**. Nothing but that press writes `allowed_projects`.
+  requester has to press **Allow changes**, or **Build it** when the plan is shown first.
+  Nothing but such a press writes `allowed_projects`.
 - **Publishing** always goes the same way, after a crash too (D26). `session.snapshot`
   takes the files, checks and stores them, `session.evidence` decides from the table
   `checks` whether a failed check holds them back, and `Publisher.Publish` reads what is

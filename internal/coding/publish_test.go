@@ -1116,8 +1116,9 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 	})
 	t.Run("stopped", func(t *testing.T) {
 		f := begin(t)
-		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
+		thread := make(chan string, 1)
 		stop := sync.OnceFunc(func() {
+			root := <-thread
 			f.Say(rig.Colleague, root, "stop")
 			rig.Eventually(t, "the stop", func() bool { return f.count("runs where outcome = 'canceled'") == 1 })
 			f.Interrupted(root)
@@ -1128,6 +1129,8 @@ func TestANoticeNamesWhatWasPublished(t *testing.T) {
 			}
 			return false
 		})
+		root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
+		thread <- root
 		f.Posted(root, "Stopped by", "support-agent/")
 		f.quiet(root)
 		if n := len(f.hub.Requests(f.hub.Project("group/app"))); n != 0 {
