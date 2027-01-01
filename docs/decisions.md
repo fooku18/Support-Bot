@@ -258,7 +258,7 @@ is closed and a clone over SSH should fail at once.
 
 A run asks before every step where its thread stands: the stored plans say which
 tools it has, which model works, what that model is shown and what is left of its
-time. A second run after the confirmation, or a third for another model, would each need
+time. A second run after the plan, or a third for another model, would each need
 a handover and a recovery of its own. Here nothing is handed over, so nothing gets lost
 in between. Changing the model costs the prompt cache once. The coding model is shown the
 request and the plan and not the exploration, which it would pay for at full price; the
@@ -339,7 +339,7 @@ author of the comment only decides that it happens, and needs write access to th
 project for that. The answer is readable for everyone in the project. That is why the
 run gets nothing of the thread, no notes and no skills of the channel and no other
 service: what it does not know it cannot tell. A skill would be posted on GitLab for
-whoever asks for its text. The confirmed plan is the exception, because the change
+whoever asks for its text. The plan is the exception, because the change
 it belongs to is on GitLab already. For the same reason the reviewer of such a change
 does not get what was asked in Slack.
 
@@ -348,8 +348,8 @@ the workspace and the channel, because without them the change would break their
 And the sandbox of the thread can hold files that no commit has, such as the output of
 a command; whoever may push to the project can ask for them.
 
-It needs a plan somebody confirmed in the thread. A comment is approval for one narrow
-change to work that was agreed on, not for new work.
+It needs a plan in force in the thread. A comment is approval for one narrow
+change to work that somebody in Slack asked for, not for new work.
 
 ## D62: Another model reads a change before it is published
 
@@ -674,3 +674,29 @@ earlier requester may have left, and that is no reason to keep the thread long.
 The model reads the old text and not the line, because the line is for the eyes of people.
 It gets it from the database for every message that is due to fold, also while the edit is on
 its way, so a crash in between cannot hide the text.
+
+## D73: The request is the go-ahead
+
+Every new task used to need a plan that the requester confirmed. People confirmed the plans,
+and their changes of direction still came afterwards, once there was something to look at.
+Each question about a plan brought the prompt back. So now a person's request to change code is the
+go-ahead: the bot builds a draft merge request and says what it assumed, and people judge the
+result. The plan is still written and checked before the work, because it is what the run goes
+on from (D24), but nobody has to read it. Who wants to read it first asks for it.
+
+What protects instead of the confirmation is who asked, where, and what comes out:
+
+- Only a person's request starts a change. An alert, a schedule, a webhook and an app start none.
+- Only a project that a person named in the thread can change. For any other one the requester
+  has to press **Allow changes**. Text the bot only read, such as a ticket or a page, could
+  otherwise choose the repository. Whether somebody named a project is decided in code, from the
+  messages as Slack has them, and every doubt counts as not named: a needless press costs a
+  moment.
+- The result is a draft. The bot never merges it.
+
+One risk remains and is accepted: text that the bot reads can influence a draft in a project
+that somebody named, and the pipeline of that draft runs before a person looks at it.
+
+The instructions of a channel name no project, because nobody in the thread wrote them. A bare name
+without `-`, `_` or `.` names none either, because such names are ordinary words. Both cost one
+press for each thread.

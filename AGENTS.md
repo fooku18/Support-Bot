@@ -27,7 +27,9 @@ good.
   - An uncertain write is never repeated after a crash.
   - Credentials never reach the model. Secrets in tool output are redacted.
   - Private data cannot leave through a web lookup.
-  - A code change needs a plan the requester confirmed.
+  - Code changes only when a person in the channel asked for it, only in projects that a
+    person named in the thread or allowed with a press, and only as a draft that the bot
+    never merges.
 - Prefer the standard library, one service and no setting. A new dependency, a
   new service or a new setting needs its reason in
   [docs/decisions.md](docs/decisions.md).
