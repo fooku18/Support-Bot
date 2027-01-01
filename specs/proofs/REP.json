@@ -27,7 +27,7 @@
     "break": "a remark corrects the run without a decision",
     "file": "internal/bot/requests.go",
     "old": "\treturn Then{Lane: m.event}, nil",
-    "new": "\tif own := t.Correctable(m.User, false); own != nil && m.files == 0 {\n\t\treturn Then{Seen: true}, t.Correct(ctx, own, m.Source, m.text)\n\t}\n\treturn Then{Lane: m.event}, nil"
+    "new": "\tif own := t.Correctable(m.User, false); own != nil && m.files == 0 {\n\t\treturn Then{Seen: true}, t.Correct(ctx, own, m.User, m.Source, m.text)\n\t}\n\treturn Then{Lane: m.event}, nil"
   },
   "REP-6": {
     "break": "a word to a colleague approves a plan",
@@ -104,8 +104,8 @@
   "REP-18": {
     "break": "a decision holds up its thread",
     "file": "internal/bot/bot.go",
-    "old": "\t\tif lane == id {",
-    "new": "\t\tif lane == id || true {"
+    "old": "judging(id, lane); judges {",
+    "new": "judging(id, lane); judges || true {"
   },
   "REP-19": {
     "break": "a run starts after the channel was turned off",

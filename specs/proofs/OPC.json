@@ -74,8 +74,8 @@
   "OPC-13": {
     "break": "a guest reads the notes of the whole workspace",
     "file": "internal/opcache/opcache.go",
-    "old": "everywhere: trusted,",
-    "new": "everywhere: true,"
+    "old": "everywhere: trusted && !r.Guided,",
+    "new": "everywhere: !r.Guided,"
   },
   "OPC-14": {
     "break": "a schedule records notes",

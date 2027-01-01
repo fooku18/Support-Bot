@@ -36,16 +36,16 @@
     "new": "\"^(?:<@"
   },
   "PLN-7": {
-    "break": "a colleague's words confirm the plan",
+    "break": "only the requester can confirm a plan or allow a project",
     "file": "internal/coding/plans.go",
-    "old": "if r.Answer.By != r.User {",
-    "new": "if r.Answer.By == \"\" {"
+    "old": "Holds: true, Anyone: true, Plan: shown",
+    "new": "Holds: true, Plan: shown"
   },
   "PLN-8": {
     "break": "a mention ends the plan like any other question",
     "file": "internal/bot/requests.go",
-    "old": "} else if holds && m.mentioned {",
-    "new": "} else if holds && !m.mentioned {"
+    "old": "} else if q.Holds && m.mentioned {",
+    "new": "} else if q.Holds && !m.mentioned {"
   },
   "PLN-9": {
     "break": "trying a stopped run again ends the plan",
@@ -194,7 +194,7 @@
   "PLN-35": {
     "break": "the model is not told to ask which way to follow",
     "file": "internal/coding/prompts/plan.md",
-    "old": " When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
+    "old": " When the repository solves the same problem in several established ways, ask with ask_user and aboutChange which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
     "new": ""
   },
   "PLN-36": {
@@ -292,5 +292,47 @@
     "file": "internal/coding/prompts/plan.md",
     "old": "A question about a change, such as what it would take, whether it is possible or whether there are alternatives, is no order: answer it, change nothing, propose no plan, and call offer_change where its conditions hold. ",
     "new": ""
+  },
+  "PLN-52": {
+    "break": "a tool call that outlives a stop makes the thread steerable again",
+    "file": "internal/run/steered.go",
+    "old": "id = $2 and state = 'working' and kind",
+    "new": "id = $2 and kind"
+  },
+  "PLN-53": {
+    "break": "stop leaves the thread steerable",
+    "file": "internal/run/thread.go",
+    "old": "if err := t.Steer(ctx, false); err != nil {\n\t\treturn nil, false, err",
+    "new": "if err := t.Steer(ctx, t.Steered); err != nil {\n\t\treturn nil, false, err"
+  },
+  "PLN-54": {
+    "break": "a reply changes code after the last merge",
+    "file": "internal/coding/follow/follow.go",
+    "old": "return t.Steer(ctx, false)",
+    "new": "return t.Steer(ctx, t.Steered)"
+  },
+  "PLN-55": {
+    "break": "a reply changes code in every thread",
+    "file": "internal/bot/steering.go",
+    "old": "return t != nil && t.Steered && !m.IsBot()",
+    "new": "return t != nil && !m.IsBot()"
+  },
+  "PLN-56": {
+    "break": "a reply in a steerable thread only reads",
+    "file": "internal/bot/unasked.go",
+    "old": "kind = run.Steer",
+    "new": "kind = run.Reply"
+  },
+  "PLN-57": {
+    "break": "a reply has the tool for cross-posts",
+    "file": "internal/app/tools.go",
+    "old": "if channel.CrossPost && r.Kind != run.Steer {",
+    "new": "if channel.CrossPost {"
+  },
+  "PLN-58": {
+    "break": "the planning model always asks for a mention",
+    "file": "internal/coding/tools.go",
+    "old": "steering = byReply",
+    "new": "steering = byMention"
   }
 }
