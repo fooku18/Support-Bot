@@ -411,8 +411,9 @@ end of a run waits for it. When a result folds, `planFolds` decides with the sam
 the place of the state in `coding/follow/state.go`: keep both alike. Before an edit,
 `Fold` and `Reshow` take the same lock of the run, and `Reshow` leaves a folded answer
 alone. `run.Folded` returns the old texts of a thread. Whatever reads a thread from Slack
-for a model puts them back with `slackapi.Unfold`; `slack_channel_threads`, the search and
-a cross-post show the line. **Details** is a button that `internal/bot/details.go` handles,
+for a model puts them back with `slackapi.Unfold`; `slack_channel_threads` and the search
+show the line. A cross-post reads the thread only for references to channels, and finds
+none in a folded message. **Details** is a button that `internal/bot/details.go` handles,
 and `render.Sections` turns the old text into the parts of its form.
 
 ## Crashes, starts and copies

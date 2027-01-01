@@ -63,3 +63,19 @@ func TestTheParts(t *testing.T) {
 		}
 	}
 }
+
+func TestACutLosesNothingOfALongLine(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FLD-12")
+	for _, at := range []int{1, 1990, 2000, 3990} {
+		line := strings.Repeat("a", at) + " " + strings.Repeat("b", 4000-at)
+		parts := render.Sections("```\n" + line + "\n```")
+		joined := ""
+		for _, part := range parts {
+			joined += strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(part, "```\n"), "\n```"), "\n", "")
+		}
+		if len(parts) < 2 || joined != line {
+			t.Errorf("a space at %d: %d parts with %d of %d characters", at, len(parts), len(joined), len(line))
+		}
+	}
+}
