@@ -72,8 +72,11 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 	if r.State == stateAsking {
 		e.ended(ctx, r)
 	}
-	wait, since := 5*time.Second, e.Now()
+	stored, wait, since := r.Answer, 5*time.Second, e.Now()
 	for try := 1; ; try++ {
+		if r.State != stateAsking && r.Outcome != outcomeAnswer {
+			r.Answer = e.withAsides(ctx, r, stored)
+		}
 		ts, err := e.send(ctx, r, try)
 		if ctx.Err() != nil || errors.Is(err, errMoved) {
 			return errors.Join(ctx.Err(), err)
@@ -134,9 +137,6 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.State == stateAsking {
 		return "", e.sendQuestion(ctx, r)
 	}
-	if r.Outcome != outcomeAnswer {
-		r.Answer = strings.TrimSpace(r.Answer + "\n\n" + e.asides(ctx, r))
-	}
 	if r.Outcome == outcomeCanceled {
 		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, text: r.Answer})
 	}
@@ -163,6 +163,10 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	return e.post(ctx, r, p)
 }
 
+func (e *Engine) withAsides(ctx context.Context, r Run, notice string) string {
+	return strings.TrimSpace(notice + "\n\n" + e.asides(ctx, r))
+}
+
 func (e *Engine) Reshow(ctx context.Context, id string, as access.Subject) error {
 	r, err := db.One[Run](ctx, e.DB, "select "+runColumns+" from runs where id::text = $1", id)
 	if err != nil {
@@ -170,6 +174,10 @@ func (e *Engine) Reshow(ctx context.Context, id string, as access.Subject) error
 	}
 	if r.State != stateDone || r.Outcome != outcomeAnswer || r.AnswerTS == "" {
 		return nil
+	}
+	defer e.edits.hold(r.ID)()
+	if folded, err := e.store.folded(ctx, r.ID); err != nil || folded {
+		return err
 	}
 	_, long := render.Beginning(r.Answer)
 	attached := !long

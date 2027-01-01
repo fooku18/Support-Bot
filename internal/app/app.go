@@ -85,7 +85,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store.Timed = timer.Poke
 	people := slackapi.NewPeople(time.Now)
 	searches := slacktool.NewActions(time.Now)
-	source := slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now}
+	source := slacktool.Slack{Guard: guard, Settings: store, People: people, Actions: searches, Log: log, Now: time.Now, Folded: func(ctx context.Context, team, channel, thread string) (map[string]string, error) {
+		return run.Folded(ctx, d, team, channel, thread)
+	}}
 	kinds := integrations(c, d, models, source)
 	ledger := &usage.Store{DB: d, Log: log}
 	state := &health{db: d, now: time.Now}
@@ -166,6 +168,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	keep("the search for open work", func(ctx context.Context) { lookAgain(ctx, all, log) })
 	keep("deleting old data", func(ctx context.Context) { forget(ctx, d, ledger, log) })
 	keep("recording ignored bots", all.Bot.RecordIgnored)
+	keep("folding outdated messages", all.Engine.TendFolds)
 	if config.Work != nil {
 		keep("the care of sandboxes", config.Work.Tend)
 		keep("following merge requests", all.Follower.Tend)

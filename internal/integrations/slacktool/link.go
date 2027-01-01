@@ -93,6 +93,9 @@ func (s Slack) read(ctx context.Context, r tool.Request, link slackapi.Link) (li
 	if err != nil {
 		return linked{}, err
 	}
+	if err := s.unfold(ctx, r.Team, link.Channel, root, all); err != nil {
+		return linked{}, err
+	}
 	all = slices.DeleteFunc(all, slackapi.Message.Deleted)
 	at := slices.IndexFunc(all, func(m slackapi.Message) bool { return m.TS == link.TS })
 	if at < 0 && !complete {
@@ -102,6 +105,9 @@ func (s Slack) read(ctx context.Context, r tool.Request, link slackapi.Link) (li
 		}
 		if found {
 			at, all = len(all), append(all, m)
+			if err := s.unfold(ctx, r.Team, link.Channel, root, all[at:]); err != nil {
+				return linked{}, err
+			}
 		}
 	}
 	if at < 0 {
@@ -111,6 +117,21 @@ func (s Slack) read(ctx context.Context, r tool.Request, link slackapi.Link) (li
 	out.choose(all, at)
 	out.Names = s.People.Names(ctx, slack, r.Team, views(out.Messages, func(m message) slackapi.View { return m.View }))
 	return out, s.Guard.Readable(ctx, r.Subject, link.Channel)
+}
+
+func (s Slack) unfold(ctx context.Context, team, channel, root string, all []slackapi.Message) error {
+	if s.Folded == nil {
+		return nil
+	}
+	folded, err := s.Folded(ctx, team, channel, root)
+	if err != nil || len(folded) == 0 {
+		return err
+	}
+	workspace, err := s.Settings.Workspace(ctx, team)
+	if err == nil {
+		slackapi.Unfold(all, workspace.BotID, folded)
+	}
+	return err
 }
 
 func gone(err error) bool {

@@ -50,6 +50,11 @@ var talk = map[string]func(p *Play){
 		p.GoOn("results-1")
 		p.Press("ben", "Ready for review")
 		p.Mention("ada", "Thanks! STUB_REPLY You are welcome.")
+		p.Mention("ada", "Round up.\nSTUB_WAIT results-2\nSTUB_REPLY I round up now.")
+		p.Set("another publication of the request that works", func() error { return p.Publish(p.Channel) })
+		p.GoOn("results-2")
+		p.Folds(1)
+		p.Press("ben", "Details")
 	},
 	"replies": func(p *Play) {
 		p.Mention("ada", "How many orders today? STUB_REPLY 42")

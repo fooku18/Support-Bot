@@ -77,7 +77,10 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if err != nil {
 		return nil, err
 	}
-	read := reader{slack, workspace.BotID, workspace.BotUserID, known, forgotten, r.Direct()}
+	folded := func(ctx context.Context, thread string) (map[string]string, error) {
+		return run.Folded(ctx, c.DB, r.TeamID, r.ChannelID, thread)
+	}
+	read := reader{slack, workspace.BotID, workspace.BotUserID, known, forgotten, r.Direct(), folded}
 	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
 	text := Opening(channel.Name, r.UserID, c.Now(), zone)
 	if r.Direct() {

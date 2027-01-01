@@ -328,6 +328,11 @@ merge requests by itself again when their pipeline has passed. It shows the stat
 of its own, and the lines and buttons below earlier answers stay as they were, without effect.
 Once this version works again, the next change of a merge request puts that right.
 
+**Going back past migration `0013_folds.sql`** is safe. The version before folds nothing and
+answers no press on **Details**, and a change of the state of a merge request can bring
+folded results back whole. Those stay whole when this version works again; whatever was still
+due folds then, unless it is older than a day and its next try fails.
+
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.
 

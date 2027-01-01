@@ -630,7 +630,7 @@ func TestEveryTableOfAConversationIsForgottenOrKept(t *testing.T) {
 	spec.Covers(t, "OPS-15")
 	b := newBench(t, nil)
 	forgotten := []string{"attachments", "change_reviews", "conversation_links", "messages", "tool_results"}
-	kept := []string{"bound", "corrections", "followed", "followups", "gitlab_comments", "offers", "operational_note_calls", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
+	kept := []string{"bound", "corrections", "folds", "followed", "followups", "gitlab_comments", "offers", "operational_note_calls", "plans", "progress", "publications", "questions", "reviews", "routes", "run_connections", "sandboxes", "votes"}
 	rows, err := b.DB.Query(t.Context(), `select distinct conrelid::regclass::text from pg_constraint
 		where contype = 'f' and confrelid in ('conversations'::regclass, 'runs'::regclass) and conrelid <> 'runs'::regclass order by 1`)
 	b.Must(err)

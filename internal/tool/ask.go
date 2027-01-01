@@ -14,6 +14,7 @@ type Question struct {
 	Choices   []string        `json:"choices,omitempty"`
 	Approval  bool            `json:"approval,omitempty"`
 	Holds     bool            `json:"holds,omitempty"`
+	Plan      bool            `json:"plan,omitempty"`
 	Press     string          `json:"press,omitempty"`
 	About     string          `json:"about,omitempty"`
 	Change    string          `json:"change,omitempty"`

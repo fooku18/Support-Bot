@@ -12,6 +12,7 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
+	"lumi/internal/llm"
 	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/slackapi"
@@ -213,5 +214,32 @@ func TestARestartReadsFilesAndMessagesAgain(t *testing.T) {
 	_, next := b.ask(root, "three")
 	if len(next.messages) != 3 || next.thread().texts() != "" {
 		t.Fatalf("%d messages:\n%s", len(next.messages), next.text())
+	}
+}
+
+func TestTheModelReadsWhatAFoldedMessageSaid(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FLD-13", "CTX-3", "FRK-4")
+	b := newBench(t)
+	b.script = func(llm.Request) []llm.Block {
+		b.Publishes()
+		return nil
+	}
+	b.says = "**Prices show cents.**\nThe whole old result."
+	root, _ := b.ask("", "show cents")
+	b.says = "**Newer.**"
+	b.ask(root, "more")
+	b.Must(b.engine.Fold(t.Context()))
+	old := b.Own(root)[0]
+	if old.Text != "Replaced: Prices show cents." {
+		t.Fatalf("the old result shows %q", old.Text)
+	}
+	b.restart(root)
+	_, restarted := b.ask(root, "what did you say?")
+	_, forked := b.fork(root, "go on")
+	for name, seen := range map[string]shown{"restart": restarted, "fork": forked} {
+		if all := seen.text(); !strings.Contains(all, "The whole old result.") || strings.Contains(all, "Replaced: ") || strings.Contains(all, "Details") {
+			t.Errorf("after the %s the model reads\n%s", name, all)
+		}
 	}
 }

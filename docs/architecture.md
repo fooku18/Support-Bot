@@ -308,7 +308,7 @@ stateDiagram-v2
   keeps a reply to somebody else from being the answer. A question can hold any character, also one that PostgreSQL
   refuses to take out of JSON, so read the column as a whole and never with `->>`. A
   mention ends an open question, unless the question says `Holds`: then a mention of
-  the requester answers it. A run of another kind stays queued behind it.
+  the requester answers it. `Plan` marks a question that shows a plan, for its line when it folds. A run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes` or `Changes`, end an open question, start in
@@ -399,9 +399,22 @@ below an answer and changes later (`State`), and what a notice says about what t
 before it ended without an answer (`Aside`). Each field is optional. An answer that was
 posted is built again from what is stored with `Engine.Reshow`, which asks the parts once
 more and edits the message. A part whose `State` has changed calls it; `chat.update`
-replaces all blocks, so nothing else may edit an answer. `run.Config.Parts` holds them in the order in which their tools, prompts and
+replaces all blocks, so nothing but `Reshow` and folding may edit an answer. `run.Config.Parts` holds them in the order in which their tools, prompts and
 buttons appear. `internal/assembly` joins the engine, the bot, coding and what follows a
 merge request; the program and the tests (`house.Open`) both start them through it.
+
+**Folding** is in `internal/run/fold.go`. `store.done` writes into `folds`, in the
+transaction that ends a run with an answer in the thread, what that answer replaces: the
+line, the message and who edits it. `Engine.Fold` makes one pass over the rows that are
+due, and the program runs it every 5 seconds (`TendFolds`), so neither an answer nor the
+end of a run waits for it. When a result folds, `planFolds` decides with the same facts as
+the place of the state in `coding/follow/state.go`: keep both alike. Before an edit,
+`Fold` and `Reshow` take the same lock of the run, and `Reshow` leaves a folded answer
+alone. `run.Folded` returns the old texts of a thread. Whatever reads a thread from Slack
+for a model puts them back with `slackapi.Unfold`; `slack_channel_threads` and the search
+show the line. A cross-post reads the thread only for references to channels, and finds
+none in a folded message. **Details** is a button that `internal/bot/details.go` handles,
+and `render.Sections` turns the old text into the parts of its form.
 
 ## Crashes, starts and copies
 
@@ -431,7 +444,8 @@ things with the row `installation`:
 with `run.Forget`, the messages, files, results and links of a conversation 90 days
 after its last request, or the whole conversation when it was a direct message, with `opcache.Forget` the operational notes that have expired, and
 with `settings.ForgetIgnoredBots` the ignored bots not seen for 30 days.
-The rows that say who asked what in a channel stay.
+The rows that say who asked what in a channel stay, and so do `folds`, because **Details**
+reads the answer and the question, which stay too.
 
 **To add a migration,** write a file in `internal/db/migrations`, its number the highest
 plus one. All new ones run in one transaction before the new version starts, while the

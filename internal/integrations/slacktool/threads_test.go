@@ -244,7 +244,7 @@ func TestAThreadIsDeletedDuringTheList(t *testing.T) {
 }
 
 func (b *bench) withoutAThread() *bench {
-	return &bench{b.By(access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}), b.searches}
+	return &bench{b.By(access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, User: rig.Requester}), b.searches, b.folded}
 }
 
 func TestARunWithoutAThreadListsAll(t *testing.T) {

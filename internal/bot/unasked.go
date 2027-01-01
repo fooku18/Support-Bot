@@ -17,6 +17,7 @@ import (
 	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
+	"lumi/internal/slackapi"
 )
 
 const (
@@ -207,6 +208,11 @@ func (b *Bot) before(ctx context.Context, m message) ([]decide.Said, error) {
 	if err != nil {
 		return nil, err
 	}
+	folded, err := run.Folded(ctx, b.DB, m.Team, m.Channel, m.Thread)
+	if err != nil {
+		return nil, err
+	}
+	slackapi.Unfold(all, self.BotID, folded)
 	var out []decide.Said
 	for _, one := range all {
 		own := one.BotID != "" && one.BotID == self.BotID
