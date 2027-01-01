@@ -36,10 +36,15 @@ func (c *Client) File(ctx context.Context, id string) (File, error) {
 
 func (c *Client) FileDeleted(ctx context.Context, id string) (bool, error) {
 	f, err := c.File(ctx, id)
-	if code := slacktransport.Code(err); code == "file_not_found" || code == "file_deleted" {
+	if IsGone(f, err) {
 		return true, nil
 	}
-	return f.Deleted(), err
+	return false, err
+}
+
+func IsGone(f File, err error) bool {
+	code := slacktransport.Code(err)
+	return code == "file_not_found" || code == "file_deleted" || err == nil && f.Deleted()
 }
 
 const (

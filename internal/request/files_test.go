@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
+
+const noRoom = "no room left; read it in parts with read_attachment"
 
 func text(name, content string) fakeslack.File { return file(name, "text/plain", []byte(content)) }
 
@@ -165,8 +168,8 @@ func TestUnusableFilesAreNamed(t *testing.T) {
 		"not a readable PDF":                   file("a", "application/pdf", []byte("%PDF-1.4\nnothing")),
 		"more than 100 pages":                  file("a", "application/pdf", pages(101)),
 		"video could not be described":         file("a", "video/mp4", []byte("clip")),
-		"too long for any request; share only the part that matters": text("a", strings.Repeat("x", contextTokens+1)),
-		"too many pages for one request":                             file("a", "application/pdf", pages(7)),
+		"too long to attach; read it in parts with read_attachment": text("a", strings.Repeat("x", contextTokens+1)),
+		"too many pages for one request":                            file("a", "application/pdf", pages(7)),
 	} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()
@@ -322,7 +325,7 @@ func TestUnusableFilesAreNotDownloadedForEver(t *testing.T) {
 	}
 	_, seen := b.ask(root, "go", text("mine", "fine"))
 	check(t, "files", seen.files(), "mine document text/plain")
-	check(t, "left out", seen.skipped(), strings.Repeat("broken: could not be read|", 19)+strings.Repeat("broken: attachment limit for one request reached|", 5)+"broken: attachment limit for one request reached")
+	check(t, "left out", seen.skipped(), strings.Repeat("broken: could not be read|", 19)+strings.Repeat("broken: "+noRoom+"|", 5)+"broken: "+noRoom)
 	if n := len(b.Slack.Calls("download")); n != 20 {
 		t.Fatalf("%d downloads", n)
 	}
@@ -335,7 +338,7 @@ func TestRoomForFilesFollowsTheModelOfTheChannel(t *testing.T) {
 	b.Must(rig.Choose(t.Context(), b.Settings, rig.Channel, func(c *settings.Choices) { c.Model = "larger" }))
 	_, seen := b.ask("", "go", text("most", strings.Repeat("x", largerContext)), text("more", "x"))
 	check(t, "files", seen.files(), "most document text/plain")
-	check(t, "left out", seen.skipped(), "more: attachment limit for one request reached")
+	check(t, "left out", seen.skipped(), "more: "+noRoom)
 }
 
 func TestFilesShareTheTokensOfARequest(t *testing.T) {
@@ -343,12 +346,12 @@ func TestFilesShareTheTokensOfARequest(t *testing.T) {
 	spec.Covers(t, "FIL-13")
 	const room = contextTokens / 3
 	filler := func(tokens int) fakeslack.File { return text("filler", strings.Repeat("x", 3*tokens)) }
-	full := ": attachment limit for one request reached"
+	full, readable := ": attachment limit for one request reached", ": "+noRoom
 	for name, c := range map[string]struct {
 		files      []fakeslack.File
 		seen, left string
 	}{
-		"text up to the last token": {[]fakeslack.File{filler(room - 1), text("a", "xyz"), text("b", "x")}, "filler document text/plain|a document text/plain", "b" + full},
+		"text up to the last token": {[]fakeslack.File{filler(room - 1), text("a", "xyz"), text("b", "x")}, "filler document text/plain|a document text/plain", "b" + readable},
 		"a picture by its size":     {[]fakeslack.File{filler(room - 4), file("big", "image/png", picture(57, 28)), file("small", "image/png", picture(56, 56))}, "filler document text/plain|big image image/png", "small" + full},
 		"a large picture":           {[]fakeslack.File{filler(room - 4_784), file("big", "image/png", picture(6_000, 4_000))}, "filler document text/plain|big image image/png", ""},
 		"pages of a PDF":            {[]fakeslack.File{file("long", "application/pdf", pages(6)), file("short", "application/pdf", pages(1)), text("a", strings.Repeat("x", 6_000))}, "long document application/pdf|a document text/plain", "short" + full},
@@ -369,6 +372,12 @@ func TestConversationHoldsOnlySoManyFiles(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "FIL-14")
 	full := ": attachment limit reached; start a new thread to include it"
+	t.Run("another type", func(t *testing.T) {
+		b := newBench(t)
+		root, _ := b.ask("", "one", slices.Repeat([]fakeslack.File{text("f", "x")}, 20)...)
+		_, second := b.ask(root, "two", file("a.png", "image/png", picture(8, 8)))
+		check(t, "left out", second.skipped(), "a.png"+full)
+	})
 	t.Run("count", func(t *testing.T) {
 		b := newBench(t)
 		var files []fakeslack.File
@@ -378,7 +387,7 @@ func TestConversationHoldsOnlySoManyFiles(t *testing.T) {
 		root, first := b.ask("", "one", files...)
 		check(t, "left out", first.skipped(), "")
 		_, second := b.ask(root, "two", text("a", "x"), text("b", "x"))
-		check(t, "left out", second.skipped(), "b"+full)
+		check(t, "left out", second.skipped(), "b: "+noRoom)
 	})
 	t.Run("bytes", func(t *testing.T) {
 		b := newBench(t)

@@ -63,6 +63,7 @@
   },
   "tables": {
     "*": ["internal/settings/legacy"],
+    "attachments": ["internal/request", "internal/run"],
     "change_reviews": ["internal/coding", "internal/run"],
     "conversation_links": ["internal/run", "internal/weblink"],
     "conversations": ["internal/app", "internal/run"],

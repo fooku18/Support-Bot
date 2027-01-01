@@ -147,6 +147,18 @@
     "break": "a file that never fits is left out as if the next request could take it",
     "file": "internal/request/files.go",
     "old": "return nil, tooLong",
-    "new": "return nil, noRoom"
+    "new": "return nil, unreadable"
+  },
+  "FIL-26": {
+    "break": "the text is cut before its secrets are hidden",
+    "file": "internal/request/attachments.go",
+    "old": "redact.Text(string(plain))",
+    "new": "string(plain)"
+  },
+  "FIL-27": {
+    "break": "a file of any conversation can be read",
+    "file": "internal/request/attachments.go",
+    "old": "from attachments where conversation_id = $1 and file_id = $2`",
+    "new": "from attachments where file_id = $2`"
   }
 }

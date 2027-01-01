@@ -142,6 +142,7 @@ request to claude-sonnet-5-5:
     [gets User answered: The one in Berlin
     Current time: TIME.]
 request to claude-sonnet-5-5:
+  tools: (chart) ask_user operational_notes_read read_attachment search_tools update_steps
   user:
     This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
 
@@ -153,6 +154,7 @@ request to claude-sonnet-5-5:
     [document text/plain: one
     ]
 request to claude-sonnet-5-5:
+  tools: (chart) ask_user operational_notes_read search_tools update_steps
   user:
     This is a direct message with the requester; nobody else reads it. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
 
