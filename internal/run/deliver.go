@@ -30,9 +30,9 @@ const (
 )
 
 const (
-	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
-	overtakenPrefix  = "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\n"
-	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
+	correctionPrefix = "%s sent this while you were working. Take it into account from now on; where it conflicts with the request or with an earlier message, it wins:\n\n"
+	overtakenPrefix  = "%s sent this while you were working, but before a message that you have read already. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\n"
+	lateCorrection   = "A message that was sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
 	RetryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
 	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
 )

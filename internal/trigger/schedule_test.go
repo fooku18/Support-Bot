@@ -407,6 +407,8 @@ func TestAScheduleAskedForWithoutAMention(t *testing.T) {
 	root := h.Mention(rig.Requester, "", "STUB_REPLY three alerts")
 	h.Posted(root, "three alerts")
 	h.Idle()
+	_, err := h.DB.Exec(t.Context(), "update conversations set steered = true")
+	h.Must(err)
 	wish := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List them.", "cron": "0 9 * * 1", "timezone": "UTC"})
 	h.Say(rig.Requester, root, wish)
 	h.Posted(root, `Add the schedule "Alerts" to this channel?`)

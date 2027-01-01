@@ -14,7 +14,6 @@ var changes = map[string]func(p *Play){
 		p.New()
 		p.Mention("ada", "Show cents."+atOnce)
 		p.Press("ben", "Allow changes")
-		p.Press("ada", "Allow changes")
 		p.Folds(1)
 		p.New()
 		p.Mention("ada", "Show cents."+atOnce)
@@ -26,5 +25,19 @@ var changes = map[string]func(p *Play){
 		p.Mention("ada", "Show me a plan first: cents."+shown)
 		p.Press("ada", "Build it")
 		p.Folds(2)
+	},
+	"everybody-steers": func(p *Play) {
+		p.Set("work on code", func() error { return p.Code(p.Channel) })
+		p.Mention("ada", "Show cents in group/app."+atOnce+"\nSTUB_REPLY cents it is")
+		p.Say("ben", "Let’s round down.\nSTUB_WAIT everybody-steers-1\nSTUB_TOOL search_tools {\"query\":\"prices\"}\nSTUB_REPLY rounded down")
+		p.Say("ada", "Only for new carts.")
+		p.Say("ben", "Lunch at one? "+forNobody)
+		p.Say("ada", p.At("ben")+" is that what you meant?")
+		p.GoOn("everybody-steers-1")
+		p.Mention("ada", "And the tax?\nSTUB_ASK Which rate?")
+		p.Say("ben", "the lower one")
+		p.Folds(1)
+		p.Say("ben", "stop")
+		p.Say("ben", "Could you show the tax too? STUB_REPLY yes, mention me for that")
 	},
 }

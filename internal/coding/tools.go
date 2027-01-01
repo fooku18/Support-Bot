@@ -34,14 +34,23 @@ var withoutMention = []string{run.Reply, run.NewMessage, run.AgainReads}
 
 const longestOpen = 20 * time.Minute
 
-func prompt(r run.Run, stage stage, mayChange bool) string {
+const (
+	byReply   = "From planning on, everybody in this channel can steer the change with a plain reply in this thread, without mentioning you, until somebody says `stop` or its last merge request is merged or closed. So offer any other next step without asking for a mention. A message of a colleague that you read while you work counts like one of the requester; where messages differ, the later one counts. In your result, name whoever other than the requester changed the direction."
+	byMention = "From planning on, you act only on messages that mention you, apart from answers to your open question, so when you offer any other next step, ask the user to mention you with it. Where messages that you read while you work differ, the later one counts. In your result, name whoever other than the requester changed the direction."
+)
+
+func prompt(r run.Run, stage stage, mayChange, replies bool) string {
 	var parts []string
 	if !r.Narrow() {
 		parts = append(parts, repositories)
 	}
 	parts = append(parts, checkouts)
 	if mayChange && !r.Apart() {
-		parts = append(parts, planFirst)
+		steering := byMention
+		if replies {
+			steering = byReply
+		}
+		parts = append(parts, strings.TrimSpace(planFirst)+" "+steering)
 	}
 	if !mayChange && slices.Contains(withoutMention, r.Kind) && !r.Subject().IsBot() {
 		parts = append(parts, unmentioned)
@@ -81,6 +90,11 @@ func with[In any](s *Service, t tool.Spec, do func(ctx context.Context, r tool.R
 	t.Always = true
 	t.Longest = max(t.Longest, longestOpen)
 	return tool.New(t, func(ctx context.Context, r tool.Request, in In) (tool.Result, error) {
+		if t.Changes {
+			if err := s.steerable(ctx, r.Run); err != nil {
+				return tool.Result{}, err
+			}
+		}
 		out, err := do(ctx, r, in)
 		if ctx.Err() != nil {
 			return out, ctx.Err()

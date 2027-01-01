@@ -81,7 +81,7 @@ func offer(box *tool.Toolbox, board *progress.Board, searches *slacktool.Actions
 			}
 		}
 		offered.Tools = append(offered.Tools, timer.Tools()...)
-		if channel.CrossPost {
+		if channel.CrossPost && r.Kind != run.Steer {
 			offered.Tools = append(offered.Tools, share...)
 		}
 		return offered, nil

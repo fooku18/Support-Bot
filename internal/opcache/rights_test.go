@@ -112,7 +112,7 @@ func TestWhichRunsHaveWhichTools(t *testing.T) {
 	spec.Covers(t, "OPC-1", "OPC-14")
 	b := newBench(t)
 	for kind, want := range map[string]string{
-		run.Mention: both, run.BotMention: both, run.Reply: both, run.NewMessage: both, run.Alert: both, run.Again: both, run.AgainReads: both, run.Change: both,
+		run.Mention: both, run.BotMention: both, run.Reply: both, run.NewMessage: both, run.Alert: both, run.Again: both, run.AgainReads: both, run.Change: both, run.Steer: both,
 		run.AgainOther: reads, run.AgainApp: reads, run.FollowUp: reads, run.Schedule: reads, run.Webhook: reads,
 		run.Repair: "", run.Comment: "", run.Ask: "",
 	} {
@@ -129,6 +129,26 @@ func TestWhichRunsHaveWhichTools(t *testing.T) {
 				t.Errorf("%s: %s is %+v", kind, one.Name, one.Spec)
 			}
 		}
+	}
+}
+
+func TestARequestThatSomebodyElseCorrectedReadsOnlyItsChannel(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPC-20", "OPC-21", "CTL-41")
+	b := newBench(t)
+	b.leaves("service:checkout")
+	one := b.run(closed, rig.Requester, run.Mention)
+	b.records(one, about("service:cart", "It is slow.", given{"channel_only": true}))
+	tools := b.offers(one).Tools
+	one.Guided = true
+	if got := b.named(one); got != reads {
+		t.Errorf("it has %q", got)
+	}
+	if seen := parsed[reading](b, b.call(one, reads, given{})); keys(seen.Notes) != "service:cart" {
+		t.Errorf("it reads %+v", seen)
+	}
+	if len(tools) != 2 {
+		t.Errorf("before, it had %d tools", len(tools))
 	}
 }
 

@@ -98,7 +98,7 @@
   "BUD-17": {
     "break": "a plan is confirmed although the monthly budget is used up",
     "file": "internal/run/thread.go",
-    "old": "if err == nil && held {",
-    "new": "if err == nil && !held {"
+    "old": "if err == nil && q.Holds {",
+    "new": "if err == nil && !q.Holds {"
   }
 }

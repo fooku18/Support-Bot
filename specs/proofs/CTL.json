@@ -74,8 +74,8 @@
   "CTL-13": {
     "break": "everybody can press the button",
     "file": "internal/bot/clicks.go",
-    "old": "case t.Asked().UserID != s.User:",
-    "new": "case t.Asked().UserID != s.User && false:"
+    "old": "if err == nil && !q.Takes(s.User, t.Asked().UserID) {",
+    "new": "if err == nil && !q.Takes(s.User, s.User) {"
   },
   "CTL-45": {
     "break": "typing the word on the button allows the change",
@@ -200,8 +200,8 @@
   "CTL-35": {
     "break": "a remark corrects a run that may change something",
     "file": "internal/bot/unasked.go",
-    "old": "case own != nil && m.files == 0 && own.MayChange():",
-    "new": "case own != nil && m.files == 0 && own.MayChange() && false:"
+    "old": "own.MayChange() && !steers:",
+    "new": "own.MayChange() && false:"
   },
   "CTL-37": {
     "break": "events overtake each other",
@@ -274,5 +274,29 @@
     "file": "internal/slackapi/write/write.go",
     "old": "context.WithTimeout(context.WithoutCancel(ctx), writeDeadline)",
     "new": "context.WithTimeout(ctx, writeDeadline)"
+  },
+  "CTL-50": {
+    "break": "only the requester can answer a question of ask_user",
+    "file": "internal/run/question.go",
+    "old": "anyone := r.Steered || onCode && in.AboutChange",
+    "new": "anyone := false && (r.Steered || onCode && in.AboutChange)"
+  },
+  "CTL-51": {
+    "break": "a reply from before the question answers it",
+    "file": "internal/bot/steering.go",
+    "old": "if !shown || m.files > 0 {",
+    "new": "if !shown && false || m.files > 0 {"
+  },
+  "CTL-52": {
+    "break": "a later answer replaces the first",
+    "file": "internal/run/thread.go",
+    "old": "and $2 in ('', call_id) and answer is null",
+    "new": "and $2 in ('', call_id)"
+  },
+  "CTL-53": {
+    "break": "an app answers a question that is open to everybody",
+    "file": "internal/bot/requests.go",
+    "old": "if q.Anyone && m.IsBot() || asked.UserID",
+    "new": "if q.Anyone && m.IsBot() && false || asked.UserID"
   }
 }

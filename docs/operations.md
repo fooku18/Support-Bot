@@ -339,6 +339,14 @@ waits with **Allow changes** or **Build it** it does not know the answer: it sho
 again with its own buttons. What was allowed in a thread counts again when this version works
 again.
 
+**Going back past migration `0015_steered_threads.sql`** is safe. The version before needs a mention
+for every change again. It does not know that a `stop` or the last merge ends the steering, so
+before this version works again, end it in every thread:
+
+```sh
+psql "$DATABASE_URL" -c "update conversations set steered = false where steered"
+```
+
 `lumi migrate` does everything or nothing. It waits at most 10 seconds for a table
 that somebody uses and then fails with nothing changed; run it again.
 

@@ -762,7 +762,7 @@ func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
 	if got := newestBlock(requests[2]); got != prefix+"\n\nno, for April" {
 		t.Errorf("first the model reads %q", got)
 	}
-	want := "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\nfor March"
+	want := "The requester sent this while you were working, but before a message that you have read already. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\nfor March"
 	if got := newestBlock(requests[3]); got != want {
 		t.Errorf("then the model reads %q", got)
 	}

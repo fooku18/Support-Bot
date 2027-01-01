@@ -341,7 +341,8 @@ func (b *Bot) handle(ctx context.Context, id, lane string, payload []byte) error
 			do, err = b.message(ctx, m)
 		}
 	case kindReply, kindNew:
-		if lane == id {
+		var judges bool
+		if m.waited, judges = judging(id, lane); judges {
 			do, err = b.judge(ctx, m)
 		} else {
 			do, err = b.message(ctx, m)

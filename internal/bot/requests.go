@@ -25,6 +25,7 @@ const (
 	noticeCancel    = "Only the person who asked can cancel this."
 	noticeRetry     = "Only the person who asked can try this again."
 	noticeAnswer    = "Only the person who asked can answer this question."
+	noticeFaster    = "Somebody answered this question before your reply counted, so your reply changed nothing. Write again if it still matters."
 	noticeOld       = "These buttons no longer work. If a question is still open, answer it in this thread, or ask again."
 	textStopped     = "Stopped."
 	textStoppedBy   = "Stopped by %s."
@@ -113,16 +114,16 @@ func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 				}
 				return b.answer(ctx, t, m, m.text)
 			}
-			if holds, err := t.Held(ctx); err != nil {
+			if _, q, err := t.Question(ctx); err != nil {
 				return Then{}, err
-			} else if holds && m.mentioned {
-				if m.files > 0 || m.text == "" || t.Asked().UserID != m.User {
+			} else if q.Holds && m.mentioned {
+				if m.files > 0 || m.text == "" || !q.Takes(m.User, t.Asked().UserID) {
 					return says(run.OpenQuestion)
 				}
 				return b.answer(ctx, t, m, m.text)
 			}
-			if r := t.Correctable(m.User, true); r != nil && r.SourceTS != m.Source && m.files == 0 && m.text != "" {
-				return Then{Seen: true}, t.Correct(ctx, r, m.Source, m.text)
+			if r := m.corrects(t); r != nil && r.SourceTS != m.Source && m.files == 0 && m.text != "" {
+				return Then{Seen: true}, t.Correct(ctx, r, m.User, m.Source, m.text)
 			}
 		}
 		if m.dropped {
@@ -151,7 +152,8 @@ func (m message) mentionKind() string {
 
 func (m message) endsOthers(ctx context.Context, t *run.Thread) (bool, error) {
 	if m.control == "" {
-		return t.Asked() != nil && t.Asked().UserID != m.User, nil
+		r := cmp.Or(t.Asked(), m.corrects(t))
+		return r != nil && r.UserID != m.User, nil
 	}
 	if m.control != controlStop || t.Others(m.User) {
 		return m.control != controlStatus && t.Others(m.User), nil
@@ -220,13 +222,14 @@ func (b *Bot) controlled(ctx context.Context, tx pgx.Tx, t *run.Thread, m messag
 		if err := t.CancelPlanned(ctx); err != nil {
 			return Then{}, true, err
 		}
+		steered := t.Steered
 		ended, public, err := t.Stop(ctx, fmt.Sprintf(textStoppedBy, render.Person(m.User)))
 		switch {
 		case public:
 			return Then{Interrupt: ended}, true, err
 		case notOnly(planned, m.User):
 			return Then{Interrupt: ended, Say: []Reply{{Subject: m.Subject.OfThread(), After: m.Source, Text: fmt.Sprintf(textCanceledBy, render.Person(m.User))}}}, true, err
-		case len(ended) > 0 || stopped != nil || len(planned) > 0 || m.dropped:
+		case len(ended) > 0 || stopped != nil || len(planned) > 0 || m.dropped || steered:
 			return Then{Interrupt: ended, Tell: textStopped}, true, err
 		case m.mentioned || t.Newest().UserID == m.User:
 			return Then{Tell: noticeNotToStop}, true, err
@@ -251,10 +254,14 @@ func (b *Bot) controlled(ctx context.Context, tx pgx.Tx, t *run.Thread, m messag
 		}
 		return Then{Tell: noticeCancel}, true, nil
 	}
-	if asked != nil && asked.UserID != m.User && (m.argument == "" || !m.mentioned) {
-		return Then{Tell: run.OpenQuestion}, true, nil
-	}
 	if asked != nil {
+		_, q, err := t.Question(ctx)
+		if err != nil {
+			return Then{}, true, err
+		}
+		if q.Anyone && m.IsBot() || asked.UserID != m.User && (m.argument == "" || !m.mentioned) {
+			return Then{Tell: run.OpenQuestion}, true, nil
+		}
 		then, err = b.answer(ctx, t, m, cmp.Or(m.argument, m.text))
 		return then, true, err
 	}
@@ -318,6 +325,11 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool, u
 	case ofBot && unsure != nil:
 		return Then{}, unsure
 	}
+	if asked != nil && !mine && automatic && !t.Muted {
+		if then, done, err := b.answerOfColleague(ctx, t, m); done || err != nil {
+			return then, err
+		}
+	}
 	if mine || ofBot || m.dropped || concerned {
 		if then, done, err := b.controlled(ctx, tx, t, m); done || err != nil {
 			return then, err
@@ -339,14 +351,14 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool, u
 }
 
 func (b *Bot) answerTyped(ctx context.Context, t *run.Thread, m message) (Then, error) {
-	if m.toSomebodyElse() {
-		approves, err := t.Approves(ctx)
-		if err != nil {
-			return Then{}, err
-		}
-		if approves {
-			return b.skipped(m, "addressed_elsewhere"), nil
-		}
+	_, q, err := t.Question(ctx)
+	switch {
+	case err != nil:
+		return Then{}, err
+	case !q.Takes(m.User, t.Asked().UserID):
+		return b.skipped(m, "answer_of_an_app"), nil
+	case q.Approval && m.toSomebodyElse():
+		return b.skipped(m, "addressed_elsewhere"), nil
 	}
 	return b.answer(ctx, t, m, m.text)
 }

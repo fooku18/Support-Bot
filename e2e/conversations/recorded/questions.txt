@@ -101,7 +101,7 @@ request to claude-sonnet-5-5:
     (below: the messages posted since the previous request)
     {"messages":[{"ts":"#2","date":"TIME","userId":"ben","botName":null,"text":"Take Austria. (for nobody)"},{"ts":"#3","date":"TIME","userId":"ben","botName":null,"text":"<@lumi> status"}],"omitted":0,"truncated":false,"names":{"ben":"ben","lumi":"lumi"}}
 request to claude-sonnet-5-5:
-  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record search_tools slack_cross_post slack_member_channels update_steps
+  tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) ask_user channel_schedules channel_webhooks operational_notes_read search_tools slack_cross_post update_steps
   the conversation before, then
   assistant:
     [calls ask_user {"question":"Which month?"}]

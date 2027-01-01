@@ -101,6 +101,7 @@ func (s *Storm) judge(ctx context.Context) *verdict {
 	v.ofRuns()
 	v.ofRequests()
 	v.ofQuestions()
+	v.ofWriters()
 	v.ofTriggers()
 	v.ofAlerts()
 	v.ofWrites()
@@ -268,6 +269,42 @@ func (v *verdict) ofQuestions() {
 			v.wrong(r.Thread, "run %s waits for an answer to a question nobody sees", r.ID)
 		}
 	}
+}
+
+func (v *verdict) ofWriters() {
+	writer := map[string]string{}
+	for _, one := range v.ledger.all() {
+		writer[one.channel+" "+one.ts] = one.user
+	}
+	for _, r := range v.runs {
+		if who := writer[r.Channel+" "+r.Source]; r.Kind == "steer" && who != "" && who != r.User {
+			v.wrong(r.Thread, "run %s that steers acts for %s, but %s wrote %s", r.ID, r.User, who, r.Source)
+		}
+	}
+	corrections, err := db.All[corrector](v.ctx, v.w.DB, "select r.channel_id, r.thread_ts, c.source_ts, c.user_id from corrections c join runs r on r.id = c.run_id")
+	if err != nil {
+		v.w.T.Fatal(err)
+	}
+	for _, c := range corrections {
+		if who := writer[c.Channel+" "+c.Source]; who != "" && who != c.User {
+			v.wrong(c.Thread, "the correction %s is stored as one of %s, but %s wrote it", c.Source, c.User, who)
+		}
+	}
+	answers, err := db.All[corrector](v.ctx, v.w.DB, `select r.channel_id, r.thread_ts, r.source_ts, q.answer->>'by' as user_id from questions q join runs r on r.id = q.run_id
+		where q.question->>'approval' = 'true' and q.question->>'anyone' is null and (q.answer->>'pressed')::bool and q.answer->>'by' <> r.user_id`)
+	if err != nil {
+		v.w.T.Fatal(err)
+	}
+	for _, a := range answers {
+		v.wrong(a.Thread, "%s pressed what only the person who wrote %s can allow", a.User, a.Source)
+	}
+}
+
+type corrector struct {
+	Channel string `db:"channel_id"`
+	Thread  string `db:"thread_ts"`
+	Source  string `db:"source_ts"`
+	User    string `db:"user_id"`
 }
 
 func (v *verdict) ofTriggers() {

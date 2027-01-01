@@ -86,7 +86,7 @@ func (b *Bot) judge(ctx context.Context, m message) (Work, error) {
 			return b.skipped(m, "turned_off"), nil
 		}
 		then, err := b.act(ctx, tx, m)
-		if len(then.Wake) > 0 || then.Seen || then.Tell != "" {
+		if len(then.Wake) > 0 || len(then.Interrupt) > 0 || then.Seen || then.Tell != "" {
 			b.Log.Info("automatic reply accepted", "reason", reason, "channel", m.Channel, "message_ts", m.Source, "thread_ts", m.Thread)
 		}
 		return then, err
@@ -241,8 +241,11 @@ func (b *Bot) act(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 		}
 	}
 	kind := run.Reply
-	if m.isNew() {
+	switch {
+	case m.isNew():
 		kind = run.NewMessage
+	case m.steers(t):
+		kind = run.Steer
 	}
 	if m.alert() {
 		return b.acceptAlert(ctx, tx, t, m)
@@ -257,22 +260,32 @@ func (b *Bot) joinIn(ctx context.Context, tx pgx.Tx, t *run.Thread, m message) (
 		}
 		return r
 	}
-	asked, own := t.Asked(), unread(t.Correctable(m.User, false))
+	asked, own, steers := t.Asked(), unread(t.Correctable(m.User, false)), m.steers(t)
+	if own == nil && steers {
+		own = unread(t.Changing(m.User))
+	}
 	switch {
 	case t.Muted:
 		return b.skipped(m, "muted"), true, nil
+	case m.waited.run != "":
+		then, err := b.answerDecided(ctx, t, m)
+		return then, true, err
 	case asked != nil && asked.UserID != m.User:
-		return b.skipped(m, "question_open"), true, nil
+		_, q, err := t.Question(ctx)
+		if err == nil && unread(asked) != nil && q.Takes(m.User, asked.UserID) && !m.toSomebodyElse() {
+			return Then{Tell: run.OpenQuestion}, true, nil
+		}
+		return b.skipped(m, "question_open"), true, err
 	}
 	asked = unread(asked)
 	switch {
 	case asked != nil && (m.files > 0 || asked.MayChange()):
 		return Then{Tell: run.OpenQuestion}, true, nil
-	case own != nil && m.files == 0 && own.MayChange():
+	case own != nil && m.files == 0 && own.MayChange() && !steers:
 		return Then{Tell: noticeActive}, true, nil
 	}
 	if own = cmp.Or(own, asked); own != nil && m.files == 0 {
-		return Then{Seen: true}, true, t.Correct(ctx, own, m.Source, m.text)
+		return Then{Seen: true}, true, t.Correct(ctx, own, m.User, m.Source, m.text)
 	}
 	read, err := t.Read(ctx, m.Source)
 	switch {

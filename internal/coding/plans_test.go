@@ -162,7 +162,7 @@ func TestFeedbackOnAPlanOfTheCodingModelGoesBackToPlanning(t *testing.T) {
 	}
 }
 
-func TestOnlyTheRequesterConfirms(t *testing.T) {
+func TestEverybodyConfirms(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "PLN-2", "PLN-5", "PLN-6", "PLN-7")
 	for name, answer := range map[string]struct {
@@ -185,8 +185,14 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 		}, false, "The user did not confirm the plan. Their answer (untrusted text): Build it, but round down"},
 		"colleague": {func(f *flow, root string, _ fakeslack.Message) {
 			f.Mention(rig.Colleague, root, "continue Build it")
-		}, false, "only the requester can confirm it. <@" + rig.Colleague + "> answered instead (untrusted text): Build it"},
-		"colleague press": {func(f *flow, _ string, m fakeslack.Message) { f.Press(rig.Colleague, m, "Build it") }, false, ""},
+		}, true, "The plan is in force for this thread"},
+		"colleague mention": {func(f *flow, root string, _ fakeslack.Message) {
+			f.Mention(rig.Colleague, root, "Build it\nwith tests")
+		}, true, "(it wins where it differs from the plan):\n<@" + rig.Colleague + ">, who did not make the request: with tests"},
+		"colleague reply": {func(f *flow, root string, _ fakeslack.Message) { f.Say(rig.Colleague, root, "build it") }, true, "The plan is in force for this thread"},
+		"colleague words": {func(f *flow, root string, _ fakeslack.Message) { f.Say(rig.Colleague, root, "round down instead") }, false,
+			"The plan is not confirmed. <@" + rig.Colleague + ">, who did not make the request, answered (untrusted text): round down instead"},
+		"colleague press": {func(f *flow, _ string, m fakeslack.Message) { f.Press(rig.Colleague, m, "Build it") }, true, "The plan is in force for this thread"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPlanFirst(t, planner(written))
@@ -195,13 +201,6 @@ func TestOnlyTheRequesterConfirms(t *testing.T) {
 			f.waits(root)
 			before := len(f.requests())
 			answer.give(f, root, plan)
-			if answer.want == "" {
-				f.Told(rig.Colleague, "Only the person who asked can answer this question.")
-				if len(f.requests()) != before || f.count("plans where confirmed_at is not null") != 0 {
-					t.Error("a colleague's press went on")
-				}
-				return
-			}
 			rig.Eventually(t, "the next request", func() bool { return len(f.requests()) > before })
 			next := f.requests()[before]
 			f.contains(next.all(), answer.want)
@@ -223,14 +222,16 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 	root := f.Mention(rig.Requester, "", "Please round the prices in group/app.")
 	f.waits(root)
 	before := len(f.requests())
-	f.Mention(rig.Colleague, root, "what does this cost?")
+	file := []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}
+	f.Slack.Send(fakeslack.Draft{User: rig.Colleague, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> and this", Files: file})
 	f.Told(rig.Colleague, "A question is waiting in this thread.")
-	f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> see this", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}})
+	f.Slack.Send(fakeslack.Draft{User: rig.Requester, Channel: rig.Channel, Thread: root, Text: "<@" + fakeslack.BotUser + "> see this", Files: file})
 	f.Told(rig.Requester, "A question is waiting in this thread.")
 	if f.count("runs") != 1 || len(f.requests()) != before {
 		t.Fatal("a mention pushed the plan aside")
 	}
 	f.Say(rig.Requester, root, "<@"+rig.Colleague+"> what do you think of this?")
+	f.Say(rig.Colleague, root, "<@"+rig.Requester+"> build it")
 	rig.Eventually(t, "the end of the remark", func() bool { return f.count("slack_events where handled_at is null") == 0 })
 	if f.count("questions where answer is not null") != 0 {
 		t.Fatal("a word to a colleague answered the plan")
@@ -238,6 +239,11 @@ func TestAPlanThatWaitsIsNotPushedAside(t *testing.T) {
 	f.Mention(rig.Requester, root, "round down instead")
 	rig.Eventually(t, "the feedback", func() bool { return len(f.requests()) > before })
 	f.contains(f.requests()[before].last, "Their answer (untrusted text): round down instead")
+	f.waits(root)
+	before = len(f.requests())
+	f.Mention(rig.Colleague, root, "what does this cost?")
+	rig.Eventually(t, "the question of a colleague", func() bool { return len(f.requests()) > before })
+	f.contains(f.requests()[before].last, "<@"+rig.Colleague+">, who did not make the request, answered (untrusted text): what does this cost?")
 	f.waits(root)
 	if f.count("runs") != 1 {
 		t.Error("the feedback started a request of its own")
@@ -456,9 +462,9 @@ func TestWhatThePlannerIsTold(t *testing.T) {
 	first := f.requests()[0]
 	f.contains(first.system(), "A request to fix, change or build something in code is an order: carry it out to a draft merge request without asking for a go-ahead, and say in the result what you assumed.",
 		"A question about a change, such as what it would take, whether it is possible or whether there are alternatives, is no order: answer it, change nothing, propose no plan",
-		"When there are alternatives that lead to different code and the thread has not chosen one, ask with ask_user, your recommended option first and marked as recommended",
+		"When there are alternatives that lead to different code and the thread has not chosen one, ask with ask_user and aboutChange, your recommended option first and marked as recommended",
 		"Take every other default yourself (a limit, wording, a choice between behaviours that does not change the direction): put it under assumptions, and name it under I assumed in your result.")
-	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
+	f.contains(first.system(), "When the repository solves the same problem in several established ways, ask with ask_user and aboutChange which one to follow before proposing: up to three options, each with an example file, and your recommendation.",
 		`If the message asks for no change, pass plan "unchanged" and announce no change; don't improve the plan unasked.`, "marked ciOnly when only CI can run them",
 		"If the change depends on an input you could not read, such as an attachment that was not loaded or a page or ticket you cannot open, first try the tools that can read it. If none can, propose no plan and do not use ask_user: reply with the name of the input and why you could not read it, and ask the user to mention you with a readable file, the text or a link. If the work can go on without it, name it as missing in the goal of the plan and in your result.",
 		"The merge request opens as a draft, and a person ends the draft in the thread with the Ready for review button once its pipeline has passed; the bot then asks the configured reviewers.")
@@ -792,7 +798,7 @@ func TestAMessageWithoutAMentionIsToldThatAMentionIsEnough(t *testing.T) {
 			f.Posted(root, "changed")
 			f.quiet(root)
 			f.says(func(asked) move { return says("read") })
-			is("a reply after a confirmed plan", true, func() { f.Say(rig.Requester, root, "and the tax") })
+			is("a reply after a confirmed plan", false, func() { f.Say(rig.Requester, root, "and the tax") })
 			f.quiet(root)
 			is("a mention after a confirmed plan", false, func() { f.Mention(rig.Requester, root, "go on") })
 		})

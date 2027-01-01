@@ -45,7 +45,7 @@ func TestEveryKindOfToolHasAQuestionToTry(t *testing.T) {
 
 func TestWhichRunHasWhichTool(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "FBK-11", "FBK-20", "MEN-3", "REP-33", "SLT-12", "SLT-22", "WCH-16", "WEB-6")
+	spec.Covers(t, "FBK-11", "FBK-20", "MEN-3", "REP-33", "SLT-12", "SLT-22", "WCH-16", "WEB-6", "CTL-41", "PLN-57", "XPO-9", "XPO-10")
 	h := house.New(t)
 	slack := slacktool.Slack{Guard: h.Guard, Settings: h.Settings, People: h.People, Actions: h.Searches, Log: h.Log, Now: h.Clock.Now}
 	board := progress.New(t.Context(), h.DB, h.Guard, h.Log)
@@ -71,14 +71,17 @@ func TestWhichRunHasWhichTool(t *testing.T) {
 		search = "slack_search_messages "
 		link   = "slack_read_message "
 		later  = "schedule_followup "
-		press  = "channel_schedules channel_webhooks slack_cross_post slack_member_channels "
+		press  = "channel_schedules channel_webhooks "
+		share  = "slack_cross_post "
+		member = "slack_member_channels "
 	)
 	for _, one := range []struct {
 		kinds       []string
 		app         bool
 		all, guided string
 	}{
-		{[]string{run.Mention, run.Reply, run.NewMessage, run.Again, run.AgainReads, run.Change}, false, always + thread + steps + search + link + later + press, always + thread + steps + press},
+		{[]string{run.Mention, run.Reply, run.NewMessage, run.Again, run.AgainReads, run.Change}, false, always + thread + steps + search + link + later + press + share + member, always + thread + steps + press + share},
+		{[]string{run.Steer}, false, always + thread + steps + search + link + later + press, always + thread + steps + press},
 		{[]string{run.BotMention, run.Alert}, true, always + thread + steps + search + link, always + thread + steps},
 		{[]string{run.AgainOther}, false, always + thread + steps, always + thread + steps},
 		{[]string{run.AgainApp}, true, always + thread + steps, always + thread + steps},
@@ -134,7 +137,7 @@ func TestEveryToolIsDeclaredInAFormProvidersTake(t *testing.T) {
 	}
 	reading := web.Reading(web.Pages{Reader: &pagereader.Reader{}, DB: h.DB})
 	kinds := append(slices.DeleteFunc(integrations(Config{}, h.DB, &llm.Catalog{}, slack), func(k tool.Integration) bool { return k.Name == reading.Name }), reading)
-	all := slices.Concat(own(progress.New(t.Context(), h.DB, h.Guard, h.Log)), h.Timer.Tools(), crosspost.Poster{}.Tools(), []tool.Tool{run.AskUser(h.Clock.Now)})
+	all := slices.Concat(own(progress.New(t.Context(), h.DB, h.Guard, h.Log)), h.Timer.Tools(), crosspost.Poster{}.Tools(), []tool.Tool{run.AskUser(h.Clock.Now, true)})
 	for _, k := range kinds {
 		credential := settings.Credential{}
 		for _, f := range k.Fields {

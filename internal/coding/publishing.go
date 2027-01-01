@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/plan"
 	"lumi/internal/coding/publish"
@@ -402,8 +404,14 @@ func (s *Service) turn(ctx context.Context, r tool.Request, project string, t pu
 	}
 	var lines []string
 	for _, k := range chosen {
-		lines = append(lines, s.Publisher.Turn(ctx, caller(r), r.Permitted, k, t))
+		told, done := s.Publisher.Turn(ctx, caller(r), r.Permitted, k, t)
+		lines = append(lines, told)
 		if t == publish.Reopen {
+			if done {
+				if err := s.steerable(ctx, r.Run); err != nil {
+					return "", err
+				}
+			}
 			if err := s.followAgain(ctx, r.Conversation, k.ProjectID); err != nil {
 				return "", err
 			}
@@ -412,8 +420,12 @@ func (s *Service) turn(ctx context.Context, r tool.Request, project string, t pu
 	return strings.Join(lines, "\n"), ctx.Err()
 }
 
+func (s *Service) steerable(ctx context.Context, by string) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error { return run.MakeSteerable(ctx, tx, by) })
+}
+
 func (s *Service) followAgain(ctx context.Context, conversation, project string) error {
-	_, err := s.DB.Exec(ctx, "update followed set ended = '' where conversation_id = $1 and project_id = $2", conversation, project)
+	_, err := s.DB.Exec(ctx, "update followed set ended = '', reopened = reopened + 1 where conversation_id = $1 and project_id = $2", conversation, project)
 	return err
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/render"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
 	"lumi/internal/weblink"
@@ -69,7 +71,8 @@ const (
 )
 
 const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, crashes, created_at, origin, origin_name, instructions,
-	exists (select 1 from questions q where q.run_id = runs.id and q.answer->>'by' <> runs.user_id) as guided`
+	exists (select 1 from questions q where q.run_id = runs.id and q.answer->>'by' <> runs.user_id)
+	or exists (select 1 from corrections c where c.run_id = runs.id and c.read and c.user_id not in ('', runs.user_id)) as guided`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -123,12 +126,13 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 }
 
 type conversation struct {
-	ID    string `db:"id"`
-	Muted bool   `db:"muted"`
+	ID      string `db:"id"`
+	Muted   bool   `db:"muted"`
+	Steered bool   `db:"steered"`
 }
 
 func lockThread(ctx context.Context, tx pgx.Tx, s access.Subject) (conversation, error) {
-	return db.One[conversation](ctx, tx, "select id, muted from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 for update", s.Team, s.Channel, s.Thread)
+	return db.One[conversation](ctx, tx, "select id, muted, steered from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 for update", s.Team, s.Channel, s.Thread)
 }
 
 func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
@@ -225,26 +229,28 @@ func moved(tag pgconn.CommandTag, err error) error {
 }
 
 type correction struct {
+	By        string `db:"user_id"`
 	Text      string `db:"text"`
 	Overtaken bool   `db:"overtaken"`
 }
 
-func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
+func (s store) corrections(ctx context.Context, r Run, seq int) (read turn, guided bool, err error) {
 	t := turn{Message: llm.Message{Role: llm.User, Run: r.ID}}
-	err := s.write(ctx, func(tx pgx.Tx) error {
-		t.Blocks = nil
-		texts, err := db.All[correction](ctx, tx, `with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, text)
-			select text, exists (select 1 from corrections where run_id = $1 and read and source_ts > taken.source_ts) as overtaken from taken order by source_ts`, r.ID)
+	err = s.write(ctx, func(tx pgx.Tx) error {
+		t.Blocks, guided = nil, false
+		texts, err := db.All[correction](ctx, tx, `with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, user_id, text)
+			select user_id, text, exists (select 1 from corrections where run_id = $1 and read and source_ts > taken.source_ts) as overtaken from taken order by source_ts`, r.ID)
 		if err != nil || len(texts) == 0 {
 			return err
 		}
 		for _, c := range texts {
-			prefix := correctionPrefix
+			by, prefix := cmp.Or(c.By, r.UserID), correctionPrefix
+			guided = guided || by != r.UserID
 			if c.Overtaken {
 				prefix = overtakenPrefix
 			}
-			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: prefix + c.Text})
-			if r.Subject().IsBot() {
+			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: fmt.Sprintf(prefix, r.named(by)) + c.Text})
+			if access.IsBot(by) {
 				continue
 			}
 			if err := weblink.Keep(ctx, tx, r.ConversationID, c.Text); err != nil {
@@ -253,7 +259,14 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 		}
 		return appendTurn(ctx, tx, r.ConversationID, seq, t)
 	})
-	return t, err
+	return t, guided, err
+}
+
+func (r Run) named(by string) string {
+	if by == r.UserID {
+		return "The requester"
+	}
+	return render.Person(by) + ", who did not make the request,"
 }
 
 func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err error) {
@@ -381,6 +394,11 @@ func Latch(d *db.DB) func(ctx context.Context, conversation string) error {
 		_, err := d.Exec(ctx, "update conversations set private = true where id = $1 and not private", conversation)
 		return err
 	}
+}
+
+func (s store) steered(ctx context.Context, conversation string) (yes bool, err error) {
+	err = s.db.QueryRow(ctx, "select steered from conversations where id = $1", conversation).Scan(&yes)
+	return yes, err
 }
 
 func (s store) private(ctx context.Context, conversation string) (private bool, err error) {

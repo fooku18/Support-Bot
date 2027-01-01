@@ -14,6 +14,8 @@ import (
 
 	"lumi/internal/coding/plan"
 	"lumi/internal/db"
+	"lumi/internal/render"
+	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
@@ -28,10 +30,12 @@ const (
 	searchFailed  = "\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it."
 	goAhead       = "The plan is in force for this thread, and nobody has to confirm anything more. Carry it out now with the sandbox tools. Before the first edit, run the acceptance case with verify when it can be shown on the files as they were cloned: for a defect it shows the reported behaviour there, so it fails. After the change, run the same command again: it must pass. If a service or fixture the case needs is unavailable, tell the user."
 	addedToIt     = "\n\nThe user wrote when they confirmed the plan (it wins where it differs from the plan):\n"
+	addedByOther  = "%s, who did not make the request: %s"
 	notAllowed    = "Nothing was allowed, so nothing in %s can be changed, and no plan is in force. Only a press on Allow changes allows it. Answer the person, or call propose_plan with a plan that leaves this out. Propose the same plan again only if their answer itself asks for a change there."
 	onlyByButton  = "The user did not press Build it, so the plan is not confirmed. A typed answer cannot allow changes in %s, which nobody has named: if they agreed in words, show the plan again and say in reply that the button Build it does that.\n" + answerFirst
 	notConfirmed  = "The user did not confirm the plan. Their answer (untrusted text): %s\n" + answerFirst
 	saidByOther   = "The plan is not confirmed: only the requester can confirm it. <@%s> answered instead (untrusted text): %s\n" + answerFirst
+	notByOther    = "The plan is not confirmed. %s, who did not make the request, answered (untrusted text): %s\n" + answerFirst
 	notShown      = "The plan is not confirmed: Slack had not shown this plan yet when the user wrote (untrusted text): %s\nThey can only have meant an earlier one. Call propose_plan again with plan \"unchanged\", and say in reply that they have to confirm this plan and how it differs from the one they saw."
 	handedOver    = "You are the channel's planning model and go on with this request from here. Explore what is still open, then call propose_plan."
 	notPlanned    = "the plan in force changes nothing in %s, so nothing was changed. If the work needs a change there, call propose_plan with a new plan that names it"
@@ -243,7 +247,7 @@ func (in planInput) question(p plan.Plan, checked plan.Checked, last *plan.Asked
 	if !shown && len(ids) == 0 {
 		return nil, nil
 	}
-	out := &tool.Question{Approval: true, Holds: true, Plan: shown}
+	out := &tool.Question{Approval: true, Holds: true, Anyone: true, Plan: shown}
 	projects := plan.Listed(unnamed)
 	if len(ids) > 0 {
 		var err error
@@ -317,6 +321,9 @@ func (one *session) keepPlan(ctx context.Context, r tool.Request, p plan.Plan, c
 		return err
 	}
 	return one.DB.Tx(ctx, func(tx pgx.Tx) error {
+		if err := run.MakeSteerable(ctx, tx, r.Run); err != nil {
+			return err
+		}
 		var id string
 		if err := tx.QueryRow(ctx, `insert into plans (conversation_id, run_id, call_id, plan, checked, request, model)
 			select conversation_id, id, $2, $3, $4, request, model from runs where id = $1
@@ -333,14 +340,21 @@ func (one *session) keepPlan(ctx context.Context, r tool.Request, p plan.Plan, c
 }
 
 func (s *Service) decided(ctx context.Context, r tool.Request, _ planInput) (tool.Result, error) {
-	remark, when := "", ""
+	remark, when, by := "", "", r.User
+	if r.Answer != nil {
+		by = r.Answer.By
+	}
 	if r.Answer != nil && r.Asked.Press == "" {
 		yes, more := plan.Confirms(r.Answer.Text)
-		if r.Answer.By != r.User {
-			return tool.Result{Text: fmt.Sprintf(saidByOther, r.Answer.By, r.Answer.Text)}, nil
-		}
-		if !yes {
+		switch {
+		case !r.Asked.Takes(by, r.User):
+			return tool.Result{Text: fmt.Sprintf(saidByOther, by, r.Answer.Text)}, nil
+		case !yes && by != r.User:
+			return tool.Result{Text: fmt.Sprintf(notByOther, render.Person(by), r.Answer.Text)}, nil
+		case !yes:
 			return tool.Result{Text: fmt.Sprintf(notConfirmed, r.Answer.Text)}, nil
+		case more != "" && by != r.User:
+			more = fmt.Sprintf(addedByOther, render.Person(by), more)
 		}
 		remark, when = more, " and exists (select 1 from questions q where q.run_id = p.run_id and q.call_id = p.call_id and "+questionSeen+")"
 	}
@@ -361,7 +375,7 @@ func (s *Service) decided(ctx context.Context, r tool.Request, _ planInput) (too
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "insert into allowed_projects (conversation_id, project_id, by) select $1, unnest($2::text[]), $3 on conflict do nothing", r.Conversation, allowed, r.User)
+		_, err = tx.Exec(ctx, "insert into allowed_projects (conversation_id, project_id, by) select $1, unnest($2::text[]), $3 on conflict do nothing", r.Conversation, allowed, by)
 		return err
 	})
 	if r.Answer != nil && errors.Is(err, db.ErrNotFound) {
@@ -393,7 +407,13 @@ func (p *planRow) goAhead() string {
 }
 
 func (s *Service) route(ctx context.Context, r tool.Request, _ struct{}) (tool.Result, error) {
-	_, err := s.DB.Exec(ctx, "insert into routes (run_id) values ($1) on conflict do nothing", r.Run)
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		if err := run.MakeSteerable(ctx, tx, r.Run); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "insert into routes (run_id) values ($1) on conflict do nothing", r.Run)
+		return err
+	})
 	return tool.Result{Text: handedOver}, err
 }
 

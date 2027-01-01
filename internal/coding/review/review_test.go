@@ -441,7 +441,7 @@ func TestAnEndedReviewNamesItsMergeRequests(t *testing.T) {
 
 func TestWhoCanStartAReview(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "REV-12")
+	spec.Covers(t, "REV-12", "PLN-57")
 	d := newDesk(t)
 	offered := func() bool {
 		d.Idle()
@@ -460,7 +460,7 @@ func TestWhoCanStartAReview(t *testing.T) {
 	var id string
 	d.Must(d.DB.QueryRow(t.Context(), "select id from runs limit 1").Scan(&id))
 	may := []string{run.Mention, run.Again}
-	for _, kind := range append(may, run.BotMention, run.Reply, run.NewMessage, run.Alert, run.AgainReads, run.AgainOther, run.AgainApp, run.Change, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook) {
+	for _, kind := range append(may, run.BotMention, run.Reply, run.NewMessage, run.Alert, run.AgainReads, run.AgainOther, run.AgainApp, run.Change, run.Steer, run.Repair, run.Comment, run.FollowUp, run.Schedule, run.Webhook) {
 		review, err := d.Parts[0].Offer(t.Context(), run.Run{ID: id, Kind: kind, TeamID: fakeslack.TeamID, ChannelID: rig.Channel}, settings.Channel{})
 		if err != nil || (len(review.Tools) > 0) != slices.Contains(may, kind) {
 			t.Errorf("a request of the kind %s gets %d tools for a review: %v", kind, len(review.Tools), err)

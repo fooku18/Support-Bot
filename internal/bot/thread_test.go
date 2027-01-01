@@ -33,7 +33,7 @@ func lookup() tool.Tool {
 	})
 }
 
-const prefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:"
+const prefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request or with an earlier message, it wins:"
 
 func TestCorrectionReachesTheNextStep(t *testing.T) {
 	t.Parallel()
@@ -143,7 +143,7 @@ func TestLateCorrectionIsNamed(t *testing.T) {
 	b.Mention(rig.Requester, root, "STUB_REPLY too late")
 	b.handled()
 	resume()
-	text := b.Posted(root, "as asked", "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.").Plain()
+	text := b.Posted(root, "as asked", "A message that was sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.").Plain()
 	if strings.Contains(text, "too late") {
 		t.Fatalf("answer: %s", text)
 	}

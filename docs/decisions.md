@@ -687,7 +687,7 @@ on from (D24), but nobody has to read it. Who wants to read it first asks for it
 What protects instead of the confirmation is who asked, where, and what comes out:
 
 - Only a person's request starts a change. An alert, a schedule, a webhook and an app start none.
-- Only a project that a person named in the thread can change. For any other one the requester
+- Only a project that a person named in the thread can change. For any other one a person
   has to press **Allow changes**. Text the bot only read, such as a ticket or a page, could
   otherwise choose the repository. Whether somebody named a project is decided in code, from the
   messages as Slack has them, and every doubt counts as not named: a needless press costs a
@@ -704,3 +704,28 @@ wants there is for the model to read, as in every request.
 The instructions of a channel name no project, because nobody in the thread wrote them. A bare name
 without `-`, `_` or `.` names none either, because such names are ordinary words. Both cost one
 press for each thread.
+
+## D74: Everybody in the channel steers a change
+
+A change belongs to the thread, not to whoever asked first. Colleagues looked at the draft,
+wrote what they wanted there, and the bot told them to mention it, or did nothing. Everybody in
+the channel could do the same with a mention all along, so the mention protected nothing and
+only cost a message. Guests count as members, as they do with a mention.
+
+The thread has a column for it, because the alternatives say something else. A plan in force is
+missing after `stop`, but also before the first plan is ready, and a merge request can be open
+long after people turned to another subject. `stop` and the last merge have to end it with
+certainty, and one column under the lock of the conversation does that.
+
+A reply gets a kind of its own, and not that of a mention. It may change code, but
+nothing else that a mention can: cross-posts and reviews speak to people outside the thread, and
+a model decides whether a reply was meant for the bot at all. When that model gives no
+verdict, nothing happens.
+
+The words of a colleague must not act with the private access of the requester. So from the
+step that reads a correction or an answer of somebody else, the run has no tool that uses more
+than the requester's place in the channel, and no notes of the workspace.
+
+A colleague's reply answers only the question that was open when they wrote, and only if it still
+waits. Two people can answer at once, and a "yes" to the first question must not
+decide the second.

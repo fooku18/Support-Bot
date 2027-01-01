@@ -110,6 +110,9 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, who access.Subject, ans
 	if err != nil {
 		return "", "", err
 	}
+	if err := t.Steer(ctx, true); err != nil {
+		return "", "", err
+	}
 	_, err = tx.Exec(ctx, "insert into routes (run_id) select id from runs where event_key = $1", event)
 	s.Log.Info("change requested from an answer", "answer", answer, "conversation", conversation)
 	return conversation, "", err

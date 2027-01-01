@@ -6,7 +6,7 @@ every credential and clones and publishes; the sandbox holds none, and it can be
 thrown away at any time.
 
 ## Tools
-- **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is in force yet or nobody mentioned the bot, gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
+- **SBX-1** A run that may change code gets the tools below. One that may only read, because no plan is in force yet, or because nobody mentioned the bot in a thread that is not steerable (PLN-52), gets those that read. A run that nobody asked for (PLN-30) and one in a channel without GitLab get none, and a call from it is refused.
 - **SBX-2** `clone_repository` puts a project at `/workspace/<checkout>`: the real commits, the branch the change is based on, `origin/<branch>` next to it, and no credential. The base stays the same for the thread; another branch of a cloned project is refused, and so is a `ref` that is no branch, such as a tag or a commit. A clone that fails leaves the thread as it was.
 - **SBX-36** A clone that GitLab refuses because the access token lacks a scope says so: `read_repository`, or `api`, beside `read_api`. The model reads that an administrator has to enter such a token, and not Git's own words.
 - **SBX-3** The file tools read with line numbers, list, search by regular expression, write with the directories a new file needs, replace an exact text that occurs once, and delete. `.gitignore` counts for listing and searching.

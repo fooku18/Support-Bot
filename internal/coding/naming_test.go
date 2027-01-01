@@ -381,7 +381,8 @@ func TestOnlyThePressAllowsAProject(t *testing.T) {
 		"a colleague": {func(f *flow, root string, _ fakeslack.Message) {
 			f.Mention(rig.Colleague, root, "continue Allow changes")
 		}, "The answer of <@" + rig.Colleague + ">, who did not make the request (untrusted text): Allow changes"},
-		"a colleague press": {func(f *flow, _ string, q fakeslack.Message) { f.Press(rig.Colleague, q, "Allow changes") }, ""},
+		"a reply of a colleague": {func(f *flow, root string, _ fakeslack.Message) { f.Say(rig.Colleague, root, "allow changes") },
+			"The answer of <@" + rig.Colleague + ">, who did not make the request (untrusted text): allow changes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlow(t, nil)
@@ -396,17 +397,13 @@ func TestOnlyThePressAllowsAProject(t *testing.T) {
 			f.waits(root)
 			before := len(f.requests())
 			c.give(f, root, question)
-			if c.want == "" {
-				f.Told(rig.Colleague, "Only the person who asked can answer this question.")
-			} else {
-				f.Posted(root, "changed")
-				f.contains(f.requests()[before].last, "Nothing was allowed, so nothing in `group/app` can be changed, and no plan is in force.", c.want)
-				if q := f.requests()[before]; q.has("write_file") {
-					t.Error("something can be changed without a press")
-				}
-				if f.count("planned_projects p join plans_in_force f on f.id = p.plan_id where p.checkout = 'api'") != 1 {
-					t.Error("the plan without the project is not in force")
-				}
+			f.Posted(root, "changed")
+			f.contains(f.requests()[before].last, "Nothing was allowed, so nothing in `group/app` can be changed, and no plan is in force.", c.want)
+			if q := f.requests()[before]; q.has("write_file") {
+				t.Error("something can be changed without a press")
+			}
+			if f.count("planned_projects p join plans_in_force f on f.id = p.plan_id where p.checkout = 'api'") != 1 {
+				t.Error("the plan without the project is not in force")
 			}
 			if n := f.count("allowed_projects"); n != 0 {
 				t.Errorf("%d projects are allowed", n)
@@ -417,15 +414,18 @@ func TestOnlyThePressAllowsAProject(t *testing.T) {
 
 func TestAnAllowedProjectStaysAllowed(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "PLN-9", "PLN-47", "PLN-48")
+	spec.Covers(t, "PLN-7", "PLN-9", "PLN-47", "PLN-48")
 	f := newFlow(t, planner(written))
 	root := f.Mention(rig.Requester, "", "Please round the prices.")
 	question := f.Posted(root, wouldChange)
 	f.waits(root)
 	f.quiet(root)
 	f.serve()
-	f.Press(rig.Requester, question, "Allow changes")
+	f.Press(rig.Colleague, question, "Allow changes")
 	f.Posted(root, "changed")
+	if f.count("allowed_projects where by = $1", rig.Colleague) != 1 {
+		t.Error("the project is not recorded under the name of whoever pressed")
+	}
 	f.quiet(root)
 	f.Mention(rig.Requester, root, "!restart")
 	f.Posted(root, "fresh conversation")

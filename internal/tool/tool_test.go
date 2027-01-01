@@ -163,6 +163,13 @@ func TestOnlyThePressOfTheRequesterAllowsAChange(t *testing.T) {
 		t.Fatalf("%d changes that nobody allowed", changes)
 	}
 	b.reads(answered(tool.Answer{By: rig.Requester, Text: "Apply", Pressed: true}), false, "changed")
+	asked.Anyone = true
+	b.reads(answered(tool.Answer{By: rig.Colleague, Text: "Apply"}), true, "Nothing changed. The answer of <@"+rig.Colleague+">")
+	b.reads(answered(tool.Answer{By: "B0E2EAPP01", Text: "Apply", Pressed: true}), true, "Nothing changed.")
+	b.reads(answered(tool.Answer{By: rig.Colleague, Text: "Apply", Pressed: true}), false, "changed")
+	if changes != 2 {
+		t.Errorf("%d changes, want that of the requester and that of the colleague", changes)
+	}
 }
 
 func TestSecretsInResultsAreHidden(t *testing.T) {

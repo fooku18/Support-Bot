@@ -57,7 +57,7 @@ func TestARunChangesCode(t *testing.T) {
 	f.quiet(root)
 	before := len(f.requests())
 	f.says(func(asked) move { return says("read") })
-	f.Say(rig.Requester, root, "what did you do?")
+	f.Say(rig.Requester, root, "<@"+rig.Colleague+"> what did it do?")
 	f.Posted(root, "read")
 	if q := f.requests()[before]; !q.has("read_file") || q.has("write_file") || q.has("exec") {
 		t.Errorf("a run that may change nothing has the tools%s", q.names())

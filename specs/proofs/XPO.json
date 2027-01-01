@@ -56,8 +56,8 @@
   "XPO-10": {
     "break": "the model has the tool everywhere",
     "file": "internal/app/tools.go",
-    "old": "if channel.CrossPost {",
-    "new": "if channel.Enabled {"
+    "old": "if channel.CrossPost && ",
+    "new": "if channel.Enabled && "
   },
   "XPO-11": {
     "break": "a post that Slack did not confirm counts as not made",
