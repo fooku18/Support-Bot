@@ -29,6 +29,7 @@ const (
 
 	goneFromSlack = reason("This file was deleted in Slack, so nobody can read it any more. If it matters, say so.")
 	textNoMore    = reason("This file is no text file any more, so it cannot be read in parts.")
+	notGiven      = reason("Slack does not give this file to the bot.")
 	notReadable   = reason("This file could not be read: it is empty or not UTF-8 text.")
 	tooMany       = "This thread has already read %d different files in parts, and that is the limit; those can still be read. Tell the requester to start a new thread for another file."
 	behindTheEnd  = "There is nothing at offset %d: version %s of this file ends at byte %d."
@@ -100,7 +101,7 @@ func (c *Composer) partReader() tool.Tool {
 
 func (c *Composer) readPart(ctx context.Context, r tool.Request, in partOf) (tool.Result, error) {
 	if in.File == "" {
-		return c.listTexts(ctx, r.Conversation, theTexts)
+		return c.ListTexts(ctx, r.Conversation, theTexts)
 	}
 	var used bool
 	var others int
@@ -108,7 +109,7 @@ func (c *Composer) readPart(ctx context.Context, r tool.Request, in partOf) (too
 		from attachments where conversation_id = $1 and file_id = $2`, r.Conversation, in.File).Scan(&used, &others)
 	switch {
 	case errors.Is(err, db.ErrNotFound):
-		return c.listTexts(ctx, r.Conversation, unknownOne)
+		return c.ListTexts(ctx, r.Conversation, unknownOne)
 	case err != nil:
 		return tool.Result{}, err
 	case !used && others >= mostRead:
@@ -165,6 +166,35 @@ func fetchText(ctx context.Context, slack *slackapi.Client, id string) ([]byte, 
 	return slack.Fetch(ctx, f)
 }
 
+func (c *Composer) TextName(ctx context.Context, conversation, id string) (name string, known bool, err error) {
+	err = c.DB.QueryRow(ctx, "select name from attachments where conversation_id = $1 and file_id = $2", conversation, id).Scan(&name)
+	if errors.Is(err, db.ErrNotFound) {
+		return "", false, nil
+	}
+	return name, err == nil, err
+}
+
+func (c *Composer) FetchText(ctx context.Context, team, id string) (data []byte, refused string, err error) {
+	slack, err := c.Guard.Slack(ctx, team)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err = fetchText(ctx, slack, id)
+	if why, ok := errors.AsType[reason](err); ok {
+		return nil, string(why), nil
+	}
+	if slackapi.IsRefused(err) {
+		return nil, string(notGiven), nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := plainText(data); err != nil {
+		return nil, string(notReadable), nil
+	}
+	return data, "", nil
+}
+
 func cutPart(whole string, from, limit int) (start, end int) {
 	for !utf8.RuneStart(whole[from]) {
 		from--
@@ -194,7 +224,7 @@ type textFile struct {
 	Bytes int    `json:"bytes" db:"bytes"`
 }
 
-func (c *Composer) listTexts(ctx context.Context, conversation, message string) (tool.Result, error) {
+func (c *Composer) ListTexts(ctx context.Context, conversation, message string) (tool.Result, error) {
 	all, err := db.All[textFile](ctx, c.DB, "select file_id, name, bytes from attachments where conversation_id = $1 order by message_ts desc, file_id", conversation)
 	if err != nil {
 		return tool.Result{}, err

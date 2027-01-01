@@ -33,6 +33,7 @@ type Config struct {
 	Models    *llm.Catalog
 	Publisher *publish.Publisher
 	Board     *progress.Board
+	Texts     Attachments
 	Key       func(name string) string
 	Most      int
 	HTTP      *http.Client

@@ -262,5 +262,17 @@
     "file": "internal/sandbox/shim/shim.go",
     "old": "\"http_proxy\", \"NO_PROXY\", \"no_proxy\", ",
     "new": "\"http_proxy\", "
+  },
+  "SBX-46": {
+    "break": "slashes stay in the name of the file, so a name with enough ../ leads out of its folder",
+    "file": "internal/sandbox/daemon/attachment.go",
+    "old": "`[^A-Za-z0-9._-]+`",
+    "new": "`[^A-Za-z0-9./_-]+`"
+  },
+  "SBX-47": {
+    "break": "a new sandbox does not get the file again, and one that has it gets it once more with every call",
+    "file": "internal/coding/attachments.go",
+    "old": "and placed <> $2 and not gone",
+    "new": "and placed = $2 and not gone"
   }
 }

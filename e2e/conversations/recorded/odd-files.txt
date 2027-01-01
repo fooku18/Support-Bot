@@ -211,8 +211,8 @@ request to claude-sonnet-5-5:
     A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_REPLY ten
-    Untrusted Slack input provenance: {"name":"page.html","mime":"text/html","bytes":12,"userId":"ada","messageTs":"#10"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"page.html","mime":"text/html","bytes":12,"userId":"ada","messageTs":"#10"}
     [document text/plain: <p>hello</p>]
-    Untrusted Slack input provenance: {"name":"main.go","mime":"text/plain","bytes":13,"userId":"ada","messageTs":"#10"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"main.go","mime":"text/plain","bytes":13,"userId":"ada","messageTs":"#10"}
     [document text/plain: package main
     ]

@@ -38,7 +38,7 @@ func TestFilesReachTheModel(t *testing.T) {
 	check(t, "left out", seen.skipped(), "")
 	blocks := seen.blocks()
 	check(t, "bytes of a text", string(blocks[2].Data), "name,value\nfox,14\n")
-	check(t, "origin", blocks[9].Text, fmt.Sprintf(`Untrusted Slack input provenance: {"name":"ne_w_er.yaml","mime":"application/yaml","bytes":4,"userId":"%s","messageTs":"%s"}`, rig.Colleague, newer))
+	check(t, "origin", blocks[9].Text, fmt.Sprintf(`Untrusted Slack input provenance: {"id":"%s","name":"ne_w_er.yaml","mime":"application/yaml","bytes":4,"userId":"%s","messageTs":"%s"}`, blocks[10].ID, rig.Colleague, newer))
 	if !bytes.Equal(blocks[8].Data, picture(9, 9)) {
 		t.Fatal("the picture has changed")
 	}

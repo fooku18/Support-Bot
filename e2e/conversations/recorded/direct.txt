@@ -150,7 +150,7 @@ request to claude-sonnet-5-5:
 
     (below: the thread's earlier messages)
     {"messages":[{"ts":"#1","date":"TIME","userId":"ada","botName":null,"text":"How many parcels are late? STUB_REPLY forty-two"},{"ts":"#1.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"forty-two"},{"ts":"#2","date":"TIME","userId":"ada","botName":null,"text":"And in the north? STUB_REPLY forty-one"},{"ts":"#2.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"forty-one"},{"ts":"#3","date":"TIME","userId":"ada","botName":null,"text":"<@lumi> Both once more? STUB_RECALL forty-two|forty-one"},{"ts":"#3.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_RECALL forty-two; forty-one"},{"ts":"#4","date":"TIME","userId":"ada","botName":null,"text":"STUB_ASK Which shop?"},{"ts":"#4.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"Which shop?"},{"ts":"#5","date":"TIME","userId":"ada","botName":null,"text":"The one in Berlin"},{"ts":"#5.1","date":"TIME","userId":"lumi","botName":"lumi","own":true,"text":"STUB_ASK_RESULT User answered: The one in Berlin Current time: TIME."}],"omitted":0,"truncated":false,"names":{"ada":"ada","lumi":"lumi"}}
-    Untrusted Slack input provenance: {"name":"one.txt","mime":"text/plain","bytes":4,"userId":"ada","messageTs":"#9"}
+    Untrusted Slack input provenance: {"id":"FILE","name":"one.txt","mime":"text/plain","bytes":4,"userId":"ada","messageTs":"#9"}
     [document text/plain: one
     ]
 request to claude-sonnet-5-5:

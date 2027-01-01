@@ -24,7 +24,7 @@ comment.
 - **MEN-11** The author needs the same role in every other project the sandbox of the thread holds, because the request can read them all. Otherwise the reply says so without naming a project.
 - **MEN-12** The request has the access of the requester. If that person may no longer use the bot in the channel, or deleted the request, the reply says that the bot cannot take this on with the access of the request. It says the same when an app asked for the last change that was published (PLN-29), because a comment never runs with the access of an app.
 - **MEN-13** On a merge request that no thread opened, or that is merged or closed, the reply says that the bot only changes merge requests it opened. A comment there that is more than a day old when the bot first sees it gets no reply and stays a To-Do, so that connecting a GitLab user answers nothing of the past.
-- **MEN-14** If the thread has no confirmed plan in force for the project, if the merge request merges into another branch than the plan says, if its sandbox holds changes of the project that nobody published, or if the clone is no longer there, the reply says that the bot cannot do it now and names the thread as the place to ask.
+- **MEN-14** If the thread has no confirmed plan in force for the project, if the merge request merges into another branch than the plan says, if its sandbox holds changes of the project that nobody published, if the clone is no longer there, or if a file of the thread was ever put into its sandbox (SBX-46), also when it is deleted by now, the reply says that the bot cannot do it now and names the thread as the place to ask.
 - **MEN-15** Everything is checked when the comment is taken on, and again when the work begins. When GitLab or Slack does not answer such a check, nobody gets access: the comment waits for the next minute, and after a day it gets the reply of MEN-14.
 - **MEN-18** When a monthly [budget](budgets.md) is used up, the reply says so and that an admin can raise it.
 
@@ -38,6 +38,7 @@ comment.
 - **MEN-19** The bot reads the To-Dos of a GitLab user once a minute, however many channels use it and however many merge requests there are. A comment that waits for its thread costs no request.
 
 ## Dropped
+- A clean workspace beside that of the thread, for comments where a file of the thread was put into the sandbox. Everybody in the project can read the answer, and the content of the file can also be in the stored changes, the packages and the results of earlier checks. Such a comment is refused instead (MEN-14); the repair of a pipeline goes on, because it belongs to the requester and answers in Slack.
 - A switch. The bot answers a comment when the channel has a GitLab connection that can write.
 - A run without a confirmed plan. The comment approves the change inside the plan of the thread; a change of code always has a plan somebody confirmed.
 - A model conversation of its own, thrown away afterwards. The next request in the thread knows what was changed for the comment.

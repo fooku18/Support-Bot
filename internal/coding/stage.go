@@ -153,7 +153,7 @@ func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel
 	return out, nil
 }
 
-var beyondProject = []string{"clone_repository", "provide_git_dependency", "propose_plan", "route_to_coding", "offer_change", "close_merge_request", "reopen_merge_request"}
+var beyondProject = []string{"clone_repository", "provide_git_dependency", "provide_attachment", "propose_plan", "route_to_coding", "offer_change", "close_merge_request", "reopen_merge_request"}
 
 func (s *Service) bound(ctx context.Context, run, project string) error {
 	var only string

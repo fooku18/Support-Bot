@@ -53,6 +53,15 @@ const (
 	mostHops     = 3
 )
 
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error { return r.error }
+
+func IsRefused(err error) bool {
+	_, refused := errors.AsType[refusal](err)
+	return refused || slacktransport.Refused(err)
+}
+
 var errElsewhere = errors.New("the file is not on " + fileHost)
 
 func onFileHost(u *url.URL) error {
@@ -69,16 +78,19 @@ func (c *Client) Fetch(ctx context.Context, f File) ([]byte, error) {
 	}
 	target, err := url.Parse(address)
 	if err != nil {
-		return nil, errors.New("the file has no usable address")
+		return nil, refusal{errors.New("the file has no usable address")}
 	}
 	if err := onFileHost(target); err != nil {
-		return nil, err
+		return nil, refusal{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTime)
 	defer cancel()
 	data, again, err := c.download(ctx, target.String(), f.Size)
 	if err != nil && again && ctx.Err() == nil {
-		data, _, err = c.download(ctx, target.String(), f.Size)
+		data, again, err = c.download(ctx, target.String(), f.Size)
+	}
+	if err != nil && !again {
+		err = refusal{err}
 	}
 	return data, err
 }

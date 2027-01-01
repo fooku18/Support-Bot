@@ -288,7 +288,9 @@ prompt; one that people would argue about makes every run fail.
 2. Take over what changed in `deploy/` since your version, all files together.
 3. Change the tag of both images and start: `docker compose up -d --wait`, or your
    deploy to Kubernetes.
-4. See `working` in the log.
+4. See `working` in the log. A sandbox that still runs from a version that speaks
+   another protocol is replaced when its thread needs it next: the thread gets its changes
+   as last stored, and a command that was running there is cut off.
 5. If the bot works on code, [prove that its sandboxes are shut in](#prove-that-they-are-shut-in).
 
 A stop loses nothing. What a tool has begun to change is finished; everything else

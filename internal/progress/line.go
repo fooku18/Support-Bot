@@ -21,6 +21,7 @@ var known = map[string]string{
 	"wait_for_port":            "Waiting for a server in the sandbox…",
 	"screenshot":               "Taking a screenshot…",
 	"provide_git_dependency":   "Providing a repository to the sandbox…",
+	"provide_attachment":       "Putting a file into the sandbox…",
 	"publish":                  "Publishing the merge request…",
 	"write_file":               "Editing files…",
 	"edit_file":                "Editing files…",
