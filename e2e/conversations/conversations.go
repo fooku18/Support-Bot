@@ -19,7 +19,7 @@ const (
 
 func all() map[string]func(p *Play) {
 	out := map[string]func(p *Play){}
-	for _, some := range []map[string]func(p *Play){talk, steering, commands, later, content, direct} {
+	for _, some := range []map[string]func(p *Play){talk, changes, steering, commands, later, content, direct} {
 		maps.Copy(out, some)
 	}
 	return out
