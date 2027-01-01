@@ -134,7 +134,7 @@ func TestALongTextIsCutInTheForm(t *testing.T) {
 		cut  bool
 	}{
 		"code over several parts": {"before\n```go\n" + strings.Repeat("a := 1 // one line\n", 400) + "```\nafter", false},
-		"too many parts":          {strings.Repeat(strings.Repeat("word ", 500)+"\n", 120), true},
+		"too many parts":          {strings.Repeat(strings.Repeat("word ", 310)+"\n", 120), true},
 		"too many bytes":          {strings.Repeat(strings.Repeat("語", 2900)+"\n", 90), true},
 	} {
 		b.Must(b.store(root, c.text))

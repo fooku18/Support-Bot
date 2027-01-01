@@ -27,6 +27,34 @@ ada says #2:
     small print (mrkdwn): ✅ Done · *sonnet*
     buttons: [Helpful] [Not helpful]
   signs: none; came and went: :hourglass_flowing_sand: on #2
+ada says #3:
+    <@lumi> Round up.
+    STUB_WAIT results-2
+    STUB_REPLY I round up now.
+  signs: :hourglass_flowing_sand: on #3, status
+an administrator sets:
+    another publication of the request that works
+  signs: :hourglass_flowing_sand: on #3, status
+the model goes on with:
+    results-2
+  lumi posts #3.1 in the thread of #1:
+    text and markdown: I round up now.
+    small print (mrkdwn): ✅ Done · *sonnet*
+    small print (mrkdwn): Merge request <https://gitlab.example.com/group/app/-/merge_requests/7|group/app!7>: draft.
+    buttons: [Ready for review] [Open MR]{"url":"https://gitlab.example.com/group/app/-/merge_requests/7"}
+    buttons: [Helpful] [Not helpful]
+  lumi changes #1.1:
+    text: Replaced: I changed the prices, and this report repeats the merge request.
+    {"accessory":{"text":{"text":"Details","type":"plain_text"},"type":"button"},"text":{"text":"Replaced: I changed the prices, and this report repeats the merge request.","type":"mrkdwn"},"type":"section"}
+  signs: none; came and went: :hourglass_flowing_sand: on #3
+ben presses:
+    Details
+  lumi opens a form:
+    title (plain_text): Details
+    close (plain_text): Close
+    section (mrkdwn): I changed the prices, and this report repeats the merge request.
+    section (mrkdwn): Merge request <https://gitlab.example.com/group/app/-/merge_requests/7|group/app!7>
+  signs: none
 request to claude-sonnet-5-5:
   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
   user:
@@ -57,3 +85,26 @@ request to claude-sonnet-5-5:
     A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> Thanks! STUB_REPLY You are welcome.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    You are welcome.
+  user:
+    Slack channel: #results. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
+    This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
+    <@lumi> Round up.
+    STUB_WAIT results-2
+    STUB_REPLY I round up now.
+request to claude-sonnet-5-5:
+  the conversation before, then
+  assistant:
+    I round up now.
+  user:
+    This answer was not posted, because it must have a fixed form:
+    - Its first line must be bold and say what changed: **What changed.**
+    - A line must begin with **Works:** and say what you checked and saw, in English also when the rest is in another language.
+    - A line must begin with **Not tested:** and name what nobody tested, or say nothing, in English also when the rest is in another language.
+    Write the whole answer again from what you have found. No more tool calls are possible. Only the new answer is posted, so leave this note out of it.

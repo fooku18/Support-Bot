@@ -8,7 +8,7 @@ Everybody in a channel reads an answer there, so what the tools read is bound to
 what the channel and the requester may see.
 
 ## Behaviour
-- **SLT-1** A link to a message gives the message with its thread: author, time and text of each, with the blocks and attachments of apps. The linked one is marked and always there. A folded message of the bot has its old text (FLD-13). The list of threads and a search show its line.
+- **SLT-1** A link to a message gives the message with its thread: author, time and text of each, with the blocks and attachments of apps. The linked one is marked and always there. A folded message of the bot has its old text (FLD-13). The list of threads, a search and a cross-post show its line.
 - **SLT-2** A message is read when the channel is public, belongs to this workspace alone, and the bot and the requester are both in it. A private channel, or one shared with another organization, is read only in a request from that same channel, and a direct message never. The bot need not be on in that channel.
 - **SLT-3** A refusal says what a person can change. For a private channel elsewhere it says only that the channel cannot be read, exactly as for one that does not exist.
 - **SLT-4** Access to the channel of a link is checked before the read and again after it, before the model gets anything.

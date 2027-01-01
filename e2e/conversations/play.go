@@ -151,6 +151,20 @@ func (p *Play) GoOn(name string) {
 	p.settle()
 }
 
+func (p *Play) Folds(messages int) {
+	p.Helper()
+	p.until(fmt.Sprintf("%d folded messages", messages), func() bool {
+		folded := 0
+		for _, m := range p.Slack.Channel(p.Channel) {
+			if slices.ContainsFunc(m.Buttons(), func(b fakeslack.Button) bool { return b.Text == "Details" }) {
+				folded++
+			}
+		}
+		return folded == messages
+	})
+	p.settle()
+}
+
 func (p *Play) Edit(who string, n int, text string) {
 	p.Helper()
 	p.remark(who, fmt.Sprintf("edits #%d to", n), text)

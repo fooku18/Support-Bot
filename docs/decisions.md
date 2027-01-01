@@ -649,3 +649,28 @@ words are the limit, 20 more than the model is told, for the reason given there.
 
 After `stop` a press ends the draft too. The rule that kept it a draft guarded against the
 bot, and now a person asks.
+
+## D72: What is outdated folds to one line
+
+A thread about a code change collects plans, answered questions, notices and one result
+for every publication, and only the last result counts. Deleting the old ones would take
+away what people replied to. So they become one line, and **Details** shows the old text
+to whoever asks for it, without another message in the thread.
+
+Only what is certainly outdated folds. A result is outdated when every merge request in it
+has a newer result, which is the rule that also moves the state (D71), so the message with
+the state never folds. A question is over when its run has answered, and a notice when the
+request was tried again with success. An answer that published nothing can still be the
+only place of a fact, so it stays.
+
+The edit happens after the new answer, in a table of its own and a loop of its own. An edit
+before it could leave a thread without any result after a crash, and an edit within the
+delivery would let Slack's refusal of an old message hold up a new answer. An edit can be
+repeated without harm, so a lost answer of Slack needs no more than another try.
+
+The bot edits as the requester of the new answer, who has just shown to have access. The
+earlier requester may have left, and that is no reason to keep the thread long.
+
+The model reads the old text and not the line, because the line is for the eyes of people.
+It gets it from the database for every message that is due to fold, also while the edit is on
+its way, so a crash in between cannot hide the text.
