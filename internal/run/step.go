@@ -266,6 +266,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 			return err
 		}
 		if ended {
+			e.Log.Info("nothing posted", "run", j.ID, "reason", j.whySilent())
 			j.State = stateDone
 			return nil
 		}

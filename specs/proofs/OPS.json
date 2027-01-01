@@ -59,6 +59,12 @@
     "old": "\"bytes\", len(result.Text)",
     "new": "\"text\", result.Text"
   },
+  "OPS-38": {
+    "break": "a reason is cut before credentials are taken out",
+    "file": "internal/run/unattended.go",
+    "old": "reason := []rune(redact.Text(strings.TrimSpace(in.Reason)))\n\t\treturn string(reason[:min(len(reason), longestReason)])",
+    "new": "reason := []rune(strings.TrimSpace(in.Reason))\n\t\treturn redact.Text(string(reason[:min(len(reason), longestReason)]))"
+  },
   "OPS-9": {
     "break": "a crash is tried again like a lost connection",
     "file": "internal/run/attempt.go",

@@ -141,7 +141,7 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 		if strings.Contains(r.AllText(), "Nothing will be posted.") {
 			return fakemodel.Text("I say nothing.")
 		}
-		return fakemodel.Tool("stay_silent", map[string]any{})
+		return fakemodel.Tool("stay_silent", map[string]any{"reason": "no news"})
 	})
 	h.Clock.Advance(2*time.Minute + time.Second)
 	h.Due()
@@ -163,7 +163,7 @@ func TestAFollowUpCanStaySilent(t *testing.T) {
 		}
 		close(begun)
 		<-corrected
-		return fakemodel.Tool("stay_silent", map[string]any{})
+		return fakemodel.Tool("stay_silent", map[string]any{"reason": "no news"})
 	})
 	h.Clock.Advance(2*time.Minute + time.Second)
 	h.Due()

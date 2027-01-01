@@ -172,8 +172,9 @@ line `run failed` in the log, which is how a dead key of a model shows. Never ma
 webhooks away.
 
 The log is JSON on standard error, one object a line. It has IDs, names, numbers and
-errors, never what people, models or tools wrote, and no credentials. For each request
-there is a line `request finished`:
+errors, and no credentials. What people, models or tools wrote is never in it, with one
+exception, the reason in the line `nothing posted` below. For each request there is
+a line `request finished`:
 
 ```json
 {"level":"INFO","msg":"request finished","run":"…","team":"T0123456789","channel":"C0123456789","thread":"1700000000.000100","user":"U0123456789","kind":"mention","trigger":"","outcome":"answer","model":"claude","effort":"high","steps":4,"tools":6,"tools_failed":1,"input":51234,"output":1830,"cache_read":40210,"cache_write":9120,"usd":0.0713,"worked_s":38.2,"took_s":41}
@@ -183,6 +184,12 @@ there is a line `request finished`:
 mention took its place), `failed` or `withheld`. The last two are worth a look: somebody
 read that something went wrong, that the result cannot be shown, or nothing at all.
 `trigger` is the ID of the schedule or webhook behind the request.
+
+A run that ends `silent` also has a line `nothing posted` with the same `run`. Its `reason`
+is the model's own sentence, cleaned of credentials and cut to 500 characters. It can hint
+at what the run read, also in a private channel, so give the log only to people who may
+know that. In brackets the bot itself says that the model gave none: `(stay_silent without
+a reason)` or `(empty answer)`.
 
 To see what a request in Slack did, look for its `thread`: the digits at the end of a
 link to the first message of the thread, with a dot before the last six. The lines

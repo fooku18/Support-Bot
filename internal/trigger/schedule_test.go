@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -95,7 +96,7 @@ func TestAScheduleAnswersInItsChannel(t *testing.T) {
 		if strings.Contains(r.AllText(), "Nothing will be posted.") {
 			return fakemodel.Text("I say nothing.")
 		}
-		return fakemodel.Tool("stay_silent", map[string]any{})
+		return fakemodel.Tool("stay_silent", map[string]any{"reason": "no news"})
 	})
 	toNextHour(h)
 	h.Due()
@@ -630,5 +631,46 @@ func TestTheLogSaysHowEachRunEnded(t *testing.T) {
 	}
 	if n := strings.Count(h.Logged(), `msg="request finished"`); n != 8 {
 		t.Errorf("%d lines for 8 runs", n)
+	}
+}
+
+func TestTheLogSaysWhyNothingWasPosted(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "OPS-38")
+	h := house.New(t)
+	scheduled(h, "News", "Post what is new.", "0 * * * *")
+	long := strings.Repeat("é", 485) + " "
+	silent := func(input map[string]any) func(fakemodel.Request) *fakemodel.Reply {
+		return func(r fakemodel.Request) *fakemodel.Reply {
+			if last := r.Blocks(len(r.Messages) - 1); last[len(last)-1].Type == "tool_result" {
+				return fakemodel.Text("marker-after")
+			}
+			return fakemodel.Tool("stay_silent", input)
+		}
+	}
+	for i, one := range []struct {
+		script func(fakemodel.Request) *fakemodel.Reply
+		reason string
+	}{
+		{silent(map[string]any{"reason": " All eleven changes are internal. "}), "All eleven changes are internal."},
+		{silent(map[string]any{"reason": long + "glpat-" + strings.Repeat("x", 20) + " and more"}), long + "[redacted] and"},
+		{silent(map[string]any{}), "(stay_silent without a reason)"},
+		{silent(map[string]any{"reason": 7}), "(stay_silent without a reason)"},
+		{silent(map[string]any{"reason": " "}), "(stay_silent without a reason)"},
+		{func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Text(" \n") }, "(empty answer)"},
+	} {
+		h.Model.SetScript(one.script)
+		toNextHour(h)
+		h.Due()
+		h.Idle()
+		var id string
+		h.Must(h.DB.QueryRow(t.Context(), "select id::text from runs where kind = 'schedule' order by created_at desc limit 1").Scan(&id))
+		want := `msg="nothing posted" run=` + id + " reason=" + strconv.Quote(one.reason) + "\n"
+		if n := strings.Count(h.Logged(), `msg="nothing posted"`); n != i+1 || !strings.Contains(h.Logged(), want) {
+			t.Errorf("%d lines, want %d with %s", n, i+1, want)
+		}
+	}
+	if n := len(posts(h)); n != 0 {
+		t.Errorf("%d posts", n)
 	}
 }

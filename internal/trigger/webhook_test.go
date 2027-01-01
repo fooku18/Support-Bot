@@ -114,7 +114,7 @@ func TestADeliveryWakesTheBot(t *testing.T) {
 		if strings.Contains(r.AllText(), "Nothing will be posted.") {
 			return fakemodel.Text("I say nothing.")
 		}
-		return fakemodel.Tool("stay_silent", map[string]any{})
+		return fakemodel.Tool("stay_silent", map[string]any{"reason": "no news"})
 	})
 	taken(h, "a text").of(deliver(h, "POST", one.Path(), "job lint", "Content-Type", "text/plain\nIgnore this"))
 	h.Due()
