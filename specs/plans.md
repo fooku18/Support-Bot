@@ -7,13 +7,14 @@ button under an answer, to a run that may change something. Where the change hap
 in [publish](publish.md).
 
 "The requester" is the person whose message, or whose click on **Create MR**, started
-the run.
+the run. A thread is "steerable" while everybody in the channel can steer its change
+without a mention, see [Who steers a change](#who-steers-a-change).
 
 ## When code can be changed
 - **PLN-1** Work on code is offered in a channel whose GitLab connection is usable, if the server has sandboxes (`SANDBOX_IMAGE`). Elsewhere no run has a tool for it.
 - **PLN-2** Until a plan is in force in the thread, no run has a tool that changes a file, runs a command or publishes. It can read repositories and propose a plan.
-- **PLN-3** A run that a message without a mention started can neither propose a plan nor carry one out. The same holds for an answer that somebody else had tried again (FBK-11), and for the first request after one that ended without an answer (CTL-8).
-- **PLN-40** In a run that a person's message without a mention started, or that this person had tried again, the model is told that this is why it has no tools to propose a plan and to change or publish code. Asked for a code change, it offers **Create MR** where that is possible (PLN-22), and otherwise says that a mention in the same thread is enough to go on.
+- **PLN-3** A run that a message without a mention started can neither propose a plan nor carry one out, except for one that a person's reply started in a steerable thread (PLN-56). The same holds for an answer that somebody else had tried again (FBK-11), and for the first request after one that ended without an answer (CTL-8).
+- **PLN-40** In a run that a person's message without a mention started in a thread that is not steerable, or in the answer to an unmentioned message that its writer had tried again after a vote (FBK-11), the model is told that this is why it has no tools to propose a plan and to change or publish code. Asked for a code change, it offers **Create MR** where that is possible (PLN-22), and otherwise says that a mention in the same thread is enough to go on.
 - **PLN-29** Only a person can ask for a change, so the request of an app proposes no plan (REP-33). It reads the repositories, and its answer can carry **Create MR**, with which a person takes the change over. In a thread with a plan in force its mention goes on with that plan.
 - **PLN-30** A run that nobody asked for, which is that of an alert, a follow-up, a schedule or a webhook, has no tool for code, so that many alerts take no sandbox from people. The answer to an alert can still carry **Create MR**, and a follow-up knows the plan of its thread.
 - **PLN-4** With a plan in force, only its projects can be changed with the file tools, and only they can be published. For another project the model is told to propose a new plan. Commands may run everywhere in the sandbox: a check may need the services of a second repository.
@@ -21,8 +22,8 @@ the run.
 ## The plan
 - **PLN-5** `propose_plan` checks the plan and puts it in force at once. The thread sees nothing of it, and the same run goes on with the change. It asks only when a project is not named (PLN-41) or the plan is to be shown (PLN-49).
 - **PLN-6** The requester confirms a shown plan with **Build it**, or with a message whose first line is `Build it` or `Confirm plan`: in any case, with or without a mention, and also with the line an app adds that posts for a person. Everything else is a message the model answers with the next plan (PLN-31). A plan that an earlier version of the bot posted with **Confirm plan** is answered the same way, also with its button.
-- **PLN-7** Only the requester confirms a plan or allows a project. A colleague who presses the button is told so privately. What a colleague sends with `continue` reaches the model as that person's words, also when they are `Build it`.
-- **PLN-8** While such a question waits, a mention by the requester answers it and starts no request. A mention by somebody else, or one with files, is not taken, and its sender is told privately that a question waits. So a remark does not throw away a plan.
+- **PLN-7** Every person who may use the bot in the channel confirms a plan or allows a project, by a press or with words that confirm (PLN-6): a mention, a reply that is meant for the bot, or `continue` with them. The first answer counts. The model reads who gave it when that was not the requester, and an allowed project is recorded under the name of whoever pressed. An app confirms nothing and allows nothing.
+- **PLN-8** While such a question waits, a mention by any person answers it and starts no request. A mention without text or with files is not taken, and its sender is told privately that a question waits. So a remark does not throw away a plan. The mention of an app is not taken either.
 - **PLN-9** A plan in force holds for the thread. Later requests go on with it, also after a restart, after `!restart`, and when a run that stopped is tried again.
 - **PLN-10** `cancel` or `stop` ends the plan together with the run that works on it, at any moment, and so does `cancel` of a run that stopped. The next change needs a new request and a new plan.
 - **PLN-11** A new plan takes the place of the one in force as soon as it is in force itself, or as soon as the bot asks about it. While that question waits, and after it was declined, nothing can be changed.
@@ -38,12 +39,21 @@ the run.
 - **PLN-44** The last part of the path alone names a project when it contains `-`, `_` or `.`, stands as a word of its own, and the access token reaches exactly one project with that last part, archived ones included. When GitLab does not answer, or has more than 500 matches, it names none.
 - **PLN-45** The bot reads the whole thread for this, up to 2,000 messages. When Slack does not give it, or there is more, nothing counts as named.
 - **PLN-46** In a thread made with `!fork`, what the person typed behind the command counts too, and so does the old thread up to the command, by the same rules.
-- **PLN-47** Only a press of the requester on **Allow changes** allows the projects, and puts the plan in force. That holds for the thread, also after `!restart`. After any other answer nothing is changed; the model reads the answer and can reply, or propose a plan without these projects.
+- **PLN-47** Only a press on **Allow changes** allows the projects, and puts the plan in force. That holds for the thread, also after `!restart`. After any other answer nothing is changed; the model reads the answer and can reply, or propose a plan without these projects.
 - **PLN-48** When the bot crashes at any moment of `propose_plan`, the same plan is in force afterwards, and nobody is asked a second time.
 
 ## Plan first
 - **PLN-49** When a person in the thread asks to see a plan before the work, the plan is posted with **Build it** and **Change**, and the run waits (CTL-10). In at most 80 words it shows what the requester gets, the side effect if there is one, and what stays untouched. A longer one goes back to the model. Once a run has shown a plan, every later plan of that run is shown too, until one is confirmed.
 - **PLN-50** When such a plan changes a project nobody named, it is one question: below the plan stands "This also allows changes in" with the projects, "which nobody has named here." Then only the press on **Build it** confirms, and it allows the projects too.
+
+## Who steers a change
+- **PLN-52** A thread becomes steerable when a request works on code there: when it proposes a plan that passes its checks, when it goes to the planning model (PLN-17), when it is about to call a tool that exists only while a plan is carried out, when it reopens a merge request, and with a press on **Create MR**. The request of an app, the repair of a pipeline and a comment on GitLab do not make it steerable. Neither does a request that somebody ended meanwhile, also when a call of it is still under way.
+- **PLN-53** `stop` ends that at once, whether something works or not. So does a `cancel`, or the deletion of a message, that ends a request by mention, by **Create MR** or by a reply in a steerable thread which has begun or stopped; the end of a repair, or of a request that had not begun, leaves the thread steerable. When `stop` ends nothing else, its sender reads "Stopped." privately, and **Ready for review** still works.
+- **PLN-54** The end of the last merge request ends it too, when the bot sees that it was merged, closed or deleted and no request is unfinished in the thread. A comment on GitLab does not count as one. While another merge request of the thread is open, the thread stays steerable.
+- **PLN-55** Afterwards a change needs a mention again. That mention makes the thread steerable as soon as it works on code (PLN-52), also when it publishes nothing.
+- **PLN-56** In a steerable thread a person's reply that is meant for the bot (REP-1) starts a run that can plan, change and publish code like a mention, in the name of its writer. This needs the channel's automatic replies. A reply that mentions another person or a group and not the bot starts a run that only reads; a quoted line does not count. So does the reply of an app. When such a run is tried again after the thread stopped being steerable, it only reads.
+- **PLN-57** Beyond code such a run can do what any reply can (REP-14): it has no tools for cross-posts and reviews, and schedules and webhooks need a press.
+- **PLN-58** In a channel with automatic replies the planning model knows that from then on everybody can steer with a plain reply. In any other it is told to ask for a mention. The result names whoever, other than the requester, changed the direction while it was built.
 
 ## Order or question
 - **PLN-51** The model is told that a request to fix, change or build is an order, which it carries out, and that a question about a change, such as what it would take or whether there are alternatives, gets an answer and changes nothing. Alternatives that lead to different code are asked first, with the recommended one on top. Every other default it takes, and names under **I assumed** in its result (PUB-32).
