@@ -23,7 +23,8 @@ and `lumi ask`, which answers one question on the terminal. How to do it stands 
 - **OPS-36** When another model goes on with a request, its first step lacks `prefix_same` too, because each model has a cache of its own.
 - **OPS-37** The first step after a pause lacks `prefix_same` as well. A request pauses while it waits for the answer of a person, or until Slack says who may use the bot. After such a wait the cache has often expired anyway.
 - **OPS-35** Nobody can check a guess against the marks: they are made with a key that each process draws at its start and tells nobody. So they can be compared only within one life of the process.
-- **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it.
+- **OPS-8** The log is JSON, one object a line. It holds IDs, names, numbers and the errors of services, with credentials taken out. What people, models and tools wrote is never in it, except the reason for posting nothing (OPS-38).
+- **OPS-38** When a run ends because it had nothing to say, the log has a line `nothing posted` with the run and the reason the model gave, with credentials taken out and at most 500 characters long. It also says when the model gave none or only ended with an empty answer. The reason is never posted, and a missing one does not turn silence into a post.
 - **OPS-28** When `lumi serve` or `lumi egress` does not start, or ends without having been told to, the log says why in one line at level ERROR, so an alert on errors sees it. The other commands write their reason as text, for whoever typed them.
 
 ## While it runs
