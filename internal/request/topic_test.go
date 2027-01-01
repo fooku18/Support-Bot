@@ -12,8 +12,8 @@ import (
 
 func (s shown) topic() string {
 	s.t.Helper()
-	lines := strings.SplitN(s.text(), "\n", 4)
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], "Slack channel: #alerts. Requester: ") || lines[2] != "" || !strings.HasPrefix(lines[3], "who is on call?") {
+	lines := strings.SplitN(s.text(), "\n", 6)
+	if len(lines) != 6 || !strings.HasPrefix(lines[0], "Slack channel: #alerts. Requester: ") || lines[2] != "" || lines[4] != "" || !strings.HasPrefix(lines[5], "who is on call?") {
 		s.t.Fatalf("the request: %s", s.text())
 	}
 	return lines[1]

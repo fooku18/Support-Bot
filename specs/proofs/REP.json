@@ -332,8 +332,8 @@
   "REP-56": {
     "break": "the request does not say how often the alert came",
     "file": "internal/request/request.go",
-    "old": "text += again + \"\\n\\n\" + r.Request",
-    "new": "text += again[:0] + \"\\n\\n\" + r.Request"
+    "old": "text += again + \"\\n\\n\"",
+    "new": "text += again[:0] + \"\\n\\n\""
   },
   "REP-57": {
     "break": "the model is not told one of the proposals",

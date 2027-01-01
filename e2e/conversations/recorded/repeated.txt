@@ -45,6 +45,8 @@ request to claude-sonnet-5-5:
     Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL schedule_followup {"cron":"0 9 * * 1-5","instruction":"Count the open alerts. STUB_REPLY none","timezone":"Europe/Berlin"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -61,6 +63,8 @@ request to claude-sonnet-5-5:
     Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Scheduled follow-up: the requester <@ada> asked on TIME for this on the schedule `0 9 * * 1-5` (Europe/Berlin) until TIME; this run was due at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
 
     Count the open alerts. STUB_REPLY none
@@ -71,6 +75,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #repeated. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     Scheduled follow-up: the requester <@ada> asked on TIME for this on the schedule `0 9 * * 1-5` (Europe/Berlin) until TIME; this run was due at TIME. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.
 
@@ -83,5 +89,7 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #repeated. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> Thanks. STUB_REPLY you are welcome

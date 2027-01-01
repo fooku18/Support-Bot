@@ -309,8 +309,8 @@ stateDiagram-v2
   a vote. `Links` says that the request is a message as somebody sent it, so that
   `web_fetch` may read its links; a text that the bot puts together has none. A `Late`
   one reads the thread up to its start instead of up to its source message, and a
-  `Narrow` one has only the tools of the sandbox, no web search and not the topic of the
-  channel. An `Apart` one is no
+  `Narrow` one has only the tools of the sandbox, no web search and neither the topic of the
+  channel nor how messages reach the bot there. An `Apart` one is no
   part of its thread: it reads only what its own `Compose` gives it, shows nothing in
   Slack, and its answer stays in `runs.answer` for whoever started it. An unattended
   run shows no progress and may end with nothing to say (`stay_silent`). A kind that

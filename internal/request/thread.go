@@ -23,6 +23,7 @@ type thread struct {
 	Names     map[string]string `json:"names,omitempty"`
 	files     []attached
 	read      []slackapi.Message
+	app       string
 }
 
 type attached struct {
@@ -75,6 +76,9 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	var earlier []slackapi.Message
 	var request *slackapi.Message
 	for _, m := range all {
+		if m.TS == r.ThreadTS && !m.Deleted() && m.BotID != rd.bot {
+			t.app = m.BotID
+		}
 		switch {
 		case m.TS == r.SourceTS && r.IsMessage():
 			request = &m

@@ -148,6 +148,8 @@ request to claude-sonnet-5-5:
     Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_webhooks {"action":"add","instructions":"[webhooks] Post what failed.","name":"Pipeline"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -258,6 +260,8 @@ request to claude-sonnet-5-5:
     Slack channel: #webhooks. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_webhooks {"action":"list"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -272,6 +276,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_webhooks {"action":"edit","id":"ID","instructions":"[webhooks] Post what failed and why."}
 request to claude-sonnet-5-5:
@@ -288,6 +294,8 @@ request to claude-sonnet-5-5:
     Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_webhooks {"action":"switch","enabled":false,"id":"ID"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -303,6 +311,8 @@ request to claude-sonnet-5-5:
     Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_webhooks {"action":"delete","id":"ID"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -317,6 +327,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #webhooks. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_webhooks {"action":"add","name":"Pipeline"}
 request to claude-sonnet-5-5:

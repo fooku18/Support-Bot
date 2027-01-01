@@ -44,6 +44,8 @@ request to claude-sonnet-5-5:
     Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> The word is apple. STUB_MODEL
 request to claude-sonnet-5-5:
   special instructions:
@@ -57,6 +59,8 @@ request to claude-sonnet-5-5:
     Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> Which word? STUB_RECALL apple
 request to claude-opus-5-5:
   special instructions:
@@ -69,6 +73,8 @@ request to claude-opus-5-5:
   user:
     Slack channel: #new-settings. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> Which word now? STUB_RECALL apple
 decision by claude-sonnet-5-5 with the effort low:

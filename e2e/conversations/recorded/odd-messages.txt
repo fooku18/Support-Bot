@@ -70,6 +70,8 @@ request to claude-sonnet-5-5:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi>
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -78,6 +80,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi|lumi> With a name. STUB_REPLY one
 request to claude-sonnet-5-5:
@@ -88,6 +92,8 @@ request to claude-sonnet-5-5:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Hey <@lumi>, in the middle? STUB_REPLY two
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -96,6 +102,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     > <@lumi> said so
     What do you think? STUB_REPLY three
@@ -106,6 +114,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> From an app. STUB_REPLY four
     *Sent using* <@U0E2EAPP01|Some App>
@@ -118,6 +128,8 @@ request to claude-sonnet-5-5:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     For everybody: which version? STUB_REPLY five
 request to claude-sonnet-5-5:
   tools: (chart) (slack_channel_threads) (slack_get_user) (slack_lookup_user_by_email) (slack_read_message) (slack_search_messages) ask_user channel_schedules channel_webhooks operational_notes_read operational_notes_record schedule_followup search_tools slack_cross_post slack_member_channels update_steps
@@ -128,6 +140,8 @@ request to claude-sonnet-5-5:
     Slack channel: #odd-messages. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> Is a < b && c? <https://example.com/a?b=1&c=2|a page> <#OTHER|other> <!here> STUB_REPLY six
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -136,6 +150,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #odd-messages. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> <@lumi> <@ada> twice? STUB_REPLY seven
 request to claude-sonnet-5-5:
@@ -146,6 +162,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #odd-messages. Requester: <@cleo>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> I am a guest. STUB_REPLY eight
 decision by claude-sonnet-5-5 with the effort low:

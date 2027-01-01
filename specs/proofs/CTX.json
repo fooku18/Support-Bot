@@ -112,5 +112,17 @@
     "file": "internal/request/request.go",
     "old": "redact.Text(slackapi.Unescape(topic))",
     "new": "redact.Text(\"\") + slackapi.Unescape(topic)"
+  },
+  "CTX-20": {
+    "break": "the setting for replies is taken for the one for new messages",
+    "file": "internal/request/request.go",
+    "old": "how := []string{newOff}\n\tif channel.NewThreads {",
+    "new": "how := []string{newOff}\n\tif channel.AutoReplies {"
+  },
+  "CTX-21": {
+    "break": "every app counts as trusted",
+    "file": "internal/request/request.go",
+    "old": "trusted, err := c.Settings.Trusts(ctx, r.TeamID, r.ChannelID, app)",
+    "new": "_, err := c.Settings.Trusts(ctx, r.TeamID, r.ChannelID, app)\n\t\t\ttrusted := true"
   }
 }

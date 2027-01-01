@@ -160,6 +160,8 @@ request to claude-sonnet-5-5:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -174,6 +176,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"0 9 * * 1-5","instructions":"[schedules] Post the open alerts.","name":"Alerts","timezone":"Europe/Berlin"}
 request to claude-sonnet-5-5:
@@ -190,6 +194,8 @@ request to claude-sonnet-5-5:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_schedules {"action":"add","cron":"30 8 * * 1","instructions":"[schedules] Post the *open* reviews `now`.\nSecond line.","name":"Reviews","timezone":"Europe/Berlin"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -204,6 +210,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #schedules. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
 request to claude-sonnet-5-5:
@@ -236,6 +244,8 @@ request to claude-sonnet-5-5:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_schedules {"action":"edit","cron":"0 10 * * *","id":"ID","name":"Open alerts"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -250,6 +260,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #schedules. Requester: <@ben>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":false,"id":"ID"}
 request to claude-sonnet-5-5:
@@ -266,6 +278,8 @@ request to claude-sonnet-5-5:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_schedules {"action":"switch","enabled":true,"id":"ID"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -281,6 +295,8 @@ request to claude-sonnet-5-5:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> STUB_TOOL channel_schedules {"action":"delete","id":"ID"}
 request to claude-sonnet-5-5:
   the conversation before, then
@@ -295,6 +311,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #schedules. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
+
+    A new message in this channel starts a request only if it mentions you, because the setting for new messages is off. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     <@lumi> STUB_TOOL channel_schedules {"action":"list"}
 request to claude-sonnet-5-5:

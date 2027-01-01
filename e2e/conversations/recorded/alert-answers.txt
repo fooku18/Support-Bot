@@ -49,6 +49,8 @@ request to claude-sonnet-5-5:
     Slack channel: #alert-answers. Current time: TIME.
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     Search is slow.
     STUB_REPLY The index was rebuilt, so nobody has to act.
     STUB_AGAIN **No action needed.** The index was rebuilt.
@@ -87,6 +89,8 @@ request to claude-sonnet-5-5:
     Slack channel: #alert-answers. Requester: <@ada>. Current time: TIME (Europe/Berlin: TIME).
     This Slack channel currently has no topic.
 
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
+
     <@lumi> Who has to act? STUB_RECALL nobody has to act|No action needed
 request to claude-sonnet-5-5:
   special instructions:
@@ -111,6 +115,8 @@ request to claude-sonnet-5-5:
   user:
     Slack channel: #alert-answers. Current time: TIME.
     This Slack channel currently has no topic.
+
+    A new message in this channel can start a request without a mention if a person or an app trusted here wrote it. The app that wrote the first message of this thread is trusted in this channel. A reply in a thread you worked in can start a request without a mention. Usually a model decides first whether such a message needs you, and limits apply. These are the settings now. You cannot see why a particular message was skipped: name possible reasons, never one as the cause.
 
     Login is slow.
     STUB_REPLY The cache is cold.
