@@ -24,7 +24,7 @@
     "retired": [18]
   },
   "CTL": {
-    "highest": 51,
+    "highest": 53,
     "retired": [20, 21, 36]
   },
   "CTX": {
@@ -92,7 +92,7 @@
     "retired": []
   },
   "OPC": {
-    "highest": 19,
+    "highest": 21,
     "retired": []
   },
   "OPG": {
@@ -108,7 +108,7 @@
     "retired": []
   },
   "PLN": {
-    "highest": 58,
+    "highest": 59,
     "retired": [20, 24]
   },
   "PUB": {

@@ -259,7 +259,7 @@ func (b *Bot) controlled(ctx context.Context, tx pgx.Tx, t *run.Thread, m messag
 		if err != nil {
 			return Then{}, true, err
 		}
-		if asked.UserID != m.User && (m.argument == "" || !m.mentioned || q.Anyone && m.IsBot()) {
+		if q.Anyone && m.IsBot() || asked.UserID != m.User && (m.argument == "" || !m.mentioned) {
 			return Then{Tell: run.OpenQuestion}, true, nil
 		}
 		then, err = b.answer(ctx, t, m, cmp.Or(m.argument, m.text))
@@ -351,14 +351,14 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool, u
 }
 
 func (b *Bot) answerTyped(ctx context.Context, t *run.Thread, m message) (Then, error) {
-	if m.toSomebodyElse() {
-		approves, err := t.Approves(ctx)
-		if err != nil {
-			return Then{}, err
-		}
-		if approves {
-			return b.skipped(m, "addressed_elsewhere"), nil
-		}
+	_, q, err := t.Question(ctx)
+	switch {
+	case err != nil:
+		return Then{}, err
+	case !q.Takes(m.User, t.Asked().UserID):
+		return b.skipped(m, "answer_of_an_app"), nil
+	case q.Approval && m.toSomebodyElse():
+		return b.skipped(m, "addressed_elsewhere"), nil
 	}
 	return b.answer(ctx, t, m, m.text)
 }

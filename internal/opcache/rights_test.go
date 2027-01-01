@@ -134,7 +134,7 @@ func TestWhichRunsHaveWhichTools(t *testing.T) {
 
 func TestARequestThatSomebodyElseCorrectedReadsOnlyItsChannel(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "OPC-13", "OPC-14", "CTL-41")
+	spec.Covers(t, "OPC-20", "OPC-21", "CTL-41")
 	b := newBench(t)
 	b.leaves("service:checkout")
 	one := b.run(closed, rig.Requester, run.Mention)

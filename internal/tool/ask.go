@@ -43,7 +43,10 @@ func Asking[In any](s Spec, ask func(ctx context.Context, r Request, in In) (*Qu
 }
 
 func (q Question) Takes(by, requester string) bool {
-	return by == requester || q.Anyone && !access.IsBot(by)
+	if q.Anyone {
+		return !access.IsBot(by)
+	}
+	return by == requester
 }
 
 func (q Question) Offers(text string) bool {

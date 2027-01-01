@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 func (b *bench) upload(who, root, text string) string {
@@ -178,6 +181,95 @@ func TestARequestThatSteersKeepsItsPlace(t *testing.T) {
 		b.Say(rig.Colleague, root, "STUB_REPLY at once")
 		b.Posted(root, "at once")
 	})
+}
+
+func TestTheFirstStoredAnswerCounts(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-52")
+	b := newBench(t)
+	root, _ := b.openly("staging", "production")
+	b.Must(b.DB.Tx(t.Context(), func(tx pgx.Tx) error {
+		thread, err := run.Lock(t.Context(), tx, b.Ask(rig.Requester, root, ""))
+		if err != nil {
+			return err
+		}
+		asked := thread.Asked()
+		first, err := thread.Answer(t.Context(), asked, "", tool.Answer{By: rig.Colleague, Text: "staging"})
+		if err != nil {
+			return err
+		}
+		second, err := thread.Answer(t.Context(), asked, "", tool.Answer{By: rig.Requester, Text: "production"})
+		if !first || second {
+			t.Errorf("the first answer is taken: %v, the second: %v", first, second)
+		}
+		return err
+	}))
+	if b.Count("select count(*) from questions where answer->>'by' = $1", rig.Colleague) != 1 {
+		t.Error("a later answer took the place of the first")
+	}
+}
+
+func TestAnAppAnswersNoQuestionThatIsOpenToEverybody(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-53", "CTL-14")
+	const app = "B0E2EAPP01"
+	lumi := "<@" + fakeslack.BotUser + "> "
+	for name, c := range map[string]struct {
+		ends func(b *bench, root string, q fakeslack.Message)
+		want string
+	}{
+		"a press of a person": {func(b *bench, _ string, q fakeslack.Message) { b.Press(rig.Colleague, q, "staging") }, "<@" + rig.Colleague + "> answered: staging"},
+		"a reply of a person": {func(b *bench, root string, _ fakeslack.Message) { b.Say(rig.Colleague, root, "the first") }, "<@" + rig.Colleague + "> answered: the first"},
+		"stop":                {func(b *bench, root string, _ fakeslack.Message) { b.Say(rig.Colleague, root, "stop") }, "Stopped by <@" + rig.Colleague + ">."},
+		"its next mention":    {func(b *bench, root string, _ fakeslack.Message) { b.app(app, root, lumi+"build 8 failed") }, "Nobody answered this question."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.trust(app)
+			root := b.finished("first")
+			b.steer(root)
+			b.model.SetScript(ask("staging", "production"))
+			source := b.app(app, root, lumi+"build 7 failed")
+			question := b.Posted(root, "Which environment?")
+			b.until(source, "waiting")
+			for _, text := range []string{lumi + "continue staging", "continue staging", lumi + "retry", "staging"} {
+				b.app(app, root, text)
+				b.handled()
+				if b.state(source) != "waiting" || b.Count("select count(*) from questions where answer is not null") != 0 {
+					t.Fatalf("the app answered its question with %q", text)
+				}
+			}
+			b.toldNothing()
+			c.ends(b, root, question)
+			b.Posted(root, c.want)
+			b.until(source, "done")
+		})
+	}
+}
+
+func TestWordsThatControlAndAreTheTextOfAButton(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "CTL-51", "CTL-3", "CTL-2")
+	for name, c := range map[string]struct {
+		who, word, want string
+		answers         bool
+	}{
+		"stop of a colleague":     {rig.Colleague, "stop", "Stopped by <@" + rig.Colleague + ">.", false},
+		"stop of the requester":   {rig.Requester, "stop", "Stopped by <@" + rig.Requester + ">.", false},
+		"cancel of a colleague":   {rig.Colleague, "cancel", "<@" + rig.Colleague + "> answered: cancel", true},
+		"cancel of the requester": {rig.Requester, "cancel", "Stopped.", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			root, _ := b.openly("stop", "cancel")
+			b.Say(c.who, root, c.word)
+			b.Posted(root, c.want)
+			b.handled()
+			if got := b.Count("select count(*) from questions where answer is not null") == 1; got != c.answers {
+				t.Errorf("%q counts as an answer: %v, want %v", c.word, got, c.answers)
+			}
+		})
+	}
 }
 
 func TestACorrectionSurvivesACrashBeforeTheNextStep(t *testing.T) {

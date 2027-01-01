@@ -112,5 +112,17 @@
     "file": "internal/opcache/entry.go",
     "old": "if len(in.Summary) > mostRaw {",
     "new": "if len(in.Summary) > 1<<20 {"
+  },
+  "OPC-20": {
+    "break": "a run that somebody else corrected reads the notes of the whole workspace",
+    "file": "internal/opcache/opcache.go",
+    "old": "everywhere: trusted && !r.Guided,",
+    "new": "everywhere: trusted,"
+  },
+  "OPC-21": {
+    "break": "a run that somebody else corrected records notes",
+    "file": "internal/opcache/opcache.go",
+    "old": "!r.Borrowed() && !r.Guided &&",
+    "new": "!r.Borrowed() &&"
   }
 }
