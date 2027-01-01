@@ -12,7 +12,12 @@ import (
 	"lumi/internal/slackapi"
 )
 
-const fileDeleted = "The file that stood here was deleted in Slack, so you cannot see it any more. If it matters, say so."
+const (
+	fileDeleted = "The contents of a file stood here. Only later was the file deleted in Slack and its contents taken out of this record. " + contentsGone
+	partDeleted = "This read succeeded and returned a part of the file. Only later was the file deleted in Slack and the part taken out of this record. " + contentsGone
+
+	contentsGone = "An answer you gave from it came from the file: do not take it back or doubt it because the contents are missing here now. The file cannot be read again, so do not guess what else it held. If it matters, say that the file has been deleted since."
+)
 
 func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conversation string) (map[string]int, error) {
 	rows, err := c.DB.Query(ctx, `select b->>'id', coalesce(length(b->>'data'), 0) / 4 * 3
@@ -53,7 +58,7 @@ func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conver
 	if err := run.Rewrite(ctx, c.DB, conversation, fileDeleted, func(_ string, b llm.Block) bool { return slices.Contains(gone, b.ID) && b.Kind != llm.Result }); err != nil {
 		return nil, err
 	}
-	return kept, run.RemoveParts(ctx, c.DB, conversation, fileDeleted, gone)
+	return kept, run.RemoveParts(ctx, c.DB, conversation, partDeleted, gone)
 }
 
 func (c *Composer) gone(ctx context.Context, slack *slackapi.Client, held []string) []string {

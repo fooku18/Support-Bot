@@ -49,7 +49,7 @@ func TestThreadAndFilesReachTheModel(t *testing.T) {
 	w.Say(channel, user, root, "STUB_REPLY two")
 	w.Await(channel, root, 2)
 	second := w.Model.Requests()[1].AllText()
-	if strings.Contains(second, "SECRET-LOG") || !strings.Contains(second, "was deleted in Slack") || !strings.Contains(second, "Gate code: OSPREY-63") {
+	if strings.Contains(second, "SECRET-LOG") || !strings.Contains(second, "Only later was the file deleted in Slack and its contents taken out of this record.") || !strings.Contains(second, "Gate code: OSPREY-63") {
 		t.Fatalf("the second request:\n%s", second)
 	}
 	if n := len(w.Slack.Calls("download")); n != 2 || watched.Load() != 1 {
