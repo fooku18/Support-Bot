@@ -7,7 +7,7 @@
   },
   "PLN-2": {
     "break": "a plan counts before it is confirmed",
-    "file": "internal/db/migrations/0001_schema.sql",
+    "file": "internal/db/migrations/0014_allowed_projects.sql",
     "old": "newest where confirmed_at is not null and not",
     "new": "newest where not"
   },
@@ -18,16 +18,16 @@
     "new": "Always:      true,\n\t\t\tLongest:     longestOpen,"
   },
   "PLN-4": {
-    "break": "a confirmed plan opens every project of the thread",
+    "break": "a plan in force opens every project of the thread",
     "file": "internal/coding/plans.go",
     "old": "c.project_id = p.project_id where f.conversation_id = $1",
     "new": "p.project_id = p.project_id where f.conversation_id = $1"
   },
   "PLN-5": {
-    "break": "the plan has no button to change it",
+    "break": "a plan is shown although nobody asked for it",
     "file": "internal/coding/plans.go",
-    "old": "[]string{plan.Confirm, plan.Revise}",
-    "new": "[]string{plan.Confirm}"
+    "old": "in.ShowFirst || last != nil",
+    "new": "in.ShowFirst || last == nil"
   },
   "PLN-6": {
     "break": "the confirmation has to be spelled exactly",
@@ -61,9 +61,9 @@
   },
   "PLN-11": {
     "break": "the old plan holds while the new one waits",
-    "file": "internal/db/migrations/0001_schema.sql",
-    "old": "using (run_id, call_id) order by",
-    "new": "using (run_id, call_id) where p.confirmed_at is not null order by"
+    "file": "internal/db/migrations/0014_allowed_projects.sql",
+    "old": "q.run_id is not null or p.confirmed_at is not null",
+    "new": "p.confirmed_at is not null"
   },
   "PLN-12": {
     "break": "a change without symbols needs no reason",
@@ -130,12 +130,6 @@
     "file": "internal/run/kinds.go",
     "old": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Late: true},",
     "new": "Change:     {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},"
-  },
-  "PLN-24": {
-    "break": "nobody learns who can confirm a colleague's plan",
-    "file": "internal/coding/plans.go",
-    "old": "if err != nil || !other {",
-    "new": "if err != nil || other {"
   },
   "PLN-25": {
     "break": "everybody's press counts for itself",
@@ -206,8 +200,8 @@
   "PLN-36": {
     "break": "a message confirms a plan that Slack has not taken yet",
     "file": "internal/coding/plans.go",
-    "old": "p.call_id = $2 and `+questionSeen+`",
-    "new": "p.call_id = $2"
+    "old": "q.call_id = p.call_id and \"+questionSeen+\")\"",
+    "new": "q.call_id = p.call_id)\""
   },
   "PLN-37": {
     "break": "the planning model does not know who ends the draft",
@@ -218,7 +212,7 @@
   "PLN-38": {
     "break": "the model is not told what to do when it cannot read an input",
     "file": "internal/coding/prompts/plan.md",
-    "old": " If the change depends on an input you could not read, such as an attachment that was not loaded or a page or ticket you cannot open, first try the tools that can read it. If none can, propose no plan and do not use ask_user: reply with the name of the input and why you could not read it, and ask the user to mention you with a readable file, the text or a link. If the work can go on without it, name it as missing in the goal of the plan.",
+    "old": " If the change depends on an input you could not read, such as an attachment that was not loaded or a page or ticket you cannot open, first try the tools that can read it. If none can, propose no plan and do not use ask_user: reply with the name of the input and why you could not read it, and ask the user to mention you with a readable file, the text or a link. If the work can go on without it, name it as missing in the goal of the plan and in your result.",
     "new": ""
   },
   "PLN-39": {
@@ -232,5 +226,71 @@
     "file": "internal/coding/tools.go",
     "old": "parts = append(parts, unmentioned)",
     "new": "parts = append(parts, \"\")"
+  },
+  "PLN-41": {
+    "break": "a project nobody named is changed without a question",
+    "file": "internal/coding/plans.go",
+    "old": "if !shown && len(ids) == 0 {",
+    "new": "if !shown {"
+  },
+  "PLN-42": {
+    "break": "what an app wrote names a project",
+    "file": "internal/coding/naming.go",
+    "old": "m.BotID == \"\" && m.AppID == \"\" && ",
+    "new": ""
+  },
+  "PLN-43": {
+    "break": "a link to another host names the project",
+    "file": "internal/coding/plan/names.go",
+    "old": "!strings.EqualFold(there, host)",
+    "new": "there == \"\""
+  },
+  "PLN-44": {
+    "break": "a name that two projects have names one of them",
+    "file": "internal/coding/publish/gitlab.go",
+    "old": "if a.id(p) != project {\n\t\t\t\treturn false, nil",
+    "new": "if a.id(p) != project {\n\t\t\t\tcontinue"
+  },
+  "PLN-45": {
+    "break": "a thread that was not read to its end names projects",
+    "file": "internal/coding/naming.go",
+    "old": "if err == nil && !complete {",
+    "new": "if err != nil && !complete {"
+  },
+  "PLN-46": {
+    "break": "what stands behind !fork names no project",
+    "file": "internal/coding/naming.go",
+    "old": "plan.Typed(asked)",
+    "new": "plan.Typed(\"\")"
+  },
+  "PLN-47": {
+    "break": "an allowed project is asked about again",
+    "file": "internal/coding/naming.go",
+    "old": " union select project_id from allowed_projects where conversation_id = $1",
+    "new": ""
+  },
+  "PLN-48": {
+    "break": "a call that runs again after a crash asks although its plan is in force",
+    "file": "internal/coding/plans.go",
+    "old": "err != nil || standing {",
+    "new": "err != nil {"
+  },
+  "PLN-49": {
+    "break": "a shown plan may be ten times as long",
+    "file": "internal/coding/plan/text.go",
+    "old": "MostWords   = 80",
+    "new": "MostWords   = 800"
+  },
+  "PLN-50": {
+    "break": "a typed answer confirms a plan that also allows a project",
+    "file": "internal/coding/plans.go",
+    "old": "out.Press, out.Otherwise = plan.Confirm,",
+    "new": "out.Press, out.Otherwise = \"\","
+  },
+  "PLN-51": {
+    "break": "the model is not told that a question changes nothing",
+    "file": "internal/coding/prompts/plan.md",
+    "old": "A question about a change, such as what it would take, whether it is possible or whether there are alternatives, is no order: answer it, change nothing, propose no plan, and call offer_change where its conditions hold. ",
+    "new": ""
   }
 }

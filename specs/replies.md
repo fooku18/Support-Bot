@@ -15,7 +15,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-34** It also sees what was said in the thread before the first request, such as the alert that everybody there talks about.
 - **REP-4** A message whose effect needs no judgement is never given to that model: words that control (CTL-1), the answer to an open question (CTL-11), one in a muted thread, one that starts with `!`. A message with only files starts a run when it comes from the person whose request is the newest, and nothing otherwise.
 - **REP-5** While a run works, a message is judged first as well. What is not meant for the bot corrects nothing and gets no note. A colleague's message that is meant for the bot is a request of its own and waits its turn. While a question waits for its answer, a colleague's unmentioned message starts nothing.
-- **REP-6** The answer to a question that approves something, such as a plan, a cross-post, a schedule or an expensive call, is never taken from a reply that mentions another person or group and not the bot; a quoted line does not count. Any other question takes such a reply, because its answer can be a person.
+- **REP-6** The answer to a question that approves something, such as a plan, a project, a cross-post, a schedule or an expensive call, is never taken from a reply that mentions another person or group and not the bot; a quoted line does not count. Any other question takes such a reply, because its answer can be a person.
 
 ## New messages in a channel
 - **REP-7** In a channel that answers new messages (SET-12), a person's unmentioned new message, also one with only files, starts a run in its thread when an answer of the bot is what the channel is for. The model that decides reads the channel's name and instructions; what they say about which messages to answer comes before its own rules. A word that controls (CTL-1) is judged like any other text there.
@@ -39,7 +39,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-11** A trusted bot uses the bot like a person: its mentions, its replies and its new messages count, in the channels it is trusted in. It is known by its bot ID alone and needs no membership. Every other bot is ignored, whatever it writes. A person for whom a trusted app posts counts as that person.
 - **REP-12** Its trust is checked wherever a person's membership is. Once it is withdrawn, its run calls and posts nothing more.
 - **REP-13** Nothing is said privately to a bot, and no message of this bot mentions it. Its mention neither ends the mute of a thread nor starts a run there, and it cannot use `!fork`, which would open new threads for it.
-- **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them. For the same reason it proposes no change to code (PLN-29).
+- **REP-33** The run of a bot plans no follow-ups and has no tools for schedules, webhooks and cross-posts, because a person has to confirm those and answer for them. Nor does it propose a change to code, which only a person can ask for (PLN-29).
 
 ## Runs nobody asked for
 - **REP-14** A run that an unmentioned message started has no tools that change something, also when it is tried again. A person's run has the ones for schedules and webhooks (SCH-6), which change nothing before that person pressed Apply.

@@ -1,13 +1,13 @@
 # Publishing
 
 How a change from the [sandbox](sandbox.md) becomes a merge request. A thread has one
-merge request for each project of its confirmed [plan](plans.md): "its" merge request
+merge request for each project of its [plan](plans.md): "its" merge request
 below. The bot works on that one only and never merges it.
 
 ## The merge request
 - **PUB-1** `publish` commits the files of a checkout as they stand, pushes them to a branch of the thread and opens a merge request into the branch the checkout was cloned from. Published again, in the same request or a later one, the change is one more commit and the same merge request is updated. With nothing changed, no commit is added. If the change was taken back completely, nothing is published, and the model reads that the merge request still holds it and can be closed.
 - **PUB-2** The commit holds exactly the files the server checked (SBX-18). The server makes it from its own copy, in the name of the user the access token belongs to. Commits made inside the sandbox do not show up.
-- **PUB-3** Only a project of the confirmed plan is published, and only if the plan says so: a plan for the sandbox alone publishes nothing. The target is always the branch the plan showed, and never a `support-agent/` branch: `clone_repository` refuses one as the base of a change. Whether the plan is still confirmed is asked once more right before the push.
+- **PUB-3** Only a project of the plan in force is published, and only if the plan says so: a plan for the sandbox alone publishes nothing. The target is always the branch the plan names, and never a `support-agent/` branch: `clone_repository` refuses one as the base of a change. Whether the plan is still in force is asked once more right before the push.
 - **PUB-4** The branch is `support-agent/` and 16 digits that belong to the thread. The commit has the title of the merge request and a line `[task:<id>] run-<n> tree:<tree>`. The title is the first line the model gives, without a draft mark, at most 240 characters. Whether the merge request is a draft is said by WCH-11. Merging it keeps the branch, unless the person who merges chooses otherwise.
 - **PUB-5** Before each write to GitLab the bot asks again: may the requester still use it in this channel, does the channel still have this GitLab connection, does the project still exist for it? If not, nothing more is written, also after a wait.
 - **PUB-6** No secret gets into a branch name, title, description, commit message, log line or error. Secrets are replaced in everything the model wrote, also in the commands it ran, and so are the markers that stand for one (SBX-15).
@@ -19,7 +19,7 @@ below. The bot works on that one only and never merges it.
 - **PUB-8** If a person saves the merge request while it is being updated, their text is not lost. The bot reads the merge request right before it writes. For a save in between, GitLab refuses the update, and the bot reads and writes once more. An older GitLab than 19.7 has no such check, so there a save in that moment is lost.
 - **PUB-9** The section says what changed and why, shows up to four pictures and videos from the sandbox under their captions, also what a script of the model filmed (SBX-37), and names the run, the commit and the tree. A picture that GitLab does not take is left out, and the model reads why.
 - **PUB-10** **How I verified** lists every check the thread ran on the project with its last result, and, if it also ran before the change, the result from then. A result on exactly the published files counts more than a later one on other files. It says when files were changed after the check or by it, and when a check ran only before the change. A check that the plan names and nobody ran is listed as not run. Failures come first.
-- **PUB-11** **Changes beyond the plan** lists each changed file that no confirmed plan of the thread names, and each file the plan names that was not changed, with the reason the model gives or "no reason given". Lockfiles, minified files and source maps do not count.
+- **PUB-11** **Changes beyond the plan** lists each changed file that no plan carried out in the thread names, and each file the plan names that was not changed, with the reason the model gives or "no reason given". Lockfiles, minified files and source maps do not count.
 - **PUB-12** A check whose last result (PUB-10) is a failure holds the publication back until it passes. It does not when it failed both before the change and after it, or when the model says why it fails without the change; the merge request shows that. A check that failed before the change and was not run again since holds it back too: it was meant to show that the change works. No check has to be run again only because a file changed since.
 
 ## What the thread learns
@@ -46,7 +46,7 @@ below. The bot works on that one only and never merges it.
 - **PUB-23** `close_merge_request` and `reopen_merge_request` change the merge requests of the thread when somebody there asks for it: one, or all, also one whose opening GitLab did not confirm. Any other merge request is refused. One that a person closed is left for a person to reopen, and a merged one stays as it is.
 
 ## Rights
-- **PUB-24** The access token needs the scope `api` and at least the role Developer in the project. If something is missing, the model reads what. A project of the confirmed plan that was archived meanwhile is named as such.
+- **PUB-24** The access token needs the scope `api` and at least the role Developer in the project. If something is missing, the model reads what. A project of the plan that was archived meanwhile is named as such.
 
 ## Limits
 - **PUB-25** The effort depends on the change, not on the size of the project: only new files, folders and the commit are sent.

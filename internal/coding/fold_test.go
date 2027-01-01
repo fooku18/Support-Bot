@@ -79,13 +79,14 @@ func TestAPlanFoldsWithTheAnswerNotAtThePress(t *testing.T) {
 	b.exec("delete from conversations")
 	w := &followed{flow: flowOn(b, nil), app: b.hub.Project("group/app"), pipeline: 700}
 	hold, release := w.gate()
+	w.planFirst = true
 	w.says(planner(func(q asked) move {
 		<-hold
 		return written(q)
 	}))
-	w.root = w.Mention(rig.Requester, "", "show cents")
-	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Change it")
-	w.Press(rig.Requester, w.Posted(w.root, "It rounds half up."), "Confirm plan")
+	w.root = w.Mention(rig.Requester, "", "show cents in group/app")
+	w.Press(rig.Requester, w.Posted(w.root, "Show prices"), "Change")
+	w.Press(rig.Requester, w.Posted(w.root, "It rounds half up."), "Build it")
 	rig.Eventually(t, "the work after the press", func() bool { return w.newest().has("write_file") })
 	w.folds()
 	w.folded()

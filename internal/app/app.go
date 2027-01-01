@@ -145,7 +145,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		},
 	}
 	if c.Sandboxes.Image != "" {
-		if config.Work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, effects, log}); err != nil {
+		if config.Work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, guard, box, store, models, board, effects, log}); err != nil {
 			return err
 		}
 		config.Parts = append(config.Parts, config.Work.Part())

@@ -18,7 +18,7 @@ workspace, for a channel or for both. The amounts are the estimates of
 - **BUD-16** Nobody is told when a follow-up, a schedule or a webhook finds the budget used up; the log names it. A single follow-up is gone, a repeated one and a schedule go on to their next time, and a delivery is answered with 202 and dropped.
 - **BUD-9** A refusal changes nothing. A request that stopped can still be tried again, **Create MR** can be pressed again, an open question stays open, a muted thread stays muted, and `!fork` posts nothing in the channel.
 - **BUD-10** What has started goes on: a run that works, waits for its turn or waits for an answer finishes, with corrections, answers to its questions and controls. So the month can end above the budget.
-- **BUD-17** What a plan proposes has not started before the plan is confirmed ([PLN-2](plans.md)). An answer to a plan is refused like a new request, whether it confirms the plan or changes it, and the plan goes on waiting. It can be answered once there is budget again, and `cancel` ends it at any time. A plan that was confirmed before is carried out.
+- **BUD-17** While the bot asks about a plan or a project ([PLN-41](plans.md), PLN-49), the work has not started. An answer to that question is refused like a new request, whatever it says, and the question goes on waiting. It can be answered once there is budget again, and `cancel` ends it at any time. A change that needs no question is covered by the check at the start of its run, and a plan that is in force is carried out.
 - **BUD-11** A higher budget, none or a new month lets the next request start. Nothing that was refused starts later. A budget of `0` stops new work at once.
 
 ## Failures

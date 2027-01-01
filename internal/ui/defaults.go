@@ -54,7 +54,7 @@ func (u *UI) choices(v *visit, stored settings.Choices, above settings.Defaults,
 	out.Models = []modelChoice{
 		model("model", "Model", "Answers questions, investigates and diagnoses.", stored.Model, above.Model, "Default of the deployment: "+u.Models.Model("").Name()),
 		model("planning_model", "Planning model", "Explores the code and proposes the plan for a requested code change.", stored.PlanningModel, above.PlanningModel, "The coding model, else the model above"),
-		model("coding_model", "Coding model", "Carries out a confirmed plan.", stored.CodingModel, above.CodingModel, "The planning model, else the model above"),
+		model("coding_model", "Coding model", "Carries out the plan.", stored.CodingModel, above.CodingModel, "The planning model, else the model above"),
 	}
 	return out
 }

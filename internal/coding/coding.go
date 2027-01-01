@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"lumi/internal/access"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/coding/publish"
@@ -28,6 +29,7 @@ var ErrUnreadable = publish.ErrUnreadable
 
 type Config struct {
 	DB        *db.DB
+	Guard     *access.Guard
 	Runtime   box.Runtime
 	Depot     *depot.Depot
 	Models    *llm.Catalog

@@ -161,7 +161,7 @@ func TestAFreshConversationKeepsTheMergeRequest(t *testing.T) {
 	w.has("failed", failing(21, "test"))
 	w.look(time.Minute)
 	w.published(3)
-	w.contains(w.begun().all(), "show cents", "and round half even")
+	w.contains(w.begun().all(), "show cents in group/app", "and round half even")
 	w.has("success")
 	w.look(time.Minute)
 	w.shows("pipeline passed")

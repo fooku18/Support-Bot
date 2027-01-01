@@ -78,7 +78,7 @@
     "new": "err == nil && x.m == nil"
   },
   "MEN-14": {
-    "break": "a comment is worked on without a confirmed plan and beside changes nobody published",
+    "break": "a comment is worked on without a plan in force and beside changes nobody published",
     "file": "internal/coding/follow/wish.go",
     "old": "case !planned || !clean:",
     "new": "case !planned && !clean:"

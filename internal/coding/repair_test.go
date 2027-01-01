@@ -87,7 +87,7 @@ func TestAFailedJobIsRepairedInTheThread(t *testing.T) {
 			t.Errorf("the repair reads %q", never)
 		}
 	}
-	w.contains(q.all(), "show cents", "Show prices with two decimals.", "The user confirmed the plan")
+	w.contains(q.all(), "show cents in group/app", "Show prices with two decimals.", "The plan is in force for this thread")
 	if got := q.names(); got != " ask_user delete edit_file exec find_references grep list_files process_logs publish read_file screenshot start_process stop_process update_steps verify wait_for_port write_file " {
 		t.Errorf("a repair has the tools%s", got)
 	}
@@ -227,7 +227,7 @@ func TestWhatKeepsARepairFromStarting(t *testing.T) {
 		before func(w *followed)
 		words  string
 	}{
-		"no plan": {func(w *followed) { w.exec("delete from questions where call_id in (select call_id from plans)") }, "the plan of this thread is no longer in force"},
+		"no plan": {func(w *followed) { w.exec("update plans set confirmed_at = null") }, "the plan of this thread is no longer in force"},
 		"unpublished changes": {func(w *followed) {
 			w.says(func(q asked) move { return written(q) })
 			w.Mention(rig.Requester, w.root, "try something, publish nothing")

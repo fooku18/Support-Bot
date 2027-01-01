@@ -14,7 +14,6 @@ import (
 
 	"lumi/internal/coding/plan"
 	"lumi/internal/db"
-	"lumi/internal/run"
 	"lumi/internal/sandbox"
 	"lumi/internal/schema"
 	"lumi/internal/tool"
@@ -23,24 +22,31 @@ import (
 const (
 	mostRefusals  = 3
 	fixPlan       = "Refused: fix the plan and call propose_plan again.\n- "
-	tooLongShown  = "The plan as posted in Slack is %d characters over its limit of %d: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes."
+	tooLongShown  = "The plan as posted in Slack has %d words, and %d is the most: shorten goal, sideEffects and outOfScope, the only parts it shows, and move detail to notes."
 	tooLongHanded = "The plan as handed to the implementer is %d characters over its limit of %d: shorten callers' why and notes."
-	callerCheck   = "\nCaller check %d of %d: after the last one the plan is posted with these gaps marked as not checked."
+	callerCheck   = "\nCaller check %d of %d: after the last one the plan goes ahead, and the implementer reads these gaps as not checked."
 	searchFailed  = "\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it."
-	pressed       = "<@%s> pressed Create MR and can confirm or change this plan.\n\n"
-	goAhead       = "The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread. Before the first edit, run the acceptance case with verify when it can be shown on the files as they were cloned: for a defect it shows the reported behaviour there, so it fails. After the change, run the same command again: it must pass. If a service or fixture the case needs is unavailable, tell the user."
-	addedToIt     = "\n\nThe user wrote with the confirmation (it wins where it differs from the plan):\n"
+	goAhead       = "The plan is in force for this thread, and nobody has to confirm anything more. Carry it out now with the sandbox tools. Before the first edit, run the acceptance case with verify when it can be shown on the files as they were cloned: for a defect it shows the reported behaviour there, so it fails. After the change, run the same command again: it must pass. If a service or fixture the case needs is unavailable, tell the user."
+	addedToIt     = "\n\nThe user wrote when they confirmed the plan (it wins where it differs from the plan):\n"
+	notAllowed    = "Nothing was allowed, so nothing in %s can be changed, and no plan is in force. Only a press on Allow changes allows it. Answer the person, or call propose_plan with a plan that leaves this out. Propose the same plan again only if their answer itself asks for a change there."
+	onlyByButton  = "The user did not press Build it, so the plan is not confirmed. A typed answer cannot allow changes in %s, which nobody has named: if they agreed in words, show the plan again and say in reply that the button Build it does that.\n" + answerFirst
 	notConfirmed  = "The user did not confirm the plan. Their answer (untrusted text): %s\n" + answerFirst
 	saidByOther   = "The plan is not confirmed: only the requester can confirm it. <@%s> answered instead (untrusted text): %s\n" + answerFirst
 	notShown      = "The plan is not confirmed: Slack had not shown this plan yet when the user wrote (untrusted text): %s\nThey can only have meant an earlier one. Call propose_plan again with plan \"unchanged\", and say in reply that they have to confirm this plan and how it differs from the one they saw."
 	handedOver    = "You are the channel's planning model and go on with this request from here. Explore what is still open, then call propose_plan."
-	notPlanned    = "the confirmed plan changes nothing in %s, so nothing was changed. If the work needs a change there, propose a new plan that names it and wait for the confirmation"
+	notPlanned    = "the plan in force changes nothing in %s, so nothing was changed. If the work needs a change there, call propose_plan with a new plan that names it"
+)
+
+const (
+	allow     = "Allow changes"
+	refuse    = "Don’t"
+	mayChange = "To do this I would change %s, which nobody has named here."
 )
 
 const (
 	unchanged      = "unchanged"
 	mostReply      = 800
-	answerFirst    = `Answer it first (ask with ask_user if it is unclear what they want), then call propose_plan again with that answer in reply. If their message asks for no change, pass plan "unchanged": don't improve the plan unasked, and announce no change in reply. Any change they ask for, however small, needs the full plan with it. If their question shows that the plan should change, say so in reply and send the full plan. A normal answer would end the run, and nobody could confirm the plan any more. The tools that change something are not there until a plan is confirmed.`
+	answerFirst    = `Answer it first (ask with ask_user if it is unclear what they want), then call propose_plan again with that answer in reply. If their message asks for no change, pass plan "unchanged": don't improve the plan unasked, and announce no change in reply. Any change they ask for, however small, needs the full plan with it. If their question shows that the plan should change, say so in reply and send the full plan. A normal answer would end the run, and nobody could confirm the plan any more. The tools that change something are not there until the plan is confirmed.`
 	needsReply     = "Refused: the user already answered a plan of this run. Call propose_plan again with reply: your answer to the user's last message, and what changed in the plan because of it."
 	needsReplyToo  = `Refused: plan "unchanged" needs reply, your answer to the user's last message. If they asked for a change, send the full plan with it instead.`
 	nothingAsked   = `Refused: this run has no plan the user was asked about, so there is nothing "unchanged" could mean. Call propose_plan with the full plan.`
@@ -50,8 +56,9 @@ const (
 )
 
 type planInput struct {
-	Plan  planned `json:"plan"`
-	Reply string  `json:"reply"`
+	Plan      planned `json:"plan"`
+	ShowFirst bool    `json:"showFirst"`
+	Reply     string  `json:"reply"`
 }
 
 type planned struct {
@@ -74,18 +81,19 @@ func (s *Service) planTools() []staged {
 	return []staged{
 		{tool.Asking(tool.Spec{
 			Name:        "propose_plan",
-			Description: `Post your development plan in the thread as a question and wait for the user. The cloned checkouts are first searched for each existing symbol at its base commit, and a plan whose callers are incomplete is refused. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is a message to answer: call it again with the answer in reply, and plan "unchanged" if the message asks for no change. Until a plan is confirmed in this thread, nothing can be changed. Call it once the plan is complete; then stop and wait.`,
+			Description: `Plan a code change before you make it: with this call the plan is in force, the tools that change and publish are there, and you go on with the work at once. Nobody has to confirm it. The cloned checkouts are first searched for each existing symbol at its base commit, and a plan whose callers are incomplete is refused. When the plan changes a project that no person named in the thread, this call asks the user to allow it. With showFirst it shows the plan and waits; any answer other than "Build it" is then a message to answer: call it again with the answer in reply, and plan "unchanged" if the message asks for no change. Call it alone, once the plan is complete.`,
 			Changes:     true,
 			Always:      true,
 			Longest:     longestOpen,
 			Input: schema.Object(
-				schema.Need("plan", planShape().Or(unchanged, `The full plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on. Or exactly "unchanged" when the user's last message asks for no change: the plan they were last asked about then stays as it is. Any change they ask for, however small, needs the full plan with it.`)),
-				schema.May("reply", schema.String(`Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once the user answered a plan of this run; leave it out before that. With plan "unchanged" it never announces a change.`).Between(0, mostReply)),
+				schema.Need("plan", planShape().Or(unchanged, `The full plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on. Or exactly "unchanged" when the user's last message about a shown plan asks for no change: the plan they were last asked about then stays as it is. Any change they ask for, however small, needs the full plan with it.`)),
+				schema.May("showFirst", schema.Bool("True only when a person in the thread asked to see a plan before the work.")),
+				schema.May("reply", schema.String(`Your answer to the user's last message, and what changed in the plan because of it. It opens the Slack message, above the plan. Required once the user answered a shown plan of this run; leave it out before that. With plan "unchanged" it never announces a change.`).Between(0, mostReply)),
 			),
 		}, s.propose, s.decided), whenPlanning},
 		{tool.New(tool.Spec{
 			Name:        "route_to_coding",
-			Description: "Hand this request to the channel's planning model before you plan, when the user asks to fix, change or build something in code. Not for questions, investigations, diagnoses or explanations: answer those yourself. The planning model goes on with this conversation: it reads the repositories, proposes the plan and takes the feedback, and the confirmed plan is carried out. Call it alone, as soon as the request is clearly a code change.",
+			Description: "Hand this request to the channel's planning model before you plan, when the user asks to fix, change or build something in code. Not for questions, investigations, diagnoses or explanations: answer those yourself. The planning model goes on with this conversation: it reads the repositories, plans the change, and the change is carried out at once. Call it alone, as soon as the request is clearly a code change.",
 			Changes:     true,
 			Always:      true,
 			Public:      true,
@@ -115,6 +123,7 @@ func planShape() schema.Schema {
 	)
 	shape := schema.Object(
 		schema.Need("goal", text("What the change achieves for the user, in one or two sentences.", 300)),
+		schema.May("sideEffects", schema.String("What else changes for people because of it, such as a slower page or a new setting; only when there is something.").Between(0, 200)),
 		schema.May("deliverable", schema.String("Use sandbox_only when the requester wants the changes kept in the sandbox. Default: merge_request.").OneOf(plan.MergeRequest, plan.SandboxOnly)),
 		schema.Need("acceptance", schema.Object(
 			schema.Need("case", text("The one observable behaviour that shows the change works, as a reviewer would check it (for a defect: the reported behaviour). Look for an existing repository test first.", 400)),
@@ -128,8 +137,8 @@ func planShape() schema.Schema {
 			schema.May("ciOnly", schema.Bool("True when only CI can run it. Nobody runs it before publication.")),
 		)).Between(0, 8)),
 		schema.May("outOfScope", schema.List("Only what would otherwise likely be done by mistake.", text("", 300)).Between(0, 3)),
-		schema.Need("assumptions", schema.List("Preferences you chose as defaults; the user can change them.", text("", 300)).Between(0, 6)),
-		schema.May("notes", schema.String("Facts the implementer needs that fit no field; not shown in Slack.").Between(0, 2000)),
+		schema.Need("assumptions", schema.List("Preferences you chose as defaults; you name them in your result under I assumed.", text("", 300)).Between(0, 6)),
+		schema.May("notes", schema.String("Facts the implementer needs that fit no field; never shown in Slack.").Between(0, 2000)),
 	)
 	return shape
 }
@@ -138,19 +147,19 @@ const questionSeen = "(q.message_ts <> '' or coalesce((q.answer->>'pressed')::bo
 
 type askedRow struct {
 	planRow
-	Seen bool `db:"seen"`
+	Seen      bool          `db:"seen"`
+	Question  tool.Question `db:"question"`
+	Confirmed bool          `db:"confirmed"`
 }
 
 func (s *Service) lastAsked(ctx context.Context, run string) (*plan.Asked, error) {
-	row, err := db.One[askedRow](ctx, s.DB, "select "+planColumns+", "+questionSeen+" as seen from plans join questions q using (run_id, call_id) where run_id = $1 order by asked_at desc limit 1", run)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	all, err := db.All[askedRow](ctx, s.DB, "select "+planColumns+", "+questionSeen+" as seen, question, confirmed_at is not null as confirmed from plans join questions q using (run_id, call_id) where run_id = $1 order by asked_at desc", run)
+	i := slices.IndexFunc(all, func(row askedRow) bool { return row.Question.Press != allow })
+	if err != nil || i < 0 || all[i].Confirmed {
 		return nil, err
 	}
-	p, checked, err := row.read()
-	return &plan.Asked{Plan: p, Checked: checked, Seen: row.Seen}, err
+	p, checked, err := all[i].read()
+	return &plan.Asked{Plan: p, Checked: checked, Seen: all[i].Seen}, err
 }
 
 func (in planInput) missing(last *plan.Asked) string {
@@ -166,6 +175,10 @@ func (in planInput) missing(last *plan.Asked) string {
 }
 
 func (s *Service) propose(ctx context.Context, r tool.Request, in planInput) (*tool.Question, error) {
+	var standing bool
+	if err := s.DB.QueryRow(ctx, "select exists (select 1 from plans where run_id = $1 and call_id = $2 and confirmed_at is not null)", r.Run, r.Call).Scan(&standing); err != nil || standing {
+		return nil, err
+	}
 	in.Reply = strings.TrimSpace(in.Reply)
 	last, err := s.lastAsked(ctx, r.Run)
 	if err != nil {
@@ -208,20 +221,49 @@ func (s *Service) propose(ctx context.Context, r tool.Request, in planInput) (*t
 		}
 		return nil, refusal(checked.Gaps, missed+fmt.Sprintf(callerCheck, n, mostRefusals))
 	}
-	if over := utf8.RuneCountInString(p.Show(checked)) - plan.MostShown; over > 0 {
-		return nil, refusal([]string{fmt.Sprintf(tooLongShown, over, plan.MostShown)}, "")
-	}
 	if over := utf8.RuneCountInString(p.Brief(checked, "")) - plan.MostHanded; over > 0 {
 		return nil, refusal([]string{fmt.Sprintf(tooLongHanded, over, plan.MostHanded)}, "")
 	}
 	if err := one.publishable(ctx, r, p); err != nil {
 		return nil, err
 	}
-	if err := one.keepPlan(ctx, r, p, checked); err != nil {
+	ids, unnamed, err := one.unnamed(ctx, r, p)
+	if err != nil {
 		return nil, err
 	}
-	by, err := s.presser(ctx, r)
-	return &tool.Question{Text: by + p.Ask(checked, in.Reply, last, in.Plan.unchanged), Choices: []string{plan.Confirm, plan.Revise}, Approval: true, Holds: true, Plan: true}, err
+	question, err := in.question(p, checked, last, ids, unnamed)
+	if err != nil {
+		return nil, err
+	}
+	return question, one.keepPlan(ctx, r, p, checked)
+}
+
+func (in planInput) question(p plan.Plan, checked plan.Checked, last *plan.Asked, ids, unnamed []string) (*tool.Question, error) {
+	shown := in.ShowFirst || last != nil
+	if !shown && len(ids) == 0 {
+		return nil, nil
+	}
+	out := &tool.Question{Approval: true, Holds: true, Plan: shown}
+	projects := plan.Listed(unnamed)
+	if len(ids) > 0 {
+		var err error
+		if out.Frozen, err = json.Marshal(ids); err != nil {
+			return nil, err
+		}
+	}
+	if !shown {
+		out.Text, out.Choices, out.Press = fmt.Sprintf(mayChange, projects), []string{allow, refuse}, allow
+		out.Otherwise = tool.Result{Text: fmt.Sprintf(notAllowed, projects)}
+		return out, nil
+	}
+	if words := p.Words(projects); words > plan.MostWords {
+		return nil, refusal([]string{fmt.Sprintf(tooLongShown, words, plan.MostWords)}, "")
+	}
+	out.Text, out.Choices = p.Ask(checked, in.Reply, last, in.Plan.unchanged, projects), []string{plan.Confirm, plan.Revise}
+	if len(ids) > 0 {
+		out.Press, out.Otherwise = plan.Confirm, tool.Result{Text: fmt.Sprintf(onlyByButton, projects)}
+	}
+	return out, nil
 }
 
 func refusal(problems []string, after string) error {
@@ -262,7 +304,7 @@ func (one *session) publishable(ctx context.Context, r tool.Request, p plan.Plan
 	if len(problems) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the plan was not posted, because its merge request could not be opened: %s. Tell the user what is missing and who can change it, or propose the plan with the deliverable sandbox_only if they want the change without a merge request", strings.Join(problems, "; "))
+	return fmt.Errorf("the plan is not in force, because its merge request could not be opened: %s. Tell the user what is missing and who can change it, or propose the plan with the deliverable sandbox_only if they want the change without a merge request", strings.Join(problems, "; "))
 }
 
 func (one *session) keepPlan(ctx context.Context, r tool.Request, p plan.Plan, checked plan.Checked) error {
@@ -290,34 +332,45 @@ func (one *session) keepPlan(ctx context.Context, r tool.Request, p plan.Plan, c
 	})
 }
 
-func (s *Service) presser(ctx context.Context, r tool.Request) (string, error) {
-	var other bool
-	err := s.DB.QueryRow(ctx, `select exists (select 1 from runs n join runs a on a.conversation_id = n.conversation_id and a.answer_ts = n.source_ts
-		where n.id = $1 and n.kind = $2 and a.user_id <> n.user_id)`, r.Run, run.Change).Scan(&other)
-	if err != nil || !other {
-		return "", err
-	}
-	return fmt.Sprintf(pressed, r.User), nil
-}
-
 func (s *Service) decided(ctx context.Context, r tool.Request, _ planInput) (tool.Result, error) {
-	yes, more := plan.Confirms(r.Answer.Text)
-	if r.Answer.By != r.User {
-		return tool.Result{Text: fmt.Sprintf(saidByOther, r.Answer.By, r.Answer.Text)}, nil
+	remark, when := "", ""
+	if r.Answer != nil && r.Asked.Press == "" {
+		yes, more := plan.Confirms(r.Answer.Text)
+		if r.Answer.By != r.User {
+			return tool.Result{Text: fmt.Sprintf(saidByOther, r.Answer.By, r.Answer.Text)}, nil
+		}
+		if !yes {
+			return tool.Result{Text: fmt.Sprintf(notConfirmed, r.Answer.Text)}, nil
+		}
+		remark, when = more, " and exists (select 1 from questions q where q.run_id = p.run_id and q.call_id = p.call_id and "+questionSeen+")"
 	}
-	if !yes {
-		return tool.Result{Text: fmt.Sprintf(notConfirmed, r.Answer.Text)}, nil
+	var allowed []string
+	if r.Answer != nil && len(r.Asked.Frozen) > 0 {
+		if err := json.Unmarshal(r.Asked.Frozen, &allowed); err != nil {
+			return tool.Result{}, err
+		}
 	}
-	p, err := db.One[planRow](ctx, s.DB, `update plans p set confirmed_at = coalesce(p.confirmed_at, now()), remark = $3, model = r.model, steps = r.steps, worked_ms = r.worked_ms
-		from runs r join questions q on q.run_id = r.id where r.id = p.run_id and q.call_id = p.call_id and p.run_id = $1 and p.call_id = $2 and `+questionSeen+`
-		returning p.id::text, p.run_id::text, p.call_id, p.plan, p.checked, p.request, p.remark, p.model, p.steps, p.worked_ms`, r.Run, r.Call, more)
-	if errors.Is(err, db.ErrNotFound) {
+	var p planRow
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) (err error) {
+		p, err = db.One[planRow](ctx, tx, `update plans p set confirmed_at = coalesce(p.confirmed_at, now()), remark = $3,
+			model = case when p.confirmed_at is null then r.model else p.model end,
+			steps = case when p.confirmed_at is null then r.steps else p.steps end,
+			worked_ms = case when p.confirmed_at is null then r.worked_ms else p.worked_ms end
+			from runs r where r.id = p.run_id and p.run_id = $1 and p.call_id = $2`+when+`
+			returning p.id::text, p.run_id::text, p.call_id, p.plan, p.checked, p.request, p.remark, p.model, p.steps, p.worked_ms`, r.Run, r.Call, remark)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "insert into allowed_projects (conversation_id, project_id, by) select $1, unnest($2::text[]), $3 on conflict do nothing", r.Conversation, allowed, r.User)
+		return err
+	})
+	if r.Answer != nil && errors.Is(err, db.ErrNotFound) {
 		return tool.Result{Text: fmt.Sprintf(notShown, r.Answer.Text)}, nil
 	}
 	if err != nil {
-		return tool.Result{}, fmt.Errorf("the confirmation could not be stored: %w", err)
+		return tool.Result{}, fmt.Errorf("the plan could not be put in force: %w", err)
 	}
-	s.Log.Info("plan confirmed", "run", r.Run, "plan", p.ID)
+	s.Log.Info("plan in force", "run", r.Run, "plan", p.ID, "asked", r.Answer != nil, "allowed", allowed)
 	it, checked, err := p.read()
 	if err != nil {
 		return tool.Result{}, err
