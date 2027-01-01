@@ -147,10 +147,10 @@
     "break": "a file that never fits is left out as if the next request could take it",
     "file": "internal/request/files.go",
     "old": "return nil, tooLong",
-    "new": "return nil, unreadable"
+    "new": "return nil, noRoom"
   },
   "FIL-26": {
-    "break": "the text is cut before its secrets are hidden",
+    "break": "a part is cut from the text as it is, and its secrets are hidden only afterwards, in the part alone, as in every result of a tool",
     "file": "internal/request/attachments.go",
     "old": "redact.Text(string(plain))",
     "new": "string(plain)"

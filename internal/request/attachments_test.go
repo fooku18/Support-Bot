@@ -1,6 +1,7 @@
 package request_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -90,16 +91,23 @@ type part struct {
 
 var firstLine = regexp.MustCompile(`^Attachment (\w+), version ([0-9a-f]{12}), bytes (\d+)-(\d+) of (\d+), (?:next offset (\d+)|end of file)$`)
 
+const largestPart = 40_000
+
 func parsed(t *testing.T, result llm.Block) part {
 	t.Helper()
-	p, err := parse(result)
+	return parsedWithin(t, result, largestPart)
+}
+
+func parsedWithin(t *testing.T, result llm.Block, limit int) part {
+	t.Helper()
+	p, err := parse(result, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
-func parse(result llm.Block) (part, error) {
+func parse(result llm.Block, limit int) (part, error) {
 	head, rest, _ := strings.Cut(result.Text, "\n")
 	m := firstLine.FindStringSubmatch(head)
 	if m == nil || result.Error {
@@ -107,6 +115,9 @@ func parse(result llm.Block) (part, error) {
 	}
 	if len(result.Text) > 48_000 || strings.Contains(result.Text, "[cut:") {
 		return part{}, fmt.Errorf("the result has %d bytes", len(result.Text))
+	}
+	if len(rest) > limit {
+		return part{}, fmt.Errorf("a part of %d bytes, want %d at most", len(rest), limit)
 	}
 	number := func(i int) int { n, _ := strconv.Atoi(m[i]); return n }
 	p := part{m[1], m[2], number(3), number(4), number(5), number(6), rest}
@@ -122,7 +133,7 @@ func (b *bench) whole(t *testing.T, root, id string, limit int) (parts []part) {
 	n := 0
 	b.plays(func(r llm.Request) []llm.Block {
 		if n > 0 {
-			p, err := parse(lastResults(r)[0])
+			p, err := parse(lastResults(r)[0], cmp.Or(limit, largestPart))
 			if err != nil {
 				t.Error(err)
 				return nil
@@ -229,19 +240,21 @@ func TestASecretAcrossTheBorderOfTwoPartsIsHidden(t *testing.T) {
 				root, _ := b.ask("", "look", text("log.txt", content))
 				id := fileID(b, "log.txt")
 				want := strings.ReplaceAll(content, one.secret, one.mark)
+				defer func() {
+					all := b.asked()
+					for _, m := range all[len(all)-1].Messages {
+						for _, block := range m.Blocks {
+							if block.Kind == llm.Result && (strings.Contains(block.Text, one.secret[4:12]) || strings.Contains(block.Text, one.secret[len(one.secret)-30:len(one.secret)-26])) {
+								t.Errorf("a part holds a piece of the secret: %s", block.Text)
+							}
+						}
+					}
+				}()
 				parts := b.whole(t, root, id, 1_000)
 				check(t, "the parts", joined(parts), want)
 				for offset := before - 1; offset < before+len(one.mark); offset += 4 {
-					p := parsed(t, b.calls(root, input{"file_id": id, "offset": offset, "limit": 1_000})[0])
+					p := parsedWithin(t, b.calls(root, input{"file_id": id, "offset": offset, "limit": 1_000})[0], 1_000)
 					check(t, fmt.Sprint("from ", offset), p.text, want[offset:offset+1_000])
-				}
-				all := b.asked()
-				for _, m := range all[len(all)-1].Messages {
-					for _, block := range m.Blocks {
-						if block.Kind == llm.Result && (strings.Contains(block.Text, one.secret[4:12]) || strings.Contains(block.Text, one.secret[len(one.secret)-30:len(one.secret)-26])) {
-							t.Errorf("a part holds a piece of the secret: %s", block.Text)
-						}
-					}
 				}
 			})
 		}
@@ -256,7 +269,7 @@ func TestOffsetsOfAPart(t *testing.T) {
 	root, _ := b.ask("", "look", text("cheese.txt", content))
 	id := fileID(b, "cheese.txt")
 	got := b.calls(root, input{"file_id": id, "offset": 7, "limit": 1_001}, input{"file_id": id, "offset": 1_999}, input{"file_id": id, "offset": 2_000}, input{"file_id": id, "limit": 999}, input{"file_id": id, "offset": -1})
-	if p := parsed(t, got[0]); p.from != 4 || p.to != 1_004 || p.text != content[4:1_004] {
+	if p := parsedWithin(t, got[0], 1_001); p.from != 4 || p.to != 1_004 || p.text != content[4:1_004] {
 		t.Errorf("an offset inside a character gives %d-%d", p.from, p.to)
 	}
 	if p := parsed(t, got[1]); p.from != 1_996 || p.next != 0 || p.text != "🧀" {
