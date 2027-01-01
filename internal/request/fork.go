@@ -25,7 +25,7 @@ func (c *Composer) forked(ctx context.Context, read reader, r run.Run, after str
 	if read.known, err = c.known(ctx, r, root); err != nil {
 		return "", nil, false, err
 	}
-	all, complete, err := read.slack.Replies(ctx, r.ChannelID, root, root, before, mostPages)
+	all, complete, err := read.replies(ctx, r.ChannelID, root, root, before)
 	if ctx.Err() != nil {
 		return "", nil, false, ctx.Err()
 	}

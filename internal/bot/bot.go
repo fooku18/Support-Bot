@@ -60,6 +60,7 @@ func New(ctx context.Context, c Config) *Bot {
 	b.lanes = keyed.New(ctx, b.handleNext)
 	b.OnClick(run.ChoiceAction, b.choose)
 	b.OnClick(run.RetryAction, b.tryAgain)
+	b.OnClick(run.FoldAction, b.details)
 	b.addVotes()
 	b.addChannels()
 	b.addCommands()

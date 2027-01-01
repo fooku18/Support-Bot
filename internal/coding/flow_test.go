@@ -51,6 +51,7 @@ type flow struct {
 	halt   func()
 
 	follower *follow.Follower
+	engine   *run.Engine
 	works    *works
 }
 
@@ -169,7 +170,7 @@ func (f *flow) serve() {
 			return tool.Offered{Tools: []tool.Tool{f.board.Tool()}}, nil
 		}
 		return assembly.Config{Limits: run.WithSandbox, Parts: []run.Part{board, work}, Board: f.board, Work: f.svc, Bot: bot.Config{Models: models}}
-	}, func(all *assembly.Assembly) { f.follower = all.Follower })
+	}, func(all *assembly.Assembly) { f.follower, f.engine = all.Follower, all.Engine })
 }
 
 func (f *flow) unhelpful(user string, answer fakeslack.Message) fakeslack.Ephemeral {

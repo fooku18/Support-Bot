@@ -47,6 +47,17 @@ type reader struct {
 	known        []string
 	forgotten    []string
 	direct       bool
+	folded       func(ctx context.Context, thread string) (map[string]string, error)
+}
+
+func (rd reader) replies(ctx context.Context, channel, root, oldest, latest string) ([]slackapi.Message, bool, error) {
+	all, complete, err := rd.slack.Replies(ctx, channel, root, oldest, latest, mostPages)
+	if err != nil {
+		return nil, false, err
+	}
+	old, err := rd.folded(ctx, root)
+	slackapi.Unfold(all, rd.bot, old)
+	return all, complete, err
 }
 
 func (rd reader) leavesOut(m slackapi.Message) bool {
@@ -68,7 +79,7 @@ func (rd reader) thread(ctx context.Context, r run.Run, after string) (thread, e
 	if r.ThreadTS == r.SourceTS && after == "" || after >= to {
 		oldest = r.SourceTS
 	}
-	all, complete, err := rd.slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, to, mostPages)
+	all, complete, err := rd.replies(ctx, r.ChannelID, r.ThreadTS, oldest, to)
 	if err != nil {
 		return thread{}, err
 	}

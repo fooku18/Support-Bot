@@ -51,6 +51,15 @@ func (m Message) Answer() string {
 	return bounded(answer, maxAnswer)
 }
 
+func Unfold(all []Message, bot string, folded map[string]string) {
+	for i, m := range all {
+		if text, ok := folded[m.TS]; ok && m.BotID == bot && !m.Deleted() {
+			raw, _ := json.Marshal([]object{{"type": "markdown", "text": text}})
+			all[i].Text, all[i].Blocks = "", raw
+		}
+	}
+}
+
 var attribution = regexp.MustCompile(`(?i)\*?Sent using\*?\s*<@[UW][A-Z0-9]+(\|[^>]*)?>`)
 
 func WithoutAttribution(text string) string {

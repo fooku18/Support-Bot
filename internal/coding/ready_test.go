@@ -283,16 +283,21 @@ func TestARefusedEditIsMadeUpFor(t *testing.T) {
 	w.shows("pipeline passed")
 }
 
-func TestTwoMergeRequestsKeepTheirOwnState(t *testing.T) {
-	t.Parallel()
-	spec.Covers(t, "WCH-45", "WCH-46", "WCH-47")
-	w := newFollowed(t)
-	first := w.Posted(w.root, "published it")
+func (w *followed) twice() {
+	w.T.Helper()
 	w.project("group/api", map[string]string{"b.txt": "one\n"})
 	w.exec(`with planned as (insert into planned_projects (plan_id, project_id, checkout, branch, published) select plan_id, $1, 'api', target, true from publications returning plan_id)
 		insert into publications (conversation_id, project_id, project, plan_id, target, run_id, branch, base, commits, commit, tree, iid, url, draft)
 		select conversation_id, $1, 'group/api', planned.plan_id, target, run_id, branch, base, commits, commit, tree, 1, 'https://gitlab.example.com/group/api/-/merge_requests/1', 'begun' from publications, planned`, w.forge.ids["group/api"])
 	w.exec("update runs set published = array_append(published, $1) where published <> '{}'", w.forge.ids["group/api"])
+}
+
+func TestTwoMergeRequestsKeepTheirOwnState(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "WCH-45", "WCH-46", "WCH-47")
+	w := newFollowed(t)
+	first := w.Posted(w.root, "published it")
+	w.twice()
 	w.has("success")
 	w.look(0)
 	both, _ := w.Slack.Message(rig.Channel, first.TS)

@@ -8,11 +8,12 @@ import (
 )
 
 type block struct {
-	Type     string            `json:"type"`
-	Text     json.RawMessage   `json:"text"`
-	Title    string            `json:"title"`
-	Elements []json.RawMessage `json:"elements"`
-	Rows     [][]struct {
+	Type      string            `json:"type"`
+	Text      json.RawMessage   `json:"text"`
+	Title     string            `json:"title"`
+	Elements  []json.RawMessage `json:"elements"`
+	Accessory json.RawMessage   `json:"accessory"`
+	Rows      [][]struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
 		Elements []struct {
@@ -64,11 +65,11 @@ func validBlocks(p url.Values) string {
 			markdown += utf8.RuneCountInString(text)
 		case "section":
 			var text struct{ Text string }
-			if b.Text != nil && (json.Unmarshal(b.Text, &text) != nil || text.Text == "" || utf8.RuneCountInString(text.Text) > 3000) {
+			if b.Text != nil && (json.Unmarshal(b.Text, &text) != nil || text.Text == "" || utf8.RuneCountInString(text.Text) > 3000) || b.Accessory != nil && !(block{Elements: []json.RawMessage{b.Accessory}}).validButtons() {
 				return "invalid_blocks"
 			}
 		case "context":
-			if len(b.Elements) == 0 || len(b.Elements) > 10 {
+			if len(b.Elements) == 0 || len(b.Elements) > 10 || !b.validContext() {
 				return "invalid_blocks"
 			}
 		case "actions":
@@ -114,6 +115,13 @@ func validRichText(raw json.RawMessage) bool {
 		}
 	}
 	return len(part.Elements) > 0
+}
+
+func (b block) validContext() bool {
+	return !slices.ContainsFunc(b.Elements, func(raw json.RawMessage) bool {
+		var e struct{ Type string }
+		return json.Unmarshal(raw, &e) != nil || !slices.Contains([]string{"mrkdwn", "plain_text", "image"}, e.Type)
+	})
 }
 
 func (b block) validButtons() bool {

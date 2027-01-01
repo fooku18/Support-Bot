@@ -30,6 +30,7 @@ type Slack struct {
 	Actions  *Actions
 	Log      *slog.Logger
 	Now      func() time.Time
+	Folded   func(ctx context.Context, team, channel, thread string) (map[string]string, error)
 	reads    *budget
 }
 
